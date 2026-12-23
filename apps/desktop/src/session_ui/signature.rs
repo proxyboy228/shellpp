@@ -38,14 +38,17 @@ pub fn render(
         .child(
             v_flex()
                 .gap(metrics::SPACE_2)
-                .child(dialog::title(strings::SIGN_TITLE, cx))
-                .child(dialog::body(strings::SIGN_BODY, cx)),
+                .child(dialog::title(
+                    crate::language::label(strings::SIGN_TITLE),
+                    cx,
+                ))
+                .child(dialog::body(crate::language::label(strings::SIGN_BODY), cx)),
         )
         .child(key)
         .child(dialog::buttons([
             dialog::button(
                 "signature-deny",
-                strings::SIGN_DENY,
+                crate::language::label(strings::SIGN_DENY),
                 Kind::Neutral,
                 true,
                 cx,
@@ -56,7 +59,7 @@ pub fn render(
             .into_any_element(),
             dialog::button(
                 "signature-allow",
-                strings::SIGN_ALLOW,
+                crate::language::label(strings::SIGN_ALLOW),
                 Kind::Accent,
                 true,
                 cx,

@@ -53,6 +53,7 @@ pub mod i18n;
 pub mod import_sources;
 pub mod keychain;
 pub mod known_hosts;
+mod language;
 pub mod lock;
 pub mod logging;
 pub mod logs;

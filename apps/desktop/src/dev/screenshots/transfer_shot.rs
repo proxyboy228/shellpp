@@ -85,7 +85,9 @@ pub async fn reach(
         ShotState::ImportSshConfig => config_preview(cx, handle, state).await,
         ShotState::ImportPutty => putty_preview(cx, handle, state).await,
         ShotState::ImportCsvMapping => csv_step(cx, handle, state, shot_state).await,
-        ShotState::ImportCsvPreview => csv_step(cx, handle, state, shot_state).await,
+        ShotState::ImportCsvPreview | ShotState::ImportTermixPreview => {
+            csv_step(cx, handle, state, shot_state).await
+        }
         _ => Err(ScreenshotError::state(
             shot_state,
             "not a data transfer state",
@@ -361,9 +363,20 @@ async fn csv_step(
     let not_reached = |reason: &str| ScreenshotError::state(shot, reason);
     let folder = TempProfile::create("shellpp-shots-csv")
         .map_err(|error| not_reached(&format!("temporary folder: {error}")))?;
-    let file = folder.path().join("hosts.csv");
-    std::fs::write(&file, sample_csv())
-        .map_err(|error| not_reached(&format!("sample file: {error}")))?;
+    let termix = shot == ShotState::ImportTermixPreview;
+    let file = folder
+        .path()
+        .join(if termix { "hosts.json" } else { "hosts.csv" });
+    let input = if termix {
+        serde_json::json!({"hosts":[
+            {"name":"Build","ip":"build.example.test","username":"ops"},
+            {"name":"Invalid port","ip":"other.example.test","port":99999}
+        ]})
+        .to_string()
+    } else {
+        sample_csv()
+    };
+    std::fs::write(&file, input).map_err(|error| not_reached(&format!("sample file: {error}")))?;
     let dialog = cx
         .update_window(handle, |_, window, cx| {
             import_sources::open(state.clone(), window, cx)
@@ -373,7 +386,14 @@ async fn csv_step(
         settle(cx, handle).await?;
         cx.update(|cx| {
             dialog.update(cx, |dialog, cx| {
-                dialog.select(import_sources::Source::Csv, cx)
+                dialog.select(
+                    if termix {
+                        import_sources::Source::Termix
+                    } else {
+                        import_sources::Source::Csv
+                    },
+                    cx,
+                )
             })
         });
         click(cx, handle, IMPORT_NEXT)?;
@@ -383,6 +403,23 @@ async fn csv_step(
         })
         .map_err(|_| ScreenshotError::WindowClosed)?;
         click(cx, handle, IMPORT_NEXT)?;
+        if termix {
+            return wait_for(cx, handle, shot, "mixed Termix preview", |cx| {
+                use shellpp_core::service::dto::ImportStatus;
+                dialog
+                    .read(cx)
+                    .csv()
+                    .and_then(|csv| csv.preview.as_ref())
+                    .is_some_and(|preview| {
+                        preview
+                            .rows
+                            .iter()
+                            .map(|row| row.status)
+                            .eq([ImportStatus::New, ImportStatus::Error])
+                    })
+            })
+            .await;
+        }
         wait_for(cx, handle, shot, "the mapping", |cx| {
             *dialog.read(cx).step() == Step::Mapping
         })

@@ -25,10 +25,9 @@
 //!   `--bench-output` ([`super::bench_pty`]) use no window and no terminal;
 //!   their PTY has the size of the benchmark window's terminal grid.
 //!
-//! Timing: a zero-size probe element painted after the terminal records
-//! when each frame is drawn (presentation follows at once). A measurement
-//! arms the probe with a check of the terminal's screen; the first frame
-//! whose paint sees the check pass ends it. The window is activated first.
+//! Timing ends at the terminal's paint, before platform presentation.
+//! The probe checks the shaped rows from this frame's prepaint, including
+//! cache hits. The window is activated first.
 //! While a measurement runs, every frame and every wait between frames
 //! checks that the window is active and shown (not minimized): an inactive
 //! window may be throttled by the platform, and a minimized one draws no
@@ -38,19 +37,18 @@
 use std::cell::RefCell;
 use std::process::ExitCode;
 use std::rc::Rc;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use gpui::{
     AnyWindowHandle, App, AppContext as _, AsyncApp, Context, Entity, IntoElement, Keystroke,
-    ParentElement as _, Render, Styled as _, Window, WindowBounds, WindowOptions, canvas, div, px,
-    size,
+    ParentElement as _, Render, Styled as _, Window, WindowBounds, WindowOptions, div, px, size,
 };
 use shellpp_term_local::{LocalError, ShellInfo, ShellSpec};
 
 use super::bench::{
     BenchArgs, BenchMode, FLOOD_LINES, FloodShell, LocalSeq, OutputKind, SPLIT_PANES, SPLIT_TABS,
-    ScrollbackCheck, latency_char, latency_line_start, local_seq, millis, percentile,
+    ScrollbackCheck, Sequence, latency_char, latency_line_start, local_seq, millis, percentile,
     seq_direct_finished, seq_finished, seq_shell_finished, shows_marker,
 };
 use super::bench_pty::{self, BareRun, GridSize};
@@ -66,6 +64,7 @@ use crate::sessions::{
 };
 use crate::shell::{SessionId, SessionKind, SessionRequest, Shell};
 use crate::state::AppState;
+use crate::terminal::render::{PaintObserver, PaintSample};
 use crate::terminal::{TerminalHandle, TerminalOptions, TerminalView};
 use crate::theme;
 
@@ -78,6 +77,8 @@ const FLOOD_RUN_TIMEOUT: Duration = Duration::from_secs(300);
 const FLOOD_POLL: Duration = Duration::from_millis(100);
 /// One echoed keystroke.
 const KEY_TIMEOUT: Duration = Duration::from_secs(10);
+/// One diagnostic refresh after a stall. Such a run is marked invalid.
+const STALLED: Duration = Duration::from_secs(1);
 /// The whole output benchmark of one terminal.
 const OUTPUT_TIMEOUT: Duration = Duration::from_secs(900);
 /// The screen must stay unchanged this long to count as settled.
@@ -170,14 +171,27 @@ pub fn run(args: BenchArgs) -> ExitCode {
         }
     };
     crate::logging::init(&profile.dirs().logs);
-    let (opened, summary) = match demo::open(profile) {
+    let memory = std::env::var("SHELLPP_BENCH_MEMORY").ok().filter(|value| {
+        matches!(args.mode, BenchMode::Sessions(1)) && matches!(value.as_str(), "fresh" | "seeded")
+    });
+    let setup = if memory.as_deref() == Some("fresh") {
+        demo::open_fresh(profile, demo::FreshStage::Unlocked).map(|opened| (opened, 0))
+    } else {
+        demo::open(profile).map(|(opened, summary)| (opened, summary.hosts))
+    };
+    let (opened, hosts) = match setup {
         Ok(opened) => opened,
         Err(error) => {
             say(&format!("failed {error}"));
             return ExitCode::from(1);
         }
     };
-    say(&format!("demo profile with {} hosts", summary.hosts));
+    say(&format!("demo profile with {hosts} hosts"));
+    say(&format!("parser batch target {} KiB", batch_bytes() / 1024));
+    say(&format!(
+        "visible burst delay {} ms",
+        crate::terminal::view::wake_delay_ms()
+    ));
     if std::env::var(RECORD_OUTPUT_ENV).is_ok_and(|value| value.trim() == "1") {
         let set = opened
             .core
@@ -198,11 +212,21 @@ pub fn run(args: BenchArgs) -> ExitCode {
             }
         }
     }
-    let target = match server.save_host(&opened.core, "Benchmark server") {
-        Ok((vault_id, record_id)) => SessionTarget::Host {
-            vault_id,
-            record_id,
-        },
+    let server = Rc::new(server);
+    let prepare = |core: &shellpp_core::Core, server: &DevServer| {
+        server
+            .save_host(core, "Benchmark server")
+            .map(|(vault_id, record_id)| SessionTarget::Host {
+                vault_id,
+                record_id,
+            })
+    };
+    let target = match memory
+        .is_none()
+        .then(|| prepare(&opened.core, &server))
+        .transpose()
+    {
+        Ok(target) => target,
         Err(error) => {
             say(&format!("failed saving the test server host: {error}"));
             return ExitCode::from(1);
@@ -215,6 +239,7 @@ pub fn run(args: BenchArgs) -> ExitCode {
     let appearance = args.appearance;
     let seq = local_seq();
     let real_shell = server.has_real_shell();
+    let memory_server = server.clone();
     let flood_shell = if server.has_real_shell() {
         FloodShell::Bash
     } else {
@@ -241,7 +266,14 @@ pub fn run(args: BenchArgs) -> ExitCode {
             app::root::bind_keys(cx);
             crate::terminal::init(cx);
             install_bench_rules();
-            let state = cx.new(|cx| AppState::new(opened, cx));
+            let state = cx.new(|cx| {
+                let mut state = AppState::new(opened, cx);
+                if memory.is_some() {
+                    // The plain --demo idle run includes periodic retention.
+                    state.start_tick(cx);
+                }
+                state
+            });
             // Never the user's ~/.ssh or agent: the host has a password.
             let options = ManagerOptions {
                 local: Arc::new(BenchLocal {
@@ -276,13 +308,40 @@ pub fn run(args: BenchArgs) -> ExitCode {
                     return;
                 };
                 windows.borrow_mut().main = Some(root.clone());
-                let quit = quit_command();
+                let (connect, quit) = stdin_commands();
                 cx.activate(true);
-                let soak_target = target.clone();
-                let SessionTarget::Host { record_id, .. } = target else {
-                    unreachable!("the benchmark target is a saved host");
-                };
                 cx.spawn(async move |cx: &mut AsyncApp| {
+                    // Measure a genuinely empty or 300-host unlocked profile.
+                    // Add the test host only after the parent sampled RSS.
+                    let soak_target = if let Some(target) = target {
+                        target
+                    } else {
+                        say("memory before");
+                        if connect.recv().await.is_err() {
+                            *outcome_in_app.borrow_mut() =
+                                Some(Err("memory measurement cancelled".into()));
+                            cx.update(|cx| cx.quit());
+                            return;
+                        }
+                        let target = cx.update(|cx| {
+                            state
+                                .read(cx)
+                                .core()
+                                .ok_or_else(|| "profile was closed".to_owned())
+                                .and_then(|core| prepare(core, &memory_server))
+                        });
+                        match target {
+                            Ok(target) => target,
+                            Err(error) => {
+                                *outcome_in_app.borrow_mut() = Some(Err(error));
+                                cx.update(|cx| cx.quit());
+                                return;
+                            }
+                        }
+                    };
+                    let SessionTarget::Host { record_id, .. } = soak_target else {
+                        unreachable!("the benchmark target is a saved host");
+                    };
                     let result = match mode {
                         BenchMode::Sessions(count) => {
                             session_tabs(cx, window, &root, count, record_id, &fingerprints).await
@@ -342,7 +401,10 @@ pub fn run(args: BenchArgs) -> ExitCode {
             windows.borrow_mut().bench = Some(bench.root.clone());
             cx.activate(true);
             cx.spawn(async move |cx: &mut AsyncApp| {
-                let result = drive(cx, &bench, &mode, target, &fingerprints, &seq).await;
+                let result = match target {
+                    Some(target) => drive(cx, &bench, &mode, target, &fingerprints, &seq).await,
+                    None => Err("benchmark host was not prepared".into()),
+                };
                 *outcome_in_app.borrow_mut() = Some(result);
                 cx.update(|cx| cx.quit());
             })
@@ -446,10 +508,10 @@ fn release_sessions(windows: &Windows, cx: &mut App) {
     }
 }
 
-/// A `quit` line on stdin (the measurement script sends it after reading
-/// the memory). The channel closes without a message when stdin ends
-/// first.
-fn quit_command() -> async_channel::Receiver<()> {
+/// The script sends `connect` after the optional baseline and `quit`
+/// after the last sample. Both channels close on EOF.
+fn stdin_commands() -> (async_channel::Receiver<()>, async_channel::Receiver<()>) {
+    let (connect, start) = async_channel::bounded(1);
     let (sender, receiver) = async_channel::bounded(1);
     let spawned = std::thread::Builder::new()
         .name("bench-stdin".to_owned())
@@ -457,6 +519,9 @@ fn quit_command() -> async_channel::Receiver<()> {
             use std::io::BufRead as _;
             for line in std::io::stdin().lock().lines() {
                 match line {
+                    Ok(line) if line.trim() == "connect" => {
+                        let _ = connect.try_send(());
+                    }
                     Ok(line) if line.trim() == "quit" => {
                         let _ = sender.send_blocking(());
                         return;
@@ -469,31 +534,183 @@ fn quit_command() -> async_channel::Receiver<()> {
     if spawned.is_err() {
         say("stdin is not read; close the window to end the run");
     }
-    receiver
+    (start, receiver)
 }
 
-/// When frames are painted, and the check a measurement waits for.
+type Check = Box<dyn Fn(&[String]) -> bool>;
+
+/// One observer per benchmark terminal. Durations before enqueue include
+/// the input path, peer processing, transport and any queue backpressure.
+/// Queue and parser aggregates use constant space on long ConPTY runs.
+#[derive(Default)]
+struct Pipeline {
+    armed: Option<Instant>,
+    first_chunk: bool,
+    to_queue: Vec<Duration>,
+    queue_peak: usize,
+    queue_time: Duration,
+    chunks: u64,
+    parse_wait: Duration,
+    parse_time: Duration,
+    slices: u64,
+    output: Option<(u64, Sequence)>,
+}
+
+#[derive(Default)]
+struct Timings(Mutex<Pipeline>);
+
+fn batch_bytes() -> usize {
+    use crate::terminal::model::{BATCH_BYTES, CHUNK_BYTES};
+    static BATCH: std::sync::OnceLock<usize> = std::sync::OnceLock::new();
+    *BATCH.get_or_init(|| {
+        std::env::var("SHELLPP_BENCH_BATCH_KIB")
+            .ok()
+            .and_then(|value| value.parse::<usize>().ok())
+            .and_then(|kib| kib.checked_mul(1024))
+            .filter(|bytes| (CHUNK_BYTES..=BATCH_BYTES).contains(bytes))
+            .unwrap_or(BATCH_BYTES)
+    })
+}
+
+impl crate::terminal::model::ParserObserver for Timings {
+    fn dequeued(&self, queued: Instant, depth: usize, bytes: &[u8]) {
+        let age = queued.elapsed();
+        let mut stats = self
+            .0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let Some(start) = stats.armed else {
+            // The first frame containing the final number stops the clock,
+            // even if its line ending arrives in a later PTY read.
+            if let Some((last, sequence)) = &mut stats.output
+                && sequence.pending_last_line(*last)
+            {
+                sequence.feed(bytes);
+            }
+            return;
+        };
+        if queued < start {
+            return;
+        }
+        if !stats.first_chunk {
+            stats.first_chunk = true;
+            stats.to_queue.push(queued.duration_since(start));
+        }
+        stats.queue_peak = stats.queue_peak.max(depth);
+        stats.queue_time += age;
+        stats.chunks += 1;
+        if let Some((_, sequence)) = &mut stats.output {
+            sequence.feed(bytes);
+        }
+    }
+
+    fn parsed(&self, wait: Duration, elapsed: Duration) {
+        let mut stats = self
+            .0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if stats.armed.is_some() {
+            stats.parse_wait += wait;
+            stats.parse_time += elapsed;
+            stats.slices += 1;
+        }
+    }
+}
+
+/// Only paints while a measurement is armed count towards the timing stats.
 #[derive(Default)]
 struct Probe {
-    frames: u64,
-    check: Option<Box<dyn Fn() -> bool>>,
+    timings: Arc<Timings>,
+    prepare: Vec<Duration>,
+    paint: Vec<Duration>,
+    first_line: Option<Duration>,
+    lock_waits: Vec<Duration>,
+    resizes: Vec<Duration>,
+    last_paint: Option<Instant>,
+    forced: usize,
+    /// Completed parser slices of the hidden terminal at key dispatch.
+    background: Option<usize>,
+    overlaps: usize,
+    check: Option<Check>,
     hit: Option<Instant>,
-    /// Why the measurements since the last report are invalid: the window
-    /// was seen inactive or hidden while one of them ran.
+    /// First reason the measurements since the last report are invalid.
     lapse: Option<&'static str>,
 }
 
 impl Probe {
-    /// Called from the paint of every frame, with the window's state.
-    fn painted(&mut self, active: bool, visible: bool) {
-        self.frames += 1;
-        if self.check.is_some() {
-            self.watch(active, visible);
+    fn pending_last_line(&self) -> bool {
+        self.timings
+            .0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .output
+            .is_some_and(|(last, sequence)| sequence.pending_last_line(last))
+    }
+
+    fn observe(&self, handle: &TerminalHandle, lines: Option<u64>) {
+        handle.set_benchmark_batch_bytes(batch_bytes());
+        self.timings
+            .0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .output = lines.map(|lines| (lines, Sequence::default()));
+        handle.observe_parser(self.timings.clone());
+    }
+
+    fn painted(&mut self, frame: PaintSample) {
+        if self.check.is_none() {
+            return;
         }
-        if self.hit.is_none() && self.check.as_ref().is_some_and(|check| check()) {
-            self.hit = Some(Instant::now());
+        self.watch(frame.active, frame.visible);
+        self.last_paint = Some(frame.at);
+        self.lock_waits.push(frame.lock_wait);
+        self.resizes.push(frame.resize_time);
+        self.prepare.push(frame.prepare_time);
+        self.paint.push(frame.paint_time);
+        if self.first_line.is_none() {
+            let stats = self
+                .timings
+                .0
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            if let Some((last, _)) = stats.output
+                && let Some(start) = stats.armed
+                && frame.rows.iter().any(|row| {
+                    row.trim_end()
+                        .parse::<u64>()
+                        .is_ok_and(|n| (1..=last).contains(&n))
+                })
+            {
+                self.first_line = Some(frame.at.saturating_duration_since(start));
+            }
+        }
+        if self.check.as_ref().is_some_and(|check| check(&frame.rows)) {
+            if let (Some(before), Some(after)) = (self.background, frame.background_sequence)
+                && after != before
+            {
+                self.overlaps += 1;
+            }
+            self.hit = Some(frame.at);
+            self.timings
+                .0
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .armed = None;
             self.check = None;
         }
+    }
+
+    fn stalled(&mut self, start: Instant, now: Instant) -> bool {
+        // Loaded samples must rely exclusively on normal notifications.
+        if self.background.is_some()
+            || now.duration_since(self.last_paint.unwrap_or(start)) < STALLED
+        {
+            return false;
+        }
+        self.forced += 1;
+        self.lapse
+            .get_or_insert("forced refresh after a paint stall");
+        true
     }
 
     /// Records the window's state while a measurement runs; the first lapse
@@ -510,32 +727,18 @@ impl Probe {
     }
 }
 
-/// The benchmark window's view: the active terminal, full size, and the
-/// probe painted after it.
+/// The benchmark window's view: only the active terminal is on screen.
 struct BenchRoot {
     terminals: Vec<Entity<TerminalView>>,
     active: Option<usize>,
-    probe: Rc<RefCell<Probe>>,
 }
 
 impl Render for BenchRoot {
     fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
-        let probe = self.probe.clone();
         let terminal = self
             .active
             .and_then(|index| self.terminals.get(index).cloned());
-        div().size_full().relative().children(terminal).child(
-            canvas(
-                |_, _, _| {},
-                move |_, (), window, _| {
-                    probe
-                        .borrow_mut()
-                        .painted(window.is_window_active(), window.is_visible())
-                },
-            )
-            .absolute()
-            .size_0(),
-        )
+        div().size_full().relative().children(terminal)
     }
 }
 
@@ -555,12 +758,10 @@ fn open_bench_window(cx: &mut App) -> Result<Bench, String> {
         )),
         ..WindowOptions::default()
     };
-    let root_probe = probe.clone();
     let (window, root) = gpui_kit::open_window(options, cx, move |_, cx| {
         cx.new(|_| BenchRoot {
             terminals: Vec::new(),
             active: None,
-            probe: root_probe,
         })
     })
     .map_err(|_| "the benchmark window did not open".to_owned())?;
@@ -608,6 +809,12 @@ async fn add_view(cx: &mut AsyncApp, bench: &Bench) -> Result<Entity<TerminalVie
         })
         .map_err(|_| "the benchmark window closed".to_owned())?;
     cx.update(|cx| {
+        let probe = bench.probe.clone();
+        cx.set_global(PaintObserver {
+            target: view.read(cx).handle().term().clone(),
+            background: None,
+            painted: Box::new(move |frame| probe.borrow_mut().painted(frame)),
+        });
         bench.root.update(cx, |root, cx| {
             root.terminals.push(view.clone());
             root.active = Some(root.terminals.len() - 1);
@@ -717,13 +924,21 @@ async fn measure_frame(
     cx: &mut AsyncApp,
     bench: &Bench,
     timeout: Duration,
-    check: Box<dyn Fn() -> bool>,
+    check: Check,
     start: impl FnOnce(&mut AsyncApp) -> Result<Instant, String>,
 ) -> Result<Duration, String> {
     {
         let mut probe = bench.probe.borrow_mut();
         probe.hit = None;
+        probe.last_paint = None;
         probe.check = Some(check);
+        let mut stats = probe
+            .timings
+            .0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        stats.armed = Some(Instant::now());
+        stats.first_chunk = false;
     }
     let t0 = match start(cx) {
         Ok(t0) => t0,
@@ -733,6 +948,7 @@ async fn measure_frame(
         }
     };
     let deadline = t0 + timeout;
+    let mut forced = false;
     loop {
         if let Some(hit) = bench.probe.borrow().hit {
             return Ok(hit.saturating_duration_since(t0));
@@ -748,9 +964,13 @@ async fn measure_frame(
             bench.probe.borrow_mut().check = None;
             return Err("timeout waiting for the frame".to_owned());
         }
-        // A frame is drawn when the terminal changes; refresh now and then
-        // in case the last change came before the check was armed.
-        let _ = cx.update_window(bench.window, |_, window, _| window.refresh());
+        // Let normal notifications drive paint. One rescue attempt exposes
+        // missed notifications without silently shortening the measurement.
+        if !forced && bench.probe.borrow_mut().stalled(t0, Instant::now()) {
+            forced = true;
+            cx.update_window(bench.window, |_, window, _| window.refresh())
+                .map_err(|_| "the benchmark window closed".to_owned())?;
+        }
         sleep(cx, Duration::from_millis(50)).await;
     }
 }
@@ -773,41 +993,118 @@ async fn drive(
         BenchMode::Output { lines } => {
             output_runs(cx, bench, target, fingerprints, seq, *lines).await
         }
-        BenchMode::Latency { keys } => {
+        BenchMode::Latency {
+            keys,
+            background_output,
+        } => {
+            let mut background = if *background_output {
+                // Adding the foreground view below leaves this session alive,
+                // with its normal reader and parser, but no visible grid.
+                let mut terminal =
+                    open_terminal(cx, bench, OpenRequest::Ssh(target.clone())).await?;
+                wait_connected(cx, &mut terminal, fingerprints).await?;
+                wait_prompt(cx, &terminal).await?;
+                let handle = cx.update(|cx| {
+                    let view = terminal.view.read(cx);
+                    view.watch_output(true, false);
+                    view.handle()
+                });
+                handle.set_benchmark_batch_bytes(batch_bytes());
+                let progress = Arc::new(BackgroundProgress::default());
+                handle.observe_parser(progress.clone());
+                Some(BackgroundOutput {
+                    baseline: handle.traffic().0,
+                    progress,
+                    handle,
+                    terminal,
+                    started: false,
+                })
+            } else {
+                None
+            };
             let mut local = open_terminal(cx, bench, OpenRequest::Local { shell_id: None }).await?;
             wait_connected(cx, &mut local, fingerprints).await?;
-            let mut samples = latency(cx, bench, &local, *keys).await?;
+            let mut samples = latency(cx, bench, &local, *keys, background.as_mut()).await?;
             report_latency("local", &mut samples, bench);
             local.session.close();
 
             let mut ssh = open_terminal(cx, bench, OpenRequest::Ssh(target)).await?;
             wait_connected(cx, &mut ssh, fingerprints).await?;
-            let mut samples = latency(cx, bench, &ssh, *keys).await?;
+            let mut samples = latency(cx, bench, &ssh, *keys, background.as_mut()).await?;
             report_latency("ssh", &mut samples, bench);
             ssh.session.close();
+            if let Some(background) = background {
+                background.terminal.session.close();
+            }
             Ok(())
         }
     }
 }
 
-/// ` (invalid: <why>)` when the window lapsed during the measurements since
-/// the last note, else nothing; starts the next measurements afresh.
-fn validity_note(bench: &Bench) -> String {
-    match bench.probe.borrow_mut().lapse.take() {
+/// Keep the timing prefix stable for the script. Report only completed
+/// measurements and start the next terminal with fresh diagnostics.
+fn frame_note(bench: &Bench) -> String {
+    let mut probe = std::mem::take(&mut *bench.probe.borrow_mut());
+    let validity = match probe.lapse {
         Some(why) => format!(" (invalid: {why})"),
         None => String::new(),
-    }
+    };
+    let p95_us = |samples: &mut [Duration]| {
+        percentile(samples, 95.0).unwrap_or_default().as_secs_f64() * 1_000_000.0
+    };
+    let mut stats = probe
+        .timings
+        .0
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let output = stats.output.map_or_else(String::new, |(last, sequence)| {
+        let first = probe
+            .first_line
+            .map_or_else(|| "unobserved".to_owned(), millis);
+        format!(" (first_numeric_frame_ms={first}){}", sequence.note(last))
+    });
+    let mean_us = |total: Duration, n: u64| total.as_secs_f64() * 1_000_000.0 / n.max(1) as f64;
+    format!(
+        " (frames={}, forced_refreshes={}, grid_lock_p95={:.2} us, resize_p95={:.2} us, prepare_p95={:.2} us, paint_p95={:.2} us, to_queue_p95={:.2} us, queue_peak={}, queue_mean={:.2} us, parser_lock_mean={:.2} us, parse_mean={:.2} us){output}{validity}",
+        probe.lock_waits.len(),
+        probe.forced,
+        p95_us(&mut probe.lock_waits),
+        p95_us(&mut probe.resizes),
+        p95_us(&mut probe.prepare),
+        p95_us(&mut probe.paint),
+        p95_us(&mut stats.to_queue),
+        stats.queue_peak,
+        mean_us(stats.queue_time, stats.chunks),
+        mean_us(stats.parse_wait, stats.slices),
+        mean_us(stats.parse_time, stats.slices),
+    )
 }
 
 fn report_latency(name: &str, samples: &mut [Duration], bench: &Bench) {
     let p50 = percentile(samples, 50.0).unwrap_or_default();
     let p95 = percentile(samples, 95.0).unwrap_or_default();
+    let (suffix, coverage) = {
+        let mut probe = bench.probe.borrow_mut();
+        if probe.background.is_some() {
+            if probe.overlaps != samples.len() {
+                probe
+                    .lapse
+                    .get_or_insert("incomplete overlap with background traffic");
+            }
+            (
+                "-loaded",
+                format!(", overlap={}/{}", probe.overlaps, samples.len()),
+            )
+        } else {
+            ("", String::new())
+        }
+    };
     say(&format!(
-        "latency {name} p50={} ms p95={} ms (n={}{})",
+        "latency {name}{suffix} p50={} ms p95={} ms (n={}{coverage}){}",
         millis(p50),
         millis(p95),
         samples.len(),
-        validity_note(bench).replace(" (", ", ").replace(')', "")
+        frame_note(bench)
     ));
 }
 
@@ -1043,6 +1340,7 @@ async fn flood(
                 .map(|terminal| terminal.read(cx).handle())
         })
         .ok_or("the tab has no terminal")?;
+    handle.set_benchmark_batch_bytes(batch_bytes());
     say(&format!(
         "flood {} for {} s, a memory sample every {} s",
         plan.shell.label(),
@@ -1240,15 +1538,20 @@ async fn output_runs(
         rows: size.rows,
     };
     let finished = move |rows: &[String]| seq_finished(rows, lines);
-    let elapsed = typed(cx, bench, &ssh, &numbers, finished).await?;
+    let elapsed = typed(cx, bench, &ssh, &numbers, lines, finished).await?;
     report_output(
         OutputKind::Ssh,
         lines,
         "typed into the SSH session; our terminal",
         elapsed,
-        &validity_note(bench),
+        &frame_note(bench),
     );
     ssh.session.close();
+
+    let bare_first = std::env::var("SHELLPP_BENCH_BARE_FIRST").as_deref() == Ok("1");
+    if bare_first {
+        bare_runs(cx, bench, seq, lines, grid).await?;
+    }
 
     if seq.direct_program().is_some() {
         let elapsed = direct(cx, bench, lines).await?;
@@ -1257,7 +1560,7 @@ async fn output_runs(
             lines,
             &format!("{}; our terminal", seq.direct_label()),
             elapsed,
-            &validity_note(bench),
+            &frame_note(bench),
         );
     } else {
         say(&format!(
@@ -1270,15 +1573,28 @@ async fn output_runs(
     let mut local = open_terminal(cx, bench, OpenRequest::Local { shell_id: None }).await?;
     wait_connected(cx, &mut local, fingerprints).await?;
     let finished = move |rows: &[String]| seq_shell_finished(rows, lines);
-    let elapsed = typed(cx, bench, &local, &seq.command(lines), finished).await?;
+    let elapsed = typed(cx, bench, &local, &seq.command(lines), lines, finished).await?;
     report_output(
         OutputKind::LocalShell,
         lines,
         &format!("{}; our terminal", seq.shell_label()),
         elapsed,
-        &validity_note(bench),
+        &frame_note(bench),
     );
     local.session.close();
+    if !bare_first {
+        bare_runs(cx, bench, seq, lines, grid).await?;
+    }
+    Ok(())
+}
+
+async fn bare_runs(
+    cx: &mut AsyncApp,
+    bench: &Bench,
+    seq: &LocalSeq,
+    lines: u64,
+    grid: GridSize,
+) -> Result<(), String> {
     // Nothing of our terminal runs during the baselines.
     cx.update(|cx| {
         bench.root.update(cx, |root, cx| {
@@ -1325,7 +1641,7 @@ fn report_bare(kind: OutputKind, lines: u64, how: &str, run: BareRun) {
         lines,
         &format!("{how}; bare PTY reader, no terminal, {read} read"),
         run.elapsed,
-        "",
+        &run.sequence.note(lines),
     );
 }
 
@@ -1353,13 +1669,15 @@ async fn typed(
     bench: &Bench,
     terminal: &BenchTerminal,
     command: &str,
+    lines: u64,
     finished: impl Fn(&[String]) -> bool + 'static,
 ) -> Result<Duration, String> {
     wait_prompt(cx, terminal).await?;
     write(&terminal.session, command.as_bytes())?;
     sleep(cx, Duration::from_millis(300)).await;
+    let check = Box::new(finished);
     let handle = cx.update(|cx| terminal.view.read(cx).handle());
-    let check = Box::new(move || finished(&handle.screen_text()));
+    bench.probe.borrow().observe(&handle, Some(lines));
     let session = terminal.session.clone();
     measure_frame(cx, bench, OUTPUT_TIMEOUT, check, move |_| {
         let t0 = Instant::now();
@@ -1373,8 +1691,9 @@ async fn typed(
 /// from the session's start to the first frame that shows the last number.
 async fn direct(cx: &mut AsyncApp, bench: &Bench, lines: u64) -> Result<Duration, String> {
     let view = add_view(cx, bench).await?;
+    let check: Check = Box::new(move |rows| seq_direct_finished(rows, lines));
     let handle = cx.update(|cx| view.read(cx).handle());
-    let check = Box::new(move || seq_direct_finished(&handle.screen_text(), lines));
+    bench.probe.borrow().observe(&handle, Some(lines));
     let mut opened = None;
     let elapsed = measure_frame(cx, bench, OUTPUT_TIMEOUT, check, |cx| {
         let t0 = Instant::now();
@@ -1386,6 +1705,16 @@ async fn direct(cx: &mut AsyncApp, bench: &Bench, lines: u64) -> Result<Duration
     })
     .await;
     if let Some(terminal) = opened {
+        // Give the reader and parser a bounded chance to verify the final
+        // newline without extending the measured duration or forcing paint.
+        // A missing newline remains an incomplete sequence in frame_note.
+        let deadline = Instant::now() + Duration::from_secs(2);
+        while elapsed.is_ok()
+            && bench.probe.borrow().pending_last_line()
+            && Instant::now() < deadline
+        {
+            sleep(cx, Duration::from_millis(5)).await;
+        }
         // `seq` ended with 0 (the session closed itself) or is still running.
         terminal.session.close();
     }
@@ -1394,6 +1723,108 @@ async fn direct(cx: &mut AsyncApp, bench: &Bench, lines: u64) -> Result<Duration
 
 fn write(session: &SessionHandle, bytes: &[u8]) -> Result<(), String> {
     session.write(bytes).map_err(|error| error.to_string())
+}
+
+/// Bytes removed from the queue are still in flight until the parser
+/// publishes them in traffic(). This observer is installed at the idle
+/// prompt, before starting the first burst. It never acquires the grid.
+#[derive(Default)]
+struct BackgroundProgress {
+    dequeued: std::sync::atomic::AtomicU64,
+    last_slice: Mutex<Option<(Instant, Duration)>>,
+}
+
+impl crate::terminal::model::ParserObserver for BackgroundProgress {
+    fn dequeued(&self, _: Instant, _: usize, bytes: &[u8]) {
+        self.dequeued
+            .fetch_add(bytes.len() as u64, std::sync::atomic::Ordering::Relaxed);
+    }
+
+    fn parsed(&self, _: Duration, elapsed: Duration) {
+        *self
+            .last_slice
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = Some((Instant::now(), elapsed));
+    }
+}
+
+impl BackgroundProgress {
+    fn ready(&self, parsed: u64, fresh: u64, now: Instant) -> bool {
+        // Require both fresh *completed* output and another slice in flight.
+        // For short SSH echoes, avoid dispatching right on a slice boundary.
+        // The independent key-to-paint sequence check remains authoritative.
+        let pending = self
+            .dequeued
+            .load(std::sync::atomic::Ordering::Relaxed)
+            .saturating_sub(parsed);
+        if fresh < 4096 || pending < 4096 {
+            return false;
+        }
+        self.last_slice
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .is_some_and(|(at, elapsed)| {
+                let age = now.saturating_duration_since(at);
+                age >= elapsed / 2 && age < Duration::from_millis(50)
+            })
+    }
+}
+
+struct BackgroundOutput {
+    terminal: BenchTerminal,
+    handle: TerminalHandle,
+    progress: Arc<BackgroundProgress>,
+    baseline: u64,
+    started: bool,
+}
+
+impl BackgroundOutput {
+    /// Wait for actual parser progress immediately before each key. A batch
+    /// is bounded and only restarted after its last number and prompt. This
+    /// also covers pauses while connecting and clearing the foreground line.
+    async fn prepare(&mut self, cx: &mut AsyncApp) -> Result<(), String> {
+        const LINES: u64 = FLOOD_LINES;
+        let deadline = Instant::now() + KEY_TIMEOUT;
+        let mut before = self.handle.traffic().0;
+        let mut last = before;
+        let mut quiet_since = Instant::now();
+        let mut sent = false;
+        loop {
+            let parsed = self.handle.traffic().0;
+            let now = Instant::now();
+            if self.progress.ready(
+                parsed.saturating_sub(self.baseline),
+                parsed.saturating_sub(before),
+                now,
+            ) {
+                return Ok(());
+            }
+            if parsed != last {
+                last = parsed;
+                quiet_since = now;
+            }
+            // Reading screen_text() takes the grid lock, aligning the key
+            // with the start of the next slice. Only read an idle terminal
+            // to tell a completed burst from a temporary transport pause.
+            if !sent
+                && (!self.started
+                    || (now.duration_since(quiet_since) >= Duration::from_millis(50)
+                        && seq_finished(&self.handle.screen_text(), LINES)))
+            {
+                before = self.handle.traffic().0;
+                write(
+                    &self.terminal.session,
+                    format!("seq 1 {LINES}\r").as_bytes(),
+                )?;
+                self.started = true;
+                sent = true;
+            }
+            if Instant::now() >= deadline {
+                return Err("no sustained background output".into());
+            }
+            sleep(cx, Duration::from_millis(1)).await;
+        }
+    }
 }
 
 /// `keys` keystrokes through the window (the platform input path of a
@@ -1405,10 +1836,15 @@ async fn latency(
     bench: &Bench,
     terminal: &BenchTerminal,
     keys: usize,
+    mut background: Option<&mut BackgroundOutput>,
 ) -> Result<Vec<Duration>, String> {
     let prompt = wait_prompt(cx, terminal).await?;
     let prompt = prompt.trim_end().to_owned();
     let handle = cx.update(|cx| terminal.view.read(cx).handle());
+    bench.probe.borrow().observe(&handle, None);
+    if let Some(load) = background.as_ref() {
+        cx.update(|cx| cx.global_mut::<PaintObserver>().background = Some(load.handle.clone()));
+    }
     cx.update_window(bench.window, |_, window, cx| {
         terminal.view.update(cx, |view, cx| view.focus(window, cx));
     })
@@ -1427,14 +1863,18 @@ async fn latency(
         let character = latency_char(index);
         typed.push(character);
         let expected = typed.clone();
-        let check_handle = handle.clone();
         let check_prompt = prompt.clone();
-        let check =
-            Box::new(move || line_shows(&check_handle.screen_text(), &check_prompt, &expected));
+        let check: Check = Box::new(move |rows| line_shows(rows, &check_prompt, &expected));
         let key = character.to_string();
         let window = bench.window;
-        let elapsed = measure_frame(cx, bench, KEY_TIMEOUT, check, move |cx| {
+        if let Some(load) = background.as_deref_mut() {
+            load.prepare(cx).await?;
+        }
+        let elapsed = measure_frame(cx, bench, KEY_TIMEOUT, check, |cx| {
             let t0 = Instant::now();
+            if let Some(load) = background.as_ref() {
+                bench.probe.borrow_mut().background = Some(load.handle.outbox().output_sequence());
+            }
             cx.update_window(window, |_, window, cx| {
                 window.dispatch_keystroke(
                     Keystroke::parse(&key).map_err(|_| "bad key".to_owned())?,
@@ -1493,22 +1933,145 @@ async fn wait_line(
 
 #[cfg(test)]
 mod tests {
-    use super::Probe;
+    use super::{Duration, Instant, PaintSample, Probe, STALLED, line_shows};
+
+    fn frame(active: bool, visible: bool) -> PaintSample {
+        PaintSample {
+            at: Instant::now(),
+            background_sequence: None,
+            rows: vec!["$ ".into()],
+            lock_wait: Duration::from_micros(2),
+            resize_time: Duration::from_micros(3),
+            prepare_time: Duration::from_micros(6),
+            paint_time: Duration::from_micros(4),
+            active,
+            visible,
+        }
+    }
 
     fn armed() -> Probe {
         Probe {
-            check: Some(Box::new(|| false)),
+            check: Some(Box::new(|_| false)),
             ..Probe::default()
         }
     }
 
     #[test]
+    fn only_completed_parser_slices_during_the_key_to_paint_interval_count() {
+        let mut probe = Probe {
+            background: Some(12),
+            check: Some(Box::new(|_| true)),
+            ..Probe::default()
+        };
+        probe.painted(PaintSample {
+            background_sequence: Some(12),
+            ..frame(true, true)
+        });
+        assert_eq!(probe.overlaps, 0);
+        probe.check = Some(Box::new(|_| true));
+        probe.painted(PaintSample {
+            background_sequence: Some(13),
+            ..frame(true, true)
+        });
+        assert_eq!(probe.overlaps, 1);
+        let start = Instant::now();
+        assert!(!probe.stalled(start, start + STALLED * 2));
+        assert_eq!(probe.forced, 0);
+    }
+
+    #[test]
+    fn loaded_keys_require_fresh_output_and_unfinished_parser_work() {
+        use crate::terminal::model::ParserObserver as _;
+        let progress = super::BackgroundProgress::default();
+        let at = Instant::now();
+        progress.dequeued(at, 1, &[0; 8192]);
+        *progress.last_slice.lock().unwrap() = Some((at, Duration::from_millis(4)));
+        let ready = at + Duration::from_millis(3);
+        assert!(!progress.ready(4096, 0, ready), "no fresh output");
+        assert!(!progress.ready(8192, 8192, ready), "batch drained");
+        assert!(!progress.ready(4096, 4096, at), "at slice boundary");
+        assert!(!progress.ready(4096, 4096, at + STALLED), "stale parser");
+        assert!(progress.ready(4096, 4096, ready));
+    }
+
+    #[test]
+    fn final_line_can_finish_after_the_measured_paint() {
+        let (handle, _woken) = crate::terminal::headless(40, 4);
+        let mut probe = Probe {
+            check: Some(Box::new(|rows| super::seq_direct_finished(rows, 3))),
+            ..Probe::default()
+        };
+        probe.observe(&handle, Some(3));
+        probe.timings.0.lock().unwrap().armed = Some(Instant::now());
+        handle.feed_blocking(b"1\r\n2\r\n3").unwrap();
+        handle.flush_blocking();
+        let painted = PaintSample {
+            rows: handle.screen_text(),
+            ..frame(true, true)
+        };
+        let at = painted.at;
+        probe.painted(painted);
+        assert_eq!(probe.hit, Some(at));
+        assert!(probe.pending_last_line());
+        assert!(
+            probe
+                .timings
+                .0
+                .lock()
+                .unwrap()
+                .output
+                .unwrap()
+                .1
+                .note(3)
+                .contains("invalid")
+        );
+        handle.feed_blocking(b"\r").unwrap();
+        handle.flush_blocking();
+        assert!(probe.pending_last_line());
+        handle.feed_blocking(b"\n").unwrap();
+        handle.flush_blocking();
+        probe.painted(frame(true, true));
+        assert_eq!(probe.hit, Some(at));
+        assert!(!probe.pending_last_line());
+        let stats = probe.timings.0.lock().unwrap();
+        assert!(!stats.output.unwrap().1.note(3).contains("invalid"));
+        assert_eq!(stats.chunks, 1, "verification does not extend timing");
+    }
+
+    #[test]
+    fn sequence_and_queue_samples_follow_the_real_parser_across_chunks() {
+        let (handle, _woken) = crate::terminal::headless(40, 4);
+        let mut probe = armed();
+        handle.observe_parser(probe.timings.clone());
+        let start = Instant::now();
+        {
+            let mut stats = probe.timings.0.lock().unwrap();
+            stats.output = Some((3, Default::default()));
+            stats.armed = Some(start);
+        }
+        handle.feed_blocking(b"1\r\n2\r").unwrap();
+        handle.feed_blocking(b"\n3\r\n").unwrap();
+        handle.flush_blocking();
+        probe.painted(PaintSample {
+            rows: handle.screen_text(),
+            ..frame(true, true)
+        });
+        assert!(probe.first_line.is_some());
+        let stats = probe.timings.0.lock().unwrap();
+        assert_eq!(stats.to_queue.len(), 1);
+        assert_eq!(stats.chunks, 2);
+        assert!((1..=2).contains(&stats.queue_peak));
+        assert!((1..=2).contains(&stats.slices));
+        assert!(!stats.output.unwrap().1.note(3).contains("invalid"));
+    }
+
+    #[test]
     fn one_frame_of_an_inactive_window_makes_the_run_invalid() {
         let mut probe = armed();
-        probe.painted(true, true);
+        probe.painted(frame(true, true));
         assert_eq!(probe.lapse, None);
-        probe.painted(false, true);
-        probe.painted(true, true);
+        probe.painted(frame(false, true));
+        probe.painted(frame(true, true));
         assert_eq!(probe.lapse, Some("the window was not active"));
     }
 
@@ -1522,20 +2085,65 @@ mod tests {
     #[test]
     fn frames_outside_a_measurement_are_not_checked() {
         let mut probe = Probe::default();
-        probe.painted(false, false);
+        probe.painted(frame(false, false));
         assert_eq!(probe.lapse, None);
-        assert_eq!(probe.frames, 1);
+        assert!(probe.lock_waits.is_empty());
     }
 
     #[test]
     fn the_frame_that_ends_the_measurement_is_checked() {
         let mut probe = Probe {
-            check: Some(Box::new(|| true)),
+            check: Some(Box::new(|_| true)),
             ..Probe::default()
         };
-        probe.painted(false, true);
+        probe.painted(frame(false, true));
         assert!(probe.hit.is_some());
         assert_eq!(probe.lapse, Some("the window was not active"));
+    }
+
+    #[test]
+    fn only_the_first_painted_snapshot_with_the_echo_ends_the_sample() {
+        let mut probe = Probe {
+            check: Some(Box::new(|rows| line_shows(rows, "$", "x"))),
+            ..Probe::default()
+        };
+        let (handle, _woken) = crate::terminal::headless(40, 4);
+        handle.feed_blocking(b"$ ").unwrap();
+        handle.flush_blocking();
+        let first = PaintSample {
+            rows: handle.screen_text(),
+            ..frame(true, true)
+        };
+        // The parser advances after the first snapshot but before its paint.
+        handle.feed_blocking(b"x").unwrap();
+        handle.flush_blocking();
+        let second = PaintSample {
+            rows: handle.screen_text(),
+            ..frame(true, true)
+        };
+        let expected = second.at;
+        probe.painted(first);
+        assert_eq!(probe.hit, None);
+        probe.painted(second);
+        probe.painted(frame(false, false));
+        assert_eq!(probe.hit, Some(expected));
+        assert_eq!(probe.lapse, None);
+        assert_eq!(probe.lock_waits, [Duration::from_micros(2); 2]);
+        assert_eq!(probe.resizes, [Duration::from_micros(3); 2]);
+    }
+
+    #[test]
+    fn a_refresh_requires_a_stall_since_the_last_paint_and_invalidates_the_run() {
+        let mut probe = armed();
+        let start = Instant::now();
+        let mut sample = frame(true, true);
+        sample.at = start + STALLED / 2;
+        probe.painted(sample);
+        assert!(!probe.stalled(start, start + STALLED));
+        assert_eq!(probe.forced, 0);
+        assert!(probe.stalled(start, start + STALLED * 2));
+        assert_eq!(probe.forced, 1);
+        assert!(probe.lapse.is_some());
     }
 
     #[test]

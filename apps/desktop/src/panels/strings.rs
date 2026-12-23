@@ -94,11 +94,17 @@ pub const CHARSET_DEFAULT: &str = "UTF-8 (default)";
 
 /// "Certificate for deploy-key".
 pub fn certificate_for(key: &str) -> String {
+    if crate::language::russian_ui() {
+        return format!("Сертификат для {key}");
+    }
     format!("Certificate for {key}")
 }
 
 /// "Certificate of deploy-key" (the linked certificate row).
 pub fn certificate_of(key: &str) -> String {
+    if crate::language::russian_ui() {
+        return format!("Сертификат ключа {key}");
+    }
     format!("Certificate of {key}")
 }
 pub const SHOW_MORE: &str = "Show more";
@@ -152,22 +158,34 @@ pub const REMOVE_TAG: &str = "Remove tag";
 
 /// "Create group "Staging"" (Parent Group, create on the fly).
 pub fn create_group(name: &str) -> String {
+    if crate::language::russian_ui() {
+        return format!("Создать группу «{name}»");
+    }
     format!("Create group \u{201c}{name}\u{201d}")
 }
 
 /// "Create tag "prod"".
 pub fn create_tag(name: &str) -> String {
+    if crate::language::russian_ui() {
+        return format!("Создать тег «{name}»");
+    }
     format!("Create tag \u{201c}{name}\u{201d}")
 }
 
 /// The inherited-value placeholder (UI 3.1, 3.4; data-model 8.3):
 /// "2222 · from group Production".
 pub fn inherited(value: &str, group: &str) -> String {
+    if crate::language::russian_ui() {
+        return format!("{value} · из группы {group}");
+    }
     format!("{value} \u{b7} from group {group}")
 }
 
 /// The same without a value to show (a linked identity or key).
 pub fn from_group(group: &str) -> String {
+    if crate::language::russian_ui() {
+        return format!("из группы {group}");
+    }
     format!("from group {group}")
 }
 
@@ -189,7 +207,7 @@ pub const GROUP_CREATED: &str = "Group created";
 
 /// Why a value was refused, shown under the field (UI 1.3).
 pub fn reason(field: &str, reason: ValidationReason) -> &'static str {
-    match (field, reason) {
+    crate::language::label(match (field, reason) {
         ("address" | "ssh.proxy.address", ValidationReason::Required) => {
             "Enter an IP address or a host name."
         }
@@ -224,7 +242,7 @@ pub fn reason(field: &str, reason: ValidationReason) -> &'static str {
         (_, ValidationReason::TooDeep) => "Groups cannot be nested this deep.",
         (_, ValidationReason::MissingRef) => "The linked item no longer exists.",
         (_, ValidationReason::NotAllowed | ValidationReason::Invalid) => "This value is not valid.",
-    }
+    })
 }
 
 /// The identity hint of the SSH block (UI 3.1, stage 3).
@@ -233,6 +251,11 @@ pub const IDENTITY_HINT_FAILED: &str = "The identity could not be created.";
 
 /// "This username and password are also used in N other hosts."
 pub fn identity_hint_password(others: usize) -> String {
+    if crate::language::russian_ui() {
+        return format!(
+            "Это имя пользователя и пароль используются и на других хостах ({others}). Создайте общий профиль доступа для всех этих хостов."
+        );
+    }
     match others {
         1 => "This username and password are also used in 1 other host. One identity can hold them for all of them.".to_owned(),
         n => format!("This username and password are also used in {n} other hosts. One identity can hold them for all of them."),
@@ -241,6 +264,11 @@ pub fn identity_hint_password(others: usize) -> String {
 
 /// "This username and key are also used in N other hosts."
 pub fn identity_hint_key(others: usize) -> String {
+    if crate::language::russian_ui() {
+        return format!(
+            "Это имя пользователя и ключ используются и на других хостах ({others}). Создайте общий профиль доступа для всех этих хостов."
+        );
+    }
     match others {
         1 => "This username and key are also used in 1 other host. One identity can hold them for all of them.".to_owned(),
         n => format!("This username and key are also used in {n} other hosts. One identity can hold them for all of them."),
@@ -249,5 +277,8 @@ pub fn identity_hint_key(others: usize) -> String {
 
 /// The toast after "Create an identity".
 pub fn identity_created(hosts: usize) -> String {
+    if crate::language::russian_ui() {
+        return format!("Создан общий профиль доступа. Хостов: {hosts}.");
+    }
     format!("Identity created for {hosts} hosts.")
 }

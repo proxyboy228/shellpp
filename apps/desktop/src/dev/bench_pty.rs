@@ -27,7 +27,7 @@ use std::time::{Duration, Instant};
 
 use shellpp_term_local::{LocalSession, PtyConfig, PtyWriter, ShellSpec};
 
-use super::bench::{LocalSeq, SHELL_DONE, StreamMatch};
+use super::bench::{LocalSeq, SHELL_DONE, Sequence, StreamMatch};
 
 /// TERM of the bare runs (the app's default, `terminal.term`).
 const TERM: &str = "xterm-256color";
@@ -46,6 +46,7 @@ pub struct BareRun {
     pub elapsed: Duration,
     /// Bytes read from the PTY in the timed part.
     pub bytes: u64,
+    pub(super) sequence: Sequence,
 }
 
 /// The size of the pseudo console (the benchmark window's terminal grid).
@@ -111,15 +112,21 @@ impl Reader {
     }
 
     /// Reads until `end` is seen; returns the bytes read.
-    fn read_until(&self, end: &mut StreamMatch, deadline: Instant) -> Result<u64, String> {
+    fn read_until(
+        &self,
+        end: &mut StreamMatch,
+        deadline: Instant,
+    ) -> Result<(u64, Sequence), String> {
         let mut bytes = 0u64;
+        let mut sequence = Sequence::default();
         loop {
             let left = deadline.saturating_duration_since(Instant::now());
             match self.chunks.recv_timeout(left) {
                 Ok(chunk) => {
                     bytes += chunk.len() as u64;
+                    sequence.feed(&chunk);
                     if end.feed(&chunk) {
-                        return Ok(bytes);
+                        return Ok((bytes, sequence));
                     }
                 }
                 Err(RecvTimeoutError::Timeout) => {
@@ -192,10 +199,11 @@ pub fn run_direct(
     let started = Instant::now();
     let reader = spawn(spec, size)?;
     let mut end = StreamMatch::new(&format!("{lines}\r\n"));
-    let bytes = reader.read_until(&mut end, started + timeout)?;
+    let (bytes, sequence) = reader.read_until(&mut end, started + timeout)?;
     Ok(BareRun {
         elapsed: started.elapsed(),
         bytes,
+        sequence,
     })
 }
 
@@ -217,10 +225,11 @@ pub fn run_shell(
     let mut end = StreamMatch::new(SHELL_DONE);
     let started = Instant::now();
     reader.write(b"\r")?;
-    let bytes = reader.read_until(&mut end, started + timeout)?;
+    let (bytes, sequence) = reader.read_until(&mut end, started + timeout)?;
     let run = BareRun {
         elapsed: started.elapsed(),
         bytes,
+        sequence,
     };
     // A normal end of the shell (Windows PowerShell saves its history then:
     // the scripts give it a temporary APPDATA).

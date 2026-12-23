@@ -64,6 +64,7 @@ pub(crate) struct Picker {
     prefix: &'static str,
     state: Entity<AppState>,
     search: Entity<InputState>,
+    commands: Option<Vec<Row>>,
     query: String,
     tabs: Vec<OpenTab>,
     /// The saved workspaces the search finds (UI 4.5).
@@ -109,10 +110,13 @@ impl Picker {
     ) -> Self {
         super::bind_keys(cx);
         let placeholder = match kind {
-            PickerKind::Compact => strings::PANE_SEARCH_PLACEHOLDER,
-            PickerKind::Page | PickerKind::Overlay => strings::SEARCH_PLACEHOLDER,
+            PickerKind::Compact => crate::language::label(strings::PANE_SEARCH_PLACEHOLDER),
+            PickerKind::Page | PickerKind::Overlay => {
+                crate::language::label(strings::SEARCH_PLACEHOLDER)
+            }
         };
-        let search = cx.new(|cx| InputState::new(window, cx).placeholder(placeholder));
+        let search = cx
+            .new(|cx| InputState::new(window, cx).placeholder(crate::language::label(placeholder)));
         let input = cx.subscribe_in(
             &search,
             window,
@@ -152,12 +156,13 @@ impl Picker {
             prefix,
             state,
             search,
+            commands: None,
             query: String::new(),
             tabs: Vec::new(),
             workspaces: Vec::new(),
             origin,
             recents: Vec::new(),
-            vault_name: DEFAULT_VAULT_NAME.to_owned(),
+            vault_name: crate::language::label(DEFAULT_VAULT_NAME).to_owned(),
             items: Vec::new(),
             sizes: Rc::default(),
             selected: None,
@@ -272,6 +277,10 @@ impl Picker {
     /// Rebuilds the list from the sources. `reset` (a new search text)
     /// selects the first row and scrolls to the top; otherwise a row the
     /// user selected stays selected while it is still listed.
+    pub(super) fn commands(&mut self, rows: Vec<Row>, cx: &App) {
+        self.commands = Some(rows);
+        self.rebuild(true, cx);
+    }
     fn rebuild(&mut self, reset: bool, cx: &App) {
         let state = self.state.read(cx);
         let unlocked = state.is_unlocked();
@@ -294,7 +303,30 @@ impl Picker {
             .moved
             .then(|| self.selected_row().map(|row| row.key.clone()))
             .flatten();
-        self.items = model::items(self.kind, &self.query, &sources);
+        self.items = if let Some(commands) = &self.commands {
+            let query = self.query.trim().to_lowercase();
+            commands
+                .iter()
+                .filter(|row| {
+                    let title = crate::settings::TARGETS
+                        .iter()
+                        .find(|t| t.0 == row.key.as_ref())
+                        .map_or_else(
+                            || row.title.to_string(),
+                            |&(_, _, en, ru)| format!("{en} {ru}"),
+                        );
+                    let mut title = title.to_lowercase().chars().collect::<Vec<_>>().into_iter();
+                    query
+                        .chars()
+                        .filter(|c| !c.is_whitespace())
+                        .all(|ch| title.any(|c| c == ch))
+                })
+                .cloned()
+                .map(Item::Row)
+                .collect()
+        } else {
+            model::items(self.kind, &self.query, &sources)
+        };
         self.sizes = Rc::new(
             self.items
                 .iter()
@@ -430,9 +462,11 @@ impl Picker {
         let theme = cx.theme();
         if self.items.is_empty() {
             let text = match (self.is_searching(), self.kind) {
-                (false, _) => strings::NO_RECENT,
-                (true, PickerKind::Compact) => strings::PANE_NO_MATCHES,
-                (true, PickerKind::Page | PickerKind::Overlay) => strings::NO_MATCHES,
+                (false, _) => crate::language::label(strings::NO_RECENT),
+                (true, PickerKind::Compact) => crate::language::label(strings::PANE_NO_MATCHES),
+                (true, PickerKind::Page | PickerKind::Overlay) => {
+                    crate::language::label(strings::NO_MATCHES)
+                }
             };
             return div()
                 .id(SharedString::from(format!("{}-empty", self.prefix)))

@@ -53,6 +53,19 @@ impl TerminalView {
     /// Enter; without bracketed paste each line would run as it arrives, so
     /// an insert of such a script is refused (`false`).
     pub fn insert_snippet(&mut self, script: &str, run: bool, cx: &mut Context<Self>) -> bool {
+        let handle = self.handle();
+        self.insert_snippet_with(script, run, cx, |bytes| handle.send_input(bytes))
+    }
+
+    /// Use the same sanitizing, bracketed paste and history suppression for
+    /// delayed input whose recipient is restricted to the original login.
+    pub(crate) fn insert_snippet_with(
+        &mut self,
+        script: &str,
+        run: bool,
+        cx: &mut Context<Self>,
+        send: impl FnOnce(Vec<u8>),
+    ) -> bool {
         let text = paste::sanitize(script).replace("\r\n", "\n");
         let text = text.trim_end_matches(['\n', '\r']);
         if text.trim().is_empty() {
@@ -72,7 +85,7 @@ impl TerminalView {
         if run {
             bytes.push(b'\r');
         }
-        handle.inject_input(bytes);
+        handle.inject_input_with(bytes, send);
         cx.notify();
         true
     }

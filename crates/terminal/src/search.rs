@@ -237,21 +237,80 @@ fn logical_end<B: Buffer + ?Sized>(buffer: &B, mut line: usize) -> usize {
     line + 1
 }
 
+// Keep the default streaming matcher. Explicit modes compile once per query.
+#[derive(Clone, Default)]
+struct Pattern {
+    scope: Option<(BufferPoint, BufferPoint)>,
+    literal: Vec<char>,
+    regex: Option<regex::Regex>,
+    invalid: bool,
+}
+impl std::fmt::Debug for Pattern {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Pattern")
+    }
+}
+impl PartialEq for Pattern {
+    fn eq(&self, other: &Self) -> bool {
+        self.scope == other.scope
+            && self.literal == other.literal
+            && self.invalid == other.invalid
+            && self.regex.as_ref().map(regex::Regex::as_str)
+                == other.regex.as_ref().map(regex::Regex::as_str)
+    }
+}
+impl Eq for Pattern {}
+impl Pattern {
+    fn parse(query: &str) -> Self {
+        let expr = match query.split_once(':') {
+            Some(("re", s)) => s.to_owned(),
+            Some(("case", s)) => regex::escape(s),
+            Some(("word", s)) => format!(r"(?i)\b{}\b", regex::escape(s)),
+            _ => {
+                return Self {
+                    literal: fold_query(query.strip_prefix("literal:").unwrap_or(query)),
+                    ..Self::default()
+                };
+            }
+        };
+        if expr.is_empty() {
+            return Self::default();
+        }
+        let regex = (query.chars().count() <= MAX_QUERY_CHARS)
+            .then(|| {
+                regex::RegexBuilder::new(&expr)
+                    .size_limit(2 << 20)
+                    .build()
+                    .ok()
+            })
+            .flatten();
+        Self {
+            scope: None,
+            invalid: regex.is_none(),
+            regex,
+            literal: Vec::new(),
+        }
+    }
+}
+
 /// Searches the buffer lines `lines` of `grid` for `pattern` and adds the
 /// matches to `out`, their lines raised by `base`, up to `limit` in all.
 /// `lines` starts at the start of a logical line.
 fn scan<B: Buffer + ?Sized>(
     buffer: &B,
-    pattern: &[char],
+    pattern: &Pattern,
     lines: Range<usize>,
     base: usize,
     limit: usize,
     out: Matches,
 ) -> Matches {
-    if pattern.is_empty() {
+    if pattern.literal.is_empty() && pattern.regex.is_none() {
         return out;
     }
-    let mut matcher = Matcher::new(pattern, limit, out);
+    let mut matcher = Matcher::new(&pattern.literal, limit, out);
+    let mut line = String::new();
+    let mut points = Vec::new();
+    let mut overflow = false;
     let columns = buffer.cols();
     for buffer_line in lines {
         if matcher.full() {
@@ -278,7 +337,7 @@ fn scan<B: Buffer + ?Sized>(
                 let ch = if cell.flags.contains(Flags::HIDDEN) || cell.c == '\0' {
                     ' '
                 } else {
-                    fold(cell.c)
+                    cell.c
                 };
                 let start = BufferPoint {
                     line: buffer_line + base,
@@ -292,10 +351,44 @@ fn scan<B: Buffer + ?Sized>(
                 } else {
                     start
                 };
-                matcher.push(ch, start, end);
+                if pattern.scope.is_some_and(|(lo, hi)| start < lo || end > hi) {
+                    continue;
+                }
+                if pattern.regex.is_some() {
+                    // Bound scratch memory for an unbroken stream of output.
+                    if line.len() >= 65536 {
+                        overflow = true;
+                        continue;
+                    }
+                    points.push((line.len(), start, end));
+                    line.push(ch);
+                } else {
+                    matcher.push(fold(ch), start, end);
+                }
             }
         }
         if !wraps {
+            if let Some(re) = &pattern.regex {
+                if !overflow {
+                    for hit in re.find_iter(&line).filter(|m| !m.is_empty()) {
+                        let start = points.partition_point(|p| p.0 < hit.start());
+                        let end = points.partition_point(|p| p.0 < hit.end()) - 1;
+                        matcher.out.push(
+                            SearchMatch {
+                                start: points[start].1,
+                                end: points[end].2,
+                            },
+                            limit,
+                        );
+                        if matcher.full() {
+                            break;
+                        }
+                    }
+                }
+                line.clear();
+                points.clear();
+                overflow = false;
+            }
             matcher.break_line();
         }
     }
@@ -304,7 +397,7 @@ fn scan<B: Buffer + ?Sized>(
 
 /// All matches of `query` in the scrollback and the screen of `buffer`.
 pub fn find<B: Buffer + ?Sized>(buffer: &B, query: &str, limit: usize) -> Matches {
-    let pattern = fold_query(query);
+    let pattern = Pattern::parse(query);
     scan(
         buffer,
         &pattern,
@@ -330,6 +423,7 @@ pub struct MatchSpan {
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct SearchState {
     query: String,
+    pattern: Pattern,
     matches: Rc<Matches>,
     current: Option<usize>,
     basis: Basis,
@@ -341,7 +435,18 @@ impl SearchState {
     /// the visible rows (the newest output the user sees), else the first
     /// one.
     pub fn new<B: Buffer + ?Sized>(query: &str, buffer: &B, origin: Origin) -> Self {
-        let pattern = fold_query(query);
+        Self::in_range(query, buffer, origin, None)
+    }
+
+    /// Limit search to an inclusive range in absolute buffer coordinates.
+    pub fn in_range<B: Buffer + ?Sized>(
+        query: &str,
+        buffer: &B,
+        origin: Origin,
+        scope: Option<(BufferPoint, BufferPoint)>,
+    ) -> Self {
+        let mut pattern = Pattern::parse(query);
+        pattern.scope = scope;
         let matches = scan(
             buffer,
             &pattern,
@@ -358,10 +463,15 @@ impl SearchState {
         };
         Self {
             query: query.to_owned(),
+            pattern,
             matches: Rc::new(matches),
             current,
             basis: Basis::of(buffer, origin),
         }
+    }
+
+    pub fn invalid_pattern(&self) -> bool {
+        self.pattern.invalid
     }
 
     pub fn query(&self) -> &str {
@@ -415,17 +525,17 @@ impl SearchState {
     /// last); after a reflow, the one with the same ordinal (clamped).
     /// Returns whether the matches changed.
     pub fn refresh<B: Buffer + ?Sized>(&mut self, buffer: &B, origin: Origin) -> bool {
-        let pattern = fold_query(&self.query);
+        let pattern = &self.pattern;
         let old = self.basis;
         let new = Basis::of(buffer, origin);
         self.basis = new;
         let reflowed = (old.columns, old.screen_lines) != (new.columns, new.screen_lines);
         let matches = self
-            .search_changed_rows(buffer, &pattern, old, new)
+            .search_changed_rows(buffer, pattern, old, new)
             .unwrap_or_else(|| {
                 scan(
                     buffer,
-                    &pattern,
+                    pattern,
                     0..buffer.total(),
                     origin.evicted,
                     MAX_MATCHES,
@@ -453,7 +563,7 @@ impl SearchState {
     fn search_changed_rows<B: Buffer + ?Sized>(
         &self,
         buffer: &B,
-        pattern: &[char],
+        pattern: &Pattern,
         old: Basis,
         new: Basis,
     ) -> Option<Matches> {
@@ -636,6 +746,10 @@ mod tests {
                 end: point(0, 11)
             }
         );
+        assert_eq!(find(grid, "case:error", MAX_MATCHES).list.len(), 0);
+        assert_eq!(find(grid, "word:2", MAX_MATCHES).list.len(), 1);
+        assert_eq!(find(grid, r"re:line \d Error", MAX_MATCHES).list.len(), 10);
+        assert!(SearchState::new("re:(", grid, Origin::default()).invalid_pattern());
         // Upper case query, lower case text.
         assert_eq!(find(grid, "LINE 2", MAX_MATCHES).list.len(), 11);
         assert!(find(grid, "", MAX_MATCHES).list.is_empty());

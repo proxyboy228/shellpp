@@ -339,6 +339,7 @@ pub enum ShotState {
     SettingsLogs,
     /// The Shortcuts section of the Settings window (UI 12.5).
     SettingsShortcuts,
+    SettingsAppearance,
     // Run 5, plan 9 (D87, D88): `stage9_shot`.
     /// The host panel scrolled to its Telnet block and the warning.
     HostPanelTelnet,
@@ -424,6 +425,8 @@ pub enum ShotState {
     ImportCsvMapping,
     /// The preview of that CSV file: new rows, a duplicate, an error.
     ImportCsvPreview,
+    /// A valid Termix host and a rejected port in the same file.
+    ImportTermixPreview,
     /// A quick connect from the search bar to the SSH test server: once the
     /// session runs, the offer to save the host ("Save host?", UI 2.1).
     QuickConnectToast,
@@ -558,7 +561,7 @@ impl ShotState {
     pub const BASE: [Self; 3] = [Self::Root, Self::Group, Self::HostPanel];
     /// Every state, in capture order (the terminal states last: they run
     /// against the SSH test server, the host key change last of all).
-    pub const ALL: [Self; 120] = [
+    pub const ALL: [Self; 122] = [
         Self::Root,
         Self::Group,
         Self::HostPanel,
@@ -586,6 +589,7 @@ impl ShotState {
         Self::ImportPutty,
         Self::ImportCsvMapping,
         Self::ImportCsvPreview,
+        Self::ImportTermixPreview,
         Self::ForwardingEmpty,
         Self::ForwardingCards,
         Self::ForwardingForm,
@@ -607,6 +611,7 @@ impl ShotState {
         Self::Logs,
         Self::SettingsLogs,
         Self::SettingsShortcuts,
+        Self::SettingsAppearance,
         Self::TagFilter,
         Self::TagChips,
         Self::ShowMore,
@@ -748,7 +753,7 @@ impl ShotState {
     /// The states at the minimum window size: the Hosts screen without and
     /// with the details panel, the tallest lock screen, and (run 6, D96: at
     /// every interface zoom) the other main screens.
-    pub const MINIMUM: [Self; 11] = [
+    pub const MINIMUM: [Self; 14] = [
         Self::Root,
         Self::HostPanel,
         Self::FirstRun,
@@ -759,7 +764,10 @@ impl ShotState {
         Self::KnownHosts,
         Self::Logs,
         Self::SettingsShortcuts,
+        Self::SettingsAppearance,
         Self::NewTab,
+        Self::TerminalTofu,
+        Self::TerminalHostKeyChanged,
     ];
 
     pub fn name(self) -> &'static str {
@@ -805,6 +813,7 @@ impl ShotState {
             Self::ShellHistory => "shell-history",
             Self::Logs => "logs",
             Self::SettingsLogs => "settings-logs",
+            Self::SettingsAppearance => "settings-appearance",
             Self::SettingsShortcuts => "settings-shortcuts",
             Self::HostPanelTelnet => "host-panel-telnet",
             Self::SerialDialog => "serial-dialog",
@@ -839,6 +848,7 @@ impl ShotState {
             Self::ImportPutty => "import-putty",
             Self::ImportCsvMapping => "import-csv-mapping",
             Self::ImportCsvPreview => "import-csv-preview",
+            Self::ImportTermixPreview => "import-termix-preview",
             Self::QuickConnectToast => "quick-connect-toast",
             Self::TagFilter => "tag-filter",
             Self::TagChips => "tag-chips",
@@ -1226,6 +1236,9 @@ fn run_inner(options: ScreenshotOptions) -> Outcome {
             gpui_kit::init(cx);
             theme::install(Appearance::Dark, cx);
             theme::zoom::set(zoom as f32 / 100., cx);
+            if let Ok(language) = std::env::var("SHELLPP_SCREENSHOT_LANGUAGE") {
+                crate::language::apply(&language, cx);
+            }
             app::root::bind_keys(cx);
             crate::terminal::init(cx);
             // Never the user's ~/.ssh in the Keychain either.
@@ -1332,7 +1345,15 @@ impl Run {
         let mut errors = Vec::new();
         let mut previous: Option<AnyWindowHandle> = None;
         for size in sizes.sizes().iter().copied() {
-            let mut states = selected_states(size, self.only.as_deref());
+            let registry_size = if self.only.is_some()
+                && std::env::var_os("SHELLPP_SCREENSHOT_ALL_SIZES").as_deref()
+                    == Some(std::ffi::OsStr::new("1"))
+            {
+                MAIN_SIZE
+            } else {
+                size
+            };
+            let mut states = selected_states(registry_size, self.only.as_deref());
             // The programs of plan 9.2 need the OpenSSH test image.
             if !self.real_shell && states.iter().any(|state| state.openssh_only()) {
                 say("Terminal programs (tmux, mc, vim, ...): left out on the russh test server");
@@ -1358,6 +1379,14 @@ impl Run {
             if let Err(error) = prepare_window(cx, handle, size).await {
                 errors.push(error);
                 continue;
+            }
+            for state in &states {
+                for (_, theme) in THEMES {
+                    say(&format!(
+                        "Expected {}",
+                        file_name_on(size, theme, *state, self.real_shell)
+                    ));
+                }
             }
             for state in states {
                 let result = match state.scene() {
@@ -1824,22 +1853,16 @@ pub async fn reach_state(
         ShotState::HostPanel => {
             match click_first_card(cx, handle, shot_state, ClickKind::Left) {
                 Ok(()) => Ok(()),
-                // At 175-200 % in a small window the groups fill the screen
-                // and no host card is on it: open the first host's panel the
-                // way its card would (D100, item 2: the panel then opens
-                // over the main area).
+                // Groups can occupy the entire viewport. Reveal the first
+                // host through the virtual list before dispatching a click.
                 Err(ScreenshotError::State(_)) => {
-                    let first = cx.update(|cx| state.read(cx).hosts().first().map(|h| h.record_id));
-                    let Some(record_id) = first else {
-                        return Err(not_reached("no hosts"));
-                    };
                     let shell = shell_of(cx, root, shot_state)?;
-                    cx.update_window(handle, |_, window, cx| {
-                        shell.update(cx, |shell, cx| {
-                            shell.open_host_panel(Some(record_id), window, cx)
-                        });
-                    })
-                    .map_err(|_| ScreenshotError::WindowClosed)
+                    cx.update(|cx| {
+                        let screen = shell.read(cx).hosts_screen().clone();
+                        screen.update(cx, |screen, cx| screen.reveal_first_host(cx));
+                    });
+                    settle(cx, handle).await?;
+                    click_first_card(cx, handle, shot_state, ClickKind::Left)
                 }
                 Err(other) => Err(other),
             }
@@ -1875,7 +1898,10 @@ pub async fn reach_state(
         | ShotState::ImportSshConfig
         | ShotState::ImportPutty
         | ShotState::ImportCsvMapping
-        | ShotState::ImportCsvPreview => transfer_shot::reach(cx, handle, state, shot_state).await,
+        | ShotState::ImportCsvPreview
+        | ShotState::ImportTermixPreview => {
+            transfer_shot::reach(cx, handle, state, shot_state).await
+        }
         ShotState::TagFilter => {
             // The dropdown open with two tags checked (they also show as
             // chips next to the button); both are on the first demo host.
@@ -1972,7 +1998,10 @@ pub async fn reach_state(
         | ShotState::ShellHistory => {
             snippets_shot::reach(cx, handle, root, state, shot_state).await
         }
-        ShotState::Logs | ShotState::SettingsLogs | ShotState::SettingsShortcuts => {
+        ShotState::Logs
+        | ShotState::SettingsLogs
+        | ShotState::SettingsShortcuts
+        | ShotState::SettingsAppearance => {
             logs_shot::reach(cx, handle, root, state, shot_state).await
         }
         ShotState::HostPanelTelnet | ShotState::SerialDialog => {
@@ -2100,7 +2129,22 @@ pub fn check_state(
                 .map(|shell| shell.read(cx).hosts_screen().clone());
             Facts {
                 visible: |id: &str| visible(window, id),
-                cards: visible_cards(window).len(),
+                // At high zoom the first screen can contain only groups.
+                cards: if shot_state == ShotState::Root {
+                    visible_cards(window).len()
+                        + gpui_kit::base::test_support::snapshots(window)
+                            .into_iter()
+                            .filter(|item| {
+                                item.visible()
+                                    && item
+                                        .path()
+                                        .last()
+                                        .is_some_and(|id| id.to_string().starts_with("group-card-"))
+                            })
+                            .count()
+                } else {
+                    visible_cards(window).len()
+                },
                 selected: root.read(cx).state().read(cx).selection().ids().len(),
                 active_tags: screen
                     .as_ref()
@@ -2187,7 +2231,9 @@ impl<V: Fn(&str) -> bool> Facts<V> {
                 need(visible("import-csv-mapping"), "no column mapping")?;
                 need(visible("import-csv-passwords"), "no password warning")
             }
-            ShotState::ImportCsvPreview => need(visible("import-preview"), "no CSV preview"),
+            ShotState::ImportCsvPreview | ShotState::ImportTermixPreview => {
+                need(visible("import-preview"), "no CSV preview")
+            }
             ShotState::TagFilter => {
                 need(visible(TAG_FILTER_MENU), "no tag filter dropdown")?;
                 need(
@@ -2258,9 +2304,10 @@ impl<V: Fn(&str) -> bool> Facts<V> {
             | ShotState::SnippetLeave
             | ShotState::SnippetGenerate
             | ShotState::ShellHistory => Err("checked with the stage 5 screens"),
-            ShotState::Logs | ShotState::SettingsLogs | ShotState::SettingsShortcuts => {
-                Err("checked with the stage 6 screens")
-            }
+            ShotState::Logs
+            | ShotState::SettingsLogs
+            | ShotState::SettingsShortcuts
+            | ShotState::SettingsAppearance => Err("checked with the stage 6 screens"),
             ShotState::HostPanelTelnet
             | ShotState::SerialDialog
             | ShotState::TelnetTab
@@ -2341,7 +2388,10 @@ fn click_first_card(
 ) -> Result<(), ScreenshotError> {
     cx.update_window(handle, |_, window, cx| {
         window.render_frame(cx);
-        let Some(card) = visible_cards(window).into_iter().next() else {
+        let Some(card) = visible_cards(window)
+            .into_iter()
+            .find(|id| fully_visible(window, id))
+        else {
             return Err(ScreenshotError::state(shot_state, "no host card on screen"));
         };
         match kind {
@@ -2457,6 +2507,20 @@ fn visible(window: &Window, id: &str) -> bool {
     window
         .try_find(gpui::SharedString::from(id.to_owned()))
         .is_some_and(|snapshot| snapshot.visible())
+}
+
+fn fully_visible(window: &Window, id: &str) -> bool {
+    window
+        .try_find(gpui::SharedString::from(id.to_owned()))
+        .is_some_and(|node| {
+            let bounds = node.bounds();
+            let size = window.viewport_size();
+            node.visible()
+                && bounds.origin.x >= px(0.)
+                && bounds.origin.y >= px(0.)
+                && bounds.bottom() <= size.height
+                && bounds.right() <= size.width
+        })
 }
 
 /// The ids of the host cards on screen, top to bottom, then left to right.

@@ -8,7 +8,8 @@
 //! The filter and ordering functions are pure, so they are unit-tested
 //! without a window.
 
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
+use std::time::{Duration, SystemTime};
 
 use gpui::Context;
 use serde_json::{Value, json};
@@ -140,11 +141,13 @@ impl HostsFilter {
     /// Search (case-insensitive substring of label, address, username or a
     /// tag) and every active tag.
     pub fn matches_host(&self, host: &HostItem) -> bool {
-        text_matches_host(host, &self.text)
-            && self
-                .tags
-                .iter()
-                .all(|wanted| host.tags.iter().any(|tag| tag.to_lowercase() == *wanted))
+        text_matches_host(host, &self.text) && self.matches_tags(host)
+    }
+
+    fn matches_tags(&self, host: &HostItem) -> bool {
+        self.tags
+            .iter()
+            .all(|wanted| host.tags.iter().any(|tag| tag.to_lowercase() == *wanted))
     }
 
     /// Groups match by name, and only while no tag is active (groups carry
@@ -158,15 +161,312 @@ impl HostsFilter {
 /// Case-insensitive match of the search text against the label, address,
 /// username and tags of a host (UI 2.1). An empty query matches everything.
 pub fn text_matches_host(host: &HostItem, query: &str) -> bool {
-    let query = query.trim().to_lowercase();
-    if query.is_empty() {
-        return true;
+    matches_terms(host, query, &[])
+}
+
+fn matches_terms(host: &HostItem, query: &str, groups: &[GroupItem]) -> bool {
+    let query = query.to_lowercase();
+    let terms = compile(&query, groups);
+    accepts(
+        host,
+        &terms,
+        &HostActivity::default(),
+        &QueryIndex::default(),
+    )
+}
+
+/// Session and log data belong to the owning window. Never infer a live
+/// session from an unfinished log entry (there may have been a crash).
+#[derive(Default)]
+pub(crate) struct HostActivity {
+    pub live: HashMap<Uuid, usize>,
+    pub last: HashMap<Uuid, SystemTime>,
+}
+
+#[derive(Default)]
+struct QueryIndex<'a> {
+    groups: HashMap<Uuid, &'a Value>,
+    duplicates: HashSet<Uuid>,
+}
+
+fn ssh_fields<'a>(
+    host: &'a HostItem,
+    index: &'a QueryIndex<'a>,
+) -> impl Iterator<Item = &'a Value> {
+    std::iter::once(&host.data)
+        .chain(
+            host.path
+                .iter()
+                .rev()
+                .filter_map(|id| index.groups.get(id).copied()),
+        )
+        .filter_map(|data| data.get("ssh"))
+}
+
+fn linked<'a>(host: &'a HostItem, index: &'a QueryIndex<'a>, key: &str) -> Option<&'a str> {
+    ssh_fields(host, index).find_map(|ssh| ssh.get(key)?.as_str())
+}
+
+fn has_credential(host: &HostItem, index: &QueryIndex<'_>) -> bool {
+    host.secrets_set.iter().any(|key| key == "ssh.password")
+        || [
+            "identity_id",
+            "key_id",
+            "certificate_key_id",
+            "fido2_key_id",
+        ]
+        .iter()
+        .any(|key| linked(host, index, key).is_some())
+}
+
+/// One bucket per endpoint and authentication binding. Never construct
+/// all n*(n-1)/2 pairs for a vault imported more than once.
+pub(crate) fn duplicate_groups(hosts: &[HostItem], groups: &[GroupItem]) -> Vec<Vec<usize>> {
+    let index = QueryIndex {
+        groups: groups.iter().map(|g| (g.record_id, &g.data)).collect(),
+        ..Default::default()
+    };
+    duplicate_buckets(hosts, &index)
+}
+
+fn duplicate_buckets(hosts: &[HostItem], index: &QueryIndex<'_>) -> Vec<Vec<usize>> {
+    let mut seen = HashMap::new();
+    let mut result: Vec<Vec<usize>> = Vec::new();
+    for (ix, host) in hosts.iter().enumerate() {
+        let telnet = host.primary_telnet();
+        let endpoint = host
+            .address
+            .trim()
+            .trim_end_matches('.')
+            .to_ascii_lowercase();
+        let port = if telnet {
+            host.data
+                .pointer("/telnet/port")
+                .and_then(Value::as_u64)
+                .unwrap_or(23)
+        } else {
+            u64::from(host.port.unwrap_or(22))
+        };
+        let user = if telnet {
+            host.data
+                .pointer("/telnet/username")
+                .and_then(Value::as_str)
+        } else {
+            host.username.as_deref()
+        };
+        let credentials = [
+            "identity_id",
+            "key_id",
+            "certificate_key_id",
+            "fido2_key_id",
+        ]
+        .map(|key| {
+            if telnet {
+                None
+            } else {
+                linked(host, index, key)
+            }
+        });
+        let key = (host.vault_id, endpoint, telnet, port, user, credentials);
+        let (first, bucket) = seen.entry(key).or_insert((ix, None));
+        if ix != *first {
+            let at = *bucket.get_or_insert_with(|| {
+                result.push(vec![*first]);
+                result.len() - 1
+            });
+            result[at].push(ix);
+        }
     }
-    let contains = |value: &str| value.to_lowercase().contains(&query);
-    host.label.as_deref().is_some_and(contains)
-        || contains(&host.address)
-        || host.username.as_deref().is_some_and(contains)
-        || host.tags.iter().any(|tag| contains(tag))
+    result
+}
+
+enum Term<'a> {
+    Group(HashSet<Uuid>),
+    Port(Option<u16>),
+    Text(&'a str, &'a str),
+    Since(Option<SystemTime>),
+    Before(Option<SystemTime>),
+    Recent(SystemTime),
+    New(SystemTime),
+}
+
+struct Clause<'a> {
+    exclude: bool,
+    any: Vec<Term<'a>>,
+}
+
+pub(crate) fn structured(text: &str) -> bool {
+    let ssh = text
+        .split_whitespace()
+        .next()
+        .is_some_and(|word| word.eq_ignore_ascii_case("ssh"));
+    text.split_whitespace().any(|term| {
+        let raw = term.strip_prefix('-').unwrap_or(term);
+        let ssh_option = ssh && (term.starts_with("-p") || term.starts_with("-l"));
+        (term != raw && !ssh_option)
+            || raw.split_once(':').is_some_and(|(key, _)| {
+                matches!(
+                    key.to_ascii_lowercase().as_str(),
+                    "tag"
+                        | "port"
+                        | "group"
+                        | "user"
+                        | "note"
+                        | "os"
+                        | "is"
+                        | "since"
+                        | "before"
+                        | "protocol"
+                        | "address"
+                )
+            })
+    })
+}
+
+fn compile<'a>(query: &'a str, groups: &[GroupItem]) -> Vec<Clause<'a>> {
+    query
+        .split_whitespace()
+        .map(|term| {
+            let raw = term.strip_prefix('-').unwrap_or(term);
+            let (key, value) = match raw.split_once(':') {
+                Some((key, value)) if structured(raw) => (key, value),
+                _ => ("", raw),
+            };
+            let date = |v: &str| {
+                if v.len() != 10 {
+                    return None;
+                }
+                let parsed = crate::dates::parse(&format!("{v}T00:00:00Z"))?;
+                let day = crate::dates::Civil::utc(parsed);
+                (format!("{:04}-{:02}-{:02}", day.year, day.month, day.day) == v).then_some(parsed)
+            };
+            let age = |days: u64| {
+                SystemTime::now()
+                    .checked_sub(Duration::from_secs(days * 86400))
+                    .unwrap_or(SystemTime::UNIX_EPOCH)
+            };
+            let any = if key.is_empty() {
+                vec![Term::Text("", raw)]
+            } else {
+                value
+                    .split(',')
+                    .filter(|v| !v.is_empty())
+                    .map(|v| match key {
+                        "port" => Term::Port(v.parse().ok()),
+                        "group" => Term::Group(
+                            groups
+                                .iter()
+                                .filter(|g| g.name.to_lowercase().contains(v))
+                                .map(|g| g.record_id)
+                                .collect(),
+                        ),
+                        "since" => Term::Since(date(v)),
+                        "before" => Term::Before(date(v)),
+                        "is" if v == "new" => Term::New(age(7)),
+                        "is" if v == "recent" => Term::Recent(age(30)),
+                        _ => Term::Text(key, v),
+                    })
+                    .collect()
+            };
+            Clause {
+                exclude: term != raw,
+                any,
+            }
+        })
+        .collect()
+}
+
+fn accepts(
+    host: &HostItem,
+    clauses: &[Clause<'_>],
+    activity: &HostActivity,
+    index: &QueryIndex<'_>,
+) -> bool {
+    clauses.iter().all(|clause| {
+        !clause.any.is_empty()
+            && clause.exclude
+                != clause.any.iter().any(|term| {
+                    let (key, value) = match term {
+                        Term::Group(ids) => return host.path.iter().any(|id| ids.contains(id)),
+                        Term::Port(port) => return *port == Some(host.port.unwrap_or(22)),
+                        Term::Since(Some(time)) | Term::Recent(time) => {
+                            return activity
+                                .last
+                                .get(&host.record_id)
+                                .is_some_and(|last| last >= time);
+                        }
+                        Term::Before(Some(time)) => {
+                            return activity
+                                .last
+                                .get(&host.record_id)
+                                .is_some_and(|last| last < time);
+                        }
+                        Term::Before(None) | Term::Since(None) => return false,
+                        Term::New(time) => {
+                            return crate::dates::parse(&host.created_at)
+                                .is_some_and(|created| created >= *time);
+                        }
+                        Term::Text(k, v) => (*k, *v),
+                    };
+                    let contains = |field: &str| {
+                        !value.is_empty()
+                            && (field.contains(value) || field.to_lowercase().contains(value))
+                    };
+                    match key {
+                        "user" => host.username.as_deref().is_some_and(contains),
+                        "address" => contains(&host.address),
+                        "protocol" => {
+                            value
+                                == if host.primary_telnet() {
+                                    "telnet"
+                                } else {
+                                    "ssh"
+                                }
+                        }
+                        "is" => match value {
+                            "all" => true,
+                            "favorite" => {
+                                host.tags.iter().any(|t| t.eq_ignore_ascii_case("Favorite"))
+                            }
+                            "ungrouped" => host.group_id.is_none(),
+                            "connected" => {
+                                activity.live.get(&host.record_id).is_some_and(|n| *n > 0)
+                            }
+                            "duplicate" => index.duplicates.contains(&host.record_id),
+                            "unconfigured" => {
+                                !host.primary_telnet() && !has_credential(host, index)
+                            }
+                            _ => false,
+                        },
+                        "tag" => host
+                            .tags
+                            .iter()
+                            .any(|tag| tag == value || tag.to_lowercase() == value),
+                        "os" => {
+                            host.os_family.as_deref().is_some_and(contains)
+                                || host
+                                    .data
+                                    .pointer("/os/distro")
+                                    .and_then(Value::as_str)
+                                    .is_some_and(contains)
+                        }
+                        "note" => host
+                            .data
+                            .get("notes")
+                            .and_then(serde_json::Value::as_str)
+                            .is_some_and(contains),
+                        _ => [
+                            host.label.as_deref(),
+                            Some(&host.address),
+                            host.username.as_deref(),
+                        ]
+                        .into_iter()
+                        .flatten()
+                        .chain(host.tags.iter().map(String::as_str))
+                        .any(contains),
+                    }
+                })
+    })
 }
 
 /// The groups and hosts on screen, as indices into the state's lists, in
@@ -187,7 +487,40 @@ pub fn listing(
     filter: &HostsFilter,
     sort: HostsSort,
 ) -> HostsListing {
+    listing_with_activity(
+        hosts,
+        groups,
+        location,
+        filter,
+        sort,
+        &HostActivity::default(),
+    )
+}
+
+pub(crate) fn listing_with_activity(
+    hosts: &[HostItem],
+    groups: &[GroupItem],
+    location: Option<Uuid>,
+    filter: &HostsFilter,
+    sort: HostsSort,
+    activity: &HostActivity,
+) -> HostsListing {
     let (mut group_ix, mut host_ix): (Vec<usize>, Vec<usize>) = if filter.is_active() {
+        let query = filter.text.to_lowercase();
+        let terms = compile(&query, groups);
+        let mut index = QueryIndex::default();
+        if query.contains("duplicate") || query.contains("unconfigured") {
+            index.groups = groups.iter().map(|g| (g.record_id, &g.data)).collect();
+        }
+        if query.contains("duplicate") {
+            index.duplicates = duplicate_buckets(hosts, &index)
+                .into_iter()
+                .flatten()
+                .map(|ix| hosts[ix].record_id)
+                .collect();
+        }
+        let only_groups = query.trim() == "is:group" && filter.tags.is_empty();
+        let show_groups = !structured(&query) && filter.tags.is_empty() && !query.trim().is_empty();
         let in_subtree = |path: &[Uuid]| location.is_none_or(|location| path.contains(&location));
         (
             (0..groups.len())
@@ -195,11 +528,16 @@ pub fn listing(
                     let group = &groups[ix];
                     Some(group.record_id) != location
                         && in_subtree(&group.path)
-                        && filter.matches_group(group)
+                        && (only_groups
+                            || (show_groups && group.name.to_lowercase().contains(query.trim())))
                 })
                 .collect(),
             (0..hosts.len())
-                .filter(|&ix| in_subtree(&hosts[ix].path) && filter.matches_host(&hosts[ix]))
+                .filter(|&ix| {
+                    in_subtree(&hosts[ix].path)
+                        && accepts(&hosts[ix], &terms, activity, &index)
+                        && filter.matches_tags(&hosts[ix])
+                })
                 .collect(),
         )
     } else {
@@ -239,13 +577,9 @@ fn sort_indices<'a>(
 ) {
     match sort {
         HostsSort::Manual => {}
-        HostsSort::Name => indices.sort_by(|a, b| {
-            let (name_a, id_a, _) = key(*a);
-            let (name_b, id_b, _) = key(*b);
-            name_a
-                .to_lowercase()
-                .cmp(&name_b.to_lowercase())
-                .then_with(|| id_a.cmp(&id_b))
+        HostsSort::Name => indices.sort_by_cached_key(|ix| {
+            let (name, id, _) = key(*ix);
+            (name.to_lowercase(), id)
         }),
         HostsSort::Created => indices.sort_by(|a, b| {
             let (_, id_a, _) = key(*a);
@@ -505,6 +839,149 @@ mod tests {
             created_at: String::new(),
             modified_at: String::new(),
             data: Value::Null,
+        }
+    }
+
+    #[test]
+    fn search_combines_structured_terms() {
+        let g = group("Production", vec![]);
+        let h = host("Berlin", "2001:db8::1", &["Web"], vec![g.record_id]);
+        assert!(matches_terms(
+            &h,
+            "ber tag:web user:Deploy port:22 group:prod",
+            &[g]
+        ));
+        assert!(text_matches_host(&h, "2001:db8::1"));
+        assert!(!text_matches_host(&h, "tag:we"));
+        assert!(!text_matches_host(&h, "port:2"));
+    }
+
+    #[test]
+    fn exclusions_alternatives_and_smart_filters_use_the_same_listing() {
+        let mut group = group("Production", vec![]);
+        group.data = json!({"ssh":{"identity_id":Uuid::now_v7()}});
+        let mut web = host(
+            "web",
+            "web.example.org",
+            &["Prod", "Favorite"],
+            vec![group.record_id],
+        );
+        web.os_family = Some("linux".to_owned());
+        web.data = json!({"os":{"distro":"ubuntu"}});
+        web.port = Some(2222);
+        web.created_at = "2023-02-01T00:00:00Z".into();
+        let db = host("db", "db.local", &["archive"], vec![]);
+        let mut activity = HostActivity::default();
+        activity.live.insert(web.record_id, 2);
+        activity.last.insert(
+            web.record_id,
+            crate::dates::parse("2025-01-15T00:00:01Z").unwrap(),
+        );
+        activity.last.insert(db.record_id, SystemTime::now());
+        let hosts = [web, db];
+        let groups = [group];
+        let run = |text: &str| {
+            let mut query = HostsFilter::default();
+            query.set_text(text);
+            listing_with_activity(&hosts, &groups, None, &query, HostsSort::Manual, &activity)
+        };
+        for text in [
+            "os:ubuntu -tag:archive",
+            "tag:prod,test port:22,2222 address:example.org",
+            "is:favorite is:connected",
+            "since:2025-01-15 before:2025-01-16",
+            "protocol:ssh -is:ungrouped",
+            "-tag:archive",
+            "group:prod,lab",
+        ] {
+            assert!(structured(text), "{text}");
+            assert_eq!(run(text).hosts, vec![0], "{text}");
+        }
+        assert_eq!(run("is:recent").hosts, vec![1]);
+        assert_eq!(run("is:ungrouped is:unconfigured").hosts, vec![1]);
+        assert_eq!(run("is:all").hosts, vec![0, 1]);
+        assert_eq!(run("is:group").groups, vec![0]);
+        assert!(run("is:group").hosts.is_empty());
+        assert!(run("before:bad-date").hosts.is_empty());
+        assert!(run("since:2025-02-29").hosts.is_empty());
+        assert!(!structured("root@web.example.org:2222"));
+        assert!(!structured("ssh -ladmin web.example.org -p 2222"));
+        assert!(structured("ssh -port:22"));
+        assert!(!structured("[2001:db8::1]:22"));
+    }
+
+    #[test]
+    fn duplicate_clusters_use_vault_protocol_endpoint_user_and_inherited_bindings() {
+        let mut group = group("Servers", vec![]);
+        let identity = Uuid::now_v7();
+        group.data = json!({"ssh":{"identity_id":identity}});
+        let a = host("A", "DB.EXAMPLE.ORG.", &[], vec![group.record_id]);
+        let mut b = host("B", "db.example.org", &[], vec![]);
+        b.port = Some(22);
+        b.data = json!({"ssh":{"identity_id":identity}});
+        let mut hosts = vec![a, b];
+        for i in 0..6 {
+            let mut candidate = hosts[1].clone();
+            candidate.record_id = Uuid::now_v7();
+            match i {
+                0 => candidate.vault_id = Uuid::now_v7(),
+                1 => candidate.port = Some(2222),
+                2 => candidate.username = Some("other".to_owned()),
+                3 => candidate.data = json!({"ssh":{"identity_id":Uuid::now_v7()}}),
+                4 => {
+                    candidate.data = json!({"primary_protocol":"telnet","telnet":{"port":22,"username":"deploy"}})
+                }
+                _ => {}
+            }
+            hosts.push(candidate);
+        }
+        assert_eq!(
+            duplicate_groups(&hosts, std::slice::from_ref(&group)),
+            vec![vec![0, 1, 7]]
+        );
+        let mut query = HostsFilter::default();
+        query.set_text("is:duplicate");
+        assert_eq!(
+            listing(&hosts, &[group], None, &query, HostsSort::Manual).hosts,
+            vec![0, 1, 7]
+        );
+    }
+
+    #[test]
+    #[ignore = "explicit Run 20 synthetic listing benchmark"]
+    fn listing_scale() {
+        for n in [300, 1000, 5000, 10000] {
+            let g = group("Production", vec![]);
+            let hosts: Vec<_> = (0..n)
+                .map(|id| {
+                    host(
+                        &format!("db-{id}"),
+                        "192.0.2.1",
+                        &[if id % 2 == 0 { "prod" } else { "dev" }],
+                        vec![g.record_id],
+                    )
+                })
+                .collect();
+            let mut query = HostsFilter::default();
+            query.set_text("tag:prod user:deploy port:22 group:prod");
+            let mut times = Vec::new();
+            for _ in 0..21 {
+                let start = std::time::Instant::now();
+                let result = listing(
+                    &hosts,
+                    std::slice::from_ref(&g),
+                    None,
+                    &query,
+                    HostsSort::Name,
+                );
+                times.push(start.elapsed().as_micros());
+                assert_eq!(result.hosts.len(), n / 2);
+            }
+            times.sort_unstable();
+            #[allow(clippy::print_stdout)]
+            {
+                println!("hosts={n} p50_us={} p95_us={}", times[10], times[19]);
+            }
         }
     }
 

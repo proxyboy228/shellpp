@@ -40,9 +40,18 @@
 pub mod actions;
 pub mod app_menu;
 pub mod broadcast_dialog;
+mod command_status;
 pub mod details;
 pub mod notifications;
+mod palette;
+mod recovery;
+mod tab_drag;
+mod transfers;
+#[cfg(test)]
+pub(crate) use command_status::TestTerminalAccess;
+use tab_drag::TabDrag;
 pub mod placeholder;
+pub(crate) mod placement;
 pub mod restore;
 pub mod serial_dialog;
 pub mod sessions;
@@ -176,7 +185,7 @@ pub fn open_split_run(
 ) {
     with_shell(window, cx, move |shell, _, cx| {
         if shell.open_split_run(title, &hosts, script, cx).is_none() {
-            shell.toast(strings::SPLIT_RUN_TOO_FEW, cx);
+            shell.toast(crate::language::label(strings::SPLIT_RUN_TOO_FEW), cx);
         }
     });
 }
@@ -317,7 +326,7 @@ pub fn open_notification(tag: &str, cx: &mut App) {
 }
 
 /// The shell of every open window.
-fn all_shells(cx: &App) -> Vec<Entity<Shell>> {
+pub(crate) fn all_shells(cx: &App) -> Vec<Entity<Shell>> {
     cx.try_global::<ShellRegistry>()
         .map(|registry| {
             registry
@@ -432,7 +441,7 @@ fn check_updates_at_launch(core: std::sync::Arc<shellpp_core::Core>, cx: &mut Ap
 fn update_toast(version: &str, page: String) -> Toast {
     Toast::new(crate::updates::strings::available(version)).action_with_id(
         "toast-update-open",
-        crate::updates::strings::OPEN_PAGE,
+        crate::language::label(crate::updates::strings::OPEN_PAGE),
         move |_, cx| cx.open_url(&page),
     )
 }
@@ -491,8 +500,19 @@ pub struct Shell {
     state: Entity<AppState>,
     top_tab: TopTab,
     sessions: SessionTabs,
+    unread_output: std::collections::HashSet<SessionId>,
+    command_results: std::collections::HashMap<SessionId, u8>,
+    pinned: std::collections::HashSet<SessionId>,
+    marked: std::collections::HashMap<SessionId, shellpp_core::service::dto::TagColor>,
+    sleeping: std::collections::HashSet<SessionId>,
+    recent: Vec<SessionId>,
+    recently_closed: Vec<(restore::TabSnapshot, bool)>,
     section: Section,
     sidebar_visible: bool,
+    _placement: Subscription,
+    geometry: Option<placement::Geometry>,
+    layout_task: Option<gpui::Task<()>>,
+    _checkpoint: gpui::Task<()>,
     hosts: Entity<HostsScreen>,
     /// The Known Hosts section (UI 10.1), with its own details panel.
     known_hosts: Entity<crate::known_hosts::KnownHostsScreen>,
@@ -520,6 +540,8 @@ pub struct Shell {
     session_focus: Vec<(SessionId, FocusHandle)>,
     /// The sideways scroll of the session tab strip (more tabs than fit).
     tab_scroll: ScrollHandle,
+    #[cfg(any(windows, test))]
+    tab_drag: Option<(SessionId, WeakEntity<tab_drag::Preview>)>,
     /// Reveal the active tab once more after the next frame (see
     /// [`Shell::reveal_active_tab`]).
     reveal_after_frame: bool,
@@ -617,7 +639,28 @@ impl Shell {
         crate::terminal::highlight::load(&state, cx);
         // What Restore offers: the tabs of the previous launch, read once
         // at the first unlock (UI 6).
-        restore::load_previous_launch(&state, cx);
+        if restore::load_previous_launch(&state, cx)
+            && restore::can_restore(cx)
+            && let Some(mode) = state
+                .read(cx)
+                .core()
+                .map(|core| restore::restore_mode(core))
+            && matches!(mode.as_str(), "auto" | "layout")
+        {
+            let weak = cx.weak_entity();
+            window.defer(cx, move |window, cx| {
+                let _ = weak.update(cx, |shell, cx| {
+                    if shell
+                        .state
+                        .read(cx)
+                        .core()
+                        .is_some_and(|core| restore::restore_mode(core) == mode)
+                    {
+                        restore::restore_previous_launch(shell, window, cx);
+                    }
+                });
+            });
+        }
         let terminal_sidebar = cx.new(|cx| TerminalSidebar::new(state.clone(), window, cx));
 
         // Shortcuts live in the shell's key context: keep the focus inside
@@ -626,12 +669,26 @@ impl Shell {
         let focus = cx.focus_handle();
         window.focus(&focus, cx);
 
+        let (section, sidebar_visible, details_width) = placement::layout(&state, cx);
+        let placement =
+            cx.observe_window_bounds(window, |this, window, cx| this.queue_geometry(window, cx));
         Self {
             state,
+            _placement: placement,
+            geometry: placement::Geometry::capture(window, cx),
+            layout_task: None,
+            _checkpoint: placement::checkpoints(cx),
             top_tab: TopTab::Vaults,
             sessions: SessionTabs::default(),
-            section: Section::Hosts,
-            sidebar_visible: true,
+            unread_output: Default::default(),
+            command_results: Default::default(),
+            pinned: Default::default(),
+            marked: Default::default(),
+            sleeping: Default::default(),
+            recent: Vec::new(),
+            recently_closed: Vec::new(),
+            section,
+            sidebar_visible,
             hosts,
             known_hosts,
             forwarding,
@@ -641,7 +698,7 @@ impl Shell {
             sftp,
             keychain,
             panel: None,
-            details_width: metrics::at_100(metrics::WIDTH_DETAILS),
+            details_width,
             search_has_address: false,
             toasts,
             notifications,
@@ -651,6 +708,8 @@ impl Shell {
             nav_focus: std::array::from_fn(|_| cx.focus_handle().tab_stop(true)),
             session_focus: Vec::new(),
             tab_scroll: ScrollHandle::new(),
+            #[cfg(any(windows, test))]
+            tab_drag: None,
             reveal_after_frame: false,
             contents: Vec::new(),
             terminal_sidebar,
@@ -738,6 +797,12 @@ impl Shell {
             return;
         }
         let previous = self.top_tab;
+        if let TopTab::Session(id) = previous
+            && previous != tab
+        {
+            self.recent.retain(|other| *other != id);
+            self.recent.push(id);
+        }
         self.top_tab = tab;
         self.reveal_active_tab();
         // Into a session tab, or out of one whose terminal had the focus.
@@ -823,6 +888,9 @@ impl Shell {
     /// The state dot of tab `id` (UI 1.1, 4.7): the worst state of its
     /// panes; `None` without a live or dropped session.
     pub fn tab_status(&self, id: SessionId, cx: &App) -> Option<PaneStatus> {
+        if self.sleeping.contains(&id) {
+            return None;
+        }
         self.group(id)?.read(cx).worst_status(cx)
     }
 
@@ -864,6 +932,9 @@ impl Shell {
             .flat_map(|group| group.read(cx).sessions().into_iter().cloned())
             .filter(|pane| {
                 let pane = pane.read(cx);
+                if !pane.is_started() {
+                    return false;
+                }
                 match pane.phase() {
                     Phase::Connecting(_) | Phase::Running | Phase::Reconnecting(_) => true,
                     Phase::Dropped(_) => pane.reconnect_info().is_some(),
@@ -901,6 +972,7 @@ impl Shell {
     pub fn set_section(&mut self, section: Section, cx: &mut Context<Self>) {
         self.top_tab = TopTab::Vaults;
         self.section = section;
+        self.persist_layout(cx);
         if section != Section::Hosts {
             self.close_panel(cx);
         }
@@ -912,12 +984,14 @@ impl Shell {
         let width = details::clamp_width(width);
         if width != self.details_width {
             self.details_width = width;
+            self.queue_layout(cx);
             cx.notify();
         }
     }
 
     pub fn toggle_sidebar(&mut self, cx: &mut Context<Self>) {
         self.sidebar_visible = !self.sidebar_visible;
+        self.persist_layout(cx);
         cx.notify();
     }
 
@@ -935,7 +1009,10 @@ impl Shell {
         if self.update_check.is_some() {
             return;
         }
-        self.toast(crate::updates::strings::CHECKING, cx);
+        self.toast(
+            crate::language::label(crate::updates::strings::CHECKING),
+            cx,
+        );
         let core = self.state.read(cx).core().cloned();
         let values: serde_json::Map<String, serde_json::Value> = core
             .as_ref()
@@ -1031,13 +1108,15 @@ impl Shell {
     ) -> SessionId {
         let state = self.state.clone();
         let first = match &seed {
+            TabSeed::Live(group) => group.read(cx).target(group.read(cx).active_pane(), cx),
             TabSeed::Target(target) => Some(target.clone()),
             TabSeed::Snapshot(layout) => layout.leaves().first().map(|target| (*target).clone()),
         };
-        let group = cx.new(|cx| match seed {
-            TabSeed::Target(target) => PaneGroup::open(state, &target, cx),
-            TabSeed::Snapshot(layout) => PaneGroup::restore(state, &layout, cx),
-        });
+        let group = match seed {
+            TabSeed::Live(group) => group,
+            TabSeed::Target(target) => cx.new(|cx| PaneGroup::open(state, &target, cx)),
+            TabSeed::Snapshot(layout) => cx.new(|cx| PaneGroup::restore(state, &layout, cx)),
+        };
         let mut request = SessionRequest::new(first.as_ref().map_or(SessionKind::Ssh, target_kind));
         if let Some(info) = group.read(cx).info(cx) {
             request = request.title(info.title().clone()).icon(info.icon());
@@ -1046,7 +1125,11 @@ impl Shell {
             request = request.host(host);
         }
         let id = match place {
-            TabPlace::New(Some(after)) => self.sessions.open_after(after, request),
+            TabPlace::New(Some(after)) => {
+                let id = self.sessions.open_after(after, request);
+                self.sessions.group_pinned(&self.pinned);
+                id
+            }
             TabPlace::New(None) => self.sessions.open(request),
             TabPlace::Replace(id) => {
                 self.sessions.replace(id, request);
@@ -1088,10 +1171,7 @@ impl Shell {
     fn after_open(&mut self, id: SessionId, cx: &mut Context<Self>) {
         self.session_focus
             .push((id, cx.focus_handle().tab_stop(true)));
-        self.top_tab = TopTab::Session(id);
-        self.reveal_active_tab();
-        self.focus_active_tab(cx);
-        cx.notify();
+        self.set_top_tab(TopTab::Session(id), cx);
     }
 
     /// Opens a session to `target` in a new tab (Duplicate, a new window);
@@ -1161,6 +1241,17 @@ impl Shell {
         match event {
             // The last pane closed (UI 4.6, 4.7): the neighbor rule applies.
             PaneGroupEvent::Empty => self.close_session(id, cx),
+            PaneGroupEvent::CommandFinished(status) => {
+                if self.top_tab != TopTab::Session(id) {
+                    self.command_results.insert(id, *status);
+                    cx.notify();
+                }
+            }
+            PaneGroupEvent::BackgroundOutput => {
+                if self.top_tab != TopTab::Session(id) && self.unread_output.insert(id) {
+                    cx.notify();
+                }
+            }
             PaneGroupEvent::BroadcastChanged => {
                 if self.broadcast_tabs.contains(&id) {
                     self.link_broadcast(cx);
@@ -1214,9 +1305,9 @@ impl Shell {
     fn offer_to_save(&mut self, target: hosts::QuickTarget, cx: &mut Context<Self>) {
         let screen = self.hosts.downgrade();
         self.push_toast(
-            Toast::new(hosts::strings::SAVE_HOST_OFFER).action_with_id(
+            Toast::new(crate::language::label(hosts::strings::SAVE_HOST_OFFER)).action_with_id(
                 "toast-save-host",
-                hosts::strings::SAVE_HOST_ACTION,
+                crate::language::label(hosts::strings::SAVE_HOST_ACTION),
                 move |_, cx| {
                     let _ = screen.update(cx, |screen, cx| screen.save_quick_target(&target, cx));
                 },
@@ -1228,6 +1319,24 @@ impl Shell {
     /// Closes a session tab and ends its sessions; when it was active, the
     /// neighbor of UI 4.6 becomes active (left, else right, else Vaults).
     pub fn close_session(&mut self, id: SessionId, cx: &mut Context<Self>) {
+        let style = self.tab_style(id);
+        self.unread_output.remove(&id);
+        self.command_results.remove(&id);
+        self.pinned.remove(&id);
+        self.marked.remove(&id);
+        let dormant = self.sleeping.remove(&id);
+        self.recent.retain(|other| *other != id);
+        if let Some(layout) = self.group(id).and_then(|g| g.read(cx).snapshot(cx)) {
+            let name = self
+                .sessions
+                .get(id)
+                .and_then(|t| t.custom_title())
+                .map(ToString::to_string);
+            if self.recently_closed.len() >= 10 {
+                self.recently_closed.remove(0);
+            }
+            self.recently_closed.push(((layout, name, style), dormant));
+        }
         let was_active = self.top_tab == TopTab::Session(id);
         if let Some(index) = self.contents.iter().position(|(tab, _)| *tab == id) {
             let (_, content) = self.contents.remove(index);
@@ -1256,6 +1365,48 @@ impl Shell {
             self.focus_active_tab(cx);
         }
         cx.notify();
+    }
+
+    fn transfers_for(&self, id: SessionId, cx: &App) -> usize {
+        match self.content(id) {
+            Some(TabContent::Sftp {
+                screen: Some(screen),
+                ..
+            }) => screen.read(cx).transfers().read(cx).active(),
+            _ => 0,
+        }
+    }
+
+    pub(crate) fn transfers_active(&self, cx: &App) -> usize {
+        self.sessions
+            .tabs()
+            .iter()
+            .map(|tab| self.transfers_for(tab.id(), cx))
+            .sum::<usize>()
+            + self.sftp.read(cx).transfers().read(cx).active()
+    }
+
+    fn request_tab_close(&mut self, id: SessionId, window: &mut Window, cx: &mut Context<Self>) {
+        let n = self.transfers_for(id, cx);
+        if n == 0 {
+            self.close_session(id, cx);
+            return;
+        }
+        window.open_alert_dialog(cx, move |alert, _, _| {
+            alert
+                .title(crate::language::tr("Stop transfers?", "Остановить передачи?"))
+                .description(crate::language::tr(
+                    "Closing this tab interrupts {n} transfers. Unfinished SFTP files and folders between this device and a host stay in the shared queue for 7 days, except top-level links. Other transfers stop without recovery.",
+                    "Закрытие вкладки прервёт передачи ({n}). Файлы и папки SFTP между устройством и сервером останутся в общей очереди на 7 дней, кроме отдельно выбранных ссылок. Остальные передачи остановятся без восстановления."
+                ).replace("{n}", &n.to_string()))
+                .show_cancel(true)
+                .ok_text(crate::language::tr("Stop and close", "Остановить и закрыть"))
+                .ok_variant(ButtonVariant::Danger)
+                .on_ok(move |_, window, cx| {
+                    with_shell(window, cx, move |shell, _, cx| shell.close_session(id, cx));
+                    true
+                })
+        });
     }
 
     /// Ctrl+Shift+W (UI 4.7, 12.5): the active pane of a tab with splits,
@@ -1306,7 +1457,7 @@ impl Shell {
             .map(|group| group.read(cx).running_panes(cx))
             .sum();
         if running < 2 {
-            self.toast(strings::BROADCAST_TOO_FEW, cx);
+            self.toast(crate::language::label(strings::BROADCAST_TOO_FEW), cx);
             return false;
         }
         self.stop_broadcast(cx);
@@ -1327,7 +1478,7 @@ impl Shell {
                     group.update(cx, |group, cx| group.set_broadcast(false, cx));
                 }
             }
-            self.toast(strings::BROADCAST_TOO_FEW, cx);
+            self.toast(crate::language::label(strings::BROADCAST_TOO_FEW), cx);
             return false;
         }
         self.broadcast_tabs = joined;
@@ -1393,7 +1544,10 @@ impl Shell {
             Ok(result) => result.deleted,
             Err(error) => {
                 tracing::warn!(code = error.code(), "workspace not removed");
-                self.toast(crate::new_tab::strings::WORKSPACE_NOT_REMOVED, cx);
+                self.toast(
+                    crate::language::label(crate::new_tab::strings::WORKSPACE_NOT_REMOVED),
+                    cx,
+                );
                 return;
             }
         };
@@ -1401,7 +1555,7 @@ impl Shell {
         self.push_toast(
             Toast::new(crate::new_tab::strings::workspace_removed(&name)).action_with_id(
                 "toast-undo",
-                crate::hosts::strings::UNDO,
+                crate::language::label(crate::hosts::strings::UNDO),
                 move |_, cx| {
                     let deleted = deleted.clone();
                     if let Err(error) =
@@ -1436,7 +1590,7 @@ impl Shell {
                 shell.open_tab(TabSeed::Target(PaneTarget::Serial(config)), None, None, cx);
                 if let Some(Err(error)) = kept {
                     tracing::warn!(code = error.code(), "the serial settings were not kept");
-                    shell.toast(strings::SERIAL_NOT_KEPT, cx);
+                    shell.toast(crate::language::label(strings::SERIAL_NOT_KEPT), cx);
                 }
             });
         });
@@ -1509,7 +1663,13 @@ impl Shell {
             .map(|shell| shell.read(cx).active_sessions(cx))
             .sum::<usize>()
             + self.active_sessions(cx);
-        if sessions == 0 {
+        let transfers = all_shells(cx)
+            .iter()
+            .filter(|s| s.entity_id() != cx.entity_id())
+            .map(|s| s.read(cx).transfers_active(cx))
+            .sum::<usize>()
+            + self.transfers_active(cx);
+        if sessions == 0 && transfers == 0 {
             self.flush_panel(cx);
             self.shutdown_sessions(cx);
             let me = cx.entity_id();
@@ -1520,7 +1680,7 @@ impl Shell {
             }
             cx.quit();
         } else {
-            confirm_exit(sessions, window, cx);
+            confirm_exit(sessions, transfers, window, cx);
         }
     }
 
@@ -1771,6 +1931,7 @@ impl Shell {
         match request {
             PanelRequest::Connect(id) => {
                 let host = self.state.read(cx).host(*id).cloned();
+
                 // The host's primary protocol (D87).
                 let kind = if host.as_ref().is_some_and(|host| host.primary_telnet()) {
                     SessionKind::Telnet
@@ -1824,6 +1985,7 @@ impl Shell {
     fn render_title_bar(&self, window: &Window, cx: &mut Context<Self>) -> impl IntoElement {
         let focus = self.focus.clone();
         let menu = title_bar::icon_button("app-menu", IconName::Menu, cx)
+            .accessibility_label(i18n::top_bar::APP_MENU)
             .tooltip(i18n::top_bar::APP_MENU)
             .dropdown_menu(move |menu, window, cx| {
                 app_menu::build(menu, focus.clone(), window, cx)
@@ -1833,7 +1995,7 @@ impl Shell {
             "tab-vaults",
             &self.vaults_focus,
             Lucide::Vault,
-            i18n::top_bar::VAULTS,
+            crate::language::label(i18n::top_bar::VAULTS),
             vaults_active,
             cx,
         )
@@ -1863,9 +2025,9 @@ impl Shell {
             .map(|tab| {
                 let id = tab.id();
                 let close = title_bar::session_tab_close(tab, cx).on_click(cx.listener(
-                    move |this, _: &ClickEvent, _, cx| {
+                    move |this, _: &ClickEvent, window, cx| {
                         cx.stop_propagation();
-                        this.close_session(id, cx);
+                        this.request_tab_close(id, window, cx);
                         this.focus_active_tab(cx);
                     },
                 ));
@@ -1879,9 +2041,25 @@ impl Shell {
                     .take_if(|(tab, _)| *tab == id)
                     .map(|(_, field)| field);
                 let shell = cx.weak_entity();
+                let owner = cx.entity_id();
+                let accent = cx.theme().warning;
                 title_bar::session_tab(
                     tab,
                     title_bar::TabMarks {
+                        unread: self.unread_output.contains(&id),
+                        pinned: self.pinned.contains(&id),
+                        marked: self.marked.get(&id).copied().or_else(|| {
+                            let host = self.group(id)?.read(cx).active_target(cx)?.host_id()?;
+                            self.state
+                                .read(cx)
+                                .host(host)
+                                .map(|h| h.color)
+                                .filter(|c| *c != shellpp_core::service::dto::TagColor::Graphite)
+                        }),
+                        command_result: self.command_results.get(&id).copied(),
+                        countdown: self.group(id).and_then(|g| {
+                            g.read(cx).active_session()?.read(cx).reconnect_countdown()
+                        }),
                         state: self.tab_status(id, cx),
                         asks_signature: self.tab_asks_signature(id, cx),
                         broadcasting: self.broadcast_tabs.contains(&id),
@@ -1892,8 +2070,27 @@ impl Shell {
                     close,
                     cx,
                 )
-                .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                .on_drag(TabDrag(owner, id, tab.title().clone()), TabDrag::begin)
+                .can_drop(move |data, _, _| {
+                    data.downcast_ref::<TabDrag>()
+                        .is_some_and(|d| d.0 != owner || d.1 != id)
+                })
+                .drag_over::<TabDrag>(move |style, _, _, _| style.border_l_2().border_color(accent))
+                .on_drop(cx.listener(move |this, d: &TabDrag, window, cx| {
+                    if d.0 == cx.entity_id() {
+                        this.move_tab(d.1, id, cx);
+                    } else if let Some(from) =
+                        all_shells(cx).into_iter().find(|s| s.entity_id() == d.0)
+                    {
+                        this.accept_tab(from, d.1, Some(id), window, cx);
+                    }
+                }))
+                .on_click(cx.listener(move |this, event: &ClickEvent, window, cx| {
                     this.set_top_tab(TopTab::Session(id), cx);
+                    if event.click_count() == 2 {
+                        this.start_rename(id, window, cx);
+                        return;
+                    }
                     // A click on the active tab gives its terminal the
                     // focus back.
                     this.focus_active_tab(cx);
@@ -1919,11 +2116,100 @@ impl Shell {
             .collect();
         // "+": the new tab page (UI 1.1, 6).
         let new_tab = title_bar::icon_button("tab-new", IconName::Plus, cx)
+            .accessibility_label(i18n::top_bar::NEW_TAB)
             .tooltip(i18n::top_bar::NEW_TAB)
             .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
                 this.new_tab(window, cx);
             }));
 
+        let owner = cx.weak_entity();
+        let tabs_menu = title_bar::icon_button("tab-list", Lucide::ChevronDown, cx)
+            .tooltip(crate::language::tr(
+                "Tabs and restore",
+                "Вкладки и восстановление",
+            ))
+            .dropdown_menu(move |mut menu, _, cx| {
+                let Some(shell) = owner.upgrade() else {
+                    return menu;
+                };
+                let view = shell.read(cx);
+                let handler = owner.clone();
+                menu = menu.item(
+                    PopupMenuItem::new(crate::language::tr("Command palette", "Палитра команд"))
+                        .on_click(move |_, window, cx| {
+                            let _ = handler.update(cx, |v, cx| v.open_palette(window, cx));
+                        }),
+                );
+                if restore::has_pending(cx) {
+                    menu = menu.item(
+                        PopupMenuItem::new(crate::language::tr(
+                            "Cancel pending connections",
+                            "Отменить ожидающие подключения",
+                        ))
+                        .on_click(move |_, _, cx| {
+                            restore::cancel_pending(cx);
+                        }),
+                    );
+                }
+                for tab in view.sessions.tabs() {
+                    let id = tab.id();
+                    let handler = owner.clone();
+                    menu = menu.item(
+                        PopupMenuItem::new(tab.title().clone())
+                            .checked(view.top_tab == TopTab::Session(id))
+                            .on_click(move |_, _, cx| {
+                                let _ = handler
+                                    .update(cx, |v, cx| v.set_top_tab(TopTab::Session(id), cx));
+                            }),
+                    );
+                }
+                if !view.recently_closed.is_empty() {
+                    menu = menu.separator();
+                    for (index, ((layout, name, _), _)) in
+                        view.recently_closed.iter().enumerate().rev()
+                    {
+                        let title = name.clone().unwrap_or_else(|| {
+                            layout.leaves()[0]
+                                .session(view.state.read(cx))
+                                .0
+                                .title()
+                                .to_string()
+                        });
+                        let handler = owner.clone();
+                        menu = menu.item(PopupMenuItem::new(format!("↶ {title}")).on_click(
+                            move |_, window, cx| {
+                                let _ = handler.update(cx, |v, cx| {
+                                    if index < v.recently_closed.len() {
+                                        let tab = v.recently_closed.remove(index);
+                                        v.recently_closed.push(tab);
+                                        v.run_tab_command(
+                                            0,
+                                            tab_menu::TabCommand::Reopen,
+                                            window,
+                                            cx,
+                                        );
+                                    }
+                                });
+                            },
+                        ));
+                    }
+                }
+                if restore::can_restore(cx) {
+                    menu = menu.separator();
+                    for (w, i, title, enabled) in restore::choices(view.state.read(cx), cx) {
+                        let handler = owner.clone();
+                        menu = menu.item(
+                            PopupMenuItem::new(format!("↺ {title}"))
+                                .disabled(!enabled)
+                                .on_click(move |_, _, cx| {
+                                    let _ = handler
+                                        .update(cx, |v, cx| restore::restore_one(v, w, i, cx));
+                                }),
+                        );
+                    }
+                }
+                menu
+            });
         let unread = self.notifications.read(cx).unread();
         let list = self.notifications.clone();
         let mark_read = self.notifications.clone();
@@ -1944,6 +2230,7 @@ impl Shell {
         // (UI 1.1, D100): it opens the release page, as the toast does.
         let update = crate::updates::found(cx).map(|(version, _)| {
             title_bar::icon_button("top-bar-update", Lucide::Download, cx)
+                .accessibility_label(crate::updates::strings::update_button(&version))
                 .tooltip(crate::updates::strings::update_button(&version))
                 .on_click(|_: &ClickEvent, window, cx| {
                     window.dispatch_action(Box::new(OpenReleasePage), cx);
@@ -1953,6 +2240,7 @@ impl Shell {
         let sidebar_shown = self.terminal_sidebar.read(cx).is_visible();
         let terminal_sidebar = matches!(self.top_tab, TopTab::Session(_)).then(|| {
             title_bar::icon_button("top-bar-terminal-sidebar", IconName::PanelRight, cx)
+                .accessibility_label(i18n::top_bar::TERMINAL_SIDEBAR)
                 .tooltip(i18n::top_bar::TERMINAL_SIDEBAR)
                 .selected(sidebar_shown)
                 .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
@@ -2003,9 +2291,33 @@ impl Shell {
                                 .items_center()
                                 .overflow_x_scroll()
                                 .track_scroll(&self.tab_scroll)
+                                .on_drag_move(cx.listener(
+                                    |this, event: &DragMoveEvent<TabDrag>, _, cx| {
+                                        let p = event.event.position;
+                                        if !event.bounds.contains(&p) {
+                                            return;
+                                        }
+                                        let edge = metrics::scaled(28., cx);
+                                        let mut offset = this.tab_scroll.offset();
+                                        let before = offset.x;
+                                        if p.x < event.bounds.left() + edge {
+                                            offset.x += edge;
+                                        } else if p.x > event.bounds.right() - edge {
+                                            offset.x -= edge;
+                                        }
+                                        offset.x = offset
+                                            .x
+                                            .clamp(-this.tab_scroll.max_offset().x, gpui::px(0.));
+                                        if offset.x != before {
+                                            this.tab_scroll.set_offset(offset);
+                                            cx.notify();
+                                        }
+                                    },
+                                ))
                                 .children(session_tabs),
                         )
-                        .child(div().occlude().child(new_tab)),
+                        .child(div().occlude().child(new_tab))
+                        .child(div().occlude().child(tabs_menu)),
                 )
                 .child(
                     h_flex()
@@ -2013,6 +2325,10 @@ impl Shell {
                         .flex_none()
                         .gap(metrics::SPACE_1)
                         .items_center()
+                        .children(
+                            self.recovery_button(cx)
+                                .map(|button| div().occlude().child(button)),
+                        )
                         .children(update.map(|button| div().occlude().child(button)))
                         .child(div().occlude().child(notifications))
                         .children(terminal_sidebar.map(|button| div().occlude().child(button))),
@@ -2154,6 +2470,24 @@ impl Shell {
             _ => None,
         };
         let content = match (self.group(id), page) {
+            (Some(_), _) if self.sleeping.contains(&id) => {
+                use crate::hosts::controls::{ControlButton, ControlKind};
+                div()
+                    .size_full()
+                    .flex()
+                    .justify_center()
+                    .items_center()
+                    .child(
+                        ControlButton::new("wake-tab", ControlKind::Accent)
+                            .label(crate::language::tr("Start session", "Начать сеанс"))
+                            .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                                this.sleeping.remove(&id);
+                                this.focus_active_tab(cx);
+                                cx.notify();
+                            })),
+                    )
+                    .into_any_element()
+            }
             (Some(group), _) => group.clone().into_any_element(),
             (None, Some(page)) => page,
             (None, None) => {
@@ -2315,7 +2649,7 @@ impl Shell {
             let workspaces = self.workspace_names(cx);
             // A tab to a saved host or a local terminal (a quick connection
             // is not kept): cheap, no serialization per frame.
-            let can_create = self.snapshot(cx).iter().any(|(layout, _)| {
+            let can_create = self.snapshot(cx).iter().any(|(layout, _, _)| {
                 layout
                     .leaves()
                     .iter()
@@ -2354,6 +2688,16 @@ impl Shell {
         cx: &mut Context<Self>,
     ) {
         let (target, new_window) = match event {
+            NewTabEvent::RunSnippet(id, source) => {
+                self.close_search(cx);
+                self.confirm_palette_snippet(*id, *source, window, cx);
+                return;
+            }
+            NewTabEvent::Command(id) => {
+                self.close_search(cx);
+                self.execute_command(id, window, cx);
+                return;
+            }
             // The host's primary protocol (D87).
             NewTabEvent::OpenHost {
                 host_id,
@@ -2394,7 +2738,10 @@ impl Shell {
                     .unwrap_or_default();
                 let opened = restore::open_workspace(self, tabs, cx);
                 if opened == 0 {
-                    self.toast(crate::new_tab::strings::WORKSPACE_EMPTY, cx);
+                    self.toast(
+                        crate::language::label(crate::new_tab::strings::WORKSPACE_EMPTY),
+                        cx,
+                    );
                 }
                 // The workspace's tabs replace the page, as Restore's do.
                 if let Some(page) = page.filter(|_| opened > 0) {
@@ -2544,14 +2891,14 @@ impl Shell {
                     data,
                 });
                 let message = match &saved {
-                    Ok(_) => crate::new_tab::strings::WORKSPACE_SAVED,
+                    Ok(_) => crate::language::label(crate::new_tab::strings::WORKSPACE_SAVED),
                     Err(error) => {
                         tracing::info!(code = error.code(), "workspace not saved");
                         // A name is needed: the dialog stays.
                         if matches!(error, shellpp_core::CoreError::Validation(_)) {
                             return false;
                         }
-                        crate::new_tab::strings::WORKSPACE_NOT_SAVED
+                        crate::language::label(crate::new_tab::strings::WORKSPACE_NOT_SAVED)
                     }
                 };
                 let _ = shell.update(cx, |shell, cx| shell.toast(message, cx));
@@ -2597,6 +2944,7 @@ impl Shell {
         self.terminal_sidebar
             .update(cx, |sidebar, cx| sidebar.set_visible(visible, cx));
         self.sync_sidebar_target(window, cx);
+
         if !visible {
             // The focus may have been in the sidebar: back to the pane.
             self.focus_active_tab(cx);
@@ -2611,6 +2959,7 @@ impl Shell {
             return;
         }
         self.sync_sidebar_target(window, cx);
+
         self.terminal_sidebar
             .update(cx, |sidebar, cx| sidebar.find_in_terminal(window, cx));
         cx.notify();
@@ -2647,7 +2996,12 @@ impl Shell {
     /// What the menu of tab `id` offers.
     fn tab_facts(&self, id: SessionId, cx: &App) -> tab_menu::TabFacts {
         let Some(group) = self.group(id) else {
-            return tab_menu::TabFacts::default();
+            return tab_menu::TabFacts {
+                pinned: self.pinned.contains(&id),
+                marked: self.marked.contains_key(&id),
+                reopen: !self.recently_closed.is_empty(),
+                ..Default::default()
+            };
         };
         let group = group.read(cx);
         let active = group.active_pane();
@@ -2657,6 +3011,10 @@ impl Shell {
         let target = group.active_target(cx);
         let has_target = target.is_some();
         tab_menu::TabFacts {
+            zoomed: group.zoomed(),
+            pinned: self.pinned.contains(&id),
+            marked: self.marked.contains_key(&id),
+            reopen: !self.recently_closed.is_empty(),
             has_target,
             can_duplicate: target.is_some_and(|target| !target.is_serial()),
             can_split_down: has_target && group.can_split(active, Direction::Column),
@@ -2678,6 +3036,125 @@ impl Shell {
         use tab_menu::TabCommand;
         let group = self.group(id).cloned();
         match command {
+            TabCommand::Zoom => {
+                if let Some(group) = group {
+                    group.update(cx, |group, cx| group.toggle_zoom(cx));
+                }
+            }
+            TabCommand::Swap => {
+                if let Some(group) = group {
+                    group.update(cx, |group, cx| group.swap_next(cx));
+                }
+            }
+            TabCommand::Equalize => {
+                if let Some(group) = group {
+                    group.update(cx, |group, cx| group.equalize(cx));
+                }
+            }
+            TabCommand::Reopen => {
+                if let Some(((layout, title, style), dormant)) = self.recently_closed.pop()
+                    && let Some(layout) = layout.filter_map(&mut |target| match target {
+                        PaneTarget::Host { record_id, .. }
+                        | PaneTarget::Telnet { record_id, .. }
+                            if self.state.read(cx).host(*record_id).is_none() =>
+                        {
+                            None
+                        }
+                        _ => Some(target.clone()),
+                    })
+                {
+                    self.restore_tabs(vec![(layout, title, style)], dormant, cx);
+                }
+            }
+            TabCommand::Pin => {
+                if !self.pinned.remove(&id) {
+                    self.pinned.insert(id);
+                }
+                self.sessions.group_pinned(&self.pinned);
+                self.reveal_active_tab();
+                cx.notify();
+            }
+            TabCommand::Color(color) => {
+                self.marked.insert(id, color);
+                cx.notify();
+            }
+            TabCommand::Detach => self.detach_tab(id, window, cx),
+            TabCommand::MoveWindow(handle) => self.move_to_window(id, handle, window, cx),
+            TabCommand::Extract => self.extract_pane(id, cx),
+            TabCommand::Join => self.join_next(id, cx),
+            TabCommand::Move(step) => {
+                if let Some(anchor) = self
+                    .sessions
+                    .position(id)
+                    .and_then(|i| i.checked_add_signed(step))
+                    .and_then(|i| self.sessions.at(i))
+                {
+                    self.move_tab(id, anchor.id(), cx);
+                }
+            }
+            TabCommand::Previous => {
+                if let Some(other) = self
+                    .recent
+                    .iter()
+                    .rev()
+                    .copied()
+                    .find(|other| *other != id && self.sessions.get(*other).is_some())
+                {
+                    self.set_top_tab(TopTab::Session(other), cx);
+                }
+            }
+            TabCommand::Mark => {
+                if self.marked.remove(&id).is_none() {
+                    self.marked
+                        .insert(id, shellpp_core::service::dto::TagColor::Amber);
+                }
+                cx.notify();
+            }
+            TabCommand::CloseOthers | TabCommand::CloseRight => {
+                let Some(index) = self.sessions.position(id) else {
+                    return;
+                };
+                let ids: Vec<_> = self
+                    .sessions
+                    .tabs()
+                    .iter()
+                    .enumerate()
+                    .filter(|(i, _)| *i > index || command == TabCommand::CloseOthers)
+                    .map(|(_, t)| t.id())
+                    .filter(|t| *t != id && !self.pinned.contains(t) && self.group(*t).is_some())
+                    .collect();
+                if ids.is_empty() {
+                    return;
+                }
+                window.open_alert_dialog(cx, move |alert, _, _| {
+                    let ids = ids.clone();
+                    alert
+                        .title(format!("Close {} terminal tabs?", ids.len()))
+                        .description(
+                            "All sessions in these tabs will disconnect. Pinned tabs stay open.",
+                        )
+                        .show_cancel(true)
+                        .ok_text("Close terminals")
+                        .ok_variant(ButtonVariant::Danger)
+                        .on_ok(move |_, window, cx| {
+                            let ids = ids.clone();
+                            with_shell(window, cx, move |shell, _, cx| {
+                                if shell.sessions.get(id).is_none() {
+                                    return;
+                                }
+                                for other in ids {
+                                    if !shell.pinned.contains(&other)
+                                        && shell.group(other).is_some()
+                                    {
+                                        shell.close_session(other, cx);
+                                    }
+                                }
+                                shell.set_top_tab(TopTab::Session(id), cx);
+                            });
+                            true
+                        })
+                });
+            }
             TabCommand::Duplicate => {
                 if let Some(target) = group
                     .and_then(|group| group.read(cx).active_target(cx))
@@ -2727,7 +3204,7 @@ impl Shell {
                 cx.notify();
             }
             TabCommand::Close => {
-                self.close_session(id, cx);
+                self.request_tab_close(id, window, cx);
                 self.focus_active_tab(cx);
             }
         }
@@ -2850,13 +3327,61 @@ impl Shell {
     /// This window's tabs for Restore (lead decision L5): their pane trees
     /// with each session's target and the titles set with Rename. Tabs
     /// without a session (the new tab page, SFTP, serial) are left out.
+    fn move_tab(&mut self, id: SessionId, anchor: SessionId, cx: &mut Context<Self>) {
+        if self.pinned.contains(&id) == self.pinned.contains(&anchor) {
+            self.sessions.move_to(id, anchor);
+            self.reveal_active_tab();
+            cx.notify();
+        }
+    }
+    fn tab_style(&self, id: SessionId) -> restore::TabStyle {
+        restore::TabStyle {
+            pinned: self.pinned.contains(&id),
+            color: self.marked.get(&id).copied(),
+            selected: self.top_tab == TopTab::Session(id),
+        }
+    }
+    fn restore_tabs(
+        &mut self,
+        tabs: restore::WindowSnapshot,
+        dormant: bool,
+        cx: &mut Context<Self>,
+    ) {
+        let mut selected = None;
+        for (layout, title, style) in tabs {
+            let id = self.open_snapshot(layout, title, cx);
+            if dormant {
+                self.sleeping.insert(id);
+            } else if let Some(group) = self.group(id) {
+                restore::enqueue(group, cx);
+            }
+            if style.pinned {
+                self.pinned.insert(id);
+            }
+            if let Some(color) = style.color {
+                self.marked.insert(id, color);
+            }
+            if style.selected {
+                selected = Some(id);
+            }
+        }
+        self.sessions.group_pinned(&self.pinned);
+        if let Some(id) = selected {
+            self.set_top_tab(TopTab::Session(id), cx);
+        }
+        self.reveal_active_tab();
+    }
     pub fn snapshot(&self, cx: &App) -> restore::WindowSnapshot {
         self.sessions
             .tabs()
             .iter()
             .filter_map(|tab| {
                 let layout = self.group(tab.id())?.read(cx).snapshot(cx)?;
-                Some((layout, tab.custom_title().map(|title| title.to_string())))
+                Some((
+                    layout,
+                    tab.custom_title().map(|title| title.to_string()),
+                    self.tab_style(tab.id()),
+                ))
             })
             .collect()
     }
@@ -2891,6 +3416,7 @@ enum TabSeed {
     Target(PaneTarget),
     /// The panes of a Restore snapshot.
     Snapshot(Layout<PaneTarget>),
+    Live(Entity<PaneGroup>),
 }
 
 /// The kind of a tab whose (first) pane connects to `target`.
@@ -2909,11 +3435,12 @@ fn target_kind(target: &PaneTarget) -> SessionKind {
 /// tabs for Restore, and it may go.
 fn window_may_close(shell: &Entity<Shell>, window: &mut Window, cx: &mut App) -> bool {
     let sessions = shell.read(cx).active_sessions(cx);
-    if sessions == 0 {
+    let transfers = shell.read(cx).transfers_active(cx);
+    if sessions == 0 && transfers == 0 {
         windows::before_close(shell, cx);
         return true;
     }
-    confirm_close_window(sessions, window, cx);
+    confirm_close_window(sessions, transfers, window, cx);
     false
 }
 
@@ -2933,7 +3460,7 @@ pub fn request_close_window(window: &mut Window, cx: &mut App) {
 /// Closing a window while its sessions are active (UI 1.4, 4.6): Close
 /// Window ends them (and, for the last window, saves the tabs for Restore
 /// first); Cancel keeps the window.
-fn confirm_close_window(sessions: usize, window: &mut Window, cx: &mut App) {
+fn confirm_close_window(sessions: usize, transfers: usize, window: &mut Window, cx: &mut App) {
     window.open_alert_dialog(cx, move |alert, _, cx| {
         let theme = cx.theme();
         alert
@@ -2941,12 +3468,12 @@ fn confirm_close_window(sessions: usize, window: &mut Window, cx: &mut App) {
                 div()
                     .text_size(metrics::FONT_SIZE_TITLE)
                     .font_weight(metrics::FONT_WEIGHT_SEMIBOLD)
-                    .child(strings::CLOSE_WINDOW_TITLE),
+                    .child(crate::language::label(strings::CLOSE_WINDOW_TITLE)),
             )
-            .description(strings::close_window_body(sessions))
+            .description(if transfers==0{strings::close_window_body(sessions)}else{format!("Open sessions: {sessions}. Unfinished transfers: {transfers}. Closing will interrupt them.")})
             .show_cancel(true)
-            .cancel_text(strings::CLOSE_WINDOW_CANCEL)
-            .ok_text(strings::CLOSE_WINDOW_OK)
+            .cancel_text(crate::language::label(strings::CLOSE_WINDOW_CANCEL))
+            .ok_text(crate::language::label(strings::CLOSE_WINDOW_OK))
             .ok_variant(ButtonVariant::Danger)
             .bg(theme.popover)
             .rounded(metrics::RADIUS_OVERLAY)
@@ -2964,7 +3491,7 @@ fn confirm_close_window(sessions: usize, window: &mut Window, cx: &mut App) {
 /// The exit confirmation (UI 1.4, 4.6): Exit ends the sessions of every
 /// window and quits (the open tabs are saved for Restore on the way out,
 /// `crate::app::run`).
-fn confirm_exit(sessions: usize, window: &mut Window, cx: &mut App) {
+fn confirm_exit(sessions: usize, transfers: usize, window: &mut Window, cx: &mut App) {
     window.open_alert_dialog(cx, move |alert, _, cx| {
         let theme = cx.theme();
         alert
@@ -2974,7 +3501,7 @@ fn confirm_exit(sessions: usize, window: &mut Window, cx: &mut App) {
                     .font_weight(metrics::FONT_WEIGHT_SEMIBOLD)
                     .child(i18n::exit::TITLE),
             )
-            .description(i18n::exit::body(sessions))
+            .description(if transfers==0{i18n::exit::body(sessions)}else{format!("Open sessions: {sessions}. Unfinished transfers: {transfers}. Closing will interrupt them.")})
             .show_cancel(true)
             .cancel_text(i18n::exit::CANCEL)
             .ok_text(i18n::exit::EXIT)
@@ -3043,6 +3570,25 @@ impl Render for Shell {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         // The terminal sidebar acts on the active pane's session (UI 4.2).
         self.sync_sidebar_target(window, cx);
+        if self.top_tab == TopTab::Vaults && self.section == Section::Hosts {
+            let mut live = std::collections::HashMap::new();
+            for tab in self.sessions.tabs() {
+                if let Some(group) = self.group(tab.id()) {
+                    let group = group.read(cx);
+                    for id in group.pane_ids() {
+                        if group.session(id).is_some_and(|s| {
+                            matches!(s.read(cx).phase(), crate::session_ui::Phase::Running)
+                        }) && let Some(host) =
+                            group.target(id, cx).and_then(|target| target.host_id())
+                        {
+                            *live.entry(host).or_default() += 1usize;
+                        }
+                    }
+                }
+            }
+            self.hosts
+                .update(cx, |screen, cx| screen.set_live_hosts(live, cx));
+        }
         // A private key shown in the Keychain is hidden again once the
         // window shows anything else (UI 7.3).
         let keychain_shown = self.top_tab == TopTab::Vaults && self.section == Section::Keychain;
@@ -3054,8 +3600,23 @@ impl Render for Shell {
         self.prepare_sftp_tabs(window, cx);
         // Sessions need the window to start: the panes of tabs in the
         // background connect all the same.
-        for group in self.groups() {
-            group.update(cx, |group, cx| group.start_pending(window, cx));
+        if let TopTab::Session(id) = self.top_tab {
+            self.unread_output.remove(&id);
+            self.command_results.remove(&id);
+        }
+        for tab in self.sessions.tabs() {
+            let id = tab.id();
+            if self.sleeping.contains(&id) {
+                continue;
+            }
+            if let Some(group) = self.group(id) {
+                let watch =
+                    self.top_tab != TopTab::Session(id) && !self.unread_output.contains(&id);
+                group.update(cx, |group, cx| {
+                    group.start_pending(window, cx);
+                    group.watch_output(watch, self.top_tab == TopTab::Session(id), cx);
+                });
+            }
         }
         if self.focus_shell && !window.has_active_dialog(cx) {
             self.focus_shell = false;
@@ -3132,8 +3693,10 @@ impl Render for Shell {
                 .into_any_element(),
             TopTab::Session(id) => self.render_session(id, window, cx).into_any_element(),
         };
-        v_flex()
-            .id("shell")
+        let shell = v_flex().id("shell");
+        #[cfg(any(windows, test))]
+        let shell = shell.on_mouse_up_out(gpui::MouseButton::Left, cx.listener(Self::release_tab));
+        shell
             .key_context(KEY_CONTEXT)
             .track_focus(&self.focus)
             .size_full()
@@ -3187,6 +3750,21 @@ impl Render for Shell {
                 this.new_tab(window, cx);
             }))
             // Ctrl+K outside a terminal, Ctrl+Shift+K (UI 6).
+            .on_action(
+                cx.listener(|this, _: &CommandPalette, window, cx| this.open_palette(window, cx)),
+            )
+            .on_action(cx.listener(|this, _: &ReopenTab, window, cx| {
+                this.execute_command("reopen", window, cx)
+            }))
+            .on_action(cx.listener(|this, _: &RecentTab, window, cx| {
+                this.execute_command("recent", window, cx)
+            }))
+            .on_action(cx.listener(|this, _: &MoveTabLeft, window, cx| {
+                this.execute_command("move_left", window, cx)
+            }))
+            .on_action(cx.listener(|this, _: &MoveTabRight, window, cx| {
+                this.execute_command("move_right", window, cx)
+            }))
             .on_action(cx.listener(|this, _: &OpenSearch, window, cx| this.open_search(window, cx)))
             // The interface zoom (UI 1.4, D96): every window, kept for the
             // next launch.
@@ -3201,7 +3779,15 @@ impl Render for Shell {
             .on_action(cx.listener(|this, _: &NextTab, _, cx| this.cycle_tab(1, cx)))
             .on_action(cx.listener(|this, _: &PreviousTab, _, cx| this.cycle_tab(-1, cx)))
             // The focus goes to the next active pane or tab.
-            .on_action(cx.listener(|this, _: &CloseTab, _, cx| this.close_active(cx)))
+            .on_action(cx.listener(|this, _: &CloseTab, window, cx| {
+                if let TopTab::Session(id) = this.top_tab
+                    && this.transfers_for(id, cx) > 0
+                {
+                    this.request_tab_close(id, window, cx);
+                } else {
+                    this.close_active(cx);
+                }
+            }))
             .on_action(cx.listener(|this, _: &ToggleBroadcast, _, cx| this.toggle_broadcast(cx)))
             .on_action(cx.listener(|_, _: &OpenDocumentation, _, cx| {
                 cx.open_url(&format!("{}#readme", env!("CARGO_PKG_REPOSITORY")));

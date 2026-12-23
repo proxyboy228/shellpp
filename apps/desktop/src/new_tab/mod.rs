@@ -84,9 +84,14 @@ pub fn bind_keys(cx: &mut App) {
 /// What the views ask the shell or the pane to do.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum NewTabEvent {
+    Command(&'static str),
+    RunSnippet(Uuid, gpui::EntityId),
     /// Connect to a saved host: in this tab (the page), in this pane (the
     /// picker), in a new tab (the overlay), or in a new window.
-    OpenHost { host_id: Uuid, new_window: bool },
+    OpenHost {
+        host_id: Uuid,
+        new_window: bool,
+    },
     /// Connect to an address without saving it (UI 2.1).
     QuickConnect {
         target: QuickTarget,

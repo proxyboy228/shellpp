@@ -33,11 +33,14 @@
 //! Copy to a group.
 
 pub mod address;
+mod batch;
 pub mod columns;
 pub mod controls;
 mod dialogs;
+mod duplicates;
 pub mod layout;
 pub mod menu;
+mod searches;
 pub mod strings;
 pub mod tag_filter;
 mod view;
@@ -229,6 +232,14 @@ pub struct HostsScreen {
     state: Entity<AppState>,
     search: Entity<InputState>,
     filter: HostsFilter,
+    compact: bool,
+    comfortable: bool,
+    card_fields: searches::CardFields,
+    activity: hosts_view::HostActivity,
+    log_load: Option<gpui::Task<()>>,
+    log_loaded: bool,
+    activity_vault: Option<Uuid>,
+    restored_location: Option<Uuid>,
     layout: HostsLayout,
     sort: HostsSort,
     /// Snapshot of the state's lists, refreshed on `RecordsChanged`.
@@ -298,8 +309,10 @@ impl Focusable for HostsScreen {
 impl HostsScreen {
     pub fn new(state: Entity<AppState>, window: &mut Window, cx: &mut Context<Self>) -> Self {
         // No autofocus: the search bar is focused only by the user (2.1).
-        let search =
-            cx.new(|cx| InputState::new(window, cx).placeholder(strings::SEARCH_PLACEHOLDER));
+        let search = cx.new(|cx| {
+            InputState::new(window, cx)
+                .placeholder(crate::language::label(strings::SEARCH_PLACEHOLDER))
+        });
         let search_subscription = cx.subscribe_in(
             &search,
             window,
@@ -307,22 +320,28 @@ impl HostsScreen {
                 InputEvent::Change => {
                     let text = input.read(cx).value().to_string();
                     this.filter.set_text(text);
-                    this.refilter(cx);
+                    this.apply_query(cx);
                     this.scroll_to_top();
                 }
                 InputEvent::PressEnter { .. } => this.connect_from_search(window, cx),
-                InputEvent::Focus | InputEvent::Blur => cx.notify(),
+                InputEvent::Focus => cx.notify(),
+                InputEvent::Blur => {
+                    this.record_filter(cx);
+                    cx.notify();
+                }
             },
         );
         let state_subscription =
             cx.subscribe(&state, |this: &mut Self, _, event, cx| match event {
                 AppStateEvent::RecordsChanged => this.refresh(cx),
-                AppStateEvent::LocationChanged(_) => {
+                AppStateEvent::LocationChanged(location) => {
+                    this.remember_location(*location, cx);
                     this.refresh(cx);
                     this.scroll_to_top();
                 }
                 AppStateEvent::SelectionChanged => cx.notify(),
-                AppStateEvent::LockChanged(_) | AppStateEvent::AutoLockDue => {}
+                AppStateEvent::LockChanged(_) => this.refresh(cx),
+                AppStateEvent::AutoLockDue => {}
             });
         let tag_menu = cx.new(|cx| TagFilterMenu::new(window, cx));
         let tag_subscription = cx.subscribe(
@@ -353,6 +372,14 @@ impl HostsScreen {
             state,
             search,
             filter: HostsFilter::default(),
+            compact: false,
+            comfortable: false,
+            card_fields: searches::CardFields::default(),
+            activity: hosts_view::HostActivity::default(),
+            log_load: None,
+            log_loaded: false,
+            activity_vault: None,
+            restored_location: None,
             layout,
             sort,
             hosts: Rc::default(),
@@ -458,6 +485,13 @@ impl HostsScreen {
 
     /// The selected cards that are on screen, in screen order (not in the
     /// order they were clicked): commands and drags place records in it.
+    pub(crate) fn selected_hosts(&self, cx: &App) -> Vec<Uuid> {
+        self.selected_on_screen(cx)
+            .into_iter()
+            .filter(|id| !self.is_group(*id))
+            .collect()
+    }
+
     fn selected_on_screen(&self, cx: &App) -> Vec<Uuid> {
         let selection = self.state.read(cx).selection();
         self.visible_ids()
@@ -658,6 +692,29 @@ impl HostsScreen {
     /// only the selected cards on screen in any case.)
     fn refilter(&mut self, cx: &mut Context<Self>) {
         self.refresh(cx);
+        self.retain_visible(cx);
+    }
+
+    // Records and tag counts only change on a state event. Typing should
+    // not clone the full vault or rebuild the tag picker per keystroke.
+    fn apply_query(&mut self, cx: &mut Context<Self>) {
+        let location = self.state.read(cx).location();
+        self.listing = hosts_view::listing_with_activity(
+            &self.hosts,
+            &self.groups,
+            location,
+            &self.filter,
+            self.sort,
+            &self.activity,
+        );
+        self.ensure_activity(cx);
+        self.update_search_target(cx);
+        self.layout_key = (0, 0, 0);
+        self.retain_visible(cx);
+        cx.notify();
+    }
+
+    fn retain_visible(&mut self, cx: &mut Context<Self>) {
         if self.state.read(cx).is_unlocked() {
             let visible = self.visible_ids();
             self.state
@@ -671,8 +728,25 @@ impl HostsScreen {
     /// While locked the lists are empty: the selected tags stay as they
     /// were, so the window returns to its state after unlock (UI 13.3).
     fn refresh(&mut self, cx: &mut Context<Self>) {
+        if self.restored_location != self.state.read(cx).vault_id()
+            && self.state.read(cx).is_unlocked()
+        {
+            self.restore_location(cx);
+        }
         let state = self.state.read(cx);
         let unlocked = state.is_unlocked();
+        let vault = state.vault_id().filter(|_| unlocked);
+        if self.activity_vault != vault {
+            self.activity_vault = vault;
+            self.activity.last.clear();
+            self.log_load = None;
+            self.log_loaded = false;
+            self.card_fields = if unlocked {
+                searches::CardFields::load(state)
+            } else {
+                Default::default()
+            };
+        }
         self.hosts = state.hosts();
         self.groups = state.groups();
         let location = state.location();
@@ -689,8 +763,15 @@ impl HostsScreen {
             self.tag_menu
                 .update(cx, |menu, cx| menu.set_options(options, selected, cx));
         }
-        self.listing =
-            hosts_view::listing(&self.hosts, &self.groups, location, &self.filter, self.sort);
+        self.listing = hosts_view::listing_with_activity(
+            &self.hosts,
+            &self.groups,
+            location,
+            &self.filter,
+            self.sort,
+            &self.activity,
+        );
+        self.ensure_activity(cx);
         self.update_search_target(cx);
         // Force a rebuild of the rows on the next render.
         self.layout_key = (0, 0, 0);
@@ -699,7 +780,8 @@ impl HostsScreen {
 
     fn update_search_target(&mut self, cx: &mut Context<Self>) {
         let text = self.filter.text().trim();
-        let target = if text.is_empty() {
+        let structured = hosts_view::structured(text);
+        let target = if text.is_empty() || structured {
             SearchTarget::None
         } else if let Some(host) = exact_match(&self.hosts, text) {
             SearchTarget::Saved(host)
@@ -798,10 +880,15 @@ impl HostsScreen {
             return;
         }
         self.last_click = None;
-        self.open_group(id, cx);
+        self.open_group(id, window, cx);
     }
 
-    fn open_group(&mut self, id: Uuid, cx: &mut Context<Self>) {
+    fn open_group(&mut self, id: Uuid, window: &mut Window, cx: &mut Context<Self>) {
+        if self.filter.text().trim().eq_ignore_ascii_case("is:group") {
+            self.filter.set_text("");
+            self.search
+                .update(cx, |field, cx| field.set_value("", window, cx));
+        }
         self.state
             .update(cx, |state, cx| state.set_location(Some(id), cx));
     }
@@ -821,7 +908,7 @@ impl HostsScreen {
                 }
                 cx.stop_propagation();
                 if let Some(group) = selection.single().filter(|id| self.is_group(*id)) {
-                    self.open_group(group, cx);
+                    self.open_group(group, window, cx);
                 } else {
                     let hosts: Vec<Uuid> = self
                         .selected_on_screen(cx)
@@ -829,6 +916,24 @@ impl HostsScreen {
                         .filter(|id| !self.is_group(*id))
                         .collect();
                     self.connect_primary(&hosts, false, cx);
+                }
+            }
+            "s" | "n" | "f" | "c" => {
+                let ids = self
+                    .selected_on_screen(cx)
+                    .into_iter()
+                    .filter(|id| !self.is_group(*id))
+                    .collect::<Vec<_>>();
+                let command = match keystroke.key.as_str() {
+                    "s" => MenuCommand::ConnectSftp,
+                    "n" => MenuCommand::ConnectNewWindow,
+                    "f" => MenuCommand::Patch(menu::HostField::Favorite),
+                    "c" if ids.len() == 1 => MenuCommand::CopyAddress,
+                    _ => return,
+                };
+                if !ids.is_empty() {
+                    cx.stop_propagation();
+                    self.run_command(command, ids, window, cx);
                 }
             }
             "e" => {
@@ -891,6 +996,12 @@ impl HostsScreen {
         if target >= groups {
             cx.emit(HostsEvent::OpenHost(id));
         }
+        cx.notify();
+    }
+
+    #[cfg(feature = "screenshots")]
+    pub(crate) fn reveal_first_host(&mut self, cx: &mut Context<Self>) {
+        self.reveal = self.visible_host_ids().first().copied();
         cx.notify();
     }
 
@@ -982,7 +1093,9 @@ impl HostsScreen {
             }
             Err(error) => {
                 tracing::warn!(code = error.code(), "quick-connect host not saved");
-                cx.emit(HostsEvent::Toast(strings::FAILED.into()));
+                cx.emit(HostsEvent::Toast(
+                    crate::language::label(strings::FAILED).into(),
+                ));
                 None
             }
         }
@@ -1055,8 +1168,8 @@ impl HostsScreen {
     /// Opens a local terminal tab, or asks the shell for the Serial dialog.
     fn open_local(&mut self, kind: SessionKind, cx: &mut Context<Self>) {
         let title = match kind {
-            SessionKind::Serial => strings::SERIAL,
-            _ => strings::TERMINAL,
+            SessionKind::Serial => crate::language::label(strings::SERIAL),
+            _ => crate::language::label(strings::TERMINAL),
         };
         cx.emit(HostsRequest::OpenSession(SessionRequest {
             kind,
@@ -1115,7 +1228,7 @@ impl HostsScreen {
         let all_in = |parent: Option<Uuid>| parents.len() == 1 && parents.contains(&parent);
         let mut targets = vec![menu::MoveTarget {
             group: None,
-            name: strings::MENU_TOP_LEVEL.to_owned(),
+            name: crate::language::label(strings::MENU_TOP_LEVEL).to_owned(),
             depth: 0,
             enabled: !all_in(None),
         }];
@@ -1148,16 +1261,36 @@ impl HostsScreen {
         let alt = window.modifiers().alt;
         match command {
             MenuCommand::QuickConnect => self.connect_primary(&hosts, alt, cx),
+            MenuCommand::ConnectNewWindow => self.connect_primary(&hosts, true, cx),
+            MenuCommand::CopyAddress => {
+                if let [id] = hosts.as_slice()
+                    && let Some(host) = self.host(*id)
+                {
+                    cx.write_to_clipboard(ClipboardItem::new_string(host.address.clone()));
+                    cx.emit(HostsEvent::Toast(
+                        crate::language::tr("Address copied", "Адрес скопирован").into(),
+                    ));
+                }
+            }
             MenuCommand::ConnectSsh => self.connect_hosts(&hosts, SessionKind::Ssh, alt, cx),
             MenuCommand::ConnectSftp => self.connect_hosts(&hosts, SessionKind::Sftp, alt, cx),
             MenuCommand::ConnectTelnet => self.connect_hosts(&hosts, SessionKind::Telnet, alt, cx),
+            MenuCommand::Patch(field) => {
+                batch::open(self.state.clone(), hosts, Some(field), window, cx)
+            }
+            MenuCommand::EditMultiple => batch::open(self.state.clone(), hosts, None, window, cx),
             MenuCommand::EditHost => {
                 if let [id] = hosts.as_slice() {
                     cx.emit(HostsRequest::EditHost(*id));
                 }
             }
             MenuCommand::Collaborate | MenuCommand::MoveToVault => {
-                dialogs::open_placeholder("vault-dialog", strings::MOVE_OR_COPY_TITLE, window, cx);
+                dialogs::open_placeholder(
+                    "vault-dialog",
+                    crate::language::label(strings::MOVE_OR_COPY_TITLE),
+                    window,
+                    cx,
+                );
             }
             MenuCommand::MoveTo(group) => self.move_records(records, group, cx),
             MenuCommand::CopyTo(group) => self.copy_hosts(hosts, group, cx),
@@ -1174,13 +1307,15 @@ impl HostsScreen {
                     cx.write_to_clipboard(ClipboardItem::new_string(format!(
                         "shellpp://host/{id}"
                     )));
-                    cx.emit(HostsEvent::Toast(strings::LINK_COPIED.into()));
+                    cx.emit(HostsEvent::Toast(
+                        crate::language::label(strings::LINK_COPIED).into(),
+                    ));
                 }
             }
             MenuCommand::Remove => self.confirm_remove(records, window, cx),
             MenuCommand::OpenGroup => {
                 if let [id] = records.as_slice() {
-                    self.open_group(*id, cx);
+                    self.open_group(*id, window, cx);
                 }
             }
             MenuCommand::EditGroup => {
@@ -1206,7 +1341,9 @@ impl HostsScreen {
             }
             Err(error) => {
                 tracing::warn!(code = error.code(), "duplicate failed");
-                cx.emit(HostsEvent::Toast(strings::FAILED.into()));
+                cx.emit(HostsEvent::Toast(
+                    crate::language::label(strings::FAILED).into(),
+                ));
             }
         }
     }
@@ -1226,7 +1363,9 @@ impl HostsScreen {
             }
             Err(error) => {
                 tracing::warn!(code = error.code(), "move failed");
-                cx.emit(HostsEvent::Toast(strings::FAILED.into()));
+                cx.emit(HostsEvent::Toast(
+                    crate::language::label(strings::FAILED).into(),
+                ));
             }
         }
     }
@@ -1306,7 +1445,7 @@ impl HostsScreen {
                     Ok(view) => strings::added_to_workspace(&view.name),
                     Err(error) => {
                         tracing::info!(code = error.code(), "workspace not saved");
-                        strings::FAILED.to_owned()
+                        crate::language::label(strings::FAILED).to_owned()
                     }
                 };
                 cx.emit(HostsEvent::Toast(message.into()));
@@ -1360,7 +1499,9 @@ impl HostsScreen {
             }
             Err(error) => {
                 tracing::warn!(code = error.code(), "copy failed");
-                cx.emit(HostsEvent::Toast(strings::FAILED.into()));
+                cx.emit(HostsEvent::Toast(
+                    crate::language::label(strings::FAILED).into(),
+                ));
             }
         }
     }
@@ -1404,7 +1545,7 @@ impl HostsScreen {
                     message: strings::removed(name.as_deref(), count).into(),
                     action: ToastAction {
                         id: "toast-undo".into(),
-                        label: strings::UNDO.into(),
+                        label: crate::language::label(strings::UNDO).into(),
                         run: Rc::new(move |_, cx| {
                             let deleted = deleted.clone();
                             if let Err(error) =
@@ -1418,7 +1559,9 @@ impl HostsScreen {
             }
             Err(error) => {
                 tracing::warn!(code = error.code(), "remove failed");
-                cx.emit(HostsEvent::Toast(strings::FAILED.into()));
+                cx.emit(HostsEvent::Toast(
+                    crate::language::label(strings::FAILED).into(),
+                ));
             }
         }
     }
@@ -1500,7 +1643,9 @@ impl HostsScreen {
         });
         if let Err(error) = result {
             tracing::warn!(code = error.code(), "reorder failed");
-            cx.emit(HostsEvent::Toast(strings::FAILED.into()));
+            cx.emit(HostsEvent::Toast(
+                crate::language::label(strings::FAILED).into(),
+            ));
         }
     }
 }

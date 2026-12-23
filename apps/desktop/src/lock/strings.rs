@@ -18,6 +18,9 @@ pub const TOO_SHORT: &str = "At least 8 characters";
 pub const PASSWORDS_DIFFER: &str = "Passwords do not match";
 /// After "Start with a new vault": where the old data went.
 pub fn archived_note(file_name: &str) -> String {
+    if crate::language::russian_ui() {
+        return format!("Прежние данные сохранены в файле {file_name}.");
+    }
     format!("Your previous data file was kept as {file_name}.")
 }
 
@@ -30,6 +33,9 @@ pub const STRENGTH_STRONG: &str = "Strong";
 
 /// "Strength: Good".
 pub fn strength_label(level: &str) -> String {
+    if crate::language::russian_ui() {
+        return format!("Защита: {level}");
+    }
     format!("Strength: {level}")
 }
 
@@ -44,6 +50,13 @@ pub const FAILED: &str = "Something went wrong. Try again.";
 
 /// "Too many attempts. Try again in 0:05."
 pub fn retry_in(seconds: u64) -> String {
+    if crate::language::russian_ui() {
+        return format!(
+            "Слишком много попыток. Повторите через {}:{:02}.",
+            seconds / 60,
+            seconds % 60
+        );
+    }
     format!(
         "Too many attempts. Try again in {}:{:02}.",
         seconds / 60,

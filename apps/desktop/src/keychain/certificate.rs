@@ -47,9 +47,9 @@ pub fn error_text(error: &CoreError) -> &'static str {
                 .iter()
                 .any(|field| field.reason == ValidationReason::MissingRef) =>
         {
-            strings::CERTIFICATE_NO_KEY
+            crate::language::label(strings::CERTIFICATE_NO_KEY)
         }
-        _ => strings::CERTIFICATE_INVALID,
+        _ => crate::language::label(strings::CERTIFICATE_INVALID),
     }
 }
 
@@ -138,7 +138,7 @@ impl CertificateForm {
             let _ = this.update_in(cx, |this, window, cx| match text {
                 Some(text) => this.set_text(&text, window, cx),
                 None => {
-                    this.error = Some(strings::CERTIFICATE_INVALID);
+                    this.error = Some(crate::language::label(strings::CERTIFICATE_INVALID));
                     cx.notify();
                 }
             });
@@ -158,9 +158,12 @@ impl Render for CertificateForm {
                 div()
                     .text_size(metrics::FONT_SIZE_TITLE)
                     .font_weight(FontWeight::SEMIBOLD)
-                    .child(strings::CERTIFICATE_DIALOG_TITLE),
+                    .child(crate::language::label(strings::CERTIFICATE_DIALOG_TITLE)),
             )
-            .child(widgets::caption(strings::CERTIFICATE_HINT, cx))
+            .child(widgets::caption(
+                crate::language::label(strings::CERTIFICATE_HINT),
+                cx,
+            ))
             .child(
                 div().h(metrics::rpx(140.)).child(
                     Textarea::new(&self.text)
@@ -181,7 +184,7 @@ impl Render for CertificateForm {
                     .gap(metrics::SPACE_2)
                     .child(
                         ControlButton::new("kc-certificate-file", ControlKind::Neutral)
-                            .label(strings::CHOOSE_FILE)
+                            .label(crate::language::label(strings::CHOOSE_FILE))
                             .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
                                 this.browse(window, cx)
                             })),
@@ -189,12 +192,12 @@ impl Render for CertificateForm {
                     .child(div().flex_1())
                     .child(
                         ControlButton::new("kc-certificate-cancel", ControlKind::Neutral)
-                            .label(strings::EXPORT_CANCEL)
+                            .label(crate::language::label(strings::EXPORT_CANCEL))
                             .on_click(|_: &ClickEvent, window, cx| window.close_dialog(cx)),
                     )
                     .child(
                         ControlButton::new("kc-certificate-add", ControlKind::Accent)
-                            .label(strings::CERTIFICATE_ADD)
+                            .label(crate::language::label(strings::CERTIFICATE_ADD))
                             .disabled(empty)
                             .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
                                 if this.add(window, cx) {

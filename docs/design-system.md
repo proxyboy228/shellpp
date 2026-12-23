@@ -28,15 +28,15 @@ Changes made by the stage 0 decisions (`docs/decisions.md`, 24–26) are marked
 
 | Token | Purpose | Dark | Light |
 |---|---|---|---|
-| `--bg-base` | window background, top bar with tabs | `#121211` | `#F2F1EC` |
-| `--bg-sidebar` | sidebar | `#171716` | `#ECEBE5` |
-| `--bg-surface` | main content area | `#1B1B19` | `#F8F7F3` |
-| `--bg-raised` | cards, details panel blocks | `#242422` | `#FFFFFF` |
-| `--bg-raised-hover` | hover over a card, row or button | `#2C2C29` | `#F0EFEA` |
-| `--bg-pressed` | pressed card, row or button [decision] | `#343431` | `#EDECE6` |
-| `--bg-input` | input fields inside blocks | `#1E1E1C` | `#F6F5F1` |
-| `--bg-overlay` | menus, dropdowns, modal windows, toasts | `#2A2A27` | `#FFFFFF` |
-| `--bg-overlay-hover` | hover over a menu or dropdown item [decision] | `#333330` | `#F0EFEA` |
+| `--bg-base` | window background, top bar with tabs | `#111315` | `#F2F1EC` |
+| `--bg-sidebar` | sidebar | `#17191C` | `#ECEBE5` |
+| `--bg-surface` | main content area | `#1C1F23` | `#F8F7F3` |
+| `--bg-raised` | cards, details panel blocks | `#22262B` | `#FFFFFF` |
+| `--bg-raised-hover` | hover over a card, row or button | `#292E34` | `#F0EFEA` |
+| `--bg-pressed` | pressed card, row or button [decision] | `#32383F` | `#EDECE6` |
+| `--bg-input` | input fields inside blocks | `#191D21` | `#F6F5F1` |
+| `--bg-overlay` | menus, dropdowns, modal windows, toasts | `#24292E` | `#FFFFFF` |
+| `--bg-overlay-hover` | hover over a menu or dropdown item [decision] | `#30363D` | `#F0EFEA` |
 | `--scrim` | dimming under a modal window | `rgba(0,0,0,0.55)` | `rgba(28,28,26,0.35)` |
 
 - The seven base surfaces are `--bg-base`, `--bg-sidebar`, `--bg-surface`,
@@ -53,17 +53,17 @@ Changes made by the stage 0 decisions (`docs/decisions.md`, 24–26) are marked
 
 | Token | Purpose | Dark | Light |
 |---|---|---|---|
-| `--border-subtle` | dividers, card borders, progress track | `#2F2F2C` | `#E2E0D9` |
-| `--border-strong` | field borders, menu dividers, chip borders, off toggle track | `#3E3E3A` | `#CBC8BF` |
+| `--border-subtle` | dividers, card borders, progress track | `#30353B` | `#E2E0D9` |
+| `--border-strong` | field borders, menu dividers, chip borders, off toggle track | `#474F58` | `#CBC8BF` |
 
 ### 2.3 Text
 
 | Token | Purpose | Dark | Light |
 |---|---|---|---|
-| `--text-primary` | primary text | `#EDEDE8` | `#1C1C1A` |
-| `--text-secondary` | card subtitles, captions, table columns, icons | `#A6A59E` | `#5A5953` |
-| `--text-muted` | placeholders, secondary captions | `#76756F` | `#88867F` [decision] |
-| `--text-disabled` | text of inactive menu items only (see 6) [decision] | `#55554F` | `#B3B1A9` |
+| `--text-primary` | primary text | `#E8EAED` | `#1C1C1A` |
+| `--text-secondary` | card subtitles, captions, table columns, icons | `#AEB6C2` | `#5A5953` |
+| `--text-muted` | placeholders, secondary captions | `#969FAB` | `#88867F` [decision] |
+| `--text-disabled` | text of inactive menu items only (see 6) [decision] | `#69717C` | `#B3B1A9` |
 
 - Light `--text-muted` was `#8C8A83` (2.89:1 on `--bg-sidebar`). The new value
   has at least 3.05:1 on every base surface. [decision]
@@ -72,13 +72,13 @@ Changes made by the stage 0 decisions (`docs/decisions.md`, 24–26) are marked
 
 | Token | Purpose | Dark | Light |
 |---|---|---|---|
-| `--accent` | primary button (Connect, Run, Continue), card selection, enabled toggle, active tab bar, progress | `#2EC4A6` | `#13856E` [decision] |
+| `--accent` | primary button (Connect, Run, Continue), card selection, enabled toggle, active tab bar, progress | `#20B89A` | `#13856E` [decision] |
 | `--accent-hover` | hover | `#4FD3B9` | `#0F7461` [decision] |
 | `--accent-pressed` | press | `#23A68C` | `#0B6051` [decision] |
-| `--accent-subtle` | background of the active navigation item, the selected row, the active filter chip | `rgba(46,196,166,0.14)` | `rgba(19,133,110,0.10)` [decision] |
+| `--accent-subtle` | background of the active navigation item, the selected row, the active filter chip | `rgba(32,184,154,0.14)` | `rgba(19,133,110,0.10)` [decision] |
 | `--accent-text` | links and text buttons ("Add targets", "Share this host") | `#5AD6BE` | `#0F7461` [decision] |
 | `--text-on-accent` | text on a button with an `--accent` background | `#08201B` | `#FFFFFF` |
-| `--focus-ring` | focus outline: 2 px, 2 px offset | `#2EC4A6` | `#13856E` [decision] |
+| `--focus-ring` | focus outline: 2 px, 2 px offset | `#20B89A` | `#13856E` [decision] |
 
 - Light `--accent` and `--focus-ring` were `#13866F`: white text on it is
   4.4994:1, which passes only after rounding. On `#13856E` it is 4.56:1. [decision]
@@ -91,10 +91,10 @@ Changes made by the stage 0 decisions (`docs/decisions.md`, 24–26) are marked
 
 | Token | Purpose | Dark | Light |
 |---|---|---|---|
-| `--danger` | Delete, Remove, Close in menus, errors | `#F0665E` [decision] | `#C0392F` |
+| `--danger` | Delete, Remove, Close in menus, errors | `#F06B72` [decision] | `#C0392F` |
 | `--danger-hover` | dangerous action under the pointer: text, or the danger button background | `#F57E77` | `#A33027` |
 | `--danger-pressed` | pressed danger button [decision] | `#ED4A41` | `#852720` |
-| `--danger-subtle` | background of blocking warnings (host key change) | `rgba(240,102,94,0.14)` [decision] | `rgba(192,57,47,0.10)` |
+| `--danger-subtle` | background of blocking warnings (host key change) | `rgba(240,107,114,0.14)` [decision] | `rgba(192,57,47,0.10)` |
 | `--text-on-danger` | text on a button with a `--danger` background [decision] | `#08201B` | `#FFFFFF` |
 | `--warning` | warnings, "connecting" | `#E3B04B` | `#8D620B` [decision] |
 | `--warning-subtle` | warning background | `rgba(227,176,75,0.14)` | `rgba(141,98,11,0.10)` [decision] |
@@ -241,7 +241,7 @@ theme file. Colors are `#RRGGBB`; `selection` is `#RRGGBBAA` and is drawn over
 
 | Category | Dark background | Light background |
 |---|---|---|
-| Error | `#F0665E` | `#C0392F` |
+| Error | `#F06B72` | `#C0392F` |
 | Warning | `#E3B04B` | `#8D620B` |
 | OK | `#7CC46F` | `#36782F` |
 | Info | `#7AA9DB` | `#2E6AA6` |

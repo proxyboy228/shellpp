@@ -31,7 +31,7 @@ use crate::theme::{self, metrics, palette};
 
 /// Horizontal padding of the content (`--space-5`), as on the Hosts screen.
 pub(super) const CONTENT_PADDING: gpui::Rems = metrics::SPACE_5;
-/// A card holds three lines: title, summary, status.
+/// A card holds at least three lines: title, summary, status.
 const CARD_HEIGHT: gpui::Rems = metrics::rpx(80.);
 const SEARCH_MIN_WIDTH: gpui::Rems = metrics::rpx(160.);
 const SEARCH_MAX_WIDTH: gpui::Rems = metrics::rpx(320.);
@@ -77,7 +77,7 @@ fn tone_color(tone: StatusTone, cx: &App) -> Color {
 }
 
 /// The status indicator: a dot and the words.
-/// A card cuts it to one line; the panel shows all of it (`wrap`).
+/// The panel and error cards show the full message.
 fn status_line(
     id: SharedString,
     tone: StatusTone,
@@ -142,9 +142,9 @@ fn card_menu(
     let edit = screen.clone();
     let duplicate = screen.clone();
     let (toggle_id, toggle_label) = if started {
-        ("fwd-menu-stop", strings::STOP)
+        ("fwd-menu-stop", crate::language::label(strings::STOP))
     } else {
-        ("fwd-menu-start", strings::START)
+        ("fwd-menu-start", crate::language::label(strings::START))
     };
     menu.min_w(px(200.))
         .item(
@@ -154,14 +154,26 @@ fn card_menu(
                 }),
         )
         .item(
-            PopupMenuItem::element(|_, cx| menu_item("fwd-menu-edit", strings::EDIT, false, cx))
-                .on_click(move |_, window, cx| {
-                    let _ = edit.update(cx, |screen, cx| screen.select(Some(id), window, cx));
-                }),
+            PopupMenuItem::element(|_, cx| {
+                menu_item(
+                    "fwd-menu-edit",
+                    crate::language::label(strings::EDIT),
+                    false,
+                    cx,
+                )
+            })
+            .on_click(move |_, window, cx| {
+                let _ = edit.update(cx, |screen, cx| screen.select(Some(id), window, cx));
+            }),
         )
         .item(
             PopupMenuItem::element(|_, cx| {
-                menu_item("fwd-menu-duplicate", strings::DUPLICATE, false, cx)
+                menu_item(
+                    "fwd-menu-duplicate",
+                    crate::language::label(strings::DUPLICATE),
+                    false,
+                    cx,
+                )
             })
             .on_click(move |_, window, cx| {
                 let _ = duplicate.update(cx, |screen, cx| screen.duplicate(id, window, cx));
@@ -169,10 +181,17 @@ fn card_menu(
         )
         .separator()
         .item(
-            PopupMenuItem::element(|_, cx| menu_item("fwd-menu-remove", strings::REMOVE, true, cx))
-                .on_click(move |_, window, cx| {
-                    let _ = screen.update(cx, |screen, cx| screen.confirm_remove(id, window, cx));
-                }),
+            PopupMenuItem::element(|_, cx| {
+                menu_item(
+                    "fwd-menu-remove",
+                    crate::language::label(strings::REMOVE),
+                    true,
+                    cx,
+                )
+            })
+            .on_click(move |_, window, cx| {
+                let _ = screen.update(cx, |screen, cx| screen.confirm_remove(id, window, cx));
+            }),
         )
 }
 
@@ -197,7 +216,7 @@ pub(super) fn open_remove_confirmation(
                 div()
                     .text_size(metrics::FONT_SIZE_TITLE)
                     .font_weight(FontWeight::SEMIBOLD)
-                    .child(strings::REMOVE_TITLE),
+                    .child(crate::language::label(strings::REMOVE_TITLE)),
             )
             .child(
                 div()
@@ -218,12 +237,12 @@ pub(super) fn open_remove_confirmation(
                     .gap(metrics::SPACE_2)
                     .child(
                         ControlButton::new("fwd-remove-cancel", ControlKind::Neutral)
-                            .label(strings::CANCEL)
+                            .label(crate::language::label(strings::CANCEL))
                             .on_click(|_, window, cx| window.close_dialog(cx)),
                     )
                     .child(
                         ControlButton::new("fwd-remove-confirm", ControlKind::Danger)
-                            .label(strings::REMOVE)
+                            .label(crate::language::label(strings::REMOVE))
                             .on_click(move |_, window, cx| {
                                 window.close_dialog(cx);
                                 confirm(window, cx);
@@ -295,21 +314,29 @@ impl ForwardingScreen {
         // The main part is the wizard (8.3); the menu skips it.
         let new_rule = ControlButton::new("fwd-new", ControlKind::Neutral)
             .icon(Lucide::Plus)
-            .label(strings::NEW_RULE)
+            .label(crate::language::label(strings::NEW_RULE))
             .rounded_sides(true, false)
             .on_click(cx.listener(|this, _: &ClickEvent, window, cx| this.new_wizard(window, cx)));
         let new_menu = ControlButton::new("fwd-new-menu", ControlKind::Neutral)
             .icon(IconName::ChevronDown)
-            .tooltip(strings::NEW_RULE_MENU)
+            .tooltip(crate::language::label(strings::NEW_RULE_MENU))
             .rounded_sides(false, true)
             .dropdown_menu(move |mut menu, _, cx| {
                 menu = menu.min_w(metrics::scaled(220., cx));
                 for (id, label, kind) in [
-                    ("fwd-new-local", strings::NEW_LOCAL, ForwardType::Local),
-                    ("fwd-new-remote", strings::NEW_REMOTE, ForwardType::Remote),
+                    (
+                        "fwd-new-local",
+                        crate::language::label(strings::NEW_LOCAL),
+                        ForwardType::Local,
+                    ),
+                    (
+                        "fwd-new-remote",
+                        crate::language::label(strings::NEW_REMOTE),
+                        ForwardType::Remote,
+                    ),
                     (
                         "fwd-new-dynamic",
-                        strings::NEW_DYNAMIC,
+                        crate::language::label(strings::NEW_DYNAMIC),
                         ForwardType::Dynamic,
                     ),
                 ] {
@@ -369,7 +396,10 @@ impl ForwardingScreen {
         let hover = theme.secondary_hover;
         let pressed = theme.secondary_active;
         let (tone, text) = if self.is_starting(id) {
-            (StatusTone::Busy, strings::STARTING.to_owned())
+            (
+                StatusTone::Busy,
+                crate::language::label(strings::STARTING).to_owned(),
+            )
         } else {
             status_text(self.status(id))
         };
@@ -380,11 +410,12 @@ impl ForwardingScreen {
             .relative()
             .flex_none()
             .w(metrics::rpx(width))
-            .h(CARD_HEIGHT)
+            .min_h(CARD_HEIGHT)
             .flex()
             .items_center()
             .gap(metrics::SPACE_3)
             .px(metrics::SPACE_3)
+            .py(metrics::SPACE_2)
             .rounded(metrics::RADIUS_CARD)
             .bg(theme.secondary)
             .border_1()
@@ -417,7 +448,13 @@ impl ForwardingScreen {
                             .truncate()
                             .child(rule.summary.clone()),
                     )
-                    .child(status_line(status_id(id), tone, text, false, cx)),
+                    .child(status_line(
+                        status_id(id),
+                        tone,
+                        text,
+                        tone == StatusTone::Error,
+                        cx,
+                    )),
             )
             // Sync kept another version of the rule (UI 13.6).
             .when(
@@ -465,9 +502,17 @@ impl ForwardingScreen {
         let theme = cx.theme();
         let none = self.items.is_empty();
         let (id, title, body) = if none {
-            ("fwd-empty", strings::EMPTY_TITLE, Some(strings::EMPTY_BODY))
+            (
+                "fwd-empty",
+                crate::language::label(strings::EMPTY_TITLE),
+                Some(crate::language::label(strings::EMPTY_BODY)),
+            )
         } else {
-            ("fwd-no-matches", strings::NO_MATCHES, None)
+            (
+                "fwd-no-matches",
+                crate::language::label(strings::NO_MATCHES),
+                None,
+            )
         };
         v_flex()
             .id(id)
@@ -500,7 +545,7 @@ impl ForwardingScreen {
                     h_flex().pt(metrics::SPACE_2).child(
                         ControlButton::new("fwd-empty-new", ControlKind::Accent)
                             .icon(Lucide::Plus)
-                            .label(strings::NEW_RULE)
+                            .label(crate::language::label(strings::NEW_RULE))
                             .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
                                 this.new_wizard(window, cx)
                             })),
@@ -572,8 +617,8 @@ impl ForwardingScreen {
         let mode = form.read(cx).mode();
         let screen = cx.entity().downgrade();
         let title = match mode {
-            FormMode::New => strings::PANEL_NEW,
-            FormMode::Edit(_) => strings::PANEL_EDIT,
+            FormMode::New => crate::language::label(strings::PANEL_NEW),
+            FormMode::Edit(_) => crate::language::label(strings::PANEL_EDIT),
         };
         let edited = match mode {
             FormMode::Edit(id) => self.rule(id).map(|_| id),
@@ -594,18 +639,21 @@ impl ForwardingScreen {
         let status = edited.map(|id| {
             let started = self.is_running(id);
             let (tone, text) = if self.is_starting(id) {
-                (StatusTone::Busy, strings::STARTING.to_owned())
+                (
+                    StatusTone::Busy,
+                    crate::language::label(strings::STARTING).to_owned(),
+                )
             } else {
                 status_text(self.status(id))
             };
             let button = if started {
                 ControlButton::new("fwd-panel-stop", ControlKind::Neutral)
                     .icon(Lucide::Square)
-                    .label(strings::STOP)
+                    .label(crate::language::label(strings::STOP))
             } else {
                 ControlButton::new("fwd-panel-start", ControlKind::Neutral)
                     .icon(Lucide::Play)
-                    .label(strings::START)
+                    .label(crate::language::label(strings::START))
             };
             crate::panels::widgets::block("fwd-panel-status", None, cx).child(
                 h_flex()
@@ -635,7 +683,7 @@ impl ForwardingScreen {
         let back = step.filter(|step| *step != super::Step::Type).map(|_| {
             let form = form.clone();
             ControlButton::new("fwd-wizard-back", ControlKind::Neutral)
-                .label(strings::BACK)
+                .label(crate::language::label(strings::BACK))
                 .on_click(move |_, _, cx| form.update(cx, |form, cx| form.back(cx)))
         });
         let wizard_buttons: Option<Vec<ControlButton>> = step.filter(|_| !last_step).map(|step| {
@@ -644,14 +692,14 @@ impl ForwardingScreen {
                 let form = form.clone();
                 buttons.push(
                     ControlButton::new("fwd-wizard-skip", ControlKind::Neutral)
-                        .label(strings::SKIP_WIZARD)
+                        .label(crate::language::label(strings::SKIP_WIZARD))
                         .on_click(move |_, _, cx| form.update(cx, |form, cx| form.skip_wizard(cx))),
                 );
             }
             let form = form.clone();
             buttons.push(
                 ControlButton::new("fwd-wizard-next", ControlKind::Accent)
-                    .label(strings::CONTINUE)
+                    .label(crate::language::label(strings::CONTINUE))
                     .on_click(move |_, _, cx| {
                         form.update(cx, |form, cx| {
                             form.next(cx);
@@ -665,19 +713,19 @@ impl ForwardingScreen {
             None => match mode {
                 FormMode::New => vec![
                     ControlButton::new("fwd-create", ControlKind::Neutral)
-                        .label(strings::CREATE)
+                        .label(crate::language::label(strings::CREATE))
                         .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
                             this.save(false, window, cx)
                         })),
                     ControlButton::new("fwd-create-start", ControlKind::Accent)
-                        .label(strings::CREATE_AND_START)
+                        .label(crate::language::label(strings::CREATE_AND_START))
                         .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
                             this.save(true, window, cx)
                         })),
                 ],
                 FormMode::Edit(_) => vec![
                     ControlButton::new("fwd-save", ControlKind::Accent)
-                        .label(strings::SAVE)
+                        .label(crate::language::label(strings::SAVE))
                         .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
                             this.save(false, window, cx)
                         })),
@@ -705,7 +753,7 @@ impl ForwardingScreen {
                 .cursor_default()
                 .hover(move |style| style.bg(hover).text_color(danger_hover))
                 .active(move |style| style.bg(pressed).text_color(danger_hover))
-                .child(strings::REMOVE)
+                .child(crate::language::label(strings::REMOVE))
                 .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
                     this.confirm_remove(id, window, cx)
                 }))

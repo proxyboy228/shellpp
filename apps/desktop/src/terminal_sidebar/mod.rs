@@ -103,10 +103,10 @@ impl SidebarTab {
 
     pub fn label(self) -> &'static str {
         match self {
-            SidebarTab::Tools => strings::TOOLS,
-            SidebarTab::Snippets => strings::SNIPPETS,
-            SidebarTab::History => strings::HISTORY,
-            SidebarTab::Appearance => strings::APPEARANCE,
+            SidebarTab::Tools => crate::language::label(strings::TOOLS),
+            SidebarTab::Snippets => crate::language::label(strings::SNIPPETS),
+            SidebarTab::History => crate::language::label(strings::HISTORY),
+            SidebarTab::Appearance => crate::language::label(strings::APPEARANCE),
         }
     }
 

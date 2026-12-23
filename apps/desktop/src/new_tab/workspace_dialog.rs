@@ -28,14 +28,20 @@ pub fn open(
     save: impl Fn(String, &mut Window, &mut App) -> bool + 'static,
 ) {
     let (title, button) = if rename {
-        (strings::RENAME_WORKSPACE, strings::RENAME)
+        (
+            crate::language::label(strings::RENAME_WORKSPACE),
+            crate::language::label(strings::RENAME),
+        )
     } else {
-        (strings::CREATE_WORKSPACE, strings::CREATE)
+        (
+            crate::language::label(strings::CREATE_WORKSPACE),
+            crate::language::label(strings::CREATE),
+        )
     };
     let input: Entity<InputState> = cx.new(|cx| {
         InputState::new(window, cx)
             .default_value(name)
-            .placeholder(strings::WORKSPACE_NAME_PLACEHOLDER)
+            .placeholder(crate::language::label(strings::WORKSPACE_NAME_PLACEHOLDER))
     });
     input.update(cx, |input, cx| input.focus(window, cx));
     let save = Rc::new(save);
@@ -78,20 +84,23 @@ pub fn open(
                     .flex()
                     .flex_col()
                     .gap(metrics::SPACE_2)
-                    .child(widgets::caption(strings::WORKSPACE_HINT, cx))
+                    .child(widgets::caption(
+                        crate::language::label(strings::WORKSPACE_HINT),
+                        cx,
+                    ))
                     .child(widgets::field(
-                        strings::WORKSPACE_NAME,
+                        crate::language::label(strings::WORKSPACE_NAME),
                         widgets::text_input(&input, "workspace-name", missing.get(), window, cx),
                         None,
                         cx,
                     ))
                     .when(missing.get(), |this| {
-                        this.child(
-                            div()
-                                .id("workspace-name-error")
-                                .test_support()
-                                .child(widgets::error_text(strings::WORKSPACE_NAME_NEEDED, cx)),
-                        )
+                        this.child(div().id("workspace-name-error").test_support().child(
+                            widgets::error_text(
+                                crate::language::label(strings::WORKSPACE_NAME_NEEDED),
+                                cx,
+                            ),
+                        ))
                     }),
             )
             .on_ok(move |_, window, cx| {
@@ -105,7 +114,7 @@ pub fn open(
                     .gap(metrics::SPACE_2)
                     .child(
                         ControlButton::new("workspace-cancel", ControlKind::Neutral)
-                            .label(strings::CANCEL)
+                            .label(crate::language::label(strings::CANCEL))
                             .on_click(|_, window, cx| window.close_dialog(cx)),
                     )
                     .child(

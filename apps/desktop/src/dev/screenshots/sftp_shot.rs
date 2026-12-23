@@ -322,6 +322,14 @@ pub fn check(
     let shown = cx
         .update_window(handle, |_, window, cx| {
             window.render_frame(cx);
+            if shot == ShotState::SftpLocal {
+                let Some(name) = window.try_find("sftp-left-column-name") else {
+                    return false;
+                };
+                if crate::theme::metrics::unscaled(name.bounds().size.width, cx).as_f32() < 140. {
+                    return false;
+                }
+            }
             window.try_find(wanted).is_some_and(|found| found.visible())
         })
         .map_err(|_| ScreenshotError::WindowClosed)?;

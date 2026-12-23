@@ -154,12 +154,12 @@ impl Source {
 
     fn label(self) -> &'static str {
         match self {
-            Self::SshConfig => strings::SOURCE_SSH_CONFIG,
-            Self::Json => strings::SOURCE_JSON,
-            Self::KnownHosts => strings::SOURCE_KNOWN_HOSTS,
-            Self::Putty => strings::SOURCE_PUTTY,
-            Self::Csv => strings::SOURCE_CSV,
-            Self::Termix => strings::SOURCE_TERMIX,
+            Self::SshConfig => crate::language::label(strings::SOURCE_SSH_CONFIG),
+            Self::Json => crate::language::label(strings::SOURCE_JSON),
+            Self::KnownHosts => crate::language::label(strings::SOURCE_KNOWN_HOSTS),
+            Self::Putty => crate::language::label(strings::SOURCE_PUTTY),
+            Self::Csv => crate::language::label(strings::SOURCE_CSV),
+            Self::Termix => crate::language::label(strings::SOURCE_TERMIX),
         }
     }
 
@@ -418,7 +418,8 @@ impl ImportSourcesDialog {
                     Ok(preview) => dialog.show_preview(preview, window, cx),
                     Err(error) => {
                         tracing::info!(code = error.code(), "putty sessions not read");
-                        dialog.putty_error = Some(strings::PUTTY_READ_FAILED);
+                        dialog.putty_error =
+                            Some(crate::language::label(strings::PUTTY_READ_FAILED));
                         dialog.step = Step::Source;
                     }
                 }
@@ -431,14 +432,14 @@ impl ImportSourcesDialog {
         let path = self.typed_path(cx);
         if path.as_os_str().is_empty() {
             self.step = Step::File {
-                error: Some(strings::FILE_MISSING),
+                error: Some(crate::language::label(strings::FILE_MISSING)),
             };
             cx.notify();
             return;
         }
         if !path.is_file() {
             self.step = Step::File {
-                error: Some(strings::FILE_NOT_FOUND),
+                error: Some(crate::language::label(strings::FILE_NOT_FOUND)),
             };
             cx.notify();
             return;
@@ -463,7 +464,7 @@ impl ImportSourcesDialog {
                     Err(error) => {
                         tracing::info!(code = error.code(), "ssh config not read");
                         dialog.step = Step::File {
-                            error: Some(strings::READ_FAILED),
+                            error: Some(crate::language::label(strings::READ_FAILED)),
                         };
                     }
                 }
@@ -528,7 +529,8 @@ impl ImportSourcesDialog {
                         Ok(summary) => Step::Summary(summary),
                         Err(error) => {
                             tracing::warn!(code = error.code(), "putty sessions not imported");
-                            dialog.putty_error = Some(strings::IMPORT_FAILED);
+                            dialog.putty_error =
+                                Some(crate::language::label(strings::IMPORT_FAILED));
                             Step::Source
                         }
                     };
@@ -559,7 +561,7 @@ impl ImportSourcesDialog {
                     Err(error) => {
                         tracing::warn!(code = error.code(), "ssh config not imported");
                         Step::File {
-                            error: Some(strings::IMPORT_FAILED),
+                            error: Some(crate::language::label(strings::IMPORT_FAILED)),
                         }
                     }
                 };
@@ -617,7 +619,7 @@ impl ImportSourcesDialog {
             .w_full()
             .gap(metrics::SPACE_3)
             .child(widgets::field(
-                strings::FILE,
+                crate::language::label(strings::FILE),
                 h_flex()
                     .w_full()
                     .gap(metrics::SPACE_2)
@@ -630,7 +632,7 @@ impl ImportSourcesDialog {
                     )))
                     .child(
                         ControlButton::new("import-browse", ControlKind::Neutral)
-                            .label(strings::BROWSE)
+                            .label(crate::language::label(strings::BROWSE))
                             .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
                                 this.browse(window, cx)
                             })),
@@ -642,9 +644,15 @@ impl ImportSourcesDialog {
                 if self.source == Source::Csv {
                     this.child(self.render_csv_file_extras(cx).into_any_element())
                 } else if self.source == Source::Termix {
-                    this.child(widgets::caption(strings::TERMIX_FILE_HINT, cx))
+                    this.child(widgets::caption(
+                        crate::language::label(strings::TERMIX_FILE_HINT),
+                        cx,
+                    ))
                 } else {
-                    this.child(widgets::caption(strings::FILE_HINT, cx))
+                    this.child(widgets::caption(
+                        crate::language::label(strings::FILE_HINT),
+                        cx,
+                    ))
                 }
             })
     }
@@ -663,8 +671,8 @@ impl ImportSourcesDialog {
         if preview.hosts.is_empty() {
             hosts = hosts.child(widgets::caption(
                 match self.source {
-                    Source::Putty => strings::PREVIEW_EMPTY_PUTTY,
-                    _ => strings::PREVIEW_EMPTY,
+                    Source::Putty => crate::language::label(strings::PREVIEW_EMPTY_PUTTY),
+                    _ => crate::language::label(strings::PREVIEW_EMPTY),
                 },
                 cx,
             ));
@@ -672,9 +680,9 @@ impl ImportSourcesDialog {
         for host in &preview.hosts {
             let alias = host.alias.clone();
             let status = match host.status {
-                ImportStatus::New => strings::STATUS_NEW,
-                ImportStatus::Exists => strings::STATUS_EXISTS,
-                ImportStatus::Error => strings::STATUS_ERROR,
+                ImportStatus::New => crate::language::label(strings::STATUS_NEW),
+                ImportStatus::Exists => crate::language::label(strings::STATUS_EXISTS),
+                ImportStatus::Error => crate::language::label(strings::STATUS_ERROR),
             };
             let mut target = host.address.clone();
             if let Some(user) = &host.username {
@@ -728,7 +736,7 @@ impl ImportSourcesDialog {
         }
         let mut body = v_flex()
             .gap(metrics::SPACE_3)
-            .child(section(strings::PREVIEW_HOSTS, cx))
+            .child(section(crate::language::label(strings::PREVIEW_HOSTS), cx))
             .child(widgets::caption(
                 strings::selected(self.chosen.len(), new_hosts),
                 cx,
@@ -742,10 +750,14 @@ impl ImportSourcesDialog {
             let mut keys = v_flex().gap(metrics::SPACE_2);
             for key in &preview.keys {
                 let status = match &key.status {
-                    KeyFileStatus::New => strings::KEY_NEW.to_owned(),
-                    KeyFileStatus::Exists => strings::KEY_EXISTS.to_owned(),
-                    KeyFileStatus::NeedsPassphrase => strings::KEY_PASSPHRASE.to_owned(),
-                    KeyFileStatus::Missing => strings::KEY_MISSING.to_owned(),
+                    KeyFileStatus::New => crate::language::label(strings::KEY_NEW).to_owned(),
+                    KeyFileStatus::Exists => crate::language::label(strings::KEY_EXISTS).to_owned(),
+                    KeyFileStatus::NeedsPassphrase => {
+                        crate::language::label(strings::KEY_PASSPHRASE).to_owned()
+                    }
+                    KeyFileStatus::Missing => {
+                        crate::language::label(strings::KEY_MISSING).to_owned()
+                    }
                     KeyFileStatus::Invalid(reason) => reason.clone(),
                 };
                 let mut row = v_flex().gap(metrics::rpx(2.)).child(
@@ -775,7 +787,7 @@ impl ImportSourcesDialog {
                 {
                     let (_, input) = &self.passphrases[index];
                     row = row.child(crate::lock::password_field(
-                        strings::PASSPHRASE,
+                        crate::language::label(strings::PASSPHRASE),
                         input,
                         passphrase_id(index),
                         false,
@@ -786,11 +798,13 @@ impl ImportSourcesDialog {
                 }
                 keys = keys.child(row);
             }
-            body = body.child(section(strings::PREVIEW_KEYS, cx)).child(keys);
+            body = body
+                .child(section(crate::language::label(strings::PREVIEW_KEYS), cx))
+                .child(keys);
             if !self.passphrases.is_empty() {
                 body = body.child(
                     Checkbox::new("import-save-passphrases")
-                        .label(strings::SAVE_PASSPHRASES)
+                        .label(crate::language::label(strings::SAVE_PASSPHRASES))
                         .checked(self.save_passphrases)
                         .on_click(cx.listener(|this, checked: &bool, _, cx| {
                             this.set_save_passphrases(*checked, cx)
@@ -804,7 +818,10 @@ impl ImportSourcesDialog {
                 problems = problems.child(widgets::caption(problem.clone(), cx));
             }
             body = body
-                .child(section(strings::PREVIEW_PROBLEMS, cx))
+                .child(section(
+                    crate::language::label(strings::PREVIEW_PROBLEMS),
+                    cx,
+                ))
                 .child(problems);
         }
         div()
@@ -858,31 +875,35 @@ impl ImportSourcesDialog {
             .test_support()
             .w_full()
             .gap(metrics::SPACE_1)
-            .child(row("import-added", strings::SUMMARY_ADDED, summary.added))
+            .child(row(
+                "import-added",
+                crate::language::label(strings::SUMMARY_ADDED),
+                summary.added,
+            ))
             .child(row(
                 "import-skipped",
-                strings::SUMMARY_SKIPPED,
+                crate::language::label(strings::SUMMARY_SKIPPED),
                 summary.skipped,
             ))
             .child(row(
                 "import-errors",
-                strings::SUMMARY_ERRORS,
+                crate::language::label(strings::SUMMARY_ERRORS),
                 summary.errors.len(),
             ))
             .child(errors)
             .child(row(
                 "import-keys-added",
-                strings::SUMMARY_KEYS_ADDED,
+                crate::language::label(strings::SUMMARY_KEYS_ADDED),
                 summary.keys_added,
             ))
             .child(row(
                 "import-keys-existing",
-                strings::SUMMARY_KEYS_EXISTING,
+                crate::language::label(strings::SUMMARY_KEYS_EXISTING),
                 summary.keys_existing,
             ))
             .child(row(
                 "import-keys-skipped",
-                strings::SUMMARY_KEYS_SKIPPED,
+                crate::language::label(strings::SUMMARY_KEYS_SKIPPED),
                 summary.keys_skipped,
             ))
             // Only when they happened: hosts left without their jump hosts
@@ -890,14 +911,14 @@ impl ImportSourcesDialog {
             .when(summary.jump_chains_left_out > 0, |this| {
                 this.child(row(
                     "import-jump-left-out",
-                    strings::SUMMARY_JUMP_LEFT_OUT,
+                    crate::language::label(strings::SUMMARY_JUMP_LEFT_OUT),
                     summary.jump_chains_left_out,
                 ))
             })
             .when(summary.commands_skipped > 0, |this| {
                 this.child(row(
                     "import-commands-skipped",
-                    strings::SUMMARY_COMMANDS_SKIPPED,
+                    crate::language::label(strings::SUMMARY_COMMANDS_SKIPPED),
                     summary.commands_skipped,
                 ))
             })
@@ -905,7 +926,7 @@ impl ImportSourcesDialog {
             .when(summary.hosts_agent_forwarding_off > 0, |this| {
                 this.child(row(
                     "import-agent-off",
-                    strings::SUMMARY_AGENT_OFF,
+                    crate::language::label(strings::SUMMARY_AGENT_OFF),
                     summary.hosts_agent_forwarding_off,
                 ))
             })
@@ -952,7 +973,7 @@ impl Render for ImportSourcesDialog {
                 .test_support()
                 .text_size(metrics::FONT_SIZE_BODY)
                 .text_color(cx.theme().muted_foreground)
-                .child(strings::READING)
+                .child(crate::language::label(strings::READING))
                 .into_any_element(),
         };
         div()
@@ -975,20 +996,20 @@ fn footer(dialog: &Entity<ImportSourcesDialog>, cx: &App) -> impl IntoElement {
     if let Step::Summary(_) | Step::CsvSummary(_) = step {
         return row.child(
             ControlButton::new("import-close", ControlKind::Accent)
-                .label(strings::CLOSE)
+                .label(crate::language::label(strings::CLOSE))
                 .on_click(|_, window, cx| window.close_dialog(cx)),
         );
     }
     let running = step == Step::Running;
     let label = match step {
-        Step::Preview => strings::IMPORT,
-        Step::Running => strings::IMPORTING,
-        _ => strings::NEXT,
+        Step::Preview => crate::language::label(strings::IMPORT),
+        Step::Running => crate::language::label(strings::IMPORTING),
+        _ => crate::language::label(strings::NEXT),
     };
     let disabled = running || (step == Step::Mapping && no_address);
     row.child(
         ControlButton::new("import-cancel", ControlKind::Neutral)
-            .label(strings::CANCEL)
+            .label(crate::language::label(strings::CANCEL))
             .on_click(|_, window, cx| window.close_dialog(cx)),
     )
     .when(
@@ -996,7 +1017,7 @@ fn footer(dialog: &Entity<ImportSourcesDialog>, cx: &App) -> impl IntoElement {
         |row| {
             row.child(
                 ControlButton::new("import-back", ControlKind::Neutral)
-                    .label(strings::BACK)
+                    .label(crate::language::label(strings::BACK))
                     .on_click(move |_, _, cx| {
                         let _ = back.update(cx, |dialog, cx| dialog.back(cx));
                     }),
@@ -1023,8 +1044,10 @@ pub fn open(
     let shown = dialog.clone();
     window.open_dialog(cx, move |modal, _, cx| {
         let heading = match shown.read(cx).step {
-            Step::Summary(_) | Step::CsvSummary(_) => strings::SUMMARY_TITLE,
-            _ => strings::TITLE,
+            Step::Summary(_) | Step::CsvSummary(_) => {
+                crate::language::label(strings::SUMMARY_TITLE)
+            }
+            _ => crate::language::label(strings::TITLE),
         };
         modal
             .w(metrics::scaled(DIALOG_WIDTH, cx))

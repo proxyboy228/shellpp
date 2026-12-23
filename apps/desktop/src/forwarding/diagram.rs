@@ -90,28 +90,28 @@ fn arrow(leftward: bool, cx: &App) -> AnyElement {
 pub fn diagram(kind: ForwardType, cx: &App) -> AnyElement {
     let computer = |mark| Node {
         icon: Lucide::Monitor,
-        name: strings::NODE_COMPUTER,
+        name: crate::language::label(strings::NODE_COMPUTER),
         mark,
     };
     let firewall = Node {
         icon: Lucide::BrickWall,
-        name: strings::NODE_FIREWALL,
+        name: crate::language::label(strings::NODE_FIREWALL),
         mark: None,
     };
     let host = |mark| Node {
         icon: Lucide::Server,
-        name: strings::NODE_HOST,
+        name: crate::language::label(strings::NODE_HOST),
         mark,
     };
     let service = Node {
         icon: Lucide::Database,
-        name: strings::NODE_SERVICE,
+        name: crate::language::label(strings::NODE_SERVICE),
         mark: None,
     };
     let (nodes, leftward, name) = match kind {
         ForwardType::Local => (
             [
-                computer(Some(strings::PORT_MARK)),
+                computer(Some(crate::language::label(strings::PORT_MARK))),
                 firewall,
                 host(None),
                 service,
@@ -124,19 +124,19 @@ pub fn diagram(kind: ForwardType, cx: &App) -> AnyElement {
                 service,
                 computer(None),
                 firewall,
-                host(Some(strings::PORT_MARK)),
+                host(Some(crate::language::label(strings::PORT_MARK))),
             ],
             true,
             "remote",
         ),
         ForwardType::Dynamic => (
             [
-                computer(Some(strings::SOCKS_MARK)),
+                computer(Some(crate::language::label(strings::SOCKS_MARK))),
                 firewall,
                 host(None),
                 Node {
                     icon: Lucide::Globe,
-                    name: strings::NODE_INTERNET,
+                    name: crate::language::label(strings::NODE_INTERNET),
                     mark: None,
                 },
             ],

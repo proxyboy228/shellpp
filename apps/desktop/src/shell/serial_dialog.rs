@@ -270,22 +270,22 @@ impl SerialForm {
         let (id, text, color) = match &self.ports {
             _ if self.config.port.len() > MAX_PORT_BYTES => (
                 "serial-port-too-long",
-                strings::SERIAL_TOO_LONG,
+                crate::language::label(strings::SERIAL_TOO_LONG),
                 theme.danger,
             ),
             None => (
                 "serial-port-looking",
-                strings::SERIAL_LOOKING,
+                crate::language::label(strings::SERIAL_LOOKING),
                 theme.muted_foreground,
             ),
             Some(_) if self.not_found() => (
                 "serial-port-not-found",
-                strings::SERIAL_NOT_FOUND,
+                crate::language::label(strings::SERIAL_NOT_FOUND),
                 theme.warning,
             ),
             Some(ports) if ports.is_empty() => (
                 "serial-port-none",
-                strings::SERIAL_NO_PORTS,
+                crate::language::label(strings::SERIAL_NO_PORTS),
                 theme.muted_foreground,
             ),
             Some(_) => return None,
@@ -325,8 +325,10 @@ impl SerialForm {
         );
         let refresh = widgets::icon_button("serial-refresh", IconName::RefreshCw, cx)
             .tooltip(|window, cx| {
-                gpui_kit::component::tooltip::Tooltip::new(strings::SERIAL_REFRESH)
-                    .build(window, cx)
+                gpui_kit::component::tooltip::Tooltip::new(crate::language::label(
+                    strings::SERIAL_REFRESH,
+                ))
+                .build(window, cx)
             })
             .on_click(cx.listener(|form, _: &ClickEvent, window, cx| form.refresh(window, cx)));
         let list = (self.open == Some(List::Port)).then(|| {
@@ -352,7 +354,7 @@ impl SerialForm {
                 }))
         });
         widgets::field(
-            strings::SERIAL_PORT,
+            crate::language::label(strings::SERIAL_PORT),
             v_flex()
                 .w_full()
                 .gap(metrics::SPACE_1)
@@ -401,7 +403,7 @@ impl SerialForm {
                 }))
         });
         widgets::field(
-            strings::SERIAL_BAUD,
+            crate::language::label(strings::SERIAL_BAUD),
             v_flex()
                 .w_full()
                 .gap(metrics::SPACE_1)
@@ -423,11 +425,16 @@ impl SerialForm {
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
         let segments = options.iter().map(|&(suffix, text, value)| {
-            widgets::segment(format!("{id}-{suffix}"), text, current == value, cx)
-                .on_click(cx.listener(move |form, _: &ClickEvent, _, cx| {
-                    form.update(|config| set(config, value), cx);
-                }))
-                .into_any_element()
+            widgets::segment(
+                format!("{id}-{suffix}"),
+                crate::language::label(text),
+                current == value,
+                cx,
+            )
+            .on_click(cx.listener(move |form, _: &ClickEvent, _, cx| {
+                form.update(|config| set(config, value), cx);
+            }))
+            .into_any_element()
         });
         widgets::field(
             label,
@@ -450,7 +457,7 @@ impl Render for SerialForm {
             .child(self.baud_field(cx))
             .child(self.choice(
                 "serial-data",
-                strings::SERIAL_DATA_BITS,
+                crate::language::label(strings::SERIAL_DATA_BITS),
                 &DATA_BITS,
                 config.data_bits,
                 |config, value| config.data_bits = value,
@@ -458,7 +465,7 @@ impl Render for SerialForm {
             ))
             .child(self.choice(
                 "serial-parity",
-                strings::SERIAL_PARITY,
+                crate::language::label(strings::SERIAL_PARITY),
                 &PARITIES,
                 config.parity,
                 |config, value| config.parity = value,
@@ -466,7 +473,7 @@ impl Render for SerialForm {
             ))
             .child(self.choice(
                 "serial-stop",
-                strings::SERIAL_STOP_BITS,
+                crate::language::label(strings::SERIAL_STOP_BITS),
                 &STOP_BITS,
                 config.stop_bits,
                 |config, value| config.stop_bits = value,
@@ -474,7 +481,7 @@ impl Render for SerialForm {
             ))
             .child(self.choice(
                 "serial-flow",
-                strings::SERIAL_FLOW,
+                crate::language::label(strings::SERIAL_FLOW),
                 &FLOWS,
                 config.flow,
                 |config, value| config.flow = value,
@@ -517,7 +524,7 @@ pub fn open(
                 div()
                     .text_size(metrics::FONT_SIZE_TITLE)
                     .font_weight(FontWeight::SEMIBOLD)
-                    .child(strings::SERIAL_TITLE),
+                    .child(crate::language::label(strings::SERIAL_TITLE)),
             )
             .child(shown.clone())
             .on_ok(move |_, window, cx| {
@@ -531,12 +538,12 @@ pub fn open(
                     .gap(metrics::SPACE_2)
                     .child(
                         ControlButton::new("serial-cancel", ControlKind::Neutral)
-                            .label(strings::SERIAL_CANCEL)
+                            .label(crate::language::label(strings::SERIAL_CANCEL))
                             .on_click(|_, window, cx| window.close_dialog(cx)),
                     )
                     .child(
                         ControlButton::new("serial-connect", ControlKind::Accent)
-                            .label(strings::SERIAL_CONNECT)
+                            .label(crate::language::label(strings::SERIAL_CONNECT))
                             .disabled(!ready)
                             .on_click(move |_, window, cx| submit(window, cx)),
                     ),

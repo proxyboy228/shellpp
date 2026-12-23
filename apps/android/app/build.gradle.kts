@@ -72,6 +72,11 @@ android {
     }
 
     buildTypes {
+        // The disposable upgrade fixture has its own sandbox, even on an
+        // emulator that also has the normal package. Release is unchanged.
+        if (providers.gradleProperty("shellppMigrationTest").orNull == "true") {
+            getByName("debug") { applicationIdSuffix = ".run21migration" }
+        }
         getByName("release") {
             // No R8 and no resource shrinking in the first version: the JNI
             // names must stay, and the Rust library is most of the size
@@ -158,6 +163,7 @@ val buildRust = tasks.register<Exec>("buildRust") {
     val arName = if (windows) "llvm-ar.exe" else "llvm-ar"
     workingDir = repoRoot
     val targetDir = System.getenv("CARGO_TARGET_DIR")?.let { File(it) } ?: File(repoRoot, "target")
+    environment("SHELLPP_ANDROID_VERSION", requireNotNull(android.defaultConfig.versionName))
     val args = mutableListOf("cargo", "build", "--locked", "--profile", "android", "-p", "shellpp-android")
     for (triple in rustTargets.values) {
         args += listOf("--target", triple)

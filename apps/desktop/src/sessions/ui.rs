@@ -138,9 +138,9 @@ pub fn shutdown(cx: &mut App) {
 }
 
 /// Applies the events of a session to the entity of `cx` on the UI thread,
-/// in order, until the session closes or the entity is gone. Views queued
-/// meanwhile are coalesced: each one is complete, so only the newest is
-/// applied.
+/// in order, until the session closes or the entity is gone. Coalesce
+/// terminal updates only within a state of the same login. A queued drop
+/// must cancel pending input even when the new shell already runs.
 pub fn forward_events<T: 'static>(
     mut events: UnboundedReceiver<SessionEvent>,
     cx: &mut Context<T>,
@@ -149,6 +149,12 @@ pub fn forward_events<T: 'static>(
     cx.spawn(async move |this, cx| {
         while let Some(SessionEvent::Changed(mut view)) = events.next().await {
             while let Ok(SessionEvent::Changed(newer)) = events.try_recv() {
+                if view.kind != SessionKind::Sftp
+                    && (view.state != newer.state || view.login != newer.login)
+                    && this.update(cx, |this, cx| apply(this, view, cx)).is_err()
+                {
+                    return;
+                }
                 view = newer;
             }
             if this.update(cx, |this, cx| apply(this, view, cx)).is_err() {
@@ -170,6 +176,9 @@ impl SessionTerminal for ViewTerminal {
         self.0.inject_input(bytes);
     }
 
+    fn feed_owned(&self, bytes: Vec<u8>) -> BoxFuture<'_, Result<(), TerminalClosed>> {
+        Box::pin(async move { self.0.feed_owned(bytes).await.map_err(|_| TerminalClosed) })
+    }
     fn feed<'a>(&'a self, bytes: &'a [u8]) -> BoxFuture<'a, Result<(), TerminalClosed>> {
         Box::pin(async move { self.0.feed(bytes).await.map_err(|_| TerminalClosed) })
     }

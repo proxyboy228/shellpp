@@ -1,22 +1,47 @@
 # Shell++ for Android
 
-The Android app is being designed and built in the mobile runs
-(`docs/ROADMAP.md`, 3.1). Its documents:
+The Android client in `apps/android` includes the local vault, optional
+fingerprint unlock, hosts and groups, Keychain, known hosts, SSH sessions,
+SFTP and sync with restore. Runs 15 and 16 added the multi-session interface,
+terminal key mapping, TalkBack support, notes, settings and release packaging.
+Owner signing and device acceptance are separate release steps.
 
-- `owner-notes.md`: the owner's description of the app (D211);
-- `architecture.md`: the stack, the boundary with the Rust core, threads,
-  secrets, TLS, the terminal (D213);
-- `ui-spec.md`: the screens of the first version (D214).
+- [Owner requirements](owner-notes.md)
+- [Architecture and Rust integration](architecture.md)
+- [First-version screens](ui-spec.md)
+- [Build and signing instructions](release.md)
+- [Isolated upgrade and mobile interaction tests](migration.md)
 
-Run 13 built a **prototype** (`apps/android`): a quick connect over SSH to
-a terminal with the extra keys, cursor placement by tap and selection.
-Run 14 (M1) gave it **the vault on the phone**: the first run makes a new
-vault with the master password, which unlocks it (fingerprint unlock is an
-option in Settings, D218); hosts and groups with search and editors; a
-session from a host; the data lasts across restarts. Sync comes with M3.
-
+The Android version is `1.0.0-rc1` (version code 3), independent of the desktop release.
 The app's id is `io.github.proxyboy228.shellpp` (D218); the prototype's
 was `dev.shellpp.android` (the code's package keeps that name).
+
+## Run 21 controls
+
+- **Hosts → Search** combines the text query with Favorite, Connected,
+  Ungrouped and Tagged. The device remembers those switches. The host editor
+  toggles the same `Favorite` tag as the desktop. Saving the host also saves
+  that change in the vault.
+- **Settings → Customize keyboard** can show two scrollable rows when there
+  are at least two groups and the available display height is 540 dp or more.
+  Add Shift, Enter, Backspace, Jump to latest, or Ctrl+A through Ctrl+Z to a
+  group. Tap a modifier once for the next key, twice to lock it, and again to
+  release it. Switching sessions releases all three modifiers.
+- **Terminal → + → Find in terminal** or Ctrl+Shift+F searches the last
+  snapshot of the buffer at query time, including scrollback. Arrows step
+  through literal matches. Escape or × closes the bar. The query stays in
+  memory only while the bar is open. The same + menu lists all sessions.
+  Ctrl+Alt+Page Up and Ctrl+Alt+Page Down switch between them.
+- After returning to the app or changing networks, open the SSH recovery
+  summary to see which sessions are connected, retrying or waiting for input.
+  When a network becomes available, Shell++ can retry dropped sessions if
+  automatic reconnect is enabled. Select a session to handle any prompts.
+- **Settings → Language** on Android 13 and above offers System, English and
+  Русский through Android per-app locales. Earlier versions follow the device
+  language. Both sets of resources are checked for matching names, format
+  arguments and Russian plural forms. Some technical messages and labels
+  still use English. The app theme follows the system. The terminal theme
+  can be overridden separately in **Font and colours**.
 
 ## Building
 
@@ -77,9 +102,8 @@ Android treats an app with another id, or the same id signed with another
 key, as another app: it is installed anew and **the data on the phone does
 not carry over** (the vault in the app's private storage goes with the old
 app). The first version's id was set in run 14, while the app was installed
-nowhere but on test phones. Once sync is on the phone (M3), a new install
-gets its hosts, groups and keys back with "Restore from sync"; until then,
-what was only on the phone is lost with the old install.
+nowhere but on test phones. Use "Restore from sync" to recover previously synced data after a new
+install. Local-only changes are lost if the old install is removed.
 
 ## The signed release
 

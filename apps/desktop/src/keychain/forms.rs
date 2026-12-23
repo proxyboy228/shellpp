@@ -102,10 +102,20 @@ impl std::fmt::Debug for GenerateForm {
 
 impl GenerateForm {
     pub fn new(state: Entity<AppState>, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let label =
-            cx.new(|cx| InputState::new(window, cx).placeholder(strings::LABEL_PLACEHOLDER));
-        let passphrase = masked_input(strings::PASSPHRASE_OPTIONAL, window, cx);
-        let repeat = masked_input(strings::PASSPHRASE_REPEAT_PLACEHOLDER, window, cx);
+        let label = cx.new(|cx| {
+            InputState::new(window, cx)
+                .placeholder(crate::language::label(strings::LABEL_PLACEHOLDER))
+        });
+        let passphrase = masked_input(
+            crate::language::label(strings::PASSPHRASE_OPTIONAL),
+            window,
+            cx,
+        );
+        let repeat = masked_input(
+            crate::language::label(strings::PASSPHRASE_REPEAT_PLACEHOLDER),
+            window,
+            cx,
+        );
         let subscriptions = vec![
             cx.subscribe(&label, |this: &mut Self, _, event: &InputEvent, cx| {
                 if matches!(event, InputEvent::Change) {
@@ -254,7 +264,11 @@ impl GenerateForm {
             Err(CoreError::Validation(fields)) => self.errors = errors_of(fields),
             Err(error) => {
                 tracing::warn!(code = error.code(), "key not generated");
-                crate::shell::show_toast(strings::GENERATE_FAILED, window, cx);
+                crate::shell::show_toast(
+                    crate::language::label(strings::GENERATE_FAILED),
+                    window,
+                    cx,
+                );
             }
         }
         cx.notify();
@@ -335,9 +349,15 @@ impl ImportForm {
                 .auto_grow(4, 10)
                 .placeholder(strings::IMPORT_TEXT_PLACEHOLDER)
         });
-        let label =
-            cx.new(|cx| InputState::new(window, cx).placeholder(strings::IMPORT_LABEL_PLACEHOLDER));
-        let passphrase = masked_input(strings::FIELD_PASSPHRASE, window, cx);
+        let label = cx.new(|cx| {
+            InputState::new(window, cx)
+                .placeholder(crate::language::label(strings::IMPORT_LABEL_PLACEHOLDER))
+        });
+        let passphrase = masked_input(
+            crate::language::label(strings::FIELD_PASSPHRASE),
+            window,
+            cx,
+        );
         let subscriptions = vec![
             cx.subscribe(&text, |this: &mut Self, _, event: &InputEvent, cx| {
                 if matches!(event, InputEvent::Change) {
@@ -439,7 +459,11 @@ impl ImportForm {
                 user_verification: false,
             };
             let attested = authenticator.create(&request)?;
-            key_file_text(&request, &attested, strings::SECURITY_KEY_COMMENT)
+            key_file_text(
+                &request,
+                &attested,
+                crate::language::label(strings::SECURITY_KEY_COMMENT),
+            )
         });
         self.creating = Some(cx.spawn_in(window, async move |this, cx| {
             let result = work.await;
@@ -450,9 +474,11 @@ impl ImportForm {
                     Err(error) => {
                         tracing::info!(%error, "no key made on the security key");
                         form.create_error = Some(match error {
-                            SkError::Cancelled => strings::CREATE_CANCELLED,
-                            SkError::NoAuthenticator => strings::CREATE_NO_KEY,
-                            _ => strings::CREATE_FAILED,
+                            SkError::Cancelled => crate::language::label(strings::CREATE_CANCELLED),
+                            SkError::NoAuthenticator => {
+                                crate::language::label(strings::CREATE_NO_KEY)
+                            }
+                            _ => crate::language::label(strings::CREATE_FAILED),
                         });
                         cx.notify();
                     }
@@ -667,7 +693,11 @@ impl ImportForm {
             }
             Err(error) => {
                 tracing::warn!(code = error.code(), "key not imported");
-                crate::shell::show_toast(strings::IMPORT_FAILED, window, cx);
+                crate::shell::show_toast(
+                    crate::language::label(strings::IMPORT_FAILED),
+                    window,
+                    cx,
+                );
             }
         }
         cx.notify();

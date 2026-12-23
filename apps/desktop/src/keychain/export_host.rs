@@ -56,10 +56,12 @@ impl std::fmt::Debug for ExportToHost {
 /// The text of one host's result.
 pub fn result_text(result: &Result<ExportOutcome, FailureKind>) -> &'static str {
     match result {
-        Ok(ExportOutcome::Added) => strings::EXPORT_ADDED,
-        Ok(ExportOutcome::AlreadyPresent) => strings::EXPORT_ALREADY,
-        Err(FailureKind::HostKeyRejected) => strings::EXPORT_UNKNOWN_KEY,
-        Err(FailureKind::AuthFailed | FailureKind::Cancelled) => strings::EXPORT_NO_CREDENTIALS,
+        Ok(ExportOutcome::Added) => crate::language::label(strings::EXPORT_ADDED),
+        Ok(ExportOutcome::AlreadyPresent) => crate::language::label(strings::EXPORT_ALREADY),
+        Err(FailureKind::HostKeyRejected) => crate::language::label(strings::EXPORT_UNKNOWN_KEY),
+        Err(FailureKind::AuthFailed | FailureKind::Cancelled) => {
+            crate::language::label(strings::EXPORT_NO_CREDENTIALS)
+        }
         Err(kind) => {
             crate::session_ui::bridge::failure_of(crate::sessions::SessionError::Ssh(*kind)).text()
         }
@@ -76,7 +78,9 @@ impl ExportToHost {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        let search = cx.new(|cx| InputState::new(window, cx).placeholder(strings::EXPORT_SEARCH));
+        let search = cx.new(|cx| {
+            InputState::new(window, cx).placeholder(crate::language::label(strings::EXPORT_SEARCH))
+        });
         let subscription = cx.subscribe(&search, |_: &mut Self, _, _: &InputEvent, cx| cx.notify());
         search.update(cx, |input, cx| input.focus(window, cx));
         Self {
@@ -246,7 +250,7 @@ impl Render for ExportToHost {
                 .test_support()
                 .text_size(metrics::FONT_SIZE_BODY)
                 .text_color(muted)
-                .child(strings::EXPORT_RUNNING)
+                .child(crate::language::label(strings::EXPORT_RUNNING))
                 .into_any_element(),
             Step::Choosing => {
                 let hosts = self.hosts(cx);
@@ -262,7 +266,7 @@ impl Render for ExportToHost {
                     .child(
                         Checkbox::new("kc-export-select-all")
                             .checked(all)
-                            .label(strings::EXPORT_SELECT_ALL)
+                            .label(crate::language::label(strings::EXPORT_SELECT_ALL))
                             .disabled(hosts.is_empty())
                             .on_click(cx.listener(|this, _: &bool, _, cx| this.select_all(cx))),
                     )
@@ -276,7 +280,10 @@ impl Render for ExportToHost {
                     );
                 v_flex()
                     .gap(metrics::SPACE_2)
-                    .child(widgets::caption(strings::EXPORT_HOSTS_HINT, cx))
+                    .child(widgets::caption(
+                        crate::language::label(strings::EXPORT_HOSTS_HINT),
+                        cx,
+                    ))
                     .child(widgets::text_input(
                         &self.search,
                         "kc-export-search",
@@ -297,7 +304,7 @@ impl Render for ExportToHost {
                                         .p(metrics::SPACE_2)
                                         .text_size(metrics::FONT_SIZE_BODY)
                                         .text_color(muted)
-                                        .child(strings::EXPORT_NO_HOSTS),
+                                        .child(crate::language::label(strings::EXPORT_NO_HOSTS)),
                                 )
                             })
                             .children(hosts.into_iter().map(|(host, title)| {
@@ -338,7 +345,7 @@ impl Render for ExportToHost {
                 div()
                     .text_size(metrics::FONT_SIZE_TITLE)
                     .font_weight(FontWeight::SEMIBOLD)
-                    .child(strings::EXPORT_DIALOG_TITLE),
+                    .child(crate::language::label(strings::EXPORT_DIALOG_TITLE)),
             )
             .child(body)
             .child(
@@ -348,8 +355,8 @@ impl Render for ExportToHost {
                     .child(
                         ControlButton::new("kc-export-close", ControlKind::Neutral)
                             .label(match self.step {
-                                Step::Done(_) => strings::EXPORT_CLOSE,
-                                _ => strings::EXPORT_CANCEL,
+                                Step::Done(_) => crate::language::label(strings::EXPORT_CLOSE),
+                                _ => crate::language::label(strings::EXPORT_CANCEL),
                             })
                             .on_click(|_: &ClickEvent, window, cx| {
                                 use gpui_kit::component::WindowExt as _;
@@ -359,7 +366,7 @@ impl Render for ExportToHost {
                     .when(!matches!(self.step, Step::Done(_)), |this| {
                         this.child(
                             ControlButton::new("kc-export-run", ControlKind::Accent)
-                                .label(strings::EXPORT_RUN)
+                                .label(crate::language::label(strings::EXPORT_RUN))
                                 .disabled(self.chosen.is_empty() || self.step == Step::Running)
                                 .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
                                     this.run(window, cx)

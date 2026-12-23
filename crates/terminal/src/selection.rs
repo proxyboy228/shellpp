@@ -226,6 +226,10 @@ impl Selection {
                         continue;
                     }
                 }
+                if cell.flags.contains(Flags::HIDDEN) {
+                    text.push(' ');
+                    continue;
+                }
                 if cell.c == '\t' {
                     tab = true;
                 }
@@ -488,6 +492,15 @@ mod tests {
         assert_eq!(text(&term, &back).as_deref(), Some("worl"));
     }
 
+    #[test]
+    fn concealed_cells_and_combining_marks_are_never_copied() {
+        let term = term("safe\x1b[8msecret\u{301} https://example.invalid\x1b[0mvisible");
+        let copied = text(&term, &Selection::all(term.grid(), 0)).unwrap();
+        assert!(copied.contains("safe") && copied.contains("visible"));
+        assert!(
+            !copied.contains("secret") && !copied.contains("https") && !copied.contains('\u{301}')
+        );
+    }
     #[test]
     fn select_all_includes_the_scrollback() {
         let mut lines = String::new();

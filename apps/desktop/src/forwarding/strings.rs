@@ -20,16 +20,25 @@ pub const NO_HOSTS: &str = "Add a host first: a rule goes through one of your SS
 
 /// "Reconnecting (attempt 2)".
 pub fn reconnecting(attempt: u32) -> String {
+    if crate::language::russian_ui() {
+        return format!("Повторное подключение (попытка {attempt})");
+    }
     format!("Reconnecting (attempt {attempt})")
 }
 
 /// "Port 8080 is busy. Choose another port." (UI 8.4.)
 pub fn port_busy(port: u16) -> String {
+    if crate::language::russian_ui() {
+        return format!("Порт {port} занят. Выберите другой.");
+    }
     format!("Port {port} is busy. Choose another port.")
 }
 
 /// "Port 80 needs administrator rights. Choose a port above 1023."
 pub fn port_denied(port: u16) -> String {
+    if crate::language::russian_ui() {
+        return format!("Порт {port} требует прав администратора. Выберите порт выше 1023.");
+    }
     format!("Port {port} needs administrator rights. Choose a port above 1023.")
 }
 
@@ -55,6 +64,13 @@ pub const COPY_SUFFIX: &str = "Copy";
 
 /// "Remove "Database"? Its port closes now."
 pub fn remove_body(title: &str, running: bool) -> String {
+    if crate::language::russian_ui() {
+        return if running {
+            format!("Удалить «{title}»? Порт закроется сразу.")
+        } else {
+            format!("Удалить «{title}»?")
+        };
+    }
     if running {
         format!("Remove \"{title}\"? Its port closes now.")
     } else {
@@ -122,6 +138,9 @@ pub const SOCKS_MARK: &str = "SOCKS";
 
 /// "Step 2 of 5".
 pub fn step_of(number: usize, total: usize) -> String {
+    if crate::language::russian_ui() {
+        return format!("Шаг {number} из {total}");
+    }
     format!("Step {number} of {total}")
 }
 

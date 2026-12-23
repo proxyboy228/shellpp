@@ -768,6 +768,10 @@ pub(crate) struct ConnCore {
 }
 
 impl ConnCore {
+    pub(crate) fn accepted_fingerprint(&self) -> Option<String> {
+        self.shared.accepted_fingerprint()
+    }
+
     pub(crate) fn handle(&self) -> &Handle<ClientHandler> {
         &self.handle
     }

@@ -51,6 +51,9 @@ impl SessionEvent {
 #[derive(Clone)]
 pub struct SessionView {
     pub id: SessionId,
+    /// Number of terminal input queues opened by this session. Zero before
+    /// the first login. Each replacement shell gets a fresh number.
+    pub login: u64,
     pub kind: SessionKind,
     pub state: SessionState,
     /// The current step while connecting.

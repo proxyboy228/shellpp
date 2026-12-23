@@ -426,6 +426,26 @@ pub extern "system" fn Java_dev_shellpp_android_Native_pastePreview<'caller>(
         .resolve::<ThrowRuntimeExAndDefault>()
 }
 
+/// Find in scrollback without sending text or modifying the viewport.
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_dev_shellpp_android_Native_search<'caller>(
+    mut unowned: EnvUnowned<'caller>,
+    _class: JClass<'caller>,
+    session: jlong,
+    query: JString<'caller>,
+    index: jint,
+) -> jni::sys::jstring {
+    unowned
+        .with_env(|env| -> Result<jni::sys::jstring, NativeError> {
+            let query = query.try_to_string(env)?;
+            let result = screen::search(&engine()?.terminal(id(session))?, &query, index);
+            Ok(env
+                .new_string(serde_json::json!(result).to_string())?
+                .into_raw())
+        })
+        .resolve::<ThrowRuntimeExAndDefault>()
+}
+
 /// `paste(session, text)`: a paste, bracketed when the program asked for it.
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_dev_shellpp_android_Native_paste<'caller>(

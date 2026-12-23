@@ -104,6 +104,7 @@ function Measure-Launch([string] $scenario) {
             if (-not $read.Wait($left)) { throw "no first frame after $TimeoutSeconds s" }
             $line = $read.Result
             if ($null -eq $line) { throw "the app exited without a first frame (code $($process.ExitCode))" }
+            if ($line -match '^bench: startup [a-z-]+ [0-9]+ ms$') { Write-Host $line }
             if ($line -match '^bench: first frame (\d+) ms$') {
                 $outside = $watch.Elapsed.TotalMilliseconds
                 return @([double]$Matches[1], $outside)

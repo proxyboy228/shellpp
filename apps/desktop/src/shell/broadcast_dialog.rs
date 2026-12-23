@@ -78,7 +78,7 @@ pub fn open(
                 div()
                     .text_size(metrics::FONT_SIZE_TITLE)
                     .font_weight(FontWeight::SEMIBOLD)
-                    .child(strings::BROADCAST_TITLE),
+                    .child(crate::language::label(strings::BROADCAST_TITLE)),
             )
             .child(
                 div()
@@ -87,7 +87,10 @@ pub fn open(
                     .flex()
                     .flex_col()
                     .gap(metrics::SPACE_2)
-                    .child(widgets::caption(strings::BROADCAST_HINT, cx))
+                    .child(widgets::caption(
+                        crate::language::label(strings::BROADCAST_HINT),
+                        cx,
+                    ))
                     .child(list),
             )
             .on_ok(move |_, window, cx| {
@@ -101,12 +104,12 @@ pub fn open(
                     .gap(metrics::SPACE_2)
                     .child(
                         ControlButton::new("broadcast-cancel", ControlKind::Neutral)
-                            .label(strings::BROADCAST_CANCEL)
+                            .label(crate::language::label(strings::BROADCAST_CANCEL))
                             .on_click(|_, window, cx| window.close_dialog(cx)),
                     )
                     .child(
                         ControlButton::new("broadcast-start", ControlKind::Accent)
-                            .label(strings::BROADCAST_START)
+                            .label(crate::language::label(strings::BROADCAST_START))
                             .on_click(move |_, window, cx| submit(window, cx)),
                     ),
             )

@@ -1,5 +1,6 @@
 //! Dates shown to the user (D68, D71): in local time, in the format of the
-//! system's locale, with the full time in UTC for tooltips. Records keep
+//! system's locale by default, with the full time in UTC for tooltips.
+//! The Russian UI uses DD.MM.YYYY and the 24-hour clock on every platform. Records keep
 //! their RFC 3339 UTC timestamps (docs/data-model.md, section 1.1); only the
 //! display changes.
 //!
@@ -178,7 +179,7 @@ fn local_and_known(time: SystemTime) -> (Civil, bool) {
 /// The short date in the user's locale ("21.10.2026", "10/21/2026").
 pub fn date(time: SystemTime) -> String {
     let civil = local(time);
-    if fixed().is_some() {
+    if fixed().is_some() || crate::language::russian_ui() {
         return format!("{:02}.{:02}.{:04}", civil.day, civil.month, civil.year);
     }
     #[cfg(windows)]
@@ -192,7 +193,7 @@ pub fn date(time: SystemTime) -> String {
 /// "6:04 PM"); "18:04 UTC" where the local zone is not known.
 pub fn time(time: SystemTime) -> String {
     let (civil, known) = local_and_known(time);
-    if fixed().is_none() {
+    if fixed().is_none() && !crate::language::russian_ui() {
         #[cfg(windows)]
         if let Some(text) = crate::platform::local_time::time_text(&civil, None) {
             return text;

@@ -414,11 +414,13 @@ fn context_menu_items_and_order(cx: &mut TestAppContext) {
                 "menu-connect",
                 "menu-add-to-workspace",
                 "menu-edit-host",
+                "menu-patch",
                 "menu-collaborate",
                 "menu-move-to",
                 "menu-copy-to",
                 "menu-duplicate",
                 "menu-copy-link",
+                "menu-copy-address",
                 "menu-remove",
             ],
             "{count} selected"
@@ -439,11 +441,13 @@ fn context_menu_items_and_order(cx: &mut TestAppContext) {
                 "Connect",
                 "Add to Workspace",
                 "menu-edit-host",
+                "Edit properties",
                 "menu-collaborate",
                 "Move to",
                 "Copy to",
                 "menu-duplicate",
                 "menu-copy-link",
+                "menu-copy-address",
                 "menu-remove",
             ]
         );
@@ -457,6 +461,7 @@ fn context_menu_items_and_order(cx: &mut TestAppContext) {
                 "menu-connect-ssh",
                 "menu-connect-sftp",
                 "menu-connect-telnet",
+                "menu-connect-window",
                 "menu-connect-alt-hint"
             ]
         );

@@ -157,14 +157,14 @@ impl UnlockScreen {
                     // The root view replaces this screen with the shell.
                     Ok(()) => {}
                     Err(CoreError::InvalidPassword) => {
-                        this.error = Some(strings::WRONG_PASSWORD.into());
+                        this.error = Some(crate::language::label(strings::WRONG_PASSWORD).into());
                         this.password
                             .update(cx, |input, cx| input.focus(window, cx));
                     }
                     Err(CoreError::TooManyAttempts { .. }) => {}
                     Err(error) => {
                         tracing::warn!(code = error.code(), "unlock failed");
-                        this.error = Some(strings::FAILED.into());
+                        this.error = Some(crate::language::label(strings::FAILED).into());
                     }
                 }
                 this.refresh_pause(window, cx);
@@ -216,9 +216,9 @@ impl Render for UnlockScreen {
             .h(metrics::HEIGHT_CONTROL)
             .rounded(metrics::to_px(metrics::RADIUS_CONTROL, cx))
             .label(if self.busy {
-                strings::WORKING
+                crate::language::label(strings::WORKING)
             } else {
-                strings::UNLOCK
+                crate::language::label(strings::UNLOCK)
             })
             .focus_ring(false)
             .focus_ring_visible(surface, cx)
@@ -226,7 +226,7 @@ impl Render for UnlockScreen {
             .on_click(cx.listener(|this, _: &ClickEvent, window, cx| this.submit(window, cx)));
         let forgot = widgets::text_button(
             "unlock-forgot",
-            strings::FORGOT_PASSWORD,
+            crate::language::label(strings::FORGOT_PASSWORD),
             !self.busy,
             cx,
         )
@@ -238,10 +238,13 @@ impl Render for UnlockScreen {
         let content = v_flex()
             .w_full()
             .gap(metrics::SPACE_4)
-            .child(heading(strings::UNLOCK_SUBTITLE, cx))
+            .child(heading(
+                crate::language::label(strings::UNLOCK_SUBTITLE),
+                cx,
+            ))
             .child(
                 password_field(
-                    strings::MASTER_PASSWORD,
+                    crate::language::label(strings::MASTER_PASSWORD),
                     &self.password,
                     "unlock-password",
                     below.is_some(),

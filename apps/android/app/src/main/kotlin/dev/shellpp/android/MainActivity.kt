@@ -1,5 +1,7 @@
 package dev.shellpp.android
 
+import androidx.compose.ui.res.stringResource
+
 import android.os.Bundle
 import android.view.KeyEvent
 import android.view.MotionEvent
@@ -113,7 +115,7 @@ fun AppRoot(app: App, activity: MainActivity) {
                 CircularProgressIndicator()
             }
             lock.state == "failed" -> Text(
-                "The core did not start: ${app.startError}",
+                stringResource(R.string.startup_error, app.startError.orEmpty()),
                 Modifier.padding(16.dp),
                 color = Tokens.danger,
             )
@@ -167,7 +169,7 @@ fun PasswordField(
         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password, imeAction = imeAction),
         keyboardActions = KeyboardActions(onDone = { onDone() }, onGo = { onDone() }),
         trailingIcon = {
-            TextButton(onClick = { shown = !shown }) { Text(if (shown) "Hide" else "Show") }
+            TextButton(onClick = { shown = !shown }) { Text(if (shown) stringResource(R.string.hide) else stringResource(R.string.show)) }
         },
         modifier = modifier.fillMaxWidth().testTag(tag),
     )
@@ -197,21 +199,21 @@ fun FirstRunScreen(app: App, activity: MainActivity) {
         Spacer(Modifier.height(32.dp))
         Text("Shell++", style = MaterialTheme.typography.headlineSmall)
         Text(
-            "Your hosts, keys and passwords are stored on this phone, encrypted with your master password.",
+            stringResource(R.string.first_info),
             color = Tokens.textSecondary,
         )
         if (!creating) {
             Button(
                 onClick = { creating = true },
                 modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("create_vault_start"),
-            ) { Text("Create a new vault") }
+            ) { Text(stringResource(R.string.new_vault)) }
             OutlinedButton(
                 onClick = { restoring = true },
                 modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("restore_from_sync"),
-            ) { Text("Restore from sync") }
+            ) { Text(stringResource(R.string.restore_sync)) }
             return@Column
         }
-        PasswordField(password, { password = it; error = null }, "Master password", "first_password", enabled = !busy)
+        PasswordField(password, { password = it; error = null }, stringResource(R.string.master_password), "first_password", enabled = !busy)
         val strength = passwordStrength(password)
         LinearProgressIndicator(
             progress = { strength / 4f },
@@ -219,17 +221,17 @@ fun FirstRunScreen(app: App, activity: MainActivity) {
             color = if (strength <= 1) Tokens.danger else Tokens.accent,
         )
         Text(
-            listOf("", "Too short", "Weak", "Fair", "Strong")[strength],
+            listOf("", stringResource(R.string.password_short), stringResource(R.string.password_weak), stringResource(R.string.password_fair), stringResource(R.string.password_strong))[strength],
             style = MaterialTheme.typography.bodySmall,
             color = Tokens.textSecondary,
         )
         PasswordField(
-            repeat, { repeat = it; error = null }, "Repeat password", "first_repeat",
+            repeat, { repeat = it; error = null }, stringResource(R.string.repeat_password), "first_repeat",
             enabled = !busy, imeAction = ImeAction.Done,
-            error = if (repeat.isNotEmpty() && repeat != password) "The passwords differ" else null,
+            error = if (repeat.isNotEmpty() && repeat != password) stringResource(R.string.password_different) else null,
         )
         Text(
-            "A forgotten master password cannot be recovered: without it the data on this phone cannot be opened.",
+            stringResource(R.string.forgot_warning),
             color = Tokens.textSecondary,
             style = MaterialTheme.typography.bodyMedium,
         )
@@ -257,7 +259,7 @@ fun FirstRunScreen(app: App, activity: MainActivity) {
             },
             modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("create_vault"),
         ) {
-            if (busy) CircularProgressIndicator(Modifier.size(20.dp), color = Tokens.accent, strokeWidth = 2.dp) else Text("Create vault")
+            if (busy) CircularProgressIndicator(Modifier.size(20.dp), color = Tokens.accent, strokeWidth = 2.dp) else Text(stringResource(R.string.create_vault))
         }
     }
 }
@@ -283,7 +285,7 @@ fun UnlockScreen(app: App, activity: MainActivity, lock: LockStatus) {
     fun useFingerprint() {
         scope.launch {
             busy = true
-            val (result, unlocked) = Fingerprint.withDeviceKey(activity, app, "Unlock Shell++") {
+            val (result, unlocked) = Fingerprint.withDeviceKey(activity, app, app.getString(R.string.unlock_title)) {
                 try {
                     Core.call("try_device_unlock") as Boolean
                 } catch (failed: CoreException) {
@@ -293,7 +295,7 @@ fun UnlockScreen(app: App, activity: MainActivity, lock: LockStatus) {
             busy = false
             when {
                 unlocked -> withContext(Dispatchers.IO) { app.refreshLock() }
-                result is PromptResult.LockedOut -> message = "Too many attempts with the fingerprint. Enter the master password."
+                result is PromptResult.LockedOut -> message = app.getString(R.string.fingerprint_attempts)
                 result is PromptResult.Failed -> message = result.message
                 else -> {}
             }
@@ -318,10 +320,10 @@ fun UnlockScreen(app: App, activity: MainActivity, lock: LockStatus) {
                     null
                 } catch (failed: CoreException) {
                     when (failed.code) {
-                        "invalid_password" -> "Wrong password"
+                        "invalid_password" -> app.getString(R.string.wrong_unlock)
                         "too_many_attempts" -> {
                             val seconds = (failed.details as? JSONObject)?.optLong("retry_after_secs") ?: 0
-                            "Too many wrong passwords. Try again in $seconds s."
+                            app.getString(R.string.attempts_seconds, seconds)
                         }
                         else -> failed.message
                     }
@@ -340,10 +342,10 @@ fun UnlockScreen(app: App, activity: MainActivity, lock: LockStatus) {
         Spacer(Modifier.height(32.dp))
         Text("Shell++", style = MaterialTheme.typography.headlineSmall)
         if (blocker == "weekly") {
-            Text("Enter the master password: it is asked once a week so that it is not forgotten.", color = Tokens.textSecondary)
+            Text(stringResource(R.string.weekly_prompt), color = Tokens.textSecondary)
         }
         PasswordField(
-            password, { password = it; message = null }, "Master password", "unlock_password",
+            password, { password = it; message = null }, stringResource(R.string.master_password), "unlock_password",
             modifier = Modifier.focusRequester(focus), enabled = !busy, imeAction = ImeAction.Go,
             onDone = ::unlock, error = message,
         )
@@ -351,15 +353,15 @@ fun UnlockScreen(app: App, activity: MainActivity, lock: LockStatus) {
             onClick = ::unlock,
             enabled = !busy && password.isNotEmpty(),
             modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("unlock"),
-        ) { Text("Unlock") }
+        ) { Text(stringResource(R.string.unlock)) }
         if (blocker == null) {
             OutlinedButton(
                 onClick = ::useFingerprint,
                 enabled = !busy,
                 modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("unlock_fingerprint"),
-            ) { Text("Use fingerprint") }
+            ) { Text(stringResource(R.string.use_fingerprint)) }
         }
-        TextButton(onClick = { forgot = true }, modifier = Modifier.testTag("forgot")) { Text("Forgot password?") }
+        TextButton(onClick = { forgot = true }, modifier = Modifier.testTag("forgot")) { Text(stringResource(R.string.forgot)) }
     }
     if (forgot) {
         ForgotDialog(app, activity, onDismiss = { forgot = false })
@@ -381,15 +383,13 @@ fun ForgotDialog(app: App, activity: MainActivity, onDismiss: () -> Unit) {
     }
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text(if (confirm) "Start with a new vault?" else "Forgot password?") },
+        title = { Text(if (confirm) stringResource(R.string.start_new_confirm) else stringResource(R.string.forgot)) },
         text = {
             Text(
                 if (confirm) {
-                    "The data on this phone stays in a renamed file that the forgotten password still opens; " +
-                        "the new vault starts empty."
+                    stringResource(R.string.new_vault_details)
                 } else {
-                    "Without the master password the data on this phone cannot be opened. " +
-                        "With a sync account, the recovery key sets a new one (Restore from sync)."
+                    stringResource(R.string.forgot_details)
                 },
             )
         },
@@ -417,12 +417,12 @@ fun ForgotDialog(app: App, activity: MainActivity, onDismiss: () -> Unit) {
                         }
                     }
                 },
-            ) { Text(if (confirm) "Start with a new vault" else "Start with a new vault…", color = Tokens.danger) }
+            ) { Text(if (confirm) stringResource(R.string.start_new_vault) else stringResource(R.string.start_new_more), color = Tokens.danger) }
         },
         dismissButton = {
             Row {
-                TextButton(onClick = onDismiss) { Text("Cancel") }
-                if (!confirm) TextButton(onClick = { recovering = true }, modifier = Modifier.testTag("forgot_recovery")) { Text("Restore from sync") }
+                TextButton(onClick = onDismiss) { Text(stringResource(R.string.cancel)) }
+                if (!confirm) TextButton(onClick = { recovering = true }, modifier = Modifier.testTag("forgot_recovery")) { Text(stringResource(R.string.restore_sync)) }
             }
         },
     )
@@ -447,17 +447,17 @@ fun RecoveryDialog(app: App, activity: MainActivity, onDismiss: () -> Unit) {
     val scope = rememberCoroutineScope()
     AlertDialog(
         onDismissRequest = { if (!busy) onDismiss() },
-        title = { Text("Restore with the recovery key") },
+        title = { Text(stringResource(R.string.restore_key)) },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedTextField(email, { email = it }, label = { Text("Account email") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-                PasswordField(key, { key = it; error = null }, "Recovery key", "recovery_key_field")
-                PasswordField(password, { password = it; error = null }, "New master password", "recovery_new")
+                OutlinedTextField(email, { email = it }, label = { Text(stringResource(R.string.email_account)) }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                PasswordField(key, { key = it; error = null }, stringResource(R.string.recovery_key), "recovery_key_field")
+                PasswordField(password, { password = it; error = null }, stringResource(R.string.new_password), "recovery_new")
                 PasswordField(
-                    repeat, { repeat = it }, "Repeat password", "recovery_repeat",
-                    error = if (repeat.isNotEmpty() && repeat != password) "The passwords differ" else null,
+                    repeat, { repeat = it }, stringResource(R.string.repeat_password), "recovery_repeat",
+                    error = if (repeat.isNotEmpty() && repeat != password) stringResource(R.string.password_different) else null,
                 )
-                OutlinedTextField(totp, { totp = it.filter(Char::isDigit).take(8) }, label = { Text("TOTP code (if the account has one)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                OutlinedTextField(totp, { totp = it.filter(Char::isDigit).take(8) }, label = { Text(stringResource(R.string.totp_code)) }, singleLine = true, modifier = Modifier.fillMaxWidth())
                 error?.let { Text(it, color = Tokens.danger) }
             }
         },
@@ -479,7 +479,7 @@ fun RecoveryDialog(app: App, activity: MainActivity, onDismiss: () -> Unit) {
                                 )
                             }
                             if (app.unlockPrefs.getBoolean(Fingerprint.PREF_ON, false)) {
-                                Fingerprint.withDeviceKey(activity, app, "Confirm the recovery", step)
+                                Fingerprint.withDeviceKey(activity, app, app.getString(R.string.recover_confirm), step)
                             } else {
                                 withContext(Dispatchers.IO) { step() }
                             }
@@ -489,9 +489,9 @@ fun RecoveryDialog(app: App, activity: MainActivity, onDismiss: () -> Unit) {
                             }
                             null
                         } catch (failed: CoreException) {
-                            if (failed.code == "invalid_recovery_key") "Wrong recovery key" else syncErrorText(failed)
+                            if (failed.code == "invalid_recovery_key") app.getString(R.string.wrong_recovery) else syncErrorText(app, failed)
                         } catch (failed: Exception) {
-                            failed.message ?: "Not restored."
+                            failed.message ?: app.getString(R.string.not_restored)
                         }
                         key = ""
                         password = ""
@@ -500,8 +500,8 @@ fun RecoveryDialog(app: App, activity: MainActivity, onDismiss: () -> Unit) {
                         if (failure == null) onDismiss() else error = failure
                     }
                 },
-            ) { Text("Restore") }
+            ) { Text(stringResource(R.string.restore)) }
         },
-        dismissButton = { TextButton(enabled = !busy, onClick = onDismiss) { Text("Cancel") } },
+        dismissButton = { TextButton(enabled = !busy, onClick = onDismiss) { Text(stringResource(R.string.cancel)) } },
     )
 }

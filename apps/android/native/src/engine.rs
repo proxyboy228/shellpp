@@ -205,7 +205,9 @@ impl Engine {
         let core = Core::open(
             CoreConfig {
                 data_dir,
-                app_version: env!("CARGO_PKG_VERSION").to_owned(),
+                app_version: option_env!("SHELLPP_ANDROID_VERSION")
+                    .unwrap_or(env!("CARGO_PKG_VERSION"))
+                    .to_owned(),
             },
             platform,
         )
@@ -619,7 +621,10 @@ impl Engine {
     /// A new size of the terminal; the session tells the server.
     pub fn resize(&self, id: u64, cols: u16, rows: u16) -> Result<(), EngineError> {
         let terminal = self.with(id, |live| live.terminal.clone())?;
-        terminal.resize(TerminalSize::cells(cols.max(1), rows.max(1)));
+        if terminal.resize(TerminalSize::cells(cols.max(1), rows.max(1))) {
+            // A quiet shell may never send another byte after the resize.
+            self.wake(id);
+        }
         Ok(())
     }
 
@@ -647,7 +652,9 @@ impl Engine {
     ) -> Result<(), EngineError> {
         let terminal = self.terminal(id)?;
         match scroll {
-            alacritty_terminal::grid::Scroll::Bottom => terminal.scroll_to_bottom(),
+            alacritty_terminal::grid::Scroll::Bottom => {
+                terminal.scroll_to_bottom();
+            }
             other => terminal.scroll(other),
         }
         self.wake(id);
@@ -729,10 +736,12 @@ impl Engine {
             .filter(|live| live.session.view().state == SessionState::Dropped)
             .map(|live| live.session.clone())
             .collect();
-        for session in &dropped {
-            session.reconnect();
-        }
-        dropped.len()
+        // Network availability is a hint, never a request to retry a
+        // cancelled connection or a failed authentication.
+        dropped
+            .iter()
+            .filter(|session| session.expedite_reconnect())
+            .count()
     }
 
     /// Ids of the sessions not closed yet (terminals and SFTP).
@@ -826,6 +835,7 @@ pub fn view_json(id: u64, view: &SessionView) -> Value {
         // The session records its output (or has not decided yet): the
         // password key asks again when it changes (D223 item 13).
         "recording": view.records_output,
+        "reconnectInProgress": view.reconnect.as_ref().is_some_and(|retry| retry.in_progress),
         "reconnectIn": view
             .reconnect
             .as_ref()

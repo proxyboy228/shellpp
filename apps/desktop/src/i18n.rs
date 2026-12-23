@@ -17,7 +17,7 @@ pub mod placeholder {
 
     /// Toast text for an action that is not built yet: `"<feature>: In development"`.
     pub fn feature(feature: &str) -> String {
-        format!("{feature}: {TITLE}")
+        format!("{feature}: {}", crate::language::label(TITLE))
     }
 }
 
@@ -88,6 +88,9 @@ pub mod exit {
 
     /// "2 sessions are open. They will be closed."
     pub fn body(sessions: usize) -> String {
+        if crate::language::russian_ui() {
+            return format!("Открытых сеансов: {sessions}. При выходе они будут закрыты.");
+        }
         if sessions == 1 {
             "1 session is open. It will be closed.".to_owned()
         } else {
@@ -115,8 +118,11 @@ pub mod notifications {
 
     /// Accessible label of the bell: "Notifications, 3 unread".
     pub fn bell_label(unread: usize) -> String {
+        if crate::language::russian_ui() && unread > 0 {
+            return format!("Уведомления, непрочитанных: {unread}");
+        }
         if unread == 0 {
-            TITLE.to_owned()
+            crate::language::label(TITLE).to_owned()
         } else {
             format!("{TITLE}, {unread} unread")
         }

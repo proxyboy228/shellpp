@@ -22,7 +22,7 @@ path = "src/main.rs"
 default = []
 # Developer tools (src/dev): `--demo` (a temporary profile with generated
 # data) and other flags that never ship. Release builds never enable it.
-dev-tools = []
+dev-tools = ["shellpp-terminal/bench"]
 # `--screenshots <dir> --size WxH` (src/dev/screenshots.rs, used by
 # scripts/ui-screens.ps1): renders our own window offscreen through GPUI
 # (`Window::render_to_image`, which needs gpui-kit's test-support) and saves
@@ -54,6 +54,7 @@ gpui-pre-pin.workspace = true
 futures.workspace = true
 serde.workspace = true
 serde_json.workspace = true
+sys-locale = "0.3.2"
 uuid.workspace = true
 secrecy.workspace = true
 # The TOTP setup QR code (UI 13.5): the encoder only, no image crates.
@@ -96,16 +97,21 @@ gpui-pre-platform-pin.workspace = true
 # Never the features sync-secret-service or vendored (libdbus, D4).
 [target.'cfg(target_os = "windows")'.dependencies]
 keyring = { workspace = true, features = ["windows-native"] }
+# Match GPUI windows to the visible HWND under a captured tab release.
+raw-window-handle = "0.6.2"
 # The drive letters of the local file panel without touching a drive
 # (GetLogicalDrives in platform/drives.rs), and the user's time zone and
 # date format (platform/local_time.rs; CONTRIBUTING.md, "Unsafe code").
 windows-sys = { workspace = true, features = [
     "Win32_Foundation",
     "Win32_Globalization",
+    "Win32_Graphics_Gdi",
     "Win32_Networking_WindowsWebServices",
     "Win32_Storage_FileSystem",
     "Win32_System_LibraryLoader",
     "Win32_System_Time",
+    "Win32_System_Threading",
+    "Win32_System_ProcessStatus",
     "Win32_UI_WindowsAndMessaging",
 ] }
 # The registration of the app identity for the user (app/identity.rs, D83).

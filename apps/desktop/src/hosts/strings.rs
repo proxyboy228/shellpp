@@ -3,11 +3,13 @@
 //! catalog (`crate::i18n`) re-exports this module; views of this module use
 //! these constants instead of literals.
 
+use crate::language::{counted, russian_ui};
+
 /// "In development" placeholder (decision 5 of the audit).
 pub const IN_DEVELOPMENT: &str = "In development";
 
 // 2.1 Search and quick connect.
-pub const SEARCH_PLACEHOLDER: &str = "Search hosts or type ssh user@hostname";
+pub const SEARCH_PLACEHOLDER: &str = "Search hosts, tag: user: port: group: or ssh user@host";
 /// The same hint for a narrow search bar (the minimum window with the
 /// details panel open), so it is never cut off.
 pub const SEARCH_PLACEHOLDER_SHORT: &str = "Search or ssh user@host";
@@ -23,6 +25,10 @@ pub const SAVE_AS_HOST: &str = "Save as host";
 /// An empty search result whose text is an address (owner's step 0.2):
 /// `"Press Enter to connect to root@db.lan:2222"`.
 pub fn press_enter_to_connect(address: &str) -> String {
+    if russian_ui() {
+        return format!("Нажмите Enter для подключения к {address}");
+    }
+
     format!("Press Enter to connect to {address}")
 }
 
@@ -53,6 +59,10 @@ pub fn more_tags(hidden: usize) -> String {
 
 /// Tooltip of a chip of a tag that is on.
 pub fn remove_tag_filter(tag: &str) -> String {
+    if russian_ui() {
+        return format!("Снять фильтр «{tag}»");
+    }
+
     format!("Stop filtering by “{tag}”")
 }
 
@@ -79,6 +89,10 @@ pub const COLUMN_TAGS: &str = "Tags";
 
 /// `"1 host"` / `"{n} hosts"` (group card subtitle, UI 2.3).
 pub fn host_count(count: usize) -> String {
+    if russian_ui() {
+        return counted(count, ["хост", "хоста", "хостов"]);
+    }
+
     if count == 1 {
         "1 host".to_owned()
     } else {
@@ -97,6 +111,10 @@ pub const MENU_ADD_TO_WORKSPACE: &str = "Add to Workspace";
 pub const MENU_NEW_WORKSPACE: &str = "New Workspace";
 /// "Added to Prod".
 pub fn added_to_workspace(name: &str) -> String {
+    if russian_ui() {
+        return format!("Добавлено в «{name}»");
+    }
+
     format!("Added to {name}")
 }
 pub const MENU_EDIT_HOST: &str = "Edit Host Details";
@@ -130,6 +148,17 @@ pub const FAILED: &str = "Something went wrong. Try again.";
 
 /// Title of the removal dialog for `count` records.
 pub fn remove_title(count: usize, groups: usize) -> String {
+    if russian_ui() {
+        return match (count, groups) {
+            (1, 0) => "Удалить хост?".into(),
+            (1, 1) => "Удалить группу?".into(),
+            _ => format!(
+                "Удалить {}?",
+                counted(count, ["объект", "объекта", "объектов"])
+            ),
+        };
+    }
+
     match (count, groups) {
         (1, 0) => REMOVE_TITLE_ONE.to_owned(),
         (1, 1) => REMOVE_TITLE_GROUP.to_owned(),
@@ -139,6 +168,21 @@ pub fn remove_title(count: usize, groups: usize) -> String {
 
 /// Body of the removal dialog: what happens, and that it can be undone.
 pub fn remove_body(name: Option<&str>, count: usize, non_empty_groups: usize) -> String {
+    if russian_ui() {
+        let what = match name {
+            Some(name) if count == 1 => format!("«{name}»"),
+            _ => counted(count, ["объект", "объекта", "объектов"]),
+        };
+        let detail = if non_empty_groups > 0 {
+            " Подгруппы и хосты перейдут на уровень выше."
+        } else {
+            ""
+        };
+        return format!(
+            "Будет удалено {what}.{detail} Отменить удаление можно в течение нескольких секунд."
+        );
+    }
+
     let what = match name {
         Some(name) if count == 1 => format!("“{name}” will be removed."),
         _ => format!("{count} items will be removed."),
@@ -154,6 +198,16 @@ pub fn remove_body(name: Option<&str>, count: usize, non_empty_groups: usize) ->
 
 /// Toast after a removal: `"Removed “web”"` / `"Removed 3 items"`.
 pub fn removed(name: Option<&str>, count: usize) -> String {
+    if russian_ui() {
+        return match name {
+            Some(name) if count == 1 => format!("Удалено «{name}»"),
+            _ => format!(
+                "Удалено {}",
+                counted(count, ["объект", "объекта", "объектов"])
+            ),
+        };
+    }
+
     match name {
         Some(name) if count == 1 => format!("Removed “{name}”"),
         _ => format!("Removed {count} items"),
@@ -162,6 +216,13 @@ pub fn removed(name: Option<&str>, count: usize) -> String {
 
 /// Toast after Copy to: `"Copied to Production"` / `"Copied to the top level"`.
 pub fn copied_to(group: Option<&str>) -> String {
+    if russian_ui() {
+        return group.map_or_else(
+            || "Скопировано на верхний уровень".into(),
+            |name| format!("Скопировано в «{name}»"),
+        );
+    }
+
     match group {
         Some(group) => format!("Copied to {group}"),
         None => "Copied to the top level".to_owned(),
@@ -170,6 +231,13 @@ pub fn copied_to(group: Option<&str>) -> String {
 
 /// Toast after a move: `"Moved to Production"` / `"Moved to the top level"`.
 pub fn moved_to(group: Option<&str>) -> String {
+    if russian_ui() {
+        return group.map_or_else(
+            || "Перемещено на верхний уровень".into(),
+            |name| format!("Перемещено в «{name}»"),
+        );
+    }
+
     match group {
         Some(group) => format!("Moved to {group}"),
         None => "Moved to the top level".to_owned(),

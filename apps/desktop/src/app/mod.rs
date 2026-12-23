@@ -55,6 +55,8 @@ pub struct Launch {
 /// Runs the app until the last window closes. Never returns on macOS.
 pub fn run(launch: Launch) {
     let Launch { opened, appearance } = launch;
+    #[cfg(feature = "dev-tools")]
+    crate::dev::startup::milestone("profile");
     gpui_kit::application()
         .with_assets(assets::AppAssets)
         .run(move |cx: &mut App| {
@@ -88,6 +90,8 @@ pub fn run(launch: Launch) {
                     KeySources::none()
                 }
             };
+            #[cfg(feature = "dev-tools")]
+            crate::dev::startup::milestone("ui-init");
             let state = cx.new(|cx| match opened {
                 Ok(opened) => {
                     let mut state = AppState::new(opened, cx);
@@ -100,7 +104,18 @@ pub fn run(launch: Launch) {
             // window: the lock screen opens at it too.
             if let Some(core) = state.read(cx).core().cloned() {
                 theme::zoom::apply_stored(&core, cx);
+                if appearance == theme::Appearance::Auto
+                    && let Ok(settings) = core.settings_get()
+                    && let Some(mode) = settings
+                        .get("appearance.ui_theme")
+                        .and_then(|v| v.as_str())
+                        .and_then(theme::Appearance::parse)
+                {
+                    theme::set_appearance(mode, None, cx);
+                }
             }
+            #[cfg(feature = "dev-tools")]
+            crate::dev::startup::milestone("state-ready");
             // The session layer (its own Tokio runtime) over the core: the
             // session tabs connect through it. Nothing to start without a core.
             if state.read(cx).core().is_some() {
@@ -108,12 +123,16 @@ pub fn run(launch: Launch) {
                 crate::sessions::ui::install(&state, options, cx);
             }
 
+            #[cfg(feature = "dev-tools")]
+            crate::dev::startup::milestone("runtime-ready");
             let Ok((_window, _)) = open_main_window(state.clone(), cx) else {
                 tracing::error!("main window did not open");
                 state.update(cx, |state, _| state.shutdown());
                 cx.quit();
                 return;
             };
+            #[cfg(feature = "dev-tools")]
+            crate::dev::startup::milestone("window-ready");
             // The cold start measurement (dev-tools, SHELLPP_BENCH_STARTUP=1).
             #[cfg(feature = "dev-tools")]
             crate::dev::startup::arm(_window, cx);
@@ -167,7 +186,10 @@ pub fn open_main_window(
     state: Entity<AppState>,
     cx: &mut App,
 ) -> gpui::Result<(AnyWindowHandle, Entity<RootView>)> {
-    let options = main_window_options(cx);
+    let mut options = main_window_options(cx);
+    if let Some(bounds) = crate::shell::placement::bounds(&state, cx) {
+        options.window_bounds = Some(bounds);
+    }
     open_window_with(state, options, cx)
 }
 

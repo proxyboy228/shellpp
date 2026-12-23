@@ -91,7 +91,7 @@ impl Section {
     ];
 
     pub fn label(self) -> &'static str {
-        match self {
+        crate::language::label(match self {
             Section::Hosts => i18n::nav::HOSTS,
             Section::Keychain => i18n::nav::KEYCHAIN,
             Section::PortForwarding => i18n::nav::PORT_FORWARDING,
@@ -99,7 +99,7 @@ impl Section {
             Section::KnownHosts => i18n::nav::KNOWN_HOSTS,
             Section::Logs => i18n::nav::LOGS,
             Section::RecentlyDeleted => i18n::nav::RECENTLY_DELETED,
-        }
+        })
     }
 
     /// Icons by meaning (Lucide): server, key, arrow-left-right, braces,
@@ -165,6 +165,9 @@ pub fn sidebar(
         let on_select = on_select.clone();
         h_flex()
             .id(section.element_id())
+            .role(gpui::Role::Button)
+            .aria_label(section.label())
+            .aria_selected(selected)
             .test_support()
             .h(metrics::HEIGHT_NAV_ITEM)
             .flex_none()

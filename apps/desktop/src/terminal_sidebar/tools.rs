@@ -39,6 +39,7 @@ const STEP_BUTTON: gpui::Rems = metrics::rpx(32.);
 
 /// The Tools tab.
 pub struct ToolsTab {
+    modes: [bool; 4],
     state: Entity<AppState>,
     query: Entity<InputState>,
     target: Option<SidebarTarget>,
@@ -61,7 +62,8 @@ impl std::fmt::Debug for ToolsTab {
 impl ToolsTab {
     pub fn new(state: Entity<AppState>, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let query = cx.new(|cx| {
-            let mut input = InputState::new(window, cx).placeholder(strings::SEARCH_PLACEHOLDER);
+            let mut input = InputState::new(window, cx)
+                .placeholder(crate::language::label(strings::SEARCH_PLACEHOLDER));
             input.set_disabled(true, cx);
             input
         });
@@ -77,6 +79,7 @@ impl ToolsTab {
         Self {
             state,
             query,
+            modes: [false; 4],
             target: None,
             active: false,
             summary: None,
@@ -100,16 +103,16 @@ impl ToolsTab {
         let tab = cx.entity().downgrade();
         let menu = ControlButton::new("terminal-autocomplete", ControlKind::Neutral)
             .label(if on {
-                strings::AUTOCOMPLETE_HISTORY
+                crate::language::label(strings::AUTOCOMPLETE_HISTORY)
             } else {
-                strings::AUTOCOMPLETE_OFF
+                crate::language::label(strings::AUTOCOMPLETE_OFF)
             })
             .trailing_icon(IconName::ChevronDown)
             .dropdown_menu(move |mut menu, _, cx| {
                 menu = menu.min_w(metrics::scaled(200., cx));
                 for (label, mode) in [
-                    (strings::AUTOCOMPLETE_OFF, false),
-                    (strings::AUTOCOMPLETE_HISTORY, true),
+                    (crate::language::label(strings::AUTOCOMPLETE_OFF), false),
+                    (crate::language::label(strings::AUTOCOMPLETE_HISTORY), true),
                 ] {
                     let tab = tab.clone();
                     menu = menu.item(PopupMenuItem::new(label).checked(mode == on).on_click(
@@ -130,10 +133,13 @@ impl ToolsTab {
                     .text_size(metrics::FONT_SIZE_BODY)
                     .font_weight(metrics::FONT_WEIGHT_MEDIUM)
                     .text_color(theme.foreground)
-                    .child(strings::AUTOCOMPLETE),
+                    .child(crate::language::label(strings::AUTOCOMPLETE)),
             )
             .child(h_flex().child(menu))
-            .child(widgets::caption(strings::AUTOCOMPLETE_HINT, cx))
+            .child(widgets::caption(
+                crate::language::label(strings::AUTOCOMPLETE_HINT),
+                cx,
+            ))
     }
 
     /// The search text.
@@ -219,7 +225,21 @@ impl ToolsTab {
             terminal.update(cx, |terminal, cx| terminal.clear_search(cx));
             self.summary = None;
         } else {
-            self.summary = Some(terminal.update(cx, |terminal, cx| terminal.search(&query, cx)));
+            self.summary = Some(terminal.update(cx, |terminal, cx| {
+                let [case, word, regex, selection] = self.modes;
+                let query = if case || word || regex {
+                    let expr = if regex { query } else { regex::escape(&query) };
+                    let expr = if word {
+                        format!(r"\b(?:{expr})\b")
+                    } else {
+                        expr
+                    };
+                    format!("re:{}{expr}", if case { "" } else { "(?i)" })
+                } else {
+                    query
+                };
+                terminal.search_scoped(&query, selection, cx)
+            }));
         }
         cx.notify();
     }
@@ -285,12 +305,20 @@ impl Render for ToolsTab {
             Some(summary) if summary.count > 0 => Some(
                 strings::match_counter(summary.current, summary.count, summary.truncated).into(),
             ),
-            _ => Some(strings::NO_MATCHES.into()),
+            _ if self.terminal().is_some_and(|t| {
+                t.read(cx)
+                    .search_state()
+                    .is_some_and(|s| s.invalid_pattern())
+            }) =>
+            {
+                Some("Invalid pattern".into())
+            }
+            _ => Some(crate::language::label(strings::NO_MATCHES).into()),
         };
         let caption = if !has_terminal {
-            Some(strings::SEARCH_NO_SESSION)
+            Some(crate::language::label(strings::SEARCH_NO_SESSION))
         } else if query_empty {
-            Some(strings::SEARCH_HINT)
+            Some(crate::language::label(strings::SEARCH_HINT))
         } else {
             None
         };
@@ -308,7 +336,7 @@ impl Render for ToolsTab {
         let previous = self.step_button(
             "terminal-search-previous",
             IconName::ArrowUp,
-            strings::PREVIOUS_MATCH,
+            crate::language::label(strings::PREVIOUS_MATCH),
             false,
             count > 0,
             cx,
@@ -316,7 +344,7 @@ impl Render for ToolsTab {
         let next = self.step_button(
             "terminal-search-next",
             IconName::ArrowDown,
-            strings::NEXT_MATCH,
+            crate::language::label(strings::NEXT_MATCH),
             true,
             count > 0,
             cx,
@@ -330,7 +358,7 @@ impl Render for ToolsTab {
             .on_action(
                 cx.listener(|this, _: &input::Escape, window, cx| this.focus_terminal(window, cx)),
             )
-            .child(heading(strings::TOOLS, cx))
+            .child(heading(crate::language::label(strings::TOOLS), cx))
             .child(
                 v_flex()
                     .gap(metrics::SPACE_2)
@@ -339,9 +367,39 @@ impl Render for ToolsTab {
                             .text_size(metrics::FONT_SIZE_BODY)
                             .font_weight(metrics::FONT_WEIGHT_MEDIUM)
                             .text_color(theme.foreground)
-                            .child(strings::SEARCH),
+                            .child(crate::language::label(strings::SEARCH)),
                     )
                     .child(field)
+                    .child(
+                        h_flex().flex_wrap().gap(metrics::SPACE_1).children(
+                            [
+                                ("term-case", "Aa", "Match case"),
+                                ("term-word", "ab", "Whole word"),
+                                ("term-regex", ".*", "Regular expression"),
+                                ("term-selection", "▧", "Search in selection"),
+                            ]
+                            .into_iter()
+                            .enumerate()
+                            .map(|(i, (id, name, hint))| {
+                                ControlButton::new(
+                                    id,
+                                    if self.modes[i] {
+                                        ControlKind::Accent
+                                    } else {
+                                        ControlKind::Neutral
+                                    },
+                                )
+                                .label(name)
+                                .tooltip(crate::language::label(hint))
+                                .on_click(cx.listener(
+                                    move |this, _: &ClickEvent, _, cx| {
+                                        this.modes[i] = !this.modes[i];
+                                        this.run(cx);
+                                    },
+                                ))
+                            }),
+                        ),
+                    )
                     .child(
                         h_flex()
                             .gap(metrics::SPACE_1)

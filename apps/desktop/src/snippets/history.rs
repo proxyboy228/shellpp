@@ -68,7 +68,9 @@ impl ShellHistory {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        let search = cx.new(|cx| InputState::new(window, cx).placeholder(strings::HISTORY_SEARCH));
+        let search = cx.new(|cx| {
+            InputState::new(window, cx).placeholder(crate::language::label(strings::HISTORY_SEARCH))
+        });
         let subscriptions = vec![
             cx.subscribe(&search, |this: &mut Self, _, event: &InputEvent, cx| {
                 if matches!(event, InputEvent::Change) {
@@ -193,14 +195,15 @@ impl ShellHistory {
         let chosen = self
             .host
             .and_then(|id| hosts.iter().find(|host| host.record_id == id))
-            .map_or(strings::ALL_HOSTS.to_owned(), |host| {
-                host.title().to_owned()
-            });
+            .map_or(
+                crate::language::label(strings::ALL_HOSTS).to_owned(),
+                |host| host.title().to_owned(),
+            );
         let list = self.filter_open.then(|| {
             let all = widgets::dropdown_item(
                 "shell-history-host-all",
                 None,
-                strings::ALL_HOSTS,
+                crate::language::label(strings::ALL_HOSTS),
                 None,
                 self.host.is_none(),
                 cx,
@@ -250,12 +253,15 @@ impl ShellHistory {
         let host = entry
             .host
             .and_then(|host| self.state.read(cx).host(host.record_id))
-            .map_or(strings::NO_HOST.to_owned(), |host| host.title().to_owned());
+            .map_or(
+                crate::language::label(strings::NO_HOST).to_owned(),
+                |host| host.title().to_owned(),
+            );
         h_flex()
             .id(row_id(id))
             .test_support()
             .w_full()
-            .h(metrics::HEIGHT_ROW)
+            .h(crate::theme::list_height(metrics::HEIGHT_ROW, cx))
             .px(metrics::SPACE_2)
             .gap(metrics::SPACE_3)
             .items_center()
@@ -296,7 +302,7 @@ impl ShellHistory {
             .child(
                 ControlButton::new(save_id(id), ControlKind::Ghost)
                     .icon(IconName::Braces)
-                    .tooltip(strings::SAVE_AS_SNIPPET)
+                    .tooltip(crate::language::label(strings::SAVE_AS_SNIPPET))
                     .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
                         this.save_as_snippet(id, window, cx)
                     })),
@@ -330,9 +336,9 @@ impl Render for ShellHistory {
             .collect();
         self.entries = entries;
         let empty = (rows.is_empty() && self.loading.is_none()).then_some(if self.failed {
-            strings::HISTORY_FAILED
+            crate::language::label(strings::HISTORY_FAILED)
         } else {
-            strings::HISTORY_EMPTY
+            crate::language::label(strings::HISTORY_EMPTY)
         });
         v_flex()
             .id("shell-history")
@@ -348,7 +354,10 @@ impl Render for ShellHistory {
                     .child(field)
                     .child(self.render_filter(cx)),
             )
-            .child(widgets::caption(strings::HISTORY_NOTE, cx))
+            .child(widgets::caption(
+                crate::language::label(strings::HISTORY_NOTE),
+                cx,
+            ))
             .when_some(empty, |this, message| {
                 this.child(
                     div()

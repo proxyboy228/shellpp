@@ -27,6 +27,13 @@ use crate::state::AppState;
 use crate::testing::TestProfile;
 use shellpp_core::service::dto::SessionTarget;
 
+#[path = "drag_tests.rs"]
+mod drag_tests;
+#[path = "recovery_tests.rs"]
+mod recovery_tests;
+#[path = "restore_tests.rs"]
+mod restore_tests;
+
 struct Ui {
     state: Entity<AppState>,
     handle: AnyWindowHandle,
@@ -37,6 +44,10 @@ struct Ui {
 
 impl Ui {
     fn open(cx: &mut TestAppContext) -> Self {
+        Self::open_with_profile(cx, TestProfile::new())
+    }
+
+    fn open_with_profile(cx: &mut TestAppContext, profile: TestProfile) -> Self {
         // Terminals parse on their own threads.
         cx.executor().allow_parking();
         cx.update(|cx| {
@@ -45,7 +56,6 @@ impl Ui {
             crate::terminal::init(cx);
         });
         let record = FakeLauncher::install(cx);
-        let profile = TestProfile::new();
         let password = profile.password().clone();
         let state = cx.new(|cx| AppState::new(profile.into_unlocked(), cx));
         let options = WindowOptions {
@@ -468,6 +478,24 @@ fn ctrl_k_searches_tabs_and_hosts(cx: &mut TestAppContext) {
     ui.press("ctrl-shift-k", cx);
     assert!(ui.visible("search-overlay", cx));
     ui.press("escape", cx);
+    ui.finish(cx);
+}
+
+#[gpui_kit::test]
+fn pin_and_reopen_from_tab_menu(cx: &mut TestAppContext) {
+    let ui = Ui::open(cx);
+    let first = ui.open_tab(SessionRequest::new(SessionKind::Local), cx);
+    let last = ui.open_tab(SessionRequest::new(SessionKind::Local), cx);
+    ui.right_click(ui.tabs(cx)[1].element_id(), cx);
+    ui.click("tab-menu-pin", cx);
+    assert_eq!(ui.tabs(cx)[0].id(), last);
+    assert_eq!(ui.tabs(cx)[1].id(), first);
+    ui.right_click(ui.tabs(cx)[1].element_id(), cx);
+    ui.click("tab-menu-close", cx);
+    ui.right_click(ui.tabs(cx)[0].element_id(), cx);
+    ui.click("tab-menu-reopen", cx);
+    assert_eq!(ui.tabs(cx).len(), 2);
+    assert_ne!(ui.tabs(cx)[1].id(), first);
     ui.finish(cx);
 }
 
@@ -1208,6 +1236,19 @@ fn restore_brings_back_windows_tabs_panes_and_titles(cx: &mut TestAppContext) {
     let other_tabs = cx.update(|cx| other.read(cx).sessions().tabs().to_vec());
     assert_eq!(other_tabs.len(), 1);
     assert_eq!(other_tabs[0].kind(), SessionKind::Local);
+    // Both windows share three connection slots, including the split.
+    assert_eq!(ui.launches().len(), launches_before + 3);
+    let connecting = cx.update(|cx| {
+        restored
+            .read(cx)
+            .sessions()
+            .into_iter()
+            .find(|pane| pane.read(cx).is_started())
+            .cloned()
+            .unwrap()
+    });
+    ui.set_phase(&connecting, Phase::Running, cx);
+    Ui::frame_of(second, cx);
     assert_eq!(ui.launches().len(), launches_before + 4);
     assert!(
         ui.launches()
@@ -1395,6 +1436,7 @@ fn restore_leaves_out_removed_hosts(cx: &mut TestAppContext) {
     // Nothing to open: a toast, and the page stays.
     let core = cx.update(|cx| ui.state.read(cx).core().cloned().unwrap());
     core.last_session_save(vec![shellpp_core::service::last_session::SavedWindow {
+        styles: Vec::new(),
         tabs: vec![shellpp_core::service::last_session::SavedTab {
             title: None,
             root: shellpp_core::service::last_session::SavedPane::Leaf {
@@ -1670,5 +1712,226 @@ fn a_split_run_types_the_script_in_every_pane(cx: &mut TestAppContext) {
     for sink in &sinks {
         assert_eq!(sink.0.lock().unwrap().as_slice(), b"uptime\r");
     }
+    ui.finish(cx);
+}
+
+#[gpui_kit::test]
+fn automatic_restore_reopens_a_saved_profile_once(cx: &mut TestAppContext) {
+    let mut profile = TestProfile::new();
+    {
+        let opened = profile.open_unlocked();
+        opened
+            .core
+            .settings_set(shellpp_core::service::dto::SettingsSetInput {
+                values: [("workspace.restore".to_owned(), json!("auto"))]
+                    .into_iter()
+                    .collect(),
+                reset: Vec::new(),
+            })
+            .unwrap();
+        opened
+            .core
+            .last_session_save(restore::saved_windows(vec![vec![(
+                crate::panes::Layout::leaf(PaneTarget::Local { shell_id: None }),
+                Some("recovered".to_owned()),
+                restore::TabStyle {
+                    pinned: true,
+                    color: Some(shellpp_core::service::dto::TagColor::Jade),
+                    selected: true,
+                },
+            )]]))
+            .unwrap();
+    }
+    let ui = Ui::open_with_profile(cx, profile);
+    ui.frame(cx);
+    let tabs = ui.tabs(cx);
+    assert_eq!(tabs.len(), 1);
+    assert_eq!(tabs[0].title().as_ref(), "recovered");
+    let shell = ui.shell(cx);
+    let style = cx.update(|cx| shell.read(cx).snapshot(cx)[0].2);
+    assert!(style.pinned && style.selected);
+    assert_eq!(
+        style.color,
+        Some(shellpp_core::service::dto::TagColor::Jade)
+    );
+    assert!(!cx.update(|cx| restore::can_restore(cx)));
+    ui.finish(cx);
+}
+
+#[gpui_kit::test]
+fn background_output_marks_the_tab_until_selected(cx: &mut TestAppContext) {
+    let ui = Ui::open(cx);
+    let host = ui.save_host(web(), cx);
+    let id = ui.open_tab(SessionRequest::new(SessionKind::Ssh).host(host), cx);
+    let pane = ui.pane(id, cx);
+    ui.set_phase(&pane, Phase::Running, cx);
+    let handle = cx.update(|cx| pane.read(cx).terminal().unwrap().read(cx).handle());
+    let tab = ui.tabs(cx)[0].element_id();
+    let badge = format!("{tab}-unread");
+    for _ in 0..2 {
+        ui.click("tab-new", cx);
+        assert!(!ui.visible(badge.clone(), cx));
+        handle.feed_blocking(b"completed").unwrap();
+        handle.flush_blocking();
+        cx.run_until_parked();
+        ui.frame(cx);
+        assert!(ui.visible(badge.clone(), cx));
+        ui.click(tab.clone(), cx);
+        assert!(!ui.visible(badge.clone(), cx));
+    }
+    ui.finish(cx);
+}
+
+#[gpui_kit::test]
+fn live_tabs_join_and_separate_without_a_second_launch(cx: &mut TestAppContext) {
+    let ui = Ui::open(cx);
+    let first = ui.open_tab(SessionRequest::new(SessionKind::Local), cx);
+    let second = ui.open_tab(SessionRequest::new(SessionKind::Local), cx);
+    let shell = ui.shell(cx);
+    let group = ui.group(second, cx);
+    let session = cx.update(|cx| group.read(cx).active_session().unwrap().entity_id());
+    shell.update(cx, |v, cx| v.join_next(first, cx));
+    ui.frame(cx);
+    assert_eq!(ui.tabs(cx).len(), 1);
+    shell.update(cx, |v, cx| v.extract_pane(first, cx));
+    ui.frame(cx);
+    let tabs = ui.tabs(cx);
+    assert_eq!(tabs.len(), 2);
+    let group = ui.group(tabs[1].id(), cx);
+    assert_eq!(
+        cx.update(|cx| group.read(cx).active_session().unwrap().entity_id()),
+        session
+    );
+    assert_eq!(ui.launches().len(), 2);
+    ui.finish(cx);
+}
+
+#[gpui_kit::test]
+fn palette_opens_a_terminal_and_reorders_it(cx: &mut TestAppContext) {
+    let ui = Ui::open(cx);
+    let first = ui.open_tab(SessionRequest::new(SessionKind::Local), cx);
+    ui.press("ctrl-shift-p", cx);
+    ui.input("opnloc", cx);
+    ui.press("enter", cx);
+    ui.frame(cx);
+    assert_eq!(ui.tabs(cx).len(), 2);
+    ui.press("ctrl-shift-pageup", cx);
+    assert_eq!(ui.tabs(cx)[1].id(), first);
+    ui.press("ctrl-alt-r", cx);
+    assert_eq!(ui.top_tab(cx), TopTab::Session(first));
+    ui.finish(cx);
+}
+
+#[gpui_kit::test]
+fn layout_restore_stays_idle_until_started(cx: &mut TestAppContext) {
+    let mut profile = TestProfile::new();
+    {
+        let opened = profile.open_unlocked();
+        opened
+            .core
+            .settings_set(shellpp_core::service::dto::SettingsSetInput {
+                values: [("workspace.restore".to_owned(), json!("layout"))].into(),
+                reset: Vec::new(),
+            })
+            .unwrap();
+        opened
+            .core
+            .last_session_save(restore::saved_windows(vec![vec![(
+                crate::panes::Layout::leaf(PaneTarget::Local { shell_id: None }),
+                None,
+                restore::TabStyle::default(),
+            )]]))
+            .unwrap();
+    }
+    let ui = Ui::open_with_profile(cx, profile);
+    ui.frame(cx);
+    assert_eq!(ui.tabs(cx).len(), 1);
+    assert!(ui.launches().is_empty());
+    let id = ui.tabs(cx)[0].id();
+    ui.shell(cx).update(cx, |v, cx| v.close_session(id, cx));
+    ui.frame(cx);
+    ui.press("ctrl-alt-t", cx);
+    ui.frame(cx);
+    assert_eq!(ui.tabs(cx).len(), 1);
+    assert!(
+        ui.launches().is_empty(),
+        "reopening a dormant tab must not connect"
+    );
+    ui.click("wake-tab", cx);
+    ui.frame(cx);
+    assert_eq!(ui.launches().len(), 1);
+    ui.finish(cx);
+}
+
+#[gpui_kit::test]
+fn moved_terminal_keeps_paste_confirmation_after_origin_closes(cx: &mut TestAppContext) {
+    let ui = Ui::open(cx);
+    let first = ui.open_tab(SessionRequest::new(SessionKind::Local), cx);
+    let pane = ui.pane(first, cx);
+    ui.set_phase(&pane, Phase::Running, cx);
+    let owner = ui.shell(cx);
+    cx.update_window(ui.handle, |_, window, cx| {
+        owner.update(cx, |v, cx| v.detach_tab(first, window, cx))
+    })
+    .unwrap();
+    ui.frame(cx);
+    let destination = Ui::windows(cx)
+        .into_iter()
+        .find(|w| w.window_id() != ui.handle.window_id())
+        .unwrap();
+    Ui::frame_of(destination, cx);
+    assert!(ui.tabs(cx).is_empty());
+    cx.update_window(ui.handle, |_, window, _| window.remove_window())
+        .unwrap();
+    Ui::frame_of(destination, cx);
+    let terminal = cx.update(|cx| pane.read(cx).terminal().cloned().unwrap());
+    terminal.update(cx, |v, cx| v.paste_text("first\nsecond", cx));
+    Ui::frame_of(destination, cx);
+    assert!(cx.update(|cx| pane.read(cx).pending_paste().is_some()));
+    assert_eq!(ui.launches().len(), 1);
+    ui.finish(cx);
+}
+
+#[gpui_kit::test]
+fn move_live_terminal_to_an_empty_window(cx: &mut TestAppContext) {
+    let ui = Ui::open(cx);
+    let id = ui.open_tab(SessionRequest::new(SessionKind::Local), cx);
+    let pane = ui.pane(id, cx);
+    ui.set_phase(&pane, Phase::Running, cx);
+    let source = ui.shell(cx);
+    cx.update_window(ui.handle, |_, window, cx| {
+        windows::open_in_new_window(source.read(cx).state.clone(), window, cx, |_, _, _| {});
+    })
+    .unwrap();
+    ui.frame(cx);
+    let dest = Ui::windows(cx)
+        .into_iter()
+        .find(|h| h.window_id() != ui.handle.window_id())
+        .unwrap();
+    Ui::frame_of(dest, cx);
+    let other = Ui::shell_of(dest, cx);
+    assert!(cx.update(|cx| other.read(cx).sessions().tabs().is_empty()));
+    cx.update_window(ui.handle, |_, window, cx| {
+        source.update(cx, |v, cx| {
+            v.run_tab_command(id, tab_menu::TabCommand::MoveWindow(dest), window, cx)
+        })
+    })
+    .unwrap();
+    Ui::frame_of(dest, cx);
+    assert!(ui.tabs(cx).is_empty());
+    cx.update(|cx| {
+        let dest = other.read(cx);
+        let id = dest.sessions().tabs()[0].id();
+        assert_eq!(
+            dest.group(id)
+                .unwrap()
+                .read(cx)
+                .active_session()
+                .unwrap()
+                .entity_id(),
+            pane.entity_id()
+        );
+    });
+    assert_eq!(ui.launches().len(), 1);
     ui.finish(cx);
 }

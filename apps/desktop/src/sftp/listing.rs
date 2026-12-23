@@ -77,8 +77,16 @@ impl Entry {
 /// Bytes in the units of UI 5.3: `512 bytes`, `1.5 KB`, `12 MB`, `1.2 GB`
 /// (1024-based; one decimal below 10).
 pub fn human_size(bytes: u64) -> String {
-    const UNITS: [&str; 4] = ["KB", "MB", "GB", "TB"];
+    let russian = crate::language::russian_ui();
+    let units = if russian {
+        ["КБ", "МБ", "ГБ", "ТБ"]
+    } else {
+        ["KB", "MB", "GB", "TB"]
+    };
     if bytes < 1024 {
+        if russian {
+            return format!("{bytes} Б");
+        }
         return if bytes == 1 {
             "1 byte".to_owned()
         } else {
@@ -95,15 +103,20 @@ pub fn human_size(bytes: u64) -> String {
         } else {
             value.round()
         };
-        if shown >= 1024.0 && unit + 1 < UNITS.len() {
+        if shown >= 1024.0 && unit + 1 < units.len() {
             value /= 1024.0;
             unit += 1;
             continue;
         }
         return if shown < 10.0 {
-            format!("{shown:.1} {}", UNITS[unit])
+            let size = format!("{shown:.1} {}", units[unit]);
+            if russian {
+                size.replace('.', ",")
+            } else {
+                size
+            }
         } else {
-            format!("{shown:.0} {}", UNITS[unit])
+            format!("{shown:.0} {}", units[unit])
         };
     }
 }

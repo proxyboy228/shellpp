@@ -19,6 +19,7 @@ pub fn kept(kind: RecordKind) -> bool {
             | RecordKind::ForwardingRule
             | RecordKind::KnownHost
             | RecordKind::Workspace
+            | RecordKind::HostFilter
             | RecordKind::HighlightRule
             | RecordKind::ConnectionLogEntry
     )

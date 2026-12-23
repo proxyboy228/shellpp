@@ -259,6 +259,23 @@ impl Tab {
     }
 }
 
+#[gpui_kit::test]
+fn swap_and_zoom_keep_the_same_sessions(cx: &mut TestAppContext) {
+    let tab = Tab::open(cx);
+    let first = tab.active(cx);
+    let second = tab.split_local(Direction::Row, cx);
+    let session = tab.session(second, cx);
+    tab.update(cx, |group, cx| group.toggle_zoom(cx));
+    tab.frame(cx);
+    assert!(tab.read(cx, |group, _| group.zoomed()));
+    tab.update(cx, |group, cx| group.swap_next(cx));
+    tab.frame(cx);
+    assert_eq!(tab.panes(cx), vec![second, first]);
+    assert_eq!(tab.session(second, cx), session);
+    assert!(!tab.read(cx, |group, _| group.zoomed()));
+    tab.finish(cx);
+}
+
 /// A saved host in the personal vault (generated, documentation address).
 fn save_host(state: &Entity<AppState>, cx: &mut TestAppContext) -> PaneTarget {
     state.update(cx, |state, cx| {
@@ -950,6 +967,14 @@ fn broadcast_input_reaches_every_pane(cx: &mut TestAppContext) {
     let pasted: &[u8] = b"\x1b[200~c\rd\r\x1b[201~";
     assert!(sinks[1].0.lock().unwrap().ends_with(pasted));
     assert!(mirrored().ends_with(b"\x1b[200~a\rb\r\x1b[201~"));
+
+    source.update(cx, |source, cx| source.paste_text("stale\ninput\n", cx));
+    tab.frame(cx);
+    tab.update(cx, |group, cx| group.set_broadcast(false, cx));
+    tab.click_in(panes[1], "paste-confirm", cx);
+    assert!(sinks[1].0.lock().unwrap().ends_with(pasted));
+    assert!(mirrored().ends_with(b"\x1b[200~a\rb\r\x1b[201~"));
+    tab.update(cx, |group, cx| group.set_broadcast(true, cx));
 
     // A member that stops running leaves (a reconnect is a fresh shell),
     // also with no frame drawn (a tab in the background); fewer than two

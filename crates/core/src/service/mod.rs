@@ -89,8 +89,9 @@ pub use key_change::{KeyChangeFailure, PreparedKey};
 use session::Session;
 pub use sync_ops::{
     BroughtBackItem, ConflictChoice, ConflictItem, DeletedItem, DeviceItem, DuplicateItem,
-    DuplicateSide, FieldDifference, KeepOther, LocalCopyFile, LocalOnly, PairField, ServerCheck,
-    SignInInput, SignInOutcome, SyncReport, SyncStatus, TotpSetup, TrustChoice,
+    DuplicateSide, FieldDifference, HostMergePreview, KeepOther, LocalCopyFile, LocalOnly,
+    PairField, ServerCheck, SignInInput, SignInOutcome, SyncReport, SyncStatus, TotpSetup,
+    TrustChoice,
 };
 pub use sync_trust::{ServerTrust, WeakerKdf};
 
@@ -492,7 +493,7 @@ impl Core {
     }
 
     pub fn record_save(&self, input: RecordSaveInput) -> Result<RecordView, CoreError> {
-        self.record_save_impl(input).map(|(view, _)| view)
+        self.record_save_impl(input, false).map(|(view, _)| view)
     }
 
     /// [`Core::record_save`], and whether it wrote a new version: a partial
@@ -502,14 +503,24 @@ impl Core {
         &self,
         input: RecordSaveInput,
     ) -> Result<(RecordView, bool), CoreError> {
-        self.record_save_impl(input)
+        self.record_save_impl(input, false)
+    }
+
+    /// Apply a preview or its inverse only to the exact version reviewed.
+    /// Requires an existing record and a base. A missing or superseded
+    /// version returns NotFound and never revives or merges a record.
+    pub fn record_save_if_current(
+        &self,
+        input: RecordSaveInput,
+    ) -> Result<(RecordView, bool), CoreError> {
+        self.record_save_impl(input, true)
     }
 
     /// Removes hosts, groups and keys (a removed group's children move one
     /// level up; a removed key leaves its users with a missing reference,
     /// see [`Core::key_users`]). [`Core::record_restore`] undoes it.
     pub fn record_delete(&self, input: RecordsRef) -> Result<RecordDeleteResult, CoreError> {
-        self.record_delete_impl(input)
+        self.record_delete_impl(input, None)
     }
 
     /// Undo of a removal (UI 2.4): writes the last live data back under the
@@ -872,7 +883,7 @@ impl Core {
     /// effective port, effective username), existing hosts are never
     /// overwritten.
     pub fn csv_import(&self, input: &dto::CsvInput) -> Result<dto::CsvImportSummary, CoreError> {
-        self.csv_import_impl(input, &std::collections::BTreeMap::new())
+        self.csv_import_with_keys(input, &std::collections::BTreeMap::new())
     }
 
     /// Imports host rows with keys already stored in the personal vault.
@@ -882,7 +893,16 @@ impl Core {
         input: &dto::CsvInput,
         keys: &std::collections::BTreeMap<usize, Option<Uuid>>,
     ) -> Result<dto::CsvImportSummary, CoreError> {
-        self.csv_import_impl(input, keys)
+        self.csv_import_impl(input, keys, &Default::default())
+    }
+
+    /// Commit only keys referenced by successfully imported hosts.
+    pub fn csv_import_with_private_keys(
+        &self,
+        input: &dto::CsvInput,
+        keys: &std::collections::BTreeMap<usize, dto::CsvKey>,
+    ) -> Result<dto::CsvImportSummary, CoreError> {
+        self.csv_import_impl(input, &Default::default(), keys)
     }
 
     /// Generate key (UI 7.1): a new key pair stored like an import. The

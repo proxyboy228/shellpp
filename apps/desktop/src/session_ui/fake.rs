@@ -107,21 +107,27 @@ impl SessionLauncher for FakeLauncher {
         self.record.push(Call::Launch(request));
         self.record.panes.borrow_mut().push(cx.weak_entity());
         self.record.launch_sizes.borrow_mut().push(terminal.size());
-        self.record.terminals.borrow_mut().push(terminal);
+        self.record.terminals.borrow_mut().push(terminal.clone());
         if let Some(failure) = self.record.fail.get() {
             return Err(failure);
         }
         Ok(Rc::new(FakeControl {
             record: self.record.clone(),
+            terminal,
         }))
     }
 }
 
 struct FakeControl {
     record: Record,
+    terminal: TerminalHandle,
 }
 
 impl SessionControl for FakeControl {
+    fn send_for_login(&self, _: u64, bytes: Vec<u8>) {
+        self.terminal.send_input(bytes);
+    }
+
     fn cancel(&self, _: &mut App) {
         self.record.push(Call::Cancel);
     }

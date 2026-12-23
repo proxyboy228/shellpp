@@ -7,6 +7,23 @@ use shellpp_core::service::SignInOutcome;
 use shellpp_server::db::{DbError, TxKind, Ty, Val};
 use support::*;
 
+#[test]
+fn device_bookmarks_are_local_and_never_pending() {
+    let server = Server::start();
+    let password = new_password();
+    let a = Client::local("A", &password);
+    a.register(&server, &email(), &password);
+    a.sync();
+    let baseline = a.core.local_only_data().unwrap().records;
+    a.core
+        .save_device_preference("sftp_bookmarks", serde_json::json!(["/local-only"]))
+        .unwrap();
+    assert_eq!(a.status().pending, 0);
+    a.sync();
+    assert_eq!(a.status().pending, 0);
+    assert_eq!(a.core.local_only_data().unwrap().records, baseline + 1);
+}
+
 fn done(outcome: SignInOutcome) {
     assert!(matches!(outcome, SignInOutcome::Done(_)), "signed in");
 }

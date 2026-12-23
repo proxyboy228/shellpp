@@ -86,7 +86,7 @@ fn steps(target: &TabInfo, current: ConnectStep, cx: &App) -> impl IntoElement {
         .enumerate()
         .map(|(index, step)| {
             let label = if target.is_local() {
-                strings::STEP_LOCAL
+                crate::language::label(strings::STEP_LOCAL)
             } else {
                 step.label()
             };
@@ -200,11 +200,11 @@ pub fn connecting(
             div()
                 .text_size(metrics::FONT_SIZE_BODY)
                 .text_color(theme.foreground)
-                .child(strings::STATUS_CONNECTING),
+                .child(crate::language::label(strings::STATUS_CONNECTING)),
         );
     let cancel = dialog::button(
         "connecting-cancel",
-        strings::CANCEL,
+        crate::language::label(strings::CANCEL),
         Kind::Neutral,
         true,
         cx,
@@ -246,7 +246,7 @@ pub fn failed(
                 .text_size(metrics::FONT_SIZE_BODY)
                 .font_weight(metrics::FONT_WEIGHT_MEDIUM)
                 .text_color(theme.foreground)
-                .child(strings::STATUS_FAILED),
+                .child(crate::language::label(strings::STATUS_FAILED)),
         );
     let reason_text = div()
         .id(gpui::SharedString::from(format!(
@@ -305,9 +305,9 @@ pub fn failed(
                                 .text_color(theme.foreground)
                                 .text_center()
                                 .child(if place.is_some() {
-                                    strings::LEGACY_HINT_HOP
+                                    crate::language::label(strings::LEGACY_HINT_HOP)
                                 } else {
-                                    strings::LEGACY_HINT
+                                    crate::language::label(strings::LEGACY_HINT)
                                 }),
                         )
                     }),
@@ -321,12 +321,25 @@ pub fn failed(
     let buttons = h_flex()
         .gap(metrics::SPACE_2)
         .child(
-            dialog::button("failed-close", strings::CLOSE, Kind::Neutral, true, cx)
-                .on_click(cx.listener(|this, _: &ClickEvent, _: &mut Window, cx| this.close(cx))),
+            dialog::button(
+                "failed-close",
+                crate::language::label(strings::CLOSE),
+                Kind::Neutral,
+                true,
+                cx,
+            )
+            .on_click(cx.listener(|this, _: &ClickEvent, _: &mut Window, cx| this.close(cx))),
         )
         .when(!blocked, |this| {
             this.child(
-                dialog::button("failed-retry", strings::RETRY, Kind::Accent, true, cx).on_click(
+                dialog::button(
+                    "failed-retry",
+                    crate::language::label(strings::RETRY),
+                    Kind::Accent,
+                    true,
+                    cx,
+                )
+                .on_click(
                     cx.listener(|this, _: &ClickEvent, _: &mut Window, cx| this.reconnect(cx)),
                 ),
             )

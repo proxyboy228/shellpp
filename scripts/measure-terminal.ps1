@@ -44,7 +44,21 @@
      children) and prints start, peak and end. The app then prints the
      number of runs and the terminal's scrollback line count against its cap
      (more than the cap fails the run); RSS is read once more -IdleSeconds
-     after that ("after the flood").
+     after that ("after the flood");
+  7. optional, -Only memory: compare the same process before and after
+     saving one test host and opening its first SSH session, once on a
+     fresh unlocked profile and once on the usual 300-host demo profile.
+  8. optional, -Only latency-loaded: repeat the latency benchmark with
+     --background-output, a second SSH session parsing repeated seq runs
+     off screen. "overlap" counts keys during which that parser progressed.
+
+  Output and latency report p95 through the first queued chunk (input,
+  peer, transport and any backpressure combined), mean queue, parser lock
+  and parsing times, p95 grid lock, resize, total prepaint and paint.
+  Paint ends before platform presentation. A forced refresh after a stall,
+  incomplete background overlap or a broken numeric stream invalidates the
+  comparison. Use -BareFirst on the middle of three runs to alternate the
+  local pairs. Change only one of -WakeMs and -BatchKiB per experiment.
 
   RSS (working set) and private bytes are read -IdleSeconds after the app
   reported ready, for the app process and its child processes (local shells),
@@ -74,7 +88,9 @@
   powershell -ExecutionPolicy Bypass -File scripts\measure-terminal.ps1 -Server russh -NoBuild -Only output,latency
 .EXAMPLE
   powershell -ExecutionPolicy Bypass -File scripts\measure-terminal.ps1 -BuildProfile debug -SeqLines 20000 -LatencyKeys 20 -IdleSeconds 2 -FloodSeconds 20 -FloodSampleSeconds 5
-  (a quick smoke run of every measurement)
+  (a quick smoke run of the default measurements)
+.EXAMPLE
+  powershell -ExecutionPolicy Bypass -File scripts\measure-terminal.ps1 -Server russh -Only latency,latency-loaded
 .EXAMPLE
   powershell -ExecutionPolicy Bypass -File scripts\measure-terminal.ps1 -Server openssh -Only splits,flood
   (stage 2b, step 4: 16 sessions in 4 tabs x 4 panes, the 10-minute flood)
@@ -98,6 +114,13 @@ param(
     # Keystrokes per terminal of the latency benchmark.
     [ValidateRange(1, 2000)]
     [int] $LatencyKeys = 200,
+    # Reverse the order of the local terminal and bare PTY pairs.
+    [switch] $BareFirst,
+    # Developer-only delay between visible updates in a sustained burst.
+    [ValidateRange(1, 40)]
+    [int] $WakeMs = 6,
+    [ValidateRange(64, 1024)]
+    [int] $BatchKiB = 1024,
     # Length of the flood (seconds; a run that started goes on to its end).
     [ValidateRange(1, 7200)]
     [int] $FloodSeconds = 600,
@@ -107,7 +130,7 @@ param(
     # The flood's memory samples; default <target dir>\measure-flood-rss.csv.
     [string] $FloodCsv,
     # Measurements to run: idle, sessions1, sessions10, splits, flood, output,
-    # latency.
+    # latency, latency-loaded (opt in).
     [string[]] $Only = @('idle', 'sessions1', 'sessions10', 'splits', 'flood', 'output', 'latency'),
     # Custom keyword highlighting rules installed for the run (run 4, D77).
     [ValidateRange(0, 64)]
@@ -128,7 +151,7 @@ $sshdExe = Join-Path $targetDir "$BuildProfile\shellpp-test-sshd.exe"
 if (-not $FloodCsv) { $FloodCsv = Join-Path $targetDir 'measure-flood-rss.csv' }
 $Only = @($Only | ForEach-Object { $_ -split ',' } | ForEach-Object { $_.Trim() } | Where-Object { $_ })
 foreach ($name in $Only) {
-    if ($name -notin @('idle', 'sessions1', 'sessions10', 'splits', 'flood', 'output', 'latency')) { throw "unknown measurement '$name'" }
+    if ($name -notin @('idle', 'memory', 'sessions1', 'sessions10', 'splits', 'flood', 'output', 'latency', 'latency-loaded')) { throw "unknown measurement '$name'" }
 }
 
 function Fail([string] $message) {
@@ -232,6 +255,10 @@ function Invoke-App([string] $label, [string[]] $appArgs, [switch] $WaitReady, [
     # window would ask first while sessions run, UI 4.6).
     $info.RedirectStandardInput = $true
     $info.EnvironmentVariables['SHELLPP_TEST'] = '1'
+    $info.EnvironmentVariables['SHELLPP_BENCH_WAKE_MS'] = "$WakeMs"
+    $info.EnvironmentVariables['SHELLPP_BENCH_BATCH_KIB'] = "$BatchKiB"
+    $info.EnvironmentVariables['SHELLPP_BENCH_BARE_FIRST'] = if ($BareFirst) { '1' } else { '0' }
+    $info.EnvironmentVariables['SHELLPP_BENCH_MEMORY'] = if ($label -like 'memory-*') { $label.Substring(7) } else { '' }
     $info.EnvironmentVariables['SHELLPP_DATA_DIR'] = (Join-Path $runDir 'data')
     $info.EnvironmentVariables['TEMP'] = $runDir
     $info.EnvironmentVariables['TMP'] = $runDir
@@ -248,6 +275,9 @@ function Invoke-App([string] $label, [string[]] $appArgs, [switch] $WaitReady, [
     $lines = New-Object System.Collections.Generic.List[string]
     $samples = New-Object System.Collections.Generic.List[object]
     $memory = $null
+    $before = $null
+    $appCpu = 0.0
+    $appPeak = 0L
     $problem = $null
     $limit = if ($Timeout -gt 0) { $Timeout } else { $TimeoutSeconds }
     $process = [System.Diagnostics.Process]::Start($info)
@@ -257,6 +287,15 @@ function Invoke-App([string] $label, [string[]] $appArgs, [switch] $WaitReady, [
         $pending = $process.StandardOutput.ReadLineAsync()
         $ready = $false
         while ($true) {
+            # Sample only the app process here. Spawning CIM queries during
+            # a timed run would compete with the shell and the renderer.
+            if ($label -in @('output', 'latency', 'latency-loaded')) {
+                try {
+                    $process.Refresh()
+                    $appPeak = [Math]::Max($appPeak, $process.PeakWorkingSet64)
+                    $appCpu = $process.TotalProcessorTime.TotalSeconds
+                } catch [System.InvalidOperationException] { }
+            }
             if ($pending.Wait(100)) {
                 $line = $pending.Result
                 if ($null -eq $line) {
@@ -272,6 +311,12 @@ function Invoke-App([string] $label, [string[]] $appArgs, [switch] $WaitReady, [
                     $samples.Add([pscustomobject]@{ Phase = $Matches[1]; Seconds = [int]$Matches[2]; Set = $sample.Set; Private = $sample.Private; Children = $sample.Children })
                 }
                 if ($line -eq 'bench: ready') { $ready = $true }
+                if ($line -eq 'bench: memory before' -and $label -like 'memory-*') {
+                    Start-Sleep -Seconds $IdleSeconds
+                    $before = Get-AppMemory $process
+                    $process.StandardInput.WriteLine('connect')
+                    $process.StandardInput.Flush()
+                }
                 if ($line.StartsWith('bench: failed')) { $problem = $line; break }
                 $pending = $process.StandardOutput.ReadLineAsync()
             }
@@ -326,7 +371,10 @@ function Invoke-App([string] $label, [string[]] $appArgs, [switch] $WaitReady, [
             ForEach-Object { Write-Host "    $_" }
         $problems.Add("${label}: $problem")
     }
-    return @{ Lines = $lines; Memory = $memory; Samples = $samples }
+    if ($appPeak -gt 0) {
+        $results.Add([pscustomobject]@{ Measurement = "$label launch, app only"; Value = "peak RSS $(MB $appPeak)"; Detail = "CPU $($appCpu.ToString('0.00', $invariant)) s through last sample, wake $WakeMs ms, batch $BatchKiB KiB, bare first $BareFirst" })
+    }
+    return @{ Lines = $lines; Memory = $memory; Before = $before; Samples = $samples }
 }
 
 try {
@@ -361,6 +409,19 @@ try {
         Write-Host 'measure-terminal: idle, 300 hosts, no session'
         $run = Invoke-App 'idle' @('--demo', '--theme', 'dark') -WaitWindow
         if ($run.Memory) { $results.Add([pscustomobject]@{ Measurement = 'RSS idle, 300 hosts'; Value = (MB $run.Memory.Set); Detail = "private $(MB $run.Memory.Private), children $($run.Memory.Children)" }) }
+    }
+    if ('memory' -in $Only) {
+        foreach ($kind in @('fresh', 'seeded')) {
+            $hostsBefore = if ($kind -eq 'fresh') { 0 } else { 300 }
+            Write-Host "measure-terminal: $kind profile, $hostsBefore hosts, before and after adding the first SSH session"
+            $run = Invoke-App "memory-$kind" (@('--demo', '--theme', 'dark', '--bench-sessions', '1') + $serverArgs) -WaitReady
+            if (-not $run.Before -or -not $run.Memory) {
+                $problems.Add("memory-$kind missing paired samples (rebuild with dev-tools)")
+                continue
+            }
+            $results.Add([pscustomobject]@{ Measurement = "RSS $kind, $hostsBefore hosts, before"; Value = (MB $run.Before.Set); Detail = "private $(MB $run.Before.Private), children $($run.Before.Children)" })
+            $results.Add([pscustomobject]@{ Measurement = "RSS $kind, +1 test host, 1 SSH session"; Value = (MB $run.Memory.Set); Detail = "private $(MB $run.Memory.Private), children $($run.Memory.Children), delta $(MB ($run.Memory.Set - $run.Before.Set))" })
+        }
     }
     foreach ($count in @(1, 10)) {
         if ("sessions$count" -notin $Only) { continue }
@@ -451,12 +512,19 @@ try {
             }
         }
     }
-    if ('latency' -in $Only) {
-        Write-Host "measure-terminal: input latency, $LatencyKeys keystrokes"
-        $run = Invoke-App 'latency' (@('--demo', '--theme', 'dark', '--bench-latency', '--keys', "$LatencyKeys") + $serverArgs)
+    foreach ($mode in @('latency', 'latency-loaded')) {
+        if ($mode -notin $Only) { continue }
+        Write-Host "measure-terminal: $mode, $LatencyKeys keystrokes"
+        $latencyArgs = @('--demo', '--theme', 'dark', '--bench-latency', '--keys', "$LatencyKeys") + $serverArgs
+        if ($mode -eq 'latency-loaded') { $latencyArgs += '--background-output' }
+        $run = Invoke-App $mode $latencyArgs
         foreach ($line in $run.Lines) {
             if ($line -match '^bench: latency (\S+) p50=([0-9.]+) ms p95=([0-9.]+) ms(.*)$') {
-                $results.Add([pscustomobject]@{ Measurement = "input latency, $($Matches[1])"; Value = "p50 $($Matches[2]) ms, p95 $($Matches[3]) ms"; Detail = $Matches[4].Trim() })
+                $name = $Matches[1]
+                $value = "p50 $($Matches[2]) ms, p95 $($Matches[3]) ms"
+                $detail = $Matches[4].Trim()
+                if ($detail -match 'invalid:') { $value = "invalid ($value)" }
+                $results.Add([pscustomobject]@{ Measurement = "input latency, $name"; Value = $value; Detail = $detail })
             }
         }
     }

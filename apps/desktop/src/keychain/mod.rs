@@ -105,8 +105,8 @@ pub enum FileProblem {
 impl FileProblem {
     pub fn text(self) -> &'static str {
         match self {
-            Self::Unreadable => strings::FILE_NOT_READ,
-            Self::TooLarge => strings::FILE_TOO_LARGE,
+            Self::Unreadable => crate::language::label(strings::FILE_NOT_READ),
+            Self::TooLarge => crate::language::label(strings::FILE_TOO_LARGE),
         }
     }
 }
@@ -298,12 +298,16 @@ pub fn key_type(algorithm: &str) -> Option<&'static str> {
 
 /// The type of a key, or "unknown".
 pub fn key_type_text(view: &KeyView) -> &'static str {
-    key_type(&view.algorithm).unwrap_or(strings::TYPE_UNKNOWN)
+    key_type(&view.algorithm).unwrap_or(crate::language::label(strings::TYPE_UNKNOWN))
 }
 
 /// The subtitle of a key card: "Type" and the type.
 pub fn key_subtitle(view: &KeyView) -> String {
-    format!("{} {}", strings::TYPE, key_type_text(view))
+    format!(
+        "{} {}",
+        crate::language::label(strings::TYPE),
+        key_type_text(view)
+    )
 }
 
 /// The title of a key card: the label, else the type.
@@ -318,10 +322,10 @@ pub fn key_title(view: &KeyView) -> String {
 /// The authentication method of an identity (UI 7.2).
 pub fn identity_method(view: &IdentityView) -> &'static str {
     match (view.password_set, view.key_id.is_some()) {
-        (true, true) => strings::METHOD_BOTH,
-        (true, false) => strings::METHOD_PASSWORD,
-        (false, true) => strings::METHOD_KEY,
-        (false, false) => strings::METHOD_NONE,
+        (true, true) => crate::language::label(strings::METHOD_BOTH),
+        (true, false) => crate::language::label(strings::METHOD_PASSWORD),
+        (false, true) => crate::language::label(strings::METHOD_KEY),
+        (false, false) => crate::language::label(strings::METHOD_NONE),
     }
 }
 
@@ -498,8 +502,10 @@ impl Focusable for KeychainScreen {
 
 impl KeychainScreen {
     pub fn new(state: Entity<AppState>, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let search =
-            cx.new(|cx| InputState::new(window, cx).placeholder(strings::SEARCH_PLACEHOLDER));
+        let search = cx.new(|cx| {
+            InputState::new(window, cx)
+                .placeholder(crate::language::label(strings::SEARCH_PLACEHOLDER))
+        });
         let search_subscription = cx.subscribe_in(
             &search,
             window,
@@ -954,7 +960,11 @@ impl KeychainScreen {
                 self.refilter(cx);
                 self.open_key(*key_id, window, cx);
                 if !created {
-                    crate::shell::show_toast(strings::ALREADY_SAVED, window, cx);
+                    crate::shell::show_toast(
+                        crate::language::label(strings::ALREADY_SAVED),
+                        window,
+                        cx,
+                    );
                 }
             }
             KeychainEvent::Remove { key_id } => self.remove_key(*key_id, window, cx),
@@ -970,7 +980,7 @@ impl KeychainScreen {
             .update(cx, |state, cx| state.delete_records(vec![key_id], cx));
         if let Err(error) = removed {
             tracing::warn!(code = error.code(), "key not removed");
-            crate::shell::show_toast(strings::REMOVE_FAILED, window, cx);
+            crate::shell::show_toast(crate::language::label(strings::REMOVE_FAILED), window, cx);
             return;
         }
         if self.selected == Some(key_id) {
@@ -978,14 +988,18 @@ impl KeychainScreen {
         }
         let state = self.state.downgrade();
         crate::shell::show_toast(
-            crate::shell::Toast::new(strings::KEY_REMOVED).action_with_id(
+            crate::shell::Toast::new(crate::language::label(strings::KEY_REMOVED)).action_with_id(
                 "toast-undo",
-                crate::i18n::notifications::UNDO,
+                crate::language::label(crate::i18n::notifications::UNDO),
                 move |window, cx| {
                     let restored =
                         state.update(cx, |state, cx| state.restore_records(vec![key_id], cx));
                     if !matches!(restored, Ok(Ok(()))) {
-                        crate::shell::show_toast(strings::UNDO_FAILED, window, cx);
+                        crate::shell::show_toast(
+                            crate::language::label(strings::UNDO_FAILED),
+                            window,
+                            cx,
+                        );
                     }
                 },
             ),

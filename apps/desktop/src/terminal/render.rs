@@ -20,6 +20,8 @@
 
 use std::collections::HashMap;
 use std::rc::Rc;
+#[cfg(feature = "dev-tools")]
+use std::time::{Duration, Instant};
 
 use alacritty_terminal::grid::{Dimensions, Row};
 use alacritty_terminal::index::Column;
@@ -106,6 +108,16 @@ pub struct LayoutState {
 }
 
 impl LayoutState {
+    /// Once a hidden terminal has new output, its last visible frame can
+    /// release the shaped text and cell keys. Keep geometry for input and
+    /// resize until prepaint reads the current grid on activation.
+    pub(super) fn drop_cached_rows(&mut self) {
+        if !self.cache.is_empty() {
+            self.cache = HashMap::new();
+            self.contrast = ContrastCache::default();
+        }
+    }
+
     /// The viewport cell under a window position, clamped to the grid,
     /// and whether the position is in the right half of that cell.
     pub fn cell_at(&self, position: Point<Pixels>) -> Option<(usize, usize, bool)> {
@@ -213,6 +225,14 @@ struct CursorOut {
 
 /// Everything paint needs.
 pub struct Frame {
+    #[cfg(feature = "dev-tools")]
+    source: SharedTerm,
+    #[cfg(feature = "dev-tools")]
+    lock_wait: Duration,
+    #[cfg(feature = "dev-tools")]
+    resize_time: Duration,
+    #[cfg(feature = "dev-tools")]
+    prepare_time: Duration,
     rows: Vec<Rc<RowLayout>>,
     metrics: Metrics,
     background: Hsla,
@@ -228,6 +248,32 @@ pub struct Frame {
     marked: Option<(ShapedLine, usize)>,
     /// The autocomplete suggestion, painted at the cursor.
     ghost: Option<ShapedLine>,
+}
+
+/// Installed only in a benchmark window. Inspect the immutable shaped rows,
+/// including cache hits, after this frame is painted. The parser can already
+/// be a frame ahead, so never read through the source handle here.
+#[cfg(feature = "dev-tools")]
+pub(crate) struct PaintObserver {
+    pub target: SharedTerm,
+    pub background: Option<TerminalHandle>,
+    pub painted: Box<dyn Fn(PaintSample)>,
+}
+
+#[cfg(feature = "dev-tools")]
+impl gpui::Global for PaintObserver {}
+
+#[cfg(feature = "dev-tools")]
+pub(crate) struct PaintSample {
+    pub at: Instant,
+    pub background_sequence: Option<usize>,
+    pub rows: Vec<String>,
+    pub lock_wait: Duration,
+    pub resize_time: Duration,
+    pub prepare_time: Duration,
+    pub paint_time: Duration,
+    pub active: bool,
+    pub visible: bool,
 }
 
 /// An exact description of a row's cells (or of the frame style) as
@@ -367,6 +413,8 @@ pub fn prepaint(
     style: &FrameStyle,
     window: &mut Window,
 ) -> Frame {
+    #[cfg(feature = "dev-tools")]
+    let prepare_start = Instant::now();
     let metrics = metrics(style, window);
     let grid = grid_size(bounds.size, &metrics);
     let cols = usize::from(grid.cols);
@@ -374,10 +422,15 @@ pub fn prepaint(
     // A new cell size reflows wrapped lines: the view's search positions
     // are stale (and not drawn) until it searches again (on the wake this
     // sends).
+    #[cfg(feature = "dev-tools")]
+    let resize_start = Instant::now();
     if handle.resize(grid) && (layout.cols, layout.rows) != (cols, rows) {
         layout.resized = true;
         handle.outbox().wake();
     }
+    // resize() can take the grid lock itself, even when the size is unchanged.
+    #[cfg(feature = "dev-tools")]
+    let resize_time = resize_start.elapsed();
     layout.metrics = Some(metrics);
     layout.origin = bounds.origin;
     layout.cols = cols;
@@ -389,8 +442,16 @@ pub fn prepaint(
     let selection;
     let matches;
     let cursor;
+    #[cfg(feature = "dev-tools")]
+    let lock_wait;
     {
+        #[cfg(feature = "dev-tools")]
+        let lock_start = Instant::now();
         let term = term.lock();
+        #[cfg(feature = "dev-tools")]
+        {
+            lock_wait = lock_start.elapsed();
+        }
         let content = term.renderable_content();
         // Keyword highlighting: never in the alternate screen (UI 12.4).
         let highlight = (style.highlighting && !content.mode.contains(TermMode::ALT_SCREEN))
@@ -608,6 +669,14 @@ pub fn prepaint(
         });
 
     Frame {
+        #[cfg(feature = "dev-tools")]
+        source: term.clone(),
+        #[cfg(feature = "dev-tools")]
+        lock_wait,
+        #[cfg(feature = "dev-tools")]
+        resize_time,
+        #[cfg(feature = "dev-tools")]
+        prepare_time: prepare_start.elapsed(),
         rows: rows_out,
         metrics,
         background: rgb_token(style.palette.background()).hsla(),
@@ -1002,6 +1071,8 @@ fn layout_row(
 /// Paints a prepared frame. The element's bounds are already filled with
 /// the theme background by its container.
 pub fn paint(bounds: Bounds<Pixels>, frame: &Frame, window: &mut Window, cx: &mut App) {
+    #[cfg(feature = "dev-tools")]
+    let paint_start = Instant::now();
     let scale = window.scale_factor();
     let Metrics {
         cell_width,
@@ -1098,10 +1169,47 @@ pub fn paint(bounds: Bounds<Pixels>, frame: &Frame, window: &mut Window, cx: &mu
         let at = point(cell_x(cursor.column), row_y(cursor.line));
         let _ = line.paint(at, line_height, TextAlign::Left, None, window, cx);
     }
+    #[cfg(feature = "dev-tools")]
+    if let Some(observer) = cx.try_global::<PaintObserver>()
+        && std::sync::Arc::ptr_eq(&observer.target, &frame.source)
+    {
+        // Take both readings before allocating or inspecting the row text.
+        let background_sequence = observer
+            .background
+            .as_ref()
+            .map(|handle| handle.outbox().output_sequence());
+        let at = Instant::now();
+        let rows = frame
+            .rows
+            .iter()
+            .map(|row| {
+                let mut text = String::new();
+                for segment in &row.segments {
+                    text.push_str(&segment.line.text);
+                }
+                text
+            })
+            .collect();
+        (observer.painted)(PaintSample {
+            at,
+            background_sequence,
+            rows,
+            lock_wait: frame.lock_wait,
+            resize_time: frame.resize_time,
+            prepare_time: frame.prepare_time,
+            paint_time: at.duration_since(paint_start),
+            active: window.is_window_active(),
+            visible: window.is_visible(),
+        });
+    }
 }
 
 #[cfg(test)]
 impl LayoutState {
+    pub(super) fn cached_rows(&self) -> usize {
+        self.cache.len()
+    }
+
     /// Files row `from`'s cached layout under row `to`'s slot, as a hash
     /// collision between the two rows' contents would.
     pub fn forge_collision(&mut self, from: usize, to: usize) {

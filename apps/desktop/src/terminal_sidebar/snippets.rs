@@ -58,7 +58,10 @@ impl std::fmt::Debug for SnippetsTab {
 
 impl SnippetsTab {
     pub fn new(state: Entity<AppState>, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let search = cx.new(|cx| InputState::new(window, cx).placeholder(strings::SNIPPETS_SEARCH));
+        let search = cx.new(|cx| {
+            InputState::new(window, cx)
+                .placeholder(crate::language::label(strings::SNIPPETS_SEARCH))
+        });
         let subscriptions = vec![
             cx.subscribe(&search, |this: &mut Self, _, event: &InputEvent, cx| {
                 if matches!(event, InputEvent::Change) {
@@ -162,13 +165,22 @@ impl SnippetsTab {
         let Some(terminal) = self.terminal() else {
             return;
         };
+        let Some(connection) = terminal.read(cx).live_connection() else {
+            return;
+        };
+        let state = self.state.clone();
+        let broadcast = terminal.read(cx).broadcast_ids();
         if snippet.variables.is_empty() {
             Self::send(&terminal, &snippet.script, run, window, cx);
             return;
         }
         let terminal = terminal.downgrade();
         crate::snippets::ask_values(&snippet, window, cx, move |script, window, cx| {
-            if let Some(terminal) = terminal.upgrade() {
+            if let Some(terminal) = terminal.upgrade()
+                && state.read(cx).is_unlocked()
+                && terminal.read(cx).live_connection() == Some(connection)
+                && terminal.read(cx).broadcast_ids() == broadcast
+            {
                 Self::send(&terminal, &script, run, window, cx);
             }
         });
@@ -187,7 +199,11 @@ impl SnippetsTab {
             sent
         });
         if !sent {
-            crate::shell::show_toast(strings::SNIPPET_NEEDS_RUN, window, cx);
+            crate::shell::show_toast(
+                crate::language::label(strings::SNIPPET_NEEDS_RUN),
+                window,
+                cx,
+            );
         }
     }
 
@@ -219,7 +235,9 @@ impl SnippetsTab {
             .hover(move |style| style.bg(hover))
             .active(move |style| style.bg(pressed))
             .child(Icon::new(IconName::Play).small())
-            .tooltip(|window, cx| Tooltip::new(strings::SNIPPET_RUN).build(window, cx))
+            .tooltip(|window, cx| {
+                Tooltip::new(crate::language::label(strings::SNIPPET_RUN)).build(window, cx)
+            })
             .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
                 cx.stop_propagation();
                 this.use_snippet(id, true, window, cx);
@@ -248,7 +266,8 @@ impl SnippetsTab {
             )
             .when(!insertable, |this| {
                 this.tooltip(|window, cx| {
-                    Tooltip::new(strings::SNIPPET_NEEDS_RUN).build(window, cx)
+                    Tooltip::new(crate::language::label(strings::SNIPPET_NEEDS_RUN))
+                        .build(window, cx)
                 })
             });
         h_flex()
@@ -285,14 +304,17 @@ impl Render for SnippetsTab {
             .test_support()
             .p(metrics::SPACE_4)
             .gap(metrics::SPACE_3)
-            .child(heading(strings::SNIPPETS, cx));
+            .child(heading(crate::language::label(strings::SNIPPETS), cx));
         if self.terminal().is_none() {
             return root
                 .child(
                     div()
                         .id("sidebar-snippets-no-session")
                         .test_support()
-                        .child(widgets::caption(strings::SNIPPETS_NO_SESSION, cx)),
+                        .child(widgets::caption(
+                            crate::language::label(strings::SNIPPETS_NO_SESSION),
+                            cx,
+                        )),
                 )
                 .into_any_element();
         }
@@ -318,9 +340,9 @@ impl Render for SnippetsTab {
             .map(|snippet| self.render_row(snippet, cx))
             .collect();
         let empty = rows.is_empty().then_some(if searching {
-            strings::SNIPPETS_NO_MATCHES
+            crate::language::label(strings::SNIPPETS_NO_MATCHES)
         } else {
-            strings::SNIPPETS_EMPTY
+            crate::language::label(strings::SNIPPETS_EMPTY)
         });
         root.child(field)
             .when_some(empty, |this, message| {
@@ -332,14 +354,17 @@ impl Render for SnippetsTab {
                 )
             })
             .when(!rows.is_empty(), |this| {
-                this.child(widgets::caption(strings::SNIPPETS_HINT, cx))
-                    .child(
-                        v_flex()
-                            .id("sidebar-snippets-list")
-                            .test_support()
-                            .gap(metrics::rpx(2.))
-                            .children(rows),
-                    )
+                this.child(widgets::caption(
+                    crate::language::label(strings::SNIPPETS_HINT),
+                    cx,
+                ))
+                .child(
+                    v_flex()
+                        .id("sidebar-snippets-list")
+                        .test_support()
+                        .gap(metrics::rpx(2.))
+                        .children(rows),
+                )
             })
             .into_any_element()
     }

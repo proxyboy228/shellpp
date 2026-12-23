@@ -118,6 +118,14 @@ impl Shared {
         self.host_key.lock().ok().and_then(|record| record.decision)
     }
 
+    pub(crate) fn accepted_fingerprint(&self) -> Option<String> {
+        let record = self.host_key.lock().ok()?;
+        if record.decision != Some(HostKeyDecision::Accept) {
+            return None;
+        }
+        Some(record.presented.as_ref()?.fingerprint.clone())
+    }
+
     /// The key the user accepted in this attempt through
     /// [`Interaction::verify_host_key`] (not an automatic acceptance).
     pub(crate) fn key_accepted_by_user(&self) -> Option<HostKeyInfo> {

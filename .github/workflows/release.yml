@@ -270,6 +270,11 @@ jobs:
           done
           ls -l dist
 
+      - name: Check distribution before creating a draft
+        run: |
+          node --test scripts/release-assets.test.mjs
+          node scripts/release-assets.mjs "$TAG" dist
+
       - name: Create the draft release
         env:
           GH_TOKEN: ${{ github.token }}

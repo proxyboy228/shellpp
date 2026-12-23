@@ -17,7 +17,7 @@ use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::component::menu::PopupMenu;
 use gpui_kit::component::{ActiveTheme as _, Disableable as _, WindowExt as _, h_flex, v_flex};
 
-use super::listing::{Entry, Kind};
+use super::listing::{Column, Entry, Kind};
 use super::panel::{FilePanel, PanelEvent, valid_name};
 use super::strings;
 use crate::hosts::controls::{ControlButton, ControlKind};
@@ -37,8 +37,8 @@ pub fn panel_menu(
     menu: PopupMenu,
     panel: &Entity<FilePanel>,
     entry: Option<Entry>,
-    _window: &mut Window,
-    cx: &mut App,
+    window: &mut Window,
+    cx: &mut Context<PopupMenu>,
 ) -> PopupMenu {
     let read = panel.read(cx);
     let selection = read.selection();
@@ -47,6 +47,7 @@ pub fn panel_menu(
     let local = read.is_local();
     let permissions = !(local && cfg!(windows));
     let show_hidden = read.show_hidden();
+    let selecting = read.selecting;
     let actions = entry.is_none();
     let weak = panel.downgrade();
     let on = |run: PanelAction| {
@@ -58,16 +59,33 @@ pub fn panel_menu(
         }
     };
 
+    let edit = single.clone().filter(|e| !local && e.kind == Kind::File);
+    let folder = single.clone().filter(|e| e.kind == Kind::Folder);
+    let batch =
+        (2..=500).contains(&selection.len()) && selection.iter().all(|e| e.kind == Kind::File);
+    let details = single.clone();
     let open_entry = single.clone();
     let open_with_entry = single.clone().filter(|entry| !entry.is_folder_like());
     let rename_entry = single.clone();
     let copied = selection.clone();
     let deleted = selection.clone();
     let changed = selection.clone();
+    let full_paths = selection
+        .iter()
+        .map(|e| super::display_name(&read.child_path(&e.name)))
+        .collect::<Vec<_>>()
+        .join("\n");
+    let relative = selection
+        .iter()
+        .map(|e| super::display_name(&e.name))
+        .collect::<Vec<_>>()
+        .join("\n");
     let mut menu = menu
+        .scrollable(true)
+        .max_h(metrics::scaled(520., cx))
         .min_w(metrics::scaled(220., cx))
         .item(menus::menu_item(
-            strings::MENU_OPEN,
+            crate::language::label(strings::MENU_OPEN),
             false,
             single.is_none(),
             on(Rc::new(move |panel, _, cx| {
@@ -77,7 +95,7 @@ pub fn panel_menu(
             })),
         ))
         .item(menus::menu_item(
-            strings::MENU_OPEN_WITH,
+            crate::language::label(strings::MENU_OPEN_WITH),
             false,
             open_with_entry.is_none(),
             on(Rc::new(move |panel, _, cx| {
@@ -87,8 +105,42 @@ pub fn panel_menu(
                 }
             })),
         ))
+        .when(!local, |menu| {
+            menu.item(menus::menu_item(
+                crate::language::tr("Edit as text…   F4", "Редактировать текст…   F4"),
+                false,
+                edit.is_none(),
+                on(Rc::new(move |panel, window, cx| {
+                    if let Some(entry) = &edit {
+                        super::editor::open(panel, &entry.name, window, cx);
+                    }
+                })),
+            ))
+        })
         .item(menus::menu_item(
-            strings::MENU_COPY,
+            "File details",
+            false,
+            details.is_none(),
+            move |window, cx| {
+                if let Some(entry) = &details {
+                    open_details(entry, window, cx);
+                }
+            },
+        ))
+        .when(folder.is_some(), |menu| {
+            menu.item(menus::menu_item(
+                crate::language::tr("Calculate folder size", "Вычислить размер папки"),
+                false,
+                false,
+                on(Rc::new(move |panel, w, cx| {
+                    if let Some(folder) = &folder {
+                        panel.update(cx, |p, cx| p.folder_size(&folder.name, w, cx));
+                    }
+                })),
+            ))
+        })
+        .item(menus::menu_item(
+            crate::language::label(strings::MENU_COPY),
             false,
             !some,
             on(Rc::new(move |panel, _, cx| {
@@ -97,17 +149,23 @@ pub fn panel_menu(
             })),
         ))
         .item(menus::menu_item(
-            strings::MENU_RENAME,
+            if single.is_none() {
+                crate::language::tr("Batch rename…", "Массовое переименование…")
+            } else {
+                crate::language::label(strings::MENU_RENAME)
+            },
             false,
-            single.is_none(),
+            single.is_none() && !batch,
             on(Rc::new(move |panel, window, cx| {
                 if let Some(entry) = &rename_entry {
                     open_rename(panel.clone(), entry.name.clone(), window, cx);
+                } else if batch {
+                    FilePanel::batch_dialog(panel, window, cx);
                 }
             })),
         ))
         .item(menus::menu_item(
-            strings::MENU_DELETE,
+            crate::language::label(strings::MENU_DELETE),
             true,
             !some,
             on(Rc::new(move |panel, window, cx| {
@@ -121,7 +179,7 @@ pub fn panel_menu(
         ))
         .separator()
         .item(menus::menu_item(
-            strings::MENU_REFRESH,
+            crate::language::label(strings::MENU_REFRESH),
             false,
             false,
             on(Rc::new(|panel, _, cx| {
@@ -129,7 +187,26 @@ pub fn panel_menu(
             })),
         ))
         .item(menus::menu_item(
-            strings::MENU_NEW_FOLDER,
+            crate::language::tr("New file…", "Новый файл…"),
+            false,
+            false,
+            on(Rc::new(|panel, window, cx| {
+                let panel = panel.clone();
+                open_name_dialog(
+                    "sftp-new-file",
+                    crate::language::tr("New file", "Новый файл"),
+                    crate::language::label(strings::CREATE),
+                    String::new(),
+                    window,
+                    cx,
+                    move |name, window, cx| {
+                        panel.update(cx, |panel, cx| panel.new_file(&name, window, cx));
+                    },
+                );
+            })),
+        ))
+        .item(menus::menu_item(
+            crate::language::label(strings::MENU_NEW_FOLDER),
             false,
             false,
             on(Rc::new(|panel, window, cx| {
@@ -138,20 +215,55 @@ pub fn panel_menu(
         ));
     if permissions {
         menu = menu.item(menus::menu_item(
-            strings::MENU_PERMISSIONS,
+            crate::language::label(strings::MENU_PERMISSIONS),
             false,
-            !some,
+            !some
+                || selection
+                    .iter()
+                    .any(|e| !matches!(e.kind, Kind::File | Kind::Folder)),
             on(Rc::new(move |panel, window, cx| {
                 open_permissions(panel.clone(), changed.clone(), window, cx);
             })),
         ));
     }
     if actions {
+        // Sorting by a hidden column remains available in compact panels.
+        let columns = super::panel::Columns::of(window);
+        for (shown, column, label) in [
+            (columns.modified, Column::Modified, "Sort by Date Modified"),
+            (columns.size, Column::Size, "Sort by Size"),
+            (columns.kind, Column::Kind, "Sort by Kind"),
+        ] {
+            if !shown {
+                menu = menu.item(
+                    menus::menu_item(
+                        label,
+                        false,
+                        false,
+                        on(Rc::new(move |panel, _, cx| {
+                            panel.update(cx, |panel, cx| panel.set_sort(column, cx))
+                        })),
+                    )
+                    .checked(read.sort().column == column),
+                );
+            }
+        }
         menu = menu
             .separator()
             .item(
                 menus::menu_item(
-                    strings::MENU_SHOW_HIDDEN,
+                    crate::language::tr("Select area", "Выделить область"),
+                    false,
+                    false,
+                    on(Rc::new(move |panel, w, cx| {
+                        panel.update(cx, |p, cx| p.select_area(w, cx))
+                    })),
+                )
+                .checked(selecting),
+            )
+            .item(
+                menus::menu_item(
+                    crate::language::label(strings::MENU_SHOW_HIDDEN),
                     false,
                     false,
                     on(Rc::new(move |panel, _, cx| {
@@ -161,7 +273,7 @@ pub fn panel_menu(
                 .checked(show_hidden),
             )
             .item(menus::menu_item(
-                strings::MENU_SELECT_ALL,
+                crate::language::label(strings::MENU_SELECT_ALL),
                 false,
                 false,
                 on(Rc::new(|panel, _, cx| {
@@ -170,7 +282,7 @@ pub fn panel_menu(
             ));
         if !local {
             menu = menu.item(menus::menu_item(
-                strings::MENU_CLOSE,
+                crate::language::label(strings::MENU_CLOSE),
                 true,
                 false,
                 on(Rc::new(|panel, _, cx| {
@@ -178,6 +290,30 @@ pub fn panel_menu(
                 })),
             ));
         }
+    }
+    menu = menu.submenu(
+        crate::language::tr("Copy path", "Копировать путь"),
+        window,
+        cx,
+        move |menu, _, _| {
+            let full = full_paths.clone();
+            let short = relative.clone();
+            menu.item(menus::menu_item(
+                crate::language::tr("Full path", "Полный путь"),
+                false,
+                !some,
+                move |_, cx| cx.write_to_clipboard(gpui::ClipboardItem::new_string(full.clone())),
+            ))
+            .item(menus::menu_item(
+                crate::language::tr("Relative to this folder", "Относительно текущей папки"),
+                false,
+                !some,
+                move |_, cx| cx.write_to_clipboard(gpui::ClipboardItem::new_string(short.clone())),
+            ))
+        },
+    );
+    if actions {
+        menu = super::navigation::menu(menu, panel, window, cx);
     }
     menu
 }
@@ -189,8 +325,44 @@ fn title(text: impl Into<SharedString>) -> impl IntoElement {
         .child(text.into())
 }
 
+/// Available even when narrow panels hide the metadata columns.
+fn open_details(entry: &Entry, window: &mut Window, cx: &mut App) {
+    let name = super::display_name(&entry.name);
+    let modified = super::panel::date_text(entry.modified);
+    let kind = entry.kind_text();
+    let size = entry.size_text();
+    window.open_dialog(cx, move |dialog, _, cx| {
+        dialog
+            .w(metrics::scaled(DIALOG_WIDTH, cx))
+            .title(title("File details"))
+            .child(
+                v_flex()
+                    .id("sftp-details")
+                    .test_support()
+                    .gap(metrics::SPACE_2)
+                    .text_size(metrics::FONT_SIZE_BODY)
+                    .child(name.clone())
+                    .child(format!(
+                        "{}  {}",
+                        crate::language::label(strings::COLUMN_KIND),
+                        kind
+                    ))
+                    .child(format!(
+                        "{}  {}",
+                        crate::language::label(strings::COLUMN_SIZE),
+                        size
+                    ))
+                    .child(format!(
+                        "{}  {}",
+                        crate::language::label(strings::COLUMN_MODIFIED),
+                        modified
+                    )),
+            )
+    });
+}
+
 /// A dialog asking for a name: New Folder and Rename.
-fn open_name_dialog(
+pub(super) fn open_name_dialog(
     id: &'static str,
     heading: &'static str,
     confirm: &'static str,
@@ -200,7 +372,8 @@ fn open_name_dialog(
     on_name: impl Fn(String, &mut Window, &mut App) + 'static,
 ) {
     let input = cx.new(|cx| {
-        let mut input = InputState::new(window, cx).placeholder(strings::NEW_FOLDER_PLACEHOLDER);
+        let mut input = InputState::new(window, cx)
+            .placeholder(crate::language::label(strings::NEW_FOLDER_PLACEHOLDER));
         input.set_value(initial, window, cx);
         input
     });
@@ -252,7 +425,10 @@ fn open_name_dialog(
                         cx,
                     ))
                     .when(invalid, |this| {
-                        this.child(widgets::error_text(strings::NAME_INVALID, cx))
+                        this.child(widgets::error_text(
+                            crate::language::label(strings::NAME_INVALID),
+                            cx,
+                        ))
                     }),
             )
             .footer(
@@ -265,7 +441,7 @@ fn open_name_dialog(
                             SharedString::from(format!("{id}-cancel")),
                             ControlKind::Neutral,
                         )
-                        .label(strings::CANCEL)
+                        .label(crate::language::label(strings::CANCEL))
                         .on_click(|_, window, cx| window.close_dialog(cx)),
                     )
                     .child(
@@ -288,8 +464,8 @@ fn open_name_dialog(
 fn open_new_folder(panel: Entity<FilePanel>, window: &mut Window, cx: &mut App) {
     open_name_dialog(
         "sftp-new-folder",
-        strings::NEW_FOLDER_TITLE,
-        strings::CREATE,
+        crate::language::label(strings::NEW_FOLDER_TITLE),
+        crate::language::label(strings::CREATE),
         String::new(),
         window,
         cx,
@@ -303,8 +479,8 @@ fn open_rename(panel: Entity<FilePanel>, from: String, window: &mut Window, cx: 
     let old = from.clone();
     open_name_dialog(
         "sftp-rename",
-        strings::RENAME_TITLE,
-        strings::RENAME,
+        crate::language::label(strings::RENAME_TITLE),
+        crate::language::label(strings::RENAME),
         from,
         window,
         cx,
@@ -357,12 +533,12 @@ pub(crate) fn open_delete(
                     .gap(metrics::SPACE_2)
                     .child(
                         ControlButton::new("sftp-delete-cancel", ControlKind::Neutral)
-                            .label(strings::CANCEL)
+                            .label(crate::language::label(strings::CANCEL))
                             .on_click(|_, window, cx| window.close_dialog(cx)),
                     )
                     .child(
                         ControlButton::new("sftp-delete-confirm", ControlKind::Danger)
-                            .label(strings::DELETE)
+                            .label(crate::language::label(strings::DELETE))
                             .on_click(move |_, window, cx| {
                                 window.close_dialog(cx);
                                 let entries = (*entries).clone();
@@ -464,14 +640,26 @@ impl Render for PermissionsForm {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = cx.theme();
         let rows = [
-            (strings::PERMISSIONS_OWNER, 6, "owner"),
-            (strings::PERMISSIONS_GROUP, 3, "group"),
-            (strings::PERMISSIONS_OTHERS, 0, "others"),
+            (
+                crate::language::label(strings::PERMISSIONS_OWNER),
+                6,
+                "owner",
+            ),
+            (
+                crate::language::label(strings::PERMISSIONS_GROUP),
+                3,
+                "group",
+            ),
+            (
+                crate::language::label(strings::PERMISSIONS_OTHERS),
+                0,
+                "others",
+            ),
         ];
         let bits = [
-            (strings::PERMISSIONS_READ, 4, "r"),
-            (strings::PERMISSIONS_WRITE, 2, "w"),
-            (strings::PERMISSIONS_EXECUTE, 1, "x"),
+            (crate::language::label(strings::PERMISSIONS_READ), 4, "r"),
+            (crate::language::label(strings::PERMISSIONS_WRITE), 2, "w"),
+            (crate::language::label(strings::PERMISSIONS_EXECUTE), 1, "x"),
         ];
         v_flex()
             .id("sftp-permissions")
@@ -497,8 +685,27 @@ impl Render for PermissionsForm {
                             }))
                     }))
             }))
+            .child(h_flex().gap(metrics::SPACE_2).children(
+                [0o600, 0o644, 0o700, 0o755].into_iter().map(|mode| {
+                    ControlButton::new(
+                        SharedString::from(format!("sftp-mode-{mode:o}")),
+                        ControlKind::Neutral,
+                    )
+                    .label(SharedString::from(format!("{mode:o}")))
+                    .on_click(cx.listener(
+                        move |this, _: &ClickEvent, window, cx| {
+                            this.mode = mode;
+                            this.invalid = false;
+                            this.octal.update(cx, |field, cx| {
+                                field.set_value(format!("{mode:o}"), window, cx)
+                            });
+                            cx.notify();
+                        },
+                    ))
+                }),
+            ))
             .child(widgets::field(
-                strings::PERMISSIONS_OCTAL,
+                crate::language::label(strings::PERMISSIONS_OCTAL),
                 widgets::text_input(&self.octal, "sftp-perm-octal", self.invalid, window, cx),
                 None,
                 cx,
@@ -506,7 +713,7 @@ impl Render for PermissionsForm {
             .child(
                 Checkbox::new("sftp-perm-recursive")
                     .checked(self.recursive)
-                    .label(strings::PERMISSIONS_RECURSIVE)
+                    .label(crate::language::label(strings::PERMISSIONS_RECURSIVE))
                     .on_click(cx.listener(|this, checked: &bool, _, cx| {
                         this.recursive = *checked;
                         cx.notify();
@@ -527,8 +734,7 @@ pub(crate) fn open_permissions(
         return;
     };
     let start = first.permissions.unwrap_or(0o644);
-    // The form edits rwx; setuid, setgid and sticky of the first entry stay.
-    let high = start & 0o7000;
+    // Each entry keeps its own special mode bits.
     let form = cx.new(|cx| PermissionsForm::new(start, window, cx));
     let entries = Rc::new(entries);
     window.open_dialog(cx, move |dialog, _, cx| {
@@ -541,7 +747,7 @@ pub(crate) fn open_permissions(
             .bg(cx.theme().popover)
             .rounded(metrics::RADIUS_OVERLAY)
             .close_button(false)
-            .title(title(strings::PERMISSIONS_TITLE))
+            .title(title(crate::language::label(strings::PERMISSIONS_TITLE)))
             .child(form.clone())
             .footer(
                 h_flex()
@@ -550,17 +756,17 @@ pub(crate) fn open_permissions(
                     .gap(metrics::SPACE_2)
                     .child(
                         ControlButton::new("sftp-perm-cancel", ControlKind::Neutral)
-                            .label(strings::CANCEL)
+                            .label(crate::language::label(strings::CANCEL))
                             .on_click(|_, window, cx| window.close_dialog(cx)),
                     )
                     .child(
                         ControlButton::new("sftp-perm-apply", ControlKind::Accent)
-                            .label(strings::APPLY)
+                            .label(crate::language::label(strings::APPLY))
                             .disabled(!valid)
                             .on_click(move |_, window, cx| {
                                 let (mode, recursive) = {
                                     let form = read.read(cx);
-                                    (form.mode() | high, form.recursive())
+                                    (form.mode(), form.recursive())
                                 };
                                 window.close_dialog(cx);
                                 let entries = (*entries).clone();

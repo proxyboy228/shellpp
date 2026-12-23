@@ -1,5 +1,7 @@
 package dev.shellpp.android
 
+import androidx.compose.ui.res.stringResource
+
 import android.util.Base64
 import android.view.WindowManager
 import androidx.activity.compose.BackHandler
@@ -69,22 +71,22 @@ fun reasonOf(error: CoreException): String =
     (error.details as? JSONObject)?.optString("reason")?.takeIf { it.isNotEmpty() } ?: error.code
 
 /** The server's texts for the codes the wizard meets (UI 12.2, in short). */
-fun syncErrorText(error: CoreException): String {
+fun syncErrorText(app: android.content.Context, error: CoreException): String {
     return when (val reason = reasonOf(error)) {
-        "network" -> "No connection to the server."
-        "timeout" -> "The server did not answer in time."
-        "invalid_origin" -> "Not a server address: use https://, or http:// for this phone itself."
-        "certificate_refused" -> "The server's certificate was refused."
-        "certificate_changed" -> "The server shows another certificate than the one trusted."
-        "invalid_credentials" -> "Wrong email or password."
-        "account_exists" -> "An account with this email exists: sign in instead."
-        "registration_closed" -> "The server does not take new accounts."
-        "invalid_registration_code" -> "Wrong invite code."
-        "totp_invalid", "invalid_totp" -> "Wrong code."
-        "rate_limited", "too_many_attempts" -> "Too many attempts: wait a little and try again."
-        "kdf_too_expensive", "unsafe_kdf" -> "This account's key settings are more than a phone can run."
-        "previous_account" -> "This phone's vault belongs to another account: it cannot sign in to this one."
-        "weaker_kdf" -> "The server offers weaker key settings than this phone holds."
+        "network" -> app.getString(R.string.network_error)
+        "timeout" -> app.getString(R.string.network_timeout)
+        "invalid_origin" -> app.getString(R.string.invalid_origin)
+        "certificate_refused" -> app.getString(R.string.cert_refused)
+        "certificate_changed" -> app.getString(R.string.cert_changed)
+        "invalid_credentials" -> app.getString(R.string.invalid_credentials)
+        "account_exists" -> app.getString(R.string.account_exists)
+        "registration_closed" -> app.getString(R.string.closed_registration)
+        "invalid_registration_code" -> app.getString(R.string.invalid_invite)
+        "totp_invalid", "invalid_totp" -> app.getString(R.string.invalid_otp)
+        "rate_limited", "too_many_attempts" -> app.getString(R.string.attempts)
+        "kdf_too_expensive", "unsafe_kdf" -> app.getString(R.string.too_expensive)
+        "previous_account" -> app.getString(R.string.another_account)
+        "weaker_kdf" -> app.getString(R.string.weaker_proposal)
         else -> error.message ?: reason
     }
 }
@@ -99,7 +101,7 @@ private fun WizardFrame(title: String, onBack: () -> Unit, content: @Composable 
                 title = { Text(title) },
                 navigationIcon = {
                     IconButton(onClick = onBack, modifier = Modifier.testTag("wizard_back")) {
-                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
+                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = stringResource(R.string.back))
                     }
                 },
                 colors = TopAppBarDefaults.topAppBarColors(containerColor = Tokens.bgBase),
@@ -129,9 +131,9 @@ private fun Busy(busy: Boolean, label: String, tag: String, enabled: Boolean = t
 @Composable
 private fun CertDetails(cert: JSONObject) {
     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-        Text("Issued to: " + cert.optString("subject"), style = MaterialTheme.typography.bodyMedium)
-        Text("Issued by: " + cert.optString("issuer"), style = MaterialTheme.typography.bodyMedium)
-        Text("Valid: " + cert.optString("not_before").take(10) + " – " + cert.optString("not_after").take(10), style = MaterialTheme.typography.bodyMedium)
+        Text(stringResource(R.string.cert_issued_to, cert.optString("subject")), style = MaterialTheme.typography.bodyMedium)
+        Text(stringResource(R.string.cert_issued_by, cert.optString("issuer")), style = MaterialTheme.typography.bodyMedium)
+        Text(stringResource(R.string.cert_valid, cert.optString("not_before").take(10), cert.optString("not_after").take(10)), style = MaterialTheme.typography.bodyMedium)
         Text("SHA-256", color = Tokens.textSecondary, style = MaterialTheme.typography.bodySmall)
         Text(cert.optString("fingerprint"), style = MaterialTheme.typography.bodySmall, modifier = Modifier.testTag("cert_fingerprint"))
     }
@@ -176,9 +178,9 @@ fun SyncWizard(app: App, activity: MainActivity, mode: WizardMode, onClose: () -
             try {
                 block()
             } catch (failed: CoreException) {
-                error = syncErrorText(failed)
+                error = syncErrorText(app, failed)
             } catch (failed: Exception) {
-                error = failed.message ?: "Something went wrong."
+                error = failed.message ?: app.getString(R.string.unknown_error)
             } finally {
                 busy = false
             }
@@ -203,7 +205,7 @@ fun SyncWizard(app: App, activity: MainActivity, mode: WizardMode, onClose: () -
         }
         if (step != "trust") return@run
         if (check.optString("kind") != "ready") {
-            error = if (choice.optString("kind") == "ca") "This CA did not issue the server's certificate." else "The trust was not kept: the server shows another certificate now."
+            error = if (choice.optString("kind") == "ca") app.getString(R.string.wrong_ca) else app.getString(R.string.trust_refused)
             problem = check.optJSONObject("problem") ?: problem
         } else {
             afterCheck(check)
@@ -226,7 +228,7 @@ fun SyncWizard(app: App, activity: MainActivity, mode: WizardMode, onClose: () -
                 }
             } ?: return@run
             if (bytes.size > 64 * 1024) {
-                error = "Not a certificate file."
+                error = app.getString(R.string.not_certificate)
                 return@run
             }
             caCandidate = withContext(Dispatchers.IO) {
@@ -256,7 +258,7 @@ fun SyncWizard(app: App, activity: MainActivity, mode: WizardMode, onClose: () -
         if (afterChange) input.put("after_kdf_change", true)
         val command = if (register) "sync_register" else "sync_sign_in"
         val result = try {
-            withKey("Confirm the sign-in") {
+            withKey(app.getString(R.string.sign_in_confirm)) {
                 // The password crosses in bytes, never as a String (architecture 2).
                 Core.callWithSecret(command, input, "password", password.toCharArray()) as JSONObject
             }
@@ -314,8 +316,8 @@ fun SyncWizard(app: App, activity: MainActivity, mode: WizardMode, onClose: () -
     }
 
     val title = when (mode) {
-        WizardMode.Restore -> "Restore from sync"
-        else -> if (register) "Register" else "Sign in"
+        WizardMode.Restore -> stringResource(R.string.restore_sync)
+        else -> if (register) stringResource(R.string.register) else stringResource(R.string.sign_in)
     }
     WizardFrame(title, onBack = {
         if (busy) return@WizardFrame
@@ -332,14 +334,14 @@ fun SyncWizard(app: App, activity: MainActivity, mode: WizardMode, onClose: () -
         error?.let { Text(it, color = Tokens.danger, modifier = Modifier.testTag("wizard_error")) }
         when (step) {
             "server" -> {
-                Text("Your own Shell++ sync server.", color = Tokens.textSecondary)
+                Text(stringResource(R.string.own_server), color = Tokens.textSecondary)
                 OutlinedTextField(
                     value = origin, onValueChange = { origin = it; error = null },
-                    label = { Text("Server address") }, singleLine = true,
+                    label = { Text(stringResource(R.string.server_address)) }, singleLine = true,
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
                     modifier = Modifier.fillMaxWidth().testTag("sync_origin"),
                 )
-                Busy(busy, "Continue", "sync_continue", enabled = origin.trim().length > "https://".length) {
+                Busy(busy, stringResource(R.string.continue_action), "sync_continue", enabled = origin.trim().length > "https://".length) {
                     run {
                         val check = withContext(Dispatchers.IO) {
                             Core.obj("sync_server_check", JSONObject().put("origin", origin.trim()))
@@ -354,22 +356,22 @@ fun SyncWizard(app: App, activity: MainActivity, mode: WizardMode, onClose: () -
                 val cert = current?.optJSONObject("cert")
                 Text(
                     when (kind) {
-                        "unknown_issuer" -> "The phone does not trust this server's certificate. Check its fingerprint with the server, then trust it here or add the CA that issued it."
-                        "expired" -> "The server's certificate is out of its dates: the connection is refused."
-                        "wrong_name" -> "The server's certificate is not for this address: the connection is refused."
-                        "pin_changed" -> "The server shows another certificate than the one trusted."
+                        "unknown_issuer" -> stringResource(R.string.cert_untrusted)
+                        "expired" -> stringResource(R.string.cert_expired)
+                        "wrong_name" -> stringResource(R.string.cert_wrong)
+                        "pin_changed" -> app.getString(R.string.cert_changed)
                         else -> "The server's certificate was refused: ${current?.optString("reason")}"
                     },
                 )
                 Text(checkedOrigin, color = Tokens.textSecondary, style = MaterialTheme.typography.bodySmall)
                 if (kind == "pin_changed") {
-                    Text("Trusted until now (SHA-256)", color = Tokens.textSecondary, style = MaterialTheme.typography.bodySmall)
+                    Text(stringResource(R.string.trust_previous), color = Tokens.textSecondary, style = MaterialTheme.typography.bodySmall)
                     Text(current.optString("pinned"), style = MaterialTheme.typography.bodySmall)
-                    Text("Shown now", color = Tokens.textSecondary, style = MaterialTheme.typography.bodySmall)
+                    Text(stringResource(R.string.shown_now), color = Tokens.textSecondary, style = MaterialTheme.typography.bodySmall)
                 }
                 cert?.let { CertDetails(it) }
                 if (kind == "unknown_issuer" || kind == "pin_changed") {
-                    Busy(busy, "Trust this certificate", "trust_pin") {
+                    Busy(busy, stringResource(R.string.trust_current), "trust_pin") {
                         trust(JSONObject().put("kind", "pin").put("sha256", cert?.optString("sha256")))
                     }
                 }
@@ -378,55 +380,55 @@ fun SyncWizard(app: App, activity: MainActivity, mode: WizardMode, onClose: () -
                         onClick = { pickCa.launch(arrayOf("*/*")) },
                         enabled = !busy,
                         modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("trust_ca"),
-                    ) { Text("Add its CA…") }
+                    ) { Text(stringResource(R.string.trust_add_ca)) }
                 }
                 if (kind == "pin_changed" && current.optBoolean("system_trusts")) {
                     OutlinedButton(
                         onClick = { trust(JSONObject().put("kind", "system")) },
                         enabled = !busy,
                         modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("trust_system"),
-                    ) { Text("Use the system's trust") }
+                    ) { Text(stringResource(R.string.trust_system)) }
                 }
-                TextButton(onClick = { step = "server" }, enabled = !busy) { Text("Cancel") }
+                TextButton(onClick = { step = "server" }, enabled = !busy) { Text(stringResource(R.string.cancel)) }
             }
             "account" -> {
                 if (mode == WizardMode.SignIn) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Checkbox(checked = register, onCheckedChange = { register = it }, enabled = !busy, modifier = Modifier.testTag("sync_register_toggle"))
-                        Text("Register a new account")
+                        Text(stringResource(R.string.register_new))
                     }
                 }
                 Text(checkedOrigin, color = Tokens.textSecondary, style = MaterialTheme.typography.bodySmall)
                 OutlinedTextField(
-                    value = email, onValueChange = { email = it; error = null }, label = { Text("Email") }, singleLine = true,
+                    value = email, onValueChange = { email = it; error = null }, label = { Text(stringResource(R.string.email)) }, singleLine = true,
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email),
                     modifier = Modifier.fillMaxWidth().testTag("sync_email"),
                 )
-                PasswordField(password, { password = it; error = null }, if (register) "Master password" else "Password", "sync_password")
+                PasswordField(password, { password = it; error = null }, if (register) stringResource(R.string.master_password) else stringResource(R.string.password), "sync_password")
                 if (mode == WizardMode.Restore) {
-                    Text("The account's password becomes this phone's master password.", color = Tokens.textSecondary, style = MaterialTheme.typography.bodySmall)
+                    Text(stringResource(R.string.password_becomes_master), color = Tokens.textSecondary, style = MaterialTheme.typography.bodySmall)
                 }
                 if (register && inviteOnly) {
                     OutlinedTextField(
-                        value = invite, onValueChange = { invite = it }, label = { Text("Invite code") }, singleLine = true,
+                        value = invite, onValueChange = { invite = it }, label = { Text(stringResource(R.string.invite_code)) }, singleLine = true,
                         modifier = Modifier.fillMaxWidth().testTag("sync_invite"),
                     )
                 }
-                Busy(busy, if (register) "Register" else "Sign in", "sync_sign_in", enabled = email.contains('@') && password.length >= 8) {
+                Busy(busy, if (register) stringResource(R.string.register) else stringResource(R.string.sign_in), "sync_sign_in", enabled = email.contains('@') && password.length >= 8) {
                     signIn()
                 }
             }
             "totp" -> {
-                Text("The one-time code of your authenticator app.")
+                Text(stringResource(R.string.auth_code))
                 OutlinedTextField(
                     value = code, onValueChange = { code = it.filter(Char::isDigit).take(8); error = null },
-                    label = { Text("Code") }, singleLine = true,
+                    label = { Text(stringResource(R.string.sync_code)) }, singleLine = true,
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
                     modifier = Modifier.fillMaxWidth().testTag("sync_totp"),
                 )
-                Busy(busy, "Continue", "sync_totp_continue", enabled = code.length >= 6) {
+                Busy(busy, stringResource(R.string.continue_action), "sync_totp_continue", enabled = code.length >= 6) {
                     run {
-                        val result = withKey("Confirm the sign-in") { Core.obj("sync_sign_in_totp", JSONObject().put("code", code)) }
+                        val result = withKey(app.getString(R.string.sign_in_confirm)) { Core.obj("sync_sign_in_totp", JSONObject().put("code", code)) }
                         code = ""
                         if (result.optString("kind") == "done") {
                             withContext(Dispatchers.IO) { app.refreshLock() }
@@ -442,14 +444,14 @@ fun SyncWizard(app: App, activity: MainActivity, mode: WizardMode, onClose: () -
                     code = ""
                     step = if (recoveryKey != null) "recovery" else "done"
                 }
-                Text("Two-factor sign-in", style = MaterialTheme.typography.titleMedium)
+                Text(stringResource(R.string.two_factor), style = MaterialTheme.typography.titleMedium)
                 val secret = totpSecret
                 if (secret == null) {
                     Text(
-                        "Ask for a one-time code from an authenticator app at every sign-in to this account, besides the password.",
+                        stringResource(R.string.totp_explanation),
                         color = Tokens.textSecondary,
                     )
-                    Busy(busy, "Turn it on", "totp_set_up") {
+                    Busy(busy, stringResource(R.string.turn_it_on), "totp_set_up") {
                         run {
                             val setup = withContext(Dispatchers.IO) {
                                 Core.withPassword("sync_totp_setup", "password", password.toCharArray()) as JSONObject
@@ -458,7 +460,7 @@ fun SyncWizard(app: App, activity: MainActivity, mode: WizardMode, onClose: () -
                             totpQr = setup.optJSONObject("qr")
                         }
                     }
-                    TextButton(onClick = ::next, modifier = Modifier.testTag("totp_skip")) { Text("Skip") }
+                    TextButton(onClick = ::next, modifier = Modifier.testTag("totp_skip")) { Text(stringResource(R.string.skip)) }
                 } else {
                     Text(
                         "Scan the QR code with your authenticator app or type the key under it, then type the code the app shows.",
@@ -468,23 +470,23 @@ fun SyncWizard(app: App, activity: MainActivity, mode: WizardMode, onClose: () -
                     Text(secret.chunked(4).joinToString(" "), style = MaterialTheme.typography.bodyLarge, modifier = Modifier.testTag("totp_secret"))
                     OutlinedTextField(
                         value = code, onValueChange = { code = it.filter(Char::isDigit).take(8); error = null },
-                        label = { Text("Code") }, singleLine = true,
+                        label = { Text(stringResource(R.string.sync_code)) }, singleLine = true,
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
                         modifier = Modifier.fillMaxWidth().testTag("totp_enable_code"),
                     )
-                    Busy(busy, "Turn on", "totp_enable", enabled = code.length >= 6) {
+                    Busy(busy, stringResource(R.string.turn_on), "totp_enable", enabled = code.length >= 6) {
                         run {
                             withContext(Dispatchers.IO) { Core.call("sync_totp_enable", JSONObject().put("code", code)) }
                             next()
                         }
                     }
-                    TextButton(onClick = ::next) { Text("Skip") }
+                    TextButton(onClick = ::next) { Text(stringResource(R.string.skip)) }
                 }
             }
             "recovery" -> {
-                Text("Your recovery key", style = MaterialTheme.typography.titleMedium)
+                Text(stringResource(R.string.your_recovery), style = MaterialTheme.typography.titleMedium)
                 Text(
-                    "It opens your data when the password is forgotten. Keep it somewhere safe, away from this phone; it is not shown again.",
+                    stringResource(R.string.recovery_explanation),
                     color = Tokens.textSecondary,
                 )
                 Text(recoveryKey ?: "", style = MaterialTheme.typography.bodyLarge, modifier = Modifier.testTag("recovery_key"))
@@ -493,10 +495,10 @@ fun SyncWizard(app: App, activity: MainActivity, mode: WizardMode, onClose: () -
                         val copied = withContext(Dispatchers.IO) {
                             runCatching { Core.call("secret_copy", JSONObject().put("kind", "recovery_key")) }.isSuccess
                         }
-                        error = if (copied) null else "Not copied any more (5 minutes have passed): write it down from the screen."
+                        error = if (copied) null else app.getString(R.string.recovery_copy_failed)
                     }
-                }) { Text("Copy") }
-                Busy(busy, "I saved it", "recovery_saved") {
+                }) { Text(stringResource(R.string.copy)) }
+                Busy(busy, stringResource(R.string.saved), "recovery_saved") {
                     app.accountPrefs.edit().remove(PREF_RECOVERY_UNSAVED).apply()
                     recoveryKey = null
                     step = "done"
@@ -509,55 +511,55 @@ fun SyncWizard(app: App, activity: MainActivity, mode: WizardMode, onClose: () -
         val cert = candidate.optJSONObject("cert") ?: JSONObject()
         AlertDialog(
             onDismissRequest = { caCandidate = null },
-            title = { Text("Add this CA for this server?") },
+            title = { Text(stringResource(R.string.trust_add_confirm)) },
             text = { CertDetails(cert) },
             confirmButton = {
                 TextButton(onClick = {
                     caCandidate = null
                     trust(JSONObject().put("kind", "ca").put("der", candidate.optString("der")))
-                }) { Text("Add this CA") }
+                }) { Text(stringResource(R.string.trust_add)) }
             },
-            dismissButton = { TextButton(onClick = { caCandidate = null }) { Text("Cancel") } },
+            dismissButton = { TextButton(onClick = { caCandidate = null }) { Text(stringResource(R.string.cancel)) } },
         )
     }
 
     if (changed) {
         AlertDialog(
             onDismissRequest = { changed = false },
-            title = { Text("The account's settings changed") },
+            title = { Text(stringResource(R.string.account_changed)) },
             text = {
                 Text(
                     "The password or the email of this account was changed on another device. " +
-                        "Sign in with the account's current password.",
+                        stringResource(R.string.sign_in_current),
                 )
             },
             confirmButton = {
                 TextButton(onClick = {
                     changed = false
                     signIn(afterChange = true)
-                }) { Text("Sign in") }
+                }) { Text(stringResource(R.string.sign_in)) }
             },
-            dismissButton = { TextButton(onClick = { changed = false }) { Text("Cancel") } },
+            dismissButton = { TextButton(onClick = { changed = false }) { Text(stringResource(R.string.cancel)) } },
         )
     }
 
     weaker?.let { found ->
         AlertDialog(
             onDismissRequest = { weaker = null },
-            title = { Text("Weaker key derivation") },
+            title = { Text(stringResource(R.string.weaker_kdf)) },
             text = {
                 Text(
                     "The server offers weaker key derivation settings for this account than this phone holds. " +
-                        "Sign in only if you changed them yourself on another device.",
+                        stringResource(R.string.sign_in_check),
                 )
             },
             confirmButton = {
                 TextButton(onClick = {
                     weaker = null
                     signIn(found.optJSONObject("server"))
-                }) { Text("Sign in anyway", color = Tokens.danger) }
+                }) { Text(stringResource(R.string.sign_in_anyway), color = Tokens.danger) }
             },
-            dismissButton = { TextButton(onClick = { weaker = null }) { Text("Cancel") } },
+            dismissButton = { TextButton(onClick = { weaker = null }) { Text(stringResource(R.string.cancel)) } },
         )
     }
 }
@@ -570,6 +572,7 @@ fun SyncWizard(app: App, activity: MainActivity, mode: WizardMode, onClose: () -
  */
 @Composable
 fun PinChangedDialog(origin: String, onDone: (String?) -> Unit) {
+    val app = androidx.compose.ui.platform.LocalContext.current
     var problem by remember { mutableStateOf<JSONObject?>(null) }
     var busy by remember { mutableStateOf(true) }
     var error by remember { mutableStateOf<String?>(null) }
@@ -584,7 +587,7 @@ fun PinChangedDialog(origin: String, onDone: (String?) -> Unit) {
         }
         busy = false
         when {
-            check == null -> onDone("The server did not answer.")
+            check == null -> onDone(app.getString(R.string.network_no_answer))
             check.optString("kind") == "ready" -> onDone(null)
             else -> problem = check.optJSONObject("problem")
         }
@@ -596,7 +599,7 @@ fun PinChangedDialog(origin: String, onDone: (String?) -> Unit) {
                 try {
                     Core.obj("sync_server_trust_verified", JSONObject().put("origin", origin).put("choice", choice))
                 } catch (failed: CoreException) {
-                    error = syncErrorText(failed)
+                    error = syncErrorText(app, failed)
                     null
                 } catch (failed: Exception) {
                     error = failed.message
@@ -606,7 +609,7 @@ fun PinChangedDialog(origin: String, onDone: (String?) -> Unit) {
             busy = false
             if (check?.optString("kind") == "ready") onDone(null) else if (check != null) {
                 problem = check.optJSONObject("problem")
-                error = "The trust was not kept: the server shows another certificate now."
+                error = app.getString(R.string.trust_refused)
             }
         }
     }
@@ -614,15 +617,15 @@ fun PinChangedDialog(origin: String, onDone: (String?) -> Unit) {
     val cert = current.optJSONObject("cert")
     AlertDialog(
         onDismissRequest = {},
-        title = { Text(if (current.optString("kind") == "pin_changed") "The server's certificate changed" else "The server's certificate") },
+        title = { Text(if (current.optString("kind") == "pin_changed") stringResource(R.string.server_certificate_changed) else stringResource(R.string.server_certificate)) },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 Text(origin, color = Tokens.textSecondary, style = MaterialTheme.typography.bodySmall)
                 if (current.optString("kind") == "pin_changed") {
-                    Text("Sync stopped: the server shows another certificate than the one trusted. Check the new one with the server first.")
-                    Text("Trusted until now (SHA-256)", color = Tokens.textSecondary, style = MaterialTheme.typography.bodySmall)
+                    Text(stringResource(R.string.sync_certificate_warning))
+                    Text(stringResource(R.string.trust_previous), color = Tokens.textSecondary, style = MaterialTheme.typography.bodySmall)
                     Text(current.optString("pinned"), style = MaterialTheme.typography.bodySmall)
-                    Text("Shown now", color = Tokens.textSecondary, style = MaterialTheme.typography.bodySmall)
+                    Text(stringResource(R.string.shown_now), color = Tokens.textSecondary, style = MaterialTheme.typography.bodySmall)
                 }
                 cert?.let { CertDetails(it) }
                 error?.let { Text(it, color = Tokens.danger) }
@@ -633,12 +636,12 @@ fun PinChangedDialog(origin: String, onDone: (String?) -> Unit) {
                 if (current.optString("kind") in setOf("pin_changed", "unknown_issuer") && cert != null) {
                     TextButton(enabled = !busy, onClick = {
                         choose(JSONObject().put("kind", "pin").put("sha256", cert.optString("sha256")))
-                    }) { Text("Trust the new certificate") }
+                    }) { Text(stringResource(R.string.trust_new)) }
                 }
                 if (current.optBoolean("system_trusts")) {
-                    TextButton(enabled = !busy, onClick = { choose(JSONObject().put("kind", "system")) }) { Text("Use the system's trust") }
+                    TextButton(enabled = !busy, onClick = { choose(JSONObject().put("kind", "system")) }) { Text(stringResource(R.string.trust_system)) }
                 }
-                TextButton(enabled = !busy, onClick = { onDone("Sync stays stopped until the certificate is trusted.") }) { Text("Cancel") }
+                TextButton(enabled = !busy, onClick = { onDone(app.getString(R.string.sync_paused)) }) { Text(stringResource(R.string.cancel)) }
             }
         },
     )
@@ -672,14 +675,14 @@ fun AccountScreen(app: App, activity: MainActivity, onClose: () -> Unit) {
         return
     }
     val current = status
-    WizardFrame("Account and sync", onBack = onClose) {
+    WizardFrame(stringResource(R.string.account_sync), onBack = onClose) {
         if (current == null) {
             CircularProgressIndicator()
             return@WizardFrame
         }
         if (!current.optBoolean("bound")) {
-            Text("Sync keeps your hosts, groups and keys the same on your devices, through your own server.", color = Tokens.textSecondary)
-            Busy(false, "Sign in or register", "account_connect") { wizard = true }
+            Text(stringResource(R.string.sync_intro), color = Tokens.textSecondary)
+            Busy(false, stringResource(R.string.sign_in_register), "account_connect") { wizard = true }
             return@WizardFrame
         }
         @Composable
@@ -689,29 +692,29 @@ fun AccountScreen(app: App, activity: MainActivity, onClose: () -> Unit) {
                 Text(value)
             }
         }
-        row("Server", current.text("server_url") ?: "", "account_server")
-        row("Account", current.text("email") ?: "", "account_email")
+        row(stringResource(R.string.server), current.text("server_url") ?: "", "account_server")
+        row(stringResource(R.string.account), current.text("email") ?: "", "account_email")
         row(
-            "Last sync",
-            (current.text("last_sync_at")?.take(19)?.replace('T', ' ') ?: "Not yet") +
+            stringResource(R.string.last_sync),
+            (current.text("last_sync_at")?.take(19)?.replace('T', ' ') ?: stringResource(R.string.not_yet)) +
                 (current.text("last_error")?.let { " · $it" } ?: ""),
             "account_last_sync",
         )
         if (current.text("last_error")?.contains("certificate") == true) {
-            Busy(false, "Check the server's certificate", "account_check_certificate") {
+            Busy(false, stringResource(R.string.check_certificate), "account_check_certificate") {
                 pinCheck = current.text("server_url")
             }
         }
         if (!current.optBoolean("signed_in")) {
-            Text("Signed out of the server: sign in again to go on syncing.", color = Tokens.danger)
-            Busy(false, "Sign in again", "account_sign_in_again") { wizard = true }
+            Text(stringResource(R.string.sign_in_needed), color = Tokens.danger)
+            Busy(false, stringResource(R.string.sign_in_again), "account_sign_in_again") { wizard = true }
         }
         val stopped = listOfNotNull(
             "the server rolled back".takeIf { current.optBoolean("newer_epoch") },
             "the recovery key does not match".takeIf { current.optBoolean("recovery_mismatch") },
         )
         if (stopped.isNotEmpty()) {
-            Text("Sync stopped: ${stopped.joinToString()}. Handle it on the desktop.", color = Tokens.danger)
+            Text(stringResource(R.string.sync_stopped_hint, stopped.joinToString()), color = Tokens.danger)
         }
         if (current.optInt("conflicts") > 0) {
             Text("${current.optInt("conflicts")} records changed on two devices at once: both versions are kept; resolve them on the desktop.", color = Tokens.textSecondary)
@@ -720,7 +723,7 @@ fun AccountScreen(app: App, activity: MainActivity, onClose: () -> Unit) {
             Text("${current.optInt("duplicates")} possible duplicates: look at them on the desktop.", color = Tokens.textSecondary)
         }
         message?.let { Text(it, color = Tokens.textSecondary, modifier = Modifier.testTag("account_message")) }
-        Busy(busy, "Sync now", "account_sync_now") {
+        Busy(busy, stringResource(R.string.sync_now), "account_sync_now") {
             busy = true
             scope.launch {
                 message = withContext(Dispatchers.IO) {
@@ -730,7 +733,7 @@ fun AccountScreen(app: App, activity: MainActivity, onClose: () -> Unit) {
                     } catch (failed: CoreException) {
                         // A changed pinned certificate: its dialog (UI 12.2).
                         if (reasonOf(failed) == "certificate_changed") pinCheck = current.text("server_url")
-                        syncErrorText(failed)
+                        syncErrorText(app, failed)
                     } catch (failed: Exception) {
                         failed.message
                     }
@@ -739,30 +742,30 @@ fun AccountScreen(app: App, activity: MainActivity, onClose: () -> Unit) {
                 refresh += 1
             }
         }
-        Text("Devices", style = MaterialTheme.typography.titleMedium)
+        Text(stringResource(R.string.devices), style = MaterialTheme.typography.titleMedium)
         for (device in devices) {
             Column(Modifier.fillMaxWidth().padding(vertical = 4.dp)) {
                 Text(
-                    (if (device.optBoolean("current")) "This phone" else "Device " + device.optString("device_id").take(8)) +
+                    (if (device.optBoolean("current")) stringResource(R.string.this_phone) else "Device " + device.optString("device_id").take(8)) +
                         (if (device.optBoolean("revoked")) " (revoked)" else ""),
                 )
-                Text("Last seen " + device.optString("last_seen_at").take(16).replace('T', ' '), color = Tokens.textSecondary, style = MaterialTheme.typography.bodySmall)
+                Text(stringResource(R.string.device_activity, device.optString("last_seen_at").take(16).replace('T', ' ')), color = Tokens.textSecondary, style = MaterialTheme.typography.bodySmall)
             }
             HorizontalDivider(color = Tokens.border.copy(alpha = 0.4f))
         }
         if (app.accountPrefs.getString(PREF_RECOVERY_UNSAVED, null) == accountOf(current)) {
             Text(
-                "The recovery key of this account was not confirmed as saved: it opens your data when the password is forgotten.",
+                stringResource(R.string.recovery_needed),
                 color = Tokens.danger,
             )
-            Busy(false, "Show the recovery key", "account_recovery_show") { showingRecovery = true }
+            Busy(false, stringResource(R.string.show_recovery), "account_recovery_show") { showingRecovery = true }
         }
         Text(
-            "Changing the password, the recovery key and \"Lost or stolen\" are on the desktop.",
+            stringResource(R.string.change_settings_desktop),
             color = Tokens.textSecondary, style = MaterialTheme.typography.bodySmall,
         )
         TextButton(onClick = { signingOut = true }, modifier = Modifier.testTag("account_sign_out")) {
-            Text("Sign out", color = Tokens.danger)
+            Text(stringResource(R.string.sign_out), color = Tokens.danger)
         }
     }
     if (showingRecovery) {
@@ -774,7 +777,7 @@ fun AccountScreen(app: App, activity: MainActivity, onClose: () -> Unit) {
     pinCheck?.let { origin ->
         PinChangedDialog(origin) { result ->
             pinCheck = null
-            message = result ?: "The new certificate is trusted: sync goes on."
+            message = result ?: app.getString(R.string.sync_resumed)
             refresh += 1
         }
     }
@@ -782,13 +785,13 @@ fun AccountScreen(app: App, activity: MainActivity, onClose: () -> Unit) {
         var deleteLocal by remember { mutableStateOf(false) }
         AlertDialog(
             onDismissRequest = { signingOut = false },
-            title = { Text("Sign out?") },
+            title = { Text(stringResource(R.string.sign_out_confirm)) },
             text = {
                 Column {
-                    Text("This phone stops syncing; its data stays here unless you delete it.")
+                    Text(stringResource(R.string.sign_out_subtitle))
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Checkbox(checked = deleteLocal, onCheckedChange = { deleteLocal = it })
-                        Text("Also delete the local copy")
+                        Text(stringResource(R.string.delete_local))
                     }
                 }
             },
@@ -801,15 +804,15 @@ fun AccountScreen(app: App, activity: MainActivity, onClose: () -> Unit) {
                                 Core.call("sync_sign_out", JSONObject().put("delete_local", deleteLocal))
                                 app.accountPrefs.edit().remove(PREF_RECOVERY_UNSAVED).apply()
                             } catch (failed: CoreException) {
-                                message = syncErrorText(failed)
+                                message = syncErrorText(app, failed)
                             }
                             app.refreshLock()
                         }
                         refresh += 1
                     }
-                }) { Text("Sign out", color = Tokens.danger) }
+                }) { Text(stringResource(R.string.sign_out), color = Tokens.danger) }
             },
-            dismissButton = { TextButton(onClick = { signingOut = false }) { Text("Cancel") } },
+            dismissButton = { TextButton(onClick = { signingOut = false }) { Text(stringResource(R.string.cancel)) } },
         )
     }
 }
@@ -883,15 +886,15 @@ private fun RecoveryKeyDialog(app: App, onClose: () -> Unit) {
     AlertDialog(
         onDismissRequest = onClose,
         properties = DialogProperties(securePolicy = SecureFlagPolicy.SecureOn),
-        title = { Text("Your recovery key") },
+        title = { Text(stringResource(R.string.your_recovery)) },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 if (shown == null) {
-                    Text("Type the master password to show it.", color = Tokens.textSecondary)
-                    PasswordField(password, { password = it; error = null }, "Master password", "recovery_show_password")
+                    Text(stringResource(R.string.show_password), color = Tokens.textSecondary)
+                    PasswordField(password, { password = it; error = null }, stringResource(R.string.master_password), "recovery_show_password")
                 } else {
                     Text(
-                        "Keep it somewhere safe, away from this phone.",
+                        stringResource(R.string.recovery_secure),
                         color = Tokens.textSecondary,
                     )
                     Text(shown, style = MaterialTheme.typography.bodyLarge, modifier = Modifier.testTag("recovery_key"))
@@ -900,9 +903,9 @@ private fun RecoveryKeyDialog(app: App, onClose: () -> Unit) {
                             val copied = withContext(Dispatchers.IO) {
                                 runCatching { Core.call("secret_copy", JSONObject().put("kind", "recovery_key")) }.isSuccess
                             }
-                            error = if (copied) null else "Not copied any more (5 minutes have passed): write it down from the screen."
+                            error = if (copied) null else app.getString(R.string.recovery_copy_failed)
                         }
-                    }) { Text("Copy") }
+                    }) { Text(stringResource(R.string.copy)) }
                 }
                 error?.let { Text(it, color = Tokens.danger) }
             }
@@ -924,7 +927,7 @@ private fun RecoveryKeyDialog(app: App, onClose: () -> Unit) {
                             }
                             key = result.optString("recovery_key")
                         } catch (failed: CoreException) {
-                            error = if (failed.code == "invalid_password") "Wrong password." else (failed.message ?: failed.code)
+                            error = if (failed.code == "invalid_password") app.getString(R.string.wrong_master) else (failed.message ?: failed.code)
                         } catch (failed: Exception) {
                             error = failed.message
                         } finally {
@@ -933,20 +936,20 @@ private fun RecoveryKeyDialog(app: App, onClose: () -> Unit) {
                         }
                         busy = false
                     }
-                }, modifier = Modifier.testTag("recovery_show")) { Text("Show") }
+                }, modifier = Modifier.testTag("recovery_show")) { Text(stringResource(R.string.show)) }
             } else {
                 TextButton(onClick = {
                     app.accountPrefs.edit().remove(PREF_RECOVERY_UNSAVED).apply()
                     key = null
                     onClose()
-                }, modifier = Modifier.testTag("recovery_saved")) { Text("I saved it") }
+                }, modifier = Modifier.testTag("recovery_saved")) { Text(stringResource(R.string.saved)) }
             }
         },
         dismissButton = {
             TextButton(onClick = {
                 key = null
                 onClose()
-            }) { Text("Cancel") }
+            }) { Text(stringResource(R.string.cancel)) }
         },
     )
 }

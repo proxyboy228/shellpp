@@ -51,6 +51,8 @@ param(
     # Length of the load.
     [ValidateRange(1, 600)]
     [int] $Minutes = 120,
+    [ValidateRange(3, 50)]
+    [int] $Tabs = 10,
     # A sample every so many minutes (and at the start and the end).
     [ValidateRange(1, 60)]
     [int] $SampleMinutes = 5,
@@ -252,6 +254,7 @@ try {
     $info.RedirectStandardError = $true
     $info.RedirectStandardInput = $true
     $info.EnvironmentVariables['SHELLPP_TEST'] = '1'
+    $info.EnvironmentVariables['SHELLPP_SOAK_TABS'] = $Tabs.ToString()
     $info.EnvironmentVariables['SHELLPP_DATA_DIR'] = (Join-Path $runDir 'data')
     $info.EnvironmentVariables['TEMP'] = $runDir
     $info.EnvironmentVariables['TMP'] = $runDir
@@ -286,6 +289,7 @@ try {
         }
         $row = [pscustomobject]@{
             Minute       = [math]::Round($minute, 1)
+            CpuSeconds   = [math]::Round($process.TotalProcessorTime.TotalSeconds, 3)
             WorkingSetMB = [math]::Round($process.WorkingSet64 / 1MB, 1)
             PrivateMB    = [math]::Round($process.PrivateMemorySize64 / 1MB, 1)
             Handles      = $process.HandleCount
@@ -382,7 +386,7 @@ $lines = New-Object System.Collections.Generic.List[string]
 $serverName = if ($useOpenSsh) { 'OpenSSH in Docker' } else { 'russh test server (no SFTP, no htop)' }
 $every = if ($SampleSeconds -gt 0) { "$SampleSeconds s" } else { "$SampleMinutes min" }
 $loadName = if ($Load) { ", load: $Load only" } else { '' }
-$lines.Add("Soak run: $Minutes min on $serverName$loadName, a sample every $every, $($samples.Count) samples.")
+$lines.Add("Soak run: $Tabs tabs, $Minutes min on $serverName$loadName, a sample every $every, $($samples.Count) samples.")
 $lines.Add("Last counts: $counts")
 $lines.Add("The window was found minimized and shown again $restored times.")
 $lines.Add('')

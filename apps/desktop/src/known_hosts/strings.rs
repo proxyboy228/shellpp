@@ -61,6 +61,15 @@ pub const UNDO_FAILED: &str = "The removal can no longer be undone";
 
 /// The body of the removal confirmation for an entry shown as `title`.
 pub fn remove_body(title: &str, revoked: bool) -> String {
+    if crate::language::russian_ui() {
+        return if revoked {
+            format!("Хост {title} сможет подключаться с отозванным ключом. Блокировка будет снята.")
+        } else {
+            format!(
+                "При следующем подключении к {title} потребуется снова подтвердить доверие к ключу."
+            )
+        };
+    }
     if revoked {
         format!("{title}: the revoked key will no longer be blocked.")
     } else {

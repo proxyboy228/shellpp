@@ -94,6 +94,7 @@ Type code = u16 `class << 8 | kind`, inside the ciphertext. Kind `0x00` and `0xF
 | `0x0201` | `host` | 1 | personal, team | 7.2 |
 | `0x0202` | `group` | 1 | personal, team | 7.1 |
 | `0x0203` | `credential_binding` | 1 | personal | 7.7 |
+| `0x0204` | `host_filter` | 1 | personal | 7.8 |
 | `0x0301` | `key` | 1 | personal, team | 9.1 |
 | `0x0302` | `identity` | 1 | personal, team | 9.4 |
 | `0x0401` | `snippet` | 1 | personal, team | 10.1 |
@@ -175,6 +176,7 @@ These are computed when needed and never stored (stage 0 decision):
 | Group | `group` | `hosts` | both | on | 2.2, 2.3, 3.4 |
 | Host | `host` | `hosts` | both | on | 2.1–2.4, 3.1–3.3, 4.1, 6 |
 | Credential binding | `credential_binding` | `hosts` | personal | on | 2.6, 3.1, 12.3 |
+| Saved host filter | `host_filter` | `hosts` | personal | on | Hosts |
 | Key | `key` | `keys` | both | on | 3.1, 7.1–7.3 |
 | Certificate | inside `key` | `keys` | both | on | 7.1, 7.3 |
 | FIDO2 key | `key` with an `sk-` algorithm | `keys` | both | on | 7.1 |
@@ -557,6 +559,22 @@ A member's own credentials for a host or group in a team vault (D13, UI 2.6, 3.1
 
 - At most one effective binding per target: among live bindings with the same `target`, the greatest (`hlc`, `device_id`) wins.
 - Kept when the team vault is archived. Tombstoned when the user unbinds, or by the client that moves the target out of its team vault (section 18.2).
+
+### 7.8 Saved host filter (`host_filter`)
+
+A named query saved explicitly in the personal vault. The record participates in
+vault export and in the Hosts and groups sync class.
+
+| Field | Type | Req | Notes |
+|---|---|---|---|
+| `name` | string(48) | yes | nonblank display name; two different record IDs may have the same name |
+| `text` | string | yes | query text, at most 1,024 UTF-8 bytes |
+| `tags` | list<string>[32] | yes | selected tag names, at most 1,024 UTF-8 bytes in total, unique under case folding |
+
+The three fields forbid control characters. Tag names must be nonblank and at
+least one of a nonblank query or a selected tag is required. Tag names and query
+text are literals. Imports may attach a core-managed `import_key`. Local saved
+filters and search history are separate device preferences (section 16.3).
 
 ## 8. Inheritance and effective values
 
@@ -942,6 +960,8 @@ App settings are per device and never synced (D15). Each is one `local_settings`
 |---|---|---|---|---|
 | `appearance.ui_theme` | enum `auto`, `light`, `dark` | `auto` | 12.1 | |
 | `appearance.ui_zoom` | number 0.8–2.0: the steps 0.8, 0.9, 1.0, 1.1, 1.25, 1.5, 1.75, 2.0 (another value snaps to the nearest) | 1.0 | 1.4 View | D96 |
+| `appearance.compact_hosts` | bool | `false` | Appearance | Compact density |
+| `appearance.comfortable` | bool | `false` | Appearance | Comfortable density takes precedence; Standard has both density flags off |
 | `security.auto_lock_minutes` | 1, 5, 15, 30, 60 or null (never); the app offers null, 5, 15, 30 and 60 | null | 13.4 | D9, D29 |
 | `security.system_agent_while_locked` | bool: forwarded agents keep offering the system agent's keys while the app is locked | `false` | 13.4 | D194 |
 | `terminal.autocomplete` | enum `off`, `history` | `off` | 4.2, 12.4 | beta: suggestions from the host's history (D142) |
@@ -1015,6 +1035,7 @@ Record type `last_session` (`0x0A02`, class `workspaces`, personal vault): the w
 |---|---|---|---|
 | `saved_at` | timestamp | yes | set by the core |
 | `windows` | list<window>[16] | yes | the first window first; windows without tabs are not kept |
+| `device_preferences` | object | no | encrypted UI state that may be kept even if there are no saved windows |
 
 | Object | Shape | Rules |
 |---|---|---|
@@ -1023,8 +1044,13 @@ Record type `last_session` (`0x0A02`, class `workspaces`, personal vault): the w
 | pane | as in section 12 | at most 16 leaves and split depth 4 per tab; at most 512 leaves in all |
 | session | `{"kind": "ssh", "host": host_link}`, `{"kind": "ssh", "address": string(255), "port": int?, "username": string(255)?}` or `{"kind": "local", "shell": string(128)?}` | a saved host, a quick connect (UI 2.1) or a local terminal (`shell`: a detected shell's id, absent = the default shell of the device) |
 
-- Written when the app exits, when its last window closes and before it locks (the record needs the keys; a quit while locked keeps what the lock wrote). Tabs without a session (the new tab page, SFTP, serial) and panes still choosing a host are not saved; nothing open removes the record. Never secrets or terminal content.
+- Layout is written when the app exits, when its last window closes and before it locks (the record needs the keys; a quit while locked keeps what the lock wrote). Tabs without a session (the new tab page, SFTP, serial) and panes still choosing a host are not saved. An empty layout and empty preferences remove the record.
 - Read once at the first unlock of a run: Restore offers that set (the saves of the run do not change it) and can run once per run. Restore is disabled when there is no record or it has no tabs. A record that does not pass these rules counts as none.
+- Host view preferences include `host_searches` (up to 24 named local filters),
+  `host_history` (up to eight recent structured queries), `host_cards` (tile
+  field visibility) and `host_view` (last folder path per vault). `command_history` holds
+  up to eight recent command palette action IDs. Vault export skips these
+  preferences.
 
 ### 16.4 Notification
 
@@ -1060,7 +1086,7 @@ Local only and never synced. Every deleted record of the types below, deleted on
 | `origin` | yes | `local` (deleted on this device) or `sync` (a tombstone from the server) |
 | envelope | no | the last live envelope; the type, the name and every field come from it |
 
-Kept: `group`, `host`, `credential_binding`, `key`, `identity`, `snippet`, `snippet_package`, `forwarding_rule`, `known_host`, `workspace`, `terminal_theme`, `highlight_rule` and `connection_log_entry`, in every vault the device holds, personal and team, also in local mode.
+Kept: `group`, `host`, `credential_binding`, `host_filter`, `key`, `identity`, `snippet`, `snippet_package`, `forwarding_rule`, `known_host`, `workspace`, `terminal_theme`, `highlight_rule` and `connection_log_entry`, in every vault the device holds, personal and team, also in local mode.
 
 Not kept:
 
@@ -1098,7 +1124,7 @@ Local list of the pairs of section 18.3: raised when a pull inserts a record who
 
 | Toggle (`sync.toggles` key) | UI 12.2 label | Types | Default |
 |---|---|---|---|
-| `hosts` | Hosts and groups | `host`, `group`, `credential_binding`, their conflicts | on |
+| `hosts` | Hosts and groups | `host`, `group`, `credential_binding`, `host_filter`, their conflicts | on |
 | `keys` | Keys and identities | `key`, `identity`, their conflicts | on |
 | `snippets` | Snippets | `snippet`, `snippet_package`, their conflicts | on |
 | `forwarding` | Forwarding rules | `forwarding_rule`, its conflicts | on |

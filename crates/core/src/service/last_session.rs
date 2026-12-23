@@ -57,6 +57,17 @@ impl LastSession {
 #[serde(deny_unknown_fields)]
 pub struct SavedWindow {
     pub tabs: Vec<SavedTab>,
+    /// Parallel to tabs. Empty for pre-Run 21 layouts.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub styles: Vec<TabStyle>,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct TabStyle {
+    pub pinned: bool,
+    pub color: Option<super::dto::TagColor>,
+    pub selected: bool,
 }
 
 /// One session tab.
@@ -299,6 +310,12 @@ pub fn check_windows(windows: &[SavedWindow]) -> Result<(), CoreError> {
     }
     let mut panes = 0;
     for (w, window) in windows.iter().enumerate() {
+        if !window.styles.is_empty() && window.styles.len() != window.tabs.len() {
+            return Err(CoreError::field(
+                format!("windows.{w}.styles"),
+                ValidationReason::Invalid,
+            ));
+        }
         if window.tabs.len() > MAX_TABS {
             return Err(CoreError::field(format!("windows.{w}.tabs"), TooMany));
         }
@@ -321,9 +338,13 @@ impl Core {
         let Some(record) = parts.session.index.of_kind(RecordKind::LastSession).next() else {
             return Ok(None);
         };
-        let value = Value::Object(record.data().clone());
+        let mut data = record.data().clone();
+        data.remove("device_preferences");
+        let value = Value::Object(data);
         match serde_json::from_value::<LastSession>(value) {
-            Ok(session) if check_windows(&session.windows).is_ok() => Ok(Some(session)),
+            Ok(session) if check_windows(&session.windows).is_ok() => {
+                Ok(session.has_tabs().then_some(session))
+            }
             _ => {
                 tracing::warn!("last session unreadable; ignored");
                 Ok(None)
@@ -341,6 +362,77 @@ impl Core {
             .filter(|window| !window.tabs.is_empty())
             .collect();
         check_windows(&windows)?;
+        self.update_device_record(Some(windows), None)
+    }
+
+    /// Commits the tabs and their corresponding per-window UI state in
+    /// one record. Callers must omit empty windows from both lists.
+    pub fn last_session_save_with_window_state(
+        &self,
+        windows: Vec<SavedWindow>,
+        state: Value,
+    ) -> Result<(), CoreError> {
+        check_windows(&windows)?;
+        if windows.iter().any(|window| window.tabs.is_empty())
+            || state.get("windows").and_then(Value::as_array).map(Vec::len) != Some(windows.len())
+        {
+            return Err(CoreError::field("window_state", ValidationReason::Invalid));
+        }
+        self.update_device_record(Some(windows), Some(("window_state", state)))
+    }
+
+    /// Encrypted per-device UI values live beside the last session. This
+    /// record never travels in sync. Reading preferences requires unlock.
+    pub fn device_preference(&self, key: &str) -> Result<Option<Value>, CoreError> {
+        let mut guard = self.inner();
+        let parts = parts(&mut guard)?;
+        let value = parts
+            .session
+            .index
+            .of_kind(RecordKind::LastSession)
+            .next()
+            .and_then(|record| record.data().get("device_preferences")?.get(key).cloned());
+        Ok(value)
+    }
+
+    /// Null removes a preference. Restrict size and names so this cannot
+    /// turn into an arbitrary record store or crowd out session layouts.
+    pub fn save_device_preference(&self, key: &str, value: Value) -> Result<(), CoreError> {
+        self.update_device_record(None, Some((key, value)))
+    }
+
+    fn check_device_preference(key: &str, value: &Value) -> Result<(), CoreError> {
+        if !matches!(
+            key,
+            "host_searches"
+                | "host_cards"
+                | "host_history"
+                | "sftp_bookmarks"
+                | "sftp_history"
+                | "sftp_preferences"
+                | "sftp_recovery_v1"
+                | "window_state"
+                | "terminal_actions"
+                | "command_history"
+                | "host_view"
+        ) || serde_json::to_vec(value).map_or(true, |v| v.len() > 64 * 1024)
+        {
+            return Err(CoreError::field(
+                "device_preference".to_owned(),
+                ValidationReason::Invalid,
+            ));
+        }
+        Ok(())
+    }
+
+    fn update_device_record(
+        &self,
+        windows: Option<Vec<SavedWindow>>,
+        preference: Option<(&str, Value)>,
+    ) -> Result<(), CoreError> {
+        if let Some((key, value)) = preference.as_ref() {
+            Self::check_device_preference(key, value)?;
+        }
         let now = self.now();
         let mut guard = self.inner();
         let mut parts = parts(&mut guard)?;
@@ -351,7 +443,54 @@ impl Core {
             .map(|record| record.record_id)
             .collect();
         let class = RecordKind::LastSession.class();
-        if windows.is_empty() {
+        let previous = parts
+            .session
+            .index
+            .of_kind(RecordKind::LastSession)
+            .next()
+            .map(|record| record.data().clone());
+        let mut preferences = previous
+            .as_ref()
+            .and_then(|data| data.get("device_preferences")?.as_object())
+            .cloned()
+            .unwrap_or_default();
+        if let Some((key, value)) = preference {
+            if value.is_null() {
+                if preferences.remove(key).is_none() {
+                    return Ok(());
+                }
+            } else {
+                if windows.is_none() && preferences.get(key) == Some(&value) {
+                    return Ok(());
+                }
+                preferences.insert(key.to_owned(), value);
+            }
+        }
+        let mut data = if let Some(windows) = windows {
+            let session = LastSession {
+                saved_at: format_timestamp(now),
+                windows,
+            };
+            match serde_json::to_value(&session) {
+                Ok(Value::Object(data)) => data,
+                _ => return Err(CoreError::Internal("last session did not serialize")),
+            }
+        } else if let Some(previous) = previous {
+            previous
+        } else {
+            let mut data = serde_json::Map::new();
+            data.insert("saved_at".into(), Value::String(format_timestamp(now)));
+            data.insert("windows".into(), Value::Array(Vec::new()));
+            data
+        };
+        data.remove("device_preferences");
+        if !preferences.is_empty() {
+            data.insert("device_preferences".into(), Value::Object(preferences));
+        } else if data
+            .get("windows")
+            .and_then(Value::as_array)
+            .is_some_and(Vec::is_empty)
+        {
             if existing.is_empty() {
                 return Ok(());
             }
@@ -361,14 +500,6 @@ impl Core {
             tracing::info!("last session cleared");
             return Ok(());
         }
-        let session = LastSession {
-            saved_at: format_timestamp(now),
-            windows,
-        };
-        let data = match serde_json::to_value(&session) {
-            Ok(Value::Object(data)) => data,
-            _ => return Err(CoreError::Internal("last session did not serialize")),
-        };
         let record_id = existing
             .first()
             .copied()
@@ -383,15 +514,6 @@ impl Core {
         // Extra copies (none are expected) go.
         let deletions = existing.into_iter().skip(1).map(|id| (id, class)).collect();
         self.commit_records(&mut parts, vec![write], deletions, Vec::new())?;
-        tracing::info!(
-            windows = session.windows.len(),
-            tabs = session
-                .windows
-                .iter()
-                .map(|window| window.tabs.len())
-                .sum::<usize>(),
-            "last session saved"
-        );
         Ok(())
     }
 }
@@ -428,6 +550,7 @@ mod tests {
         let session = LastSession {
             saved_at: "2026-10-20T10:00:00.000Z".to_owned(),
             windows: vec![SavedWindow {
+                styles: Vec::new(),
                 tabs: vec![
                     SavedTab {
                         title: Some("db".to_owned()),
@@ -493,7 +616,10 @@ mod tests {
     #[test]
     fn limits_and_values_are_checked() {
         let tab = |root| SavedTab { title: None, root };
-        let window = |tabs| SavedWindow { tabs };
+        let window = |tabs| SavedWindow {
+            styles: Vec::new(),
+            tabs,
+        };
         assert!(check_windows(&[window(vec![tab(leaf(host()))])]).is_ok());
         // Sizes must add up to 1, splits have 2 to 4 panes.
         let bad = SavedPane::Split {

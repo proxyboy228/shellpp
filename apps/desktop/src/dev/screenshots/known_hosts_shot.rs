@@ -233,23 +233,39 @@ pub fn check(
                 screen.selected() == panel_entry(screen),
                 "the panel shows another entry",
             )?;
+            // A virtual list only mounts the visible rows. Still require
+            // both records, and their badges whenever the card is mounted.
+            let mounted = |id| super::fully_visible(window, known_hosts::card_id(id).as_ref());
+            let search = window
+                .try_find("kh-search-field")
+                .ok_or("no search")?
+                .bounds();
+            for id in ["kh-import", "kh-export", "kh-view-toggle", "kh-sort"] {
+                let control = window.try_find(id).ok_or("missing toolbar control")?;
+                need(
+                    !control.bounds().intersects(&search),
+                    "search overlaps a toolbar control",
+                )?;
+            }
             let hashed = screen.items().iter().find(|item| item.hashed);
             need(
                 hashed.is_some_and(|item| {
-                    visible(
-                        window,
-                        known_hosts::hashed_title_id(item.record_id).as_ref(),
-                    )
+                    !mounted(item.record_id)
+                        || visible(
+                            window,
+                            known_hosts::hashed_title_id(item.record_id).as_ref(),
+                        )
                 }),
                 "no hashed entry on screen",
             )?;
             let revoked = screen.items().iter().find(|item| item.revoked);
             need(
                 revoked.is_some_and(|item| {
-                    visible(
-                        window,
-                        known_hosts::revoked_badge_id(item.record_id).as_ref(),
-                    )
+                    !mounted(item.record_id)
+                        || visible(
+                            window,
+                            known_hosts::revoked_badge_id(item.record_id).as_ref(),
+                        )
                 }),
                 "no revoked entry on screen",
             )?;

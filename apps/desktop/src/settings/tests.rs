@@ -230,6 +230,40 @@ fn sections_and_a_missing_keychain(cx: &mut TestAppContext) {
             "{section:?}"
         );
     }
+    ui.click("settings-nav-appearance", cx);
+    assert!(ui.visible("theme-dark", cx));
+    ui.click("theme-dark", cx);
+    assert_eq!(
+        stored(&ui, "appearance.ui_theme", cx),
+        serde_json::json!("dark")
+    );
+    ui.click("theme-auto", cx);
+    assert_eq!(
+        stored(&ui, "appearance.ui_theme", cx),
+        serde_json::json!("auto")
+    );
+    ui.click("hosts-compact", cx);
+    assert_eq!(
+        stored(&ui, "appearance.compact_hosts", cx),
+        serde_json::json!(true)
+    );
+    ui.click("hosts-standard", cx);
+    ui.click("restore-auto", cx);
+    assert_eq!(
+        stored(&ui, "workspace.restore", cx),
+        serde_json::json!("auto")
+    );
+    ui.click("restore-never", cx);
+    assert_eq!(
+        stored(&ui, "workspace.restore", cx),
+        serde_json::json!("never")
+    );
+    assert!(reveal(&ui, "reset-appearance", cx));
+    ui.click("reset-appearance", cx);
+    assert_eq!(
+        stored(&ui, "workspace.restore", cx),
+        serde_json::json!("offer")
+    );
     // Every section shown has its content (Updates last, D97).
     ui.click("settings-nav-updates", cx);
     assert!(ui.visible("settings-updates", cx));
@@ -914,4 +948,40 @@ fn script_generation_settings_are_written(cx: &mut TestAppContext) {
         "the key is never a setting"
     );
     ui.finish(cx);
+}
+
+#[gpui::test]
+fn palette_terminal_target_shows_only_requested_preview_until_navigation(cx: &mut TestAppContext) {
+    use super::{Section, terminal::TerminalPrefs};
+    let ui = Ui::open(cx, TestProfile::new().into_unlocked());
+    let core = ui.core(cx);
+    let initial = TerminalPrefs::load(&core);
+    cx.update_window(ui.handle, |_, window, cx| {
+        super::open_target(
+            ui.state.clone(),
+            Section::Terminal,
+            Some("pref-terminal-theme"),
+            window,
+            cx,
+        );
+    })
+    .unwrap();
+    ui.settle(cx);
+    assert!(ui.visible("settings-theme-graphite", cx));
+    assert!(!ui.visible("settings-font", cx));
+    assert!(!ui.visible("settings-autoreconnect", cx));
+    click(&ui, "settings-nav-terminal", cx);
+    assert!(ui.visible("settings-autoreconnect", cx));
+    ui.press("escape", cx);
+    assert_eq!(TerminalPrefs::load(&core), initial);
+    ui.finish(cx);
+}
+
+#[test]
+fn palette_target_ids_are_unique_and_available_in_both_languages() {
+    let mut ids = std::collections::HashSet::new();
+    for &(id, section, en, ru) in super::TARGETS {
+        assert!(ids.insert(id));
+        assert!(section.is_shown() && !en.is_empty() && !ru.is_empty());
+    }
 }

@@ -32,6 +32,18 @@ fn say(line: &str) {
     println!("bench: {line}");
 }
 
+/// Cumulative milestones only in the opt-in benchmark.
+pub fn milestone(stage: &'static str) {
+    if armed()
+        && let Some(start) = STARTED.get()
+    {
+        say(&format!(
+            "startup {stage} {} ms",
+            start.elapsed().as_millis()
+        ));
+    }
+}
+
 /// After the main window opened: once its first frame is on screen, prints
 /// the time since [`mark_start`] and quits (only when [`ENV`] is `1`).
 pub fn arm(window: AnyWindowHandle, cx: &mut App) {

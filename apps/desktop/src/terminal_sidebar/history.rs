@@ -129,7 +129,10 @@ impl std::fmt::Debug for HistoryTab {
 
 impl HistoryTab {
     pub fn new(state: Entity<AppState>, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let search = cx.new(|cx| InputState::new(window, cx).placeholder(text::SEARCH_PLACEHOLDER));
+        let search = cx.new(|cx| {
+            InputState::new(window, cx)
+                .placeholder(crate::language::label(text::SEARCH_PLACEHOLDER))
+        });
         let subscriptions = vec![
             cx.subscribe(&search, |this, _, event: &InputEvent, cx| {
                 if matches!(event, InputEvent::Change) {
@@ -353,12 +356,12 @@ impl HistoryTab {
                     div()
                         .text_size(metrics::FONT_SIZE_TITLE)
                         .font_weight(metrics::FONT_WEIGHT_SEMIBOLD)
-                        .child(text::CLEAR_TITLE),
+                        .child(crate::language::label(text::CLEAR_TITLE)),
                 )
-                .description(text::CLEAR_BODY)
+                .description(crate::language::label(text::CLEAR_BODY))
                 .show_cancel(true)
-                .cancel_text(text::CANCEL)
-                .ok_text(text::CLEAR_OK)
+                .cancel_text(crate::language::label(text::CANCEL))
+                .ok_text(crate::language::label(text::CLEAR_OK))
                 .ok_variant(ButtonVariant::Danger)
                 .bg(theme.popover)
                 .rounded(metrics::RADIUS_OVERLAY)
@@ -407,10 +410,18 @@ impl HistoryTab {
             let saved = work.await;
             let _ = this.update_in(cx, |this, window, cx| {
                 match saved {
-                    Ok(_) => crate::shell::show_toast(text::HINT_SAVED, window, cx),
+                    Ok(_) => crate::shell::show_toast(
+                        crate::language::label(text::HINT_SAVED),
+                        window,
+                        cx,
+                    ),
                     Err(error) => {
                         tracing::warn!(code = error.code(), "hint snippets not saved");
-                        crate::shell::show_toast(text::HINT_NOT_SAVED, window, cx);
+                        crate::shell::show_toast(
+                            crate::language::label(text::HINT_NOT_SAVED),
+                            window,
+                            cx,
+                        );
                     }
                 }
                 this.reload(cx);
@@ -473,10 +484,15 @@ impl HistoryTab {
                 )
             })
             .collect();
-        let close = widgets::form_button("history-hint-close", text::HINT_CLOSE, true, cx)
-            .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.close_hint(cx)));
+        let close = widgets::form_button(
+            "history-hint-close",
+            crate::language::label(text::HINT_CLOSE),
+            true,
+            cx,
+        )
+        .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.close_hint(cx)));
         let save = Button::new("history-hint-save")
-            .label(text::HINT_SAVE)
+            .label(crate::language::label(text::HINT_SAVE))
             .accent_colors()
             // The size of "Close" next to it (`widgets::form_button`): 32 px
             // high, the label at body size (`large`).
@@ -486,17 +502,24 @@ impl HistoryTab {
             .rounded(metrics::to_px(metrics::RADIUS_CONTROL, cx))
             .on_click(cx.listener(|this, _: &ClickEvent, window, cx| this.save_hint(window, cx)));
         Some(
-            widgets::block("history-hint", Some(text::HINT_TITLE), cx)
-                .child(widgets::caption(text::HINT_BODY, cx))
-                .children(fields)
-                .child(
-                    h_flex()
-                        .gap(metrics::SPACE_2)
-                        .justify_end()
-                        .child(close)
-                        .child(save),
-                )
-                .into_any_element(),
+            widgets::block(
+                "history-hint",
+                Some(crate::language::label(text::HINT_TITLE)),
+                cx,
+            )
+            .child(widgets::caption(
+                crate::language::label(text::HINT_BODY),
+                cx,
+            ))
+            .children(fields)
+            .child(
+                h_flex()
+                    .gap(metrics::SPACE_2)
+                    .justify_end()
+                    .child(close)
+                    .child(save),
+            )
+            .into_any_element(),
         )
     }
 
@@ -518,12 +541,11 @@ impl HistoryTab {
         let command = entry.command.clone();
         let record_id = entry.record_id;
         let delete_id = SharedString::from(format!("history-entry-{index}-delete"));
-        let delete = trash_button(delete_id, text::DELETE, true, cx).on_click(cx.listener(
-            move |this, _: &ClickEvent, _, cx| {
+        let delete = trash_button(delete_id, crate::language::label(text::DELETE), true, cx)
+            .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
                 cx.stop_propagation();
                 this.delete(record_id, cx);
-            },
-        ));
+            }));
         h_flex()
             .id(SharedString::from(format!("history-entry-{index}")))
             .test_support()
@@ -557,16 +579,21 @@ impl HistoryTab {
     }
 
     fn render_header(&self, has_entries: bool, cx: &mut Context<Self>) -> impl IntoElement {
-        let clear =
-            trash_button("history-clear", text::CLEAR, has_entries, cx).when(has_entries, |this| {
-                this.on_click(
-                    cx.listener(|this, _: &ClickEvent, window, cx| this.confirm_clear(window, cx)),
-                )
-            });
+        let clear = trash_button(
+            "history-clear",
+            crate::language::label(text::CLEAR),
+            has_entries,
+            cx,
+        )
+        .when(has_entries, |this| {
+            this.on_click(
+                cx.listener(|this, _: &ClickEvent, window, cx| this.confirm_clear(window, cx)),
+            )
+        });
         h_flex()
             .items_center()
             .justify_between()
-            .child(heading(text::TITLE, cx))
+            .child(heading(crate::language::label(text::TITLE), cx))
             .child(clear)
     }
 }
@@ -622,12 +649,12 @@ impl Render for HistoryTab {
             .gap(metrics::SPACE_3);
         if host.is_none() {
             let message = if has_session && self.target.is_some() {
-                text::NOT_SAVED
+                crate::language::label(text::NOT_SAVED)
             } else {
-                text::NO_SESSION
+                crate::language::label(text::NO_SESSION)
             };
             return root
-                .child(heading(text::TITLE, cx))
+                .child(heading(crate::language::label(text::TITLE), cx))
                 .child(
                     div()
                         .id("history-unavailable")
@@ -657,12 +684,12 @@ impl Render for HistoryTab {
             .collect();
         self.entries = entries;
         let empty = if self.failed {
-            Some(text::LOAD_FAILED)
+            Some(crate::language::label(text::LOAD_FAILED))
         } else if self.entries.is_empty() && self.load.is_none() {
             Some(if searching {
-                text::NO_MATCHES
+                crate::language::label(text::NO_MATCHES)
             } else {
-                text::EMPTY
+                crate::language::label(text::EMPTY)
             })
         } else {
             None
@@ -671,12 +698,9 @@ impl Render for HistoryTab {
             .children(hint)
             .child(field)
             .when(!self.recording, |this| {
-                this.child(
-                    div()
-                        .id("history-recording-off")
-                        .test_support()
-                        .child(widgets::caption(text::RECORDING_OFF, cx)),
-                )
+                this.child(div().id("history-recording-off").test_support().child(
+                    widgets::caption(crate::language::label(text::RECORDING_OFF), cx),
+                ))
             })
             .when_some(empty, |this, message| {
                 this.child(
@@ -687,8 +711,11 @@ impl Render for HistoryTab {
                 )
             })
             .when(!rows.is_empty(), |this| {
-                this.child(widgets::caption(text::INSERT_HINT, cx))
-                    .child(v_flex().id("history-list").test_support().children(rows))
+                this.child(widgets::caption(
+                    crate::language::label(text::INSERT_HINT),
+                    cx,
+                ))
+                .child(v_flex().id("history-list").test_support().children(rows))
             })
             .into_any_element()
     }

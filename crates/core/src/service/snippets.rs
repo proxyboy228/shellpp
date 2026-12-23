@@ -711,3 +711,85 @@ impl Core {
         ))
     }
 }
+
+/// Only explicitly named vault filters use this type. Recent searches,
+/// device preferences and the current folder never enter its payload.
+#[derive(Clone, PartialEq, Eq, serde::Deserialize, serde::Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct HostFilter {
+    pub name: String,
+    pub text: String,
+    pub tags: Vec<String>,
+}
+
+impl fmt::Debug for HostFilter {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("HostFilter").finish_non_exhaustive()
+    }
+}
+
+pub(super) fn checked_filter(data: &Map<String, Value>) -> Option<HostFilter> {
+    let mut fields = data.clone();
+    fields.remove("import_key");
+    let v: HostFilter = serde_json::from_value(Value::Object(fields)).ok()?;
+    let clean = |s: &str| !s.chars().any(char::is_control);
+    (!v.name.trim().is_empty()
+        && v.name.chars().count() <= 48
+        && clean(&v.name)
+        && v.text.len() <= 1024
+        && clean(&v.text)
+        && v.tags.len() <= 32
+        && v.tags
+            .iter()
+            .map(|t| fold(t))
+            .collect::<std::collections::HashSet<_>>()
+            .len()
+            == v.tags.len()
+        && v.tags.iter().map(String::len).sum::<usize>() <= 1024
+        && v.tags
+            .iter()
+            .all(|tag| !tag.trim().is_empty() && clean(tag))
+        && (!v.text.trim().is_empty() || !v.tags.is_empty()))
+    .then_some(v)
+}
+
+pub(super) fn filter_data(
+    data: &Map<String, Value>,
+) -> Result<Map<String, Value>, Vec<FieldError>> {
+    checked_filter(data)
+        .filter(|_| !data.contains_key("import_key"))
+        .map(|_| data.clone())
+        .ok_or_else(|| vec![FieldError::new("host_filter", ValidationReason::Invalid)])
+}
+
+impl Core {
+    /// Each filter has its own identity, even when two users choose the same name.
+    pub fn host_filter_save(&self, input: RecordInput) -> Result<Uuid, CoreError> {
+        self.save_kind(&input, RecordKind::HostFilter, |_, stored| {
+            if stored.is_some_and(|s| checked_filter(s).is_none()) {
+                return Err(vec![FieldError::new(
+                    "host_filter",
+                    ValidationReason::Invalid,
+                )]);
+            }
+            let mut data = filter_data(&input.data)?;
+            if let Some(Value::String(key)) = stored.and_then(|s| s.get("import_key")) {
+                data.insert("import_key".into(), Value::String(key.clone()));
+            }
+            Ok(data)
+        })
+    }
+
+    pub fn host_filters(&self, vault_id: Uuid) -> Result<Vec<(Uuid, HostFilter)>, CoreError> {
+        let inner = self.inner();
+        let session = Self::require_session(&inner)?;
+        check_vault(session, Some(vault_id))?;
+        let mut rows: Vec<_> = session
+            .index
+            .of_kind(RecordKind::HostFilter)
+            .filter_map(|r| Some((r.record_id, checked_filter(r.data())?)))
+            .collect();
+        rows.sort_by_cached_key(|(id, f)| (fold(&f.name), *id));
+        Ok(rows)
+    }
+}

@@ -1164,6 +1164,7 @@ fn layer_view(state: crate::sessions::SessionState) -> crate::sessions::SessionV
     use shellpp_core::service::dto::{Backspace, SessionKind as LayerKind};
     crate::sessions::SessionView {
         id: 1,
+        login: 1,
         kind: LayerKind::Ssh,
         state,
         step: None,
@@ -1187,6 +1188,46 @@ fn layer_view(state: crate::sessions::SessionState) -> crate::sessions::SessionV
         startup_ask: None,
         rev: 0,
     }
+}
+
+/// The UI wakes after a whole reconnect. Even if it never rendered the old
+/// shell, the split-run script was addressed only to that first shell.
+#[gpui_kit::test]
+fn a_queued_drop_cancels_the_first_login_script(cx: &mut TestAppContext) {
+    use crate::sessions::{SessionEvent, SessionState};
+
+    let ui = Ui::open(cx);
+    let target = crate::hosts::parse_address("192.0.2.20:2200").unwrap();
+    let (_, pane) = ui.open_session(SessionRequest::new(SessionKind::Ssh).quick(target), cx);
+    let captured = Arc::new(Captured::default());
+    ui.record.terminals()[0].set_sink(Some(captured.clone()));
+    let (tx, events) = futures::channel::mpsc::unbounded();
+    let mut second = layer_view(SessionState::Connected);
+    second.login = 2;
+    for view in [
+        layer_view(SessionState::Connected),
+        layer_view(SessionState::Dropped),
+        layer_view(SessionState::Connecting),
+        second,
+    ] {
+        tx.unbounded_send(SessionEvent::Changed(view)).unwrap();
+    }
+    let _events = pane.update(cx, |pane, cx| {
+        pane.run_on_connect("echo first".into());
+        let shown = Cell::new(None);
+        crate::sessions::ui::forward_events(events, cx, move |pane, view, cx| {
+            bridge::apply(pane, &view, &shown, cx);
+        })
+    });
+    cx.run_until_parked();
+    cx.executor().advance_clock(Duration::from_secs(4));
+    cx.run_until_parked();
+    cx.update(|cx| {
+        assert_eq!(pane.read(cx).phase(), &Phase::Running);
+        assert!(pane.read(cx).has_interrupted());
+    });
+    assert!(captured.0.lock().unwrap().is_empty());
+    ui.finish(cx);
 }
 
 /// A startup snippet with variables (UI 3.1, stage 5): the active pane asks
@@ -1220,6 +1261,7 @@ fn a_startup_snippet_asks_its_values_once_per_login(cx: &mut TestAppContext) {
     ui.frame(cx);
     assert!(!ui.visible("snippet-variables-form", cx));
     // The next login asks again.
+    view.login = 2;
     view.startup_ask.as_mut().unwrap().login = 2;
     pane.update(cx, |pane, cx| bridge::apply(pane, &view, &shown, cx));
     ui.frame(cx);
@@ -1513,6 +1555,12 @@ fn real_session_runs_in_the_tab(cx: &mut TestAppContext) {
         core.known_hosts_list().unwrap().len()
     });
     assert_eq!(known, 1, "the key is saved in known hosts");
+    let session = cx.update(|cx| {
+        let manager = crate::sessions::ui::manager(cx).unwrap();
+        manager.handle(manager.views()[0].id).unwrap()
+    });
+    let original_login = session.view().login;
+    assert_eq!(original_login, 1);
     ui.input("echo e2e-marker", cx);
     ui.press("enter", cx);
     ui.wait_until("the echoed marker", cx, |cx| {
@@ -1531,6 +1579,11 @@ fn real_session_runs_in_the_tab(cx: &mut TestAppContext) {
     ui.wait_until("the automatic reconnection", cx, |cx| {
         phase(cx) == Phase::Running
     });
+    assert_eq!(session.view().login, 2);
+    assert_eq!(
+        session.write_for_login(original_login, b"echo delayed\r"),
+        Err(crate::sessions::WriteError::NotConnected)
+    );
     assert!(
         cx.update(|cx| pane.read(cx).prompt().is_none()),
         "nothing asked again"

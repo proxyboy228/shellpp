@@ -1249,3 +1249,86 @@ fn a_refresh_answered_after_a_lock_keeps_the_rotated_token() {
         .unwrap_or_else(|error| panic!("refresh after the lock: {error}"));
     assert!(a.status().signed_in, "the device is still signed in");
 }
+
+#[test]
+fn vault_filters_obey_hosts_switch_and_never_copy_device_history() {
+    use shellpp_core::service::{
+        dto::{RecordsRef, SettingsSetInput},
+        snippets::RecordInput,
+    };
+    let server = Server::start();
+    let password = new_password();
+    let email = email();
+    let a = Client::local("A", &password);
+    a.register(&server, &email, &password);
+    let b = Client::empty("B");
+    done(b.sign_in(&server, &email, &password));
+    let toggle = |enabled| {
+        b.core
+            .settings_set(SettingsSetInput {
+                values: std::collections::BTreeMap::from([(
+                    "sync.toggles".into(),
+                    json!({"hosts": enabled}),
+                )]),
+                reset: vec![],
+            })
+            .unwrap();
+    };
+    let list = |c: &Client| c.core.host_filters(c.vault_id()).unwrap();
+    toggle(false);
+    for key in [
+        "host_history",
+        "host_view",
+        "sftp_recovery_v1",
+        "host_searches",
+    ] {
+        a.core
+            .save_device_preference(key, json!(["private"]))
+            .unwrap();
+    }
+    let save = |c: &Client, record_id, text: &str| {
+        c.core
+            .host_filter_save(RecordInput {
+                vault_id: c.vault_id(),
+                record_id,
+                data: json!({"name":"prod","text":text,"tags":["web"]})
+                    .as_object()
+                    .unwrap()
+                    .clone(),
+            })
+            .unwrap()
+    };
+    let id = save(&a, None, "is:favorite");
+    a.sync();
+    b.sync();
+    assert!(list(&b).is_empty());
+    toggle(true);
+    b.sync();
+    assert_eq!(list(&b), list(&a));
+    assert_eq!(list(&b).len(), 1);
+    for key in [
+        "host_history",
+        "host_view",
+        "sftp_recovery_v1",
+        "host_searches",
+    ] {
+        assert!(b.core.device_preference(key).unwrap().is_none());
+    }
+    save(&b, Some(id), "is:recent");
+    save(&a, None, "is:all");
+    b.sync();
+    a.sync();
+    b.sync();
+    assert_eq!(list(&a), list(&b));
+    assert_eq!(list(&a).len(), 2);
+    a.core
+        .record_delete(RecordsRef {
+            vault_id: a.vault_id(),
+            record_ids: vec![id],
+        })
+        .unwrap();
+    a.sync();
+    b.sync();
+    assert_eq!(list(&b).len(), 1);
+    assert_eq!(list(&b)[0].1.text, "is:all");
+}

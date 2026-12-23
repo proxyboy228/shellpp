@@ -32,10 +32,11 @@ pub enum RecordKind {
     ForwardingRule,
     HighlightRule,
     Workspace,
+    HostFilter,
 }
 
 impl RecordKind {
-    pub const ALL: [RecordKind; 17] = [
+    pub const ALL: [RecordKind; 18] = [
         RecordKind::VaultMeta,
         RecordKind::RecoveryKey,
         RecordKind::DeviceInfo,
@@ -53,6 +54,7 @@ impl RecordKind {
         RecordKind::ForwardingRule,
         RecordKind::HighlightRule,
         RecordKind::Workspace,
+        RecordKind::HostFilter,
     ];
 
     /// The u16 type code.
@@ -75,6 +77,7 @@ impl RecordKind {
             Self::ForwardingRule => 0x0501,
             Self::HighlightRule => 0x0902,
             Self::Workspace => 0x0A01,
+            Self::HostFilter => 0x0204,
         }
     }
 
@@ -103,6 +106,7 @@ impl RecordKind {
             Self::ForwardingRule => "forwarding_rule",
             Self::HighlightRule => "highlight_rule",
             Self::Workspace => "workspace",
+            Self::HostFilter => "host_filter",
         }
     }
 
@@ -164,7 +168,7 @@ pub fn class_of_type_name(name: &str) -> Option<u8> {
     let class = match name {
         "vault_meta" | "user_keypair" | "ssh_id" | "recovery_key" | "member_pin"
         | "device_info" | "roster_entry" => classes::VAULT,
-        "host" | "group" | "credential_binding" => classes::HOSTS,
+        "host" | "group" | "host_filter" | "credential_binding" => classes::HOSTS,
         "key" | "identity" => classes::KEYS,
         "snippet" | "snippet_package" => classes::SNIPPETS,
         "forwarding_rule" => classes::FORWARDING,

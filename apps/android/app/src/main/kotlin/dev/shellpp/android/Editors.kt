@@ -1,5 +1,7 @@
 package dev.shellpp.android
 
+import androidx.compose.ui.res.stringResource
+
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ScrollState
@@ -167,12 +169,12 @@ private fun EditorBar(title: String, onBack: () -> Unit, onSave: (() -> Unit)?, 
     TopBar(
         title,
         left = {
-            BarIcon(Icons.AutoMirrored.Filled.ArrowBack, "Back", "editor_close", onClick = onBack)
+            BarIcon(Icons.AutoMirrored.Filled.ArrowBack, stringResource(R.string.back), "editor_close", onClick = onBack)
             Text(title, style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(start = 4.dp))
         },
         titleContent = {},
         actions = {
-            if (onSave != null) BarIcon(Icons.Filled.Check, "Save", "editor_save", enabled = !saving, tint = Tokens.accent, onClick = onSave)
+            if (onSave != null) BarIcon(Icons.Filled.Check, stringResource(R.string.save), "editor_save", enabled = !saving, tint = Tokens.accent, onClick = onSave)
         },
     )
 }
@@ -420,10 +422,10 @@ private fun EditorFrame(
     if (state.discarding) {
         AlertDialog(
             onDismissRequest = { state.discarding = false },
-            title = { Text("Discard changes?") },
-            text = { Text("What you changed in this editor is not saved.") },
-            confirmButton = { TextButton(onClick = { state.discarding = false; onClose() }, modifier = Modifier.testTag("discard")) { Text("Discard", color = Tokens.danger) } },
-            dismissButton = { TextButton(onClick = { state.discarding = false }, modifier = Modifier.testTag("keep_editing")) { Text("Keep editing") } },
+            title = { Text(stringResource(R.string.discard_changes)) },
+            text = { Text(stringResource(R.string.editor_unsaved)) },
+            confirmButton = { TextButton(onClick = { state.discarding = false; onClose() }, modifier = Modifier.testTag("discard")) { Text(stringResource(R.string.discard), color = Tokens.danger) } },
+            dismissButton = { TextButton(onClick = { state.discarding = false }, modifier = Modifier.testTag("keep_editing")) { Text(stringResource(R.string.continue_editing)) } },
         )
     }
 }
@@ -543,20 +545,20 @@ fun HostEditor(app: App, nav: Nav, record: Record?, groupId: String?, onClose: (
     }
 
     val extra = password.isNotEmpty() || clearPassword || proxyPassword != null
-    EditorFrame(if (record == null) "New host" else "Edit host", state, scroll, ::save, onClose, extra) {
+    EditorFrame(if (record == null) stringResource(R.string.new_host) else stringResource(R.string.edit_host), state, scroll, ::save, onClose, extra) {
         VaultSelector()
         FormCard {
-            FormField(state.str("label"), { state.set("label", it) }, "Label", "host_label", error = state.errors["label"])
-            FormField(state.str("address"), { state.set("address", it.trim()) }, "Hostname or IP address", "host_address", error = state.errors["address"])
+            FormField(state.str("label"), { state.set("label", it) }, stringResource(R.string.label_field), "host_label", error = state.errors["label"])
+            FormField(state.str("address"), { state.set("address", it.trim()) }, stringResource(R.string.host_address), "host_address", error = state.errors["address"])
             val group = state.data.at("group_id") as? String
             FormField(
-                group?.let { groups[it] ?: "A group" } ?: "", {}, "Group", "host_group",
+                group?.let { groups[it] ?: "A group" } ?: "", {}, stringResource(R.string.group), "host_group",
                 readOnly = true, onTap = { state.picker = Picker.Group },
                 action = {
                     if (group != null) {
-                        RoundAction(Icons.Filled.Close, "Remove from the group", "host_group_clear") { state.set("group_id", null) }
+                        RoundAction(Icons.Filled.Close, stringResource(R.string.del_group), "host_group_clear") { state.set("group_id", null) }
                     } else {
-                        RoundAction(Icons.Filled.Folder, "Pick a group", "host_group_pick") { state.picker = Picker.Group }
+                        RoundAction(Icons.Filled.Folder, stringResource(R.string.select_group), "host_group_pick") { state.picker = Picker.Group }
                     }
                 },
             )
@@ -566,53 +568,59 @@ fun HostEditor(app: App, nav: Nav, record: Record?, groupId: String?, onClose: (
                     tagsText = text
                     state.set("tags", text.split(',').map { it.trim() }.filter { it.isNotEmpty() }.let { if (it.isEmpty()) null else JSONArray(it) })
                 },
-                "Tags", "host_tags", error = state.errors["tags"],
-                action = { RoundAction(Icons.Filled.Sell, "Pick tags", "host_tags_pick") { state.picker = Picker.Tags } },
+                stringResource(R.string.tags), "host_tags", error = state.errors["tags"],
+                action = { RoundAction(Icons.Filled.Sell, stringResource(R.string.pick_tags), "host_tags_pick") { state.picker = Picker.Tags } },
             )
-            CheckRow("Backspace sends Ctrl+H", state.str("backspace") == "ctrl_h", "host_backspace") {
+            val tags = state.data.optJSONArray("tags").strings()
+            CheckRow(stringResource(R.string.favorite), tags.any(::isFavoriteTag), "host_favorite") { enabled ->
+                val updated = tags.withFavorite(enabled)
+                tagsText = updated.joinToString(", ")
+                state.set("tags", if (updated.isEmpty()) null else JSONArray(updated))
+            }
+            CheckRow(stringResource(R.string.backspace_ctrl), state.str("backspace") == "ctrl_h", "host_backspace") {
                 state.set("backspace", if (it) "ctrl_h" else null)
             }
         }
         FormCard {
             val port = inheritedFrom(group, "port", groups)
             FormField(
-                state.str("ssh.port"), { text -> state.set("ssh.port", text.filter(Char::isDigit).take(5).toIntOrNull()) }, "Port", "host_port",
+                state.str("ssh.port"), { text -> state.set("ssh.port", text.filter(Char::isDigit).take(5).toIntOrNull()) }, stringResource(R.string.port), "host_port",
                 placeholder = "22", note = port?.takeIf { state.str("ssh.port").isEmpty() }?.let { "${it.first}, from group ${it.second}" },
                 error = state.errors["ssh.port"], number = true,
             )
         }
-        FormHeader("Credentials")
+        FormHeader(stringResource(R.string.credentials))
         FormCard {
             val user = inheritedFrom(group, "username", groups)
             FormField(
-                state.str("ssh.username"), { state.set("ssh.username", it.trim()) }, "Username", "host_username",
+                state.str("ssh.username"), { state.set("ssh.username", it.trim()) }, stringResource(R.string.username), "host_username",
                 note = user?.takeIf { state.str("ssh.username").isEmpty() }?.let { "${it.first}, from group ${it.second}" }, error = state.errors["ssh.username"],
-                action = { RoundAction(Icons.Filled.Person, "Pick an identity", "host_identity_pick") { state.picker = Picker.Identity } },
+                action = { RoundAction(Icons.Filled.Person, stringResource(R.string.pick_identity), "host_identity_pick") { state.picker = Picker.Identity } },
             )
             val identity = state.data.at("ssh.identity_id") as? String
             if (identity != null) {
                 Row(Modifier.fillMaxWidth().padding(start = 16.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
                     Icon(Icons.Filled.Badge, contentDescription = null, tint = Tokens.accent, modifier = Modifier.size(18.dp))
-                    Text("Identity: ${names[identity] ?: "an identity"}", Modifier.weight(1f).padding(start = 8.dp).testTag("host_identity"), color = Tokens.textSecondary)
-                    TextButton(onClick = { state.set("ssh.identity_id", null) }, modifier = Modifier.testTag("host_identity_clear")) { Text("Remove") }
+                    Text(stringResource(R.string.identity_label, names[identity] ?: stringResource(R.string.identity)), Modifier.weight(1f).padding(start = 8.dp).testTag("host_identity"), color = Tokens.textSecondary)
+                    TextButton(onClick = { state.set("ssh.identity_id", null) }, modifier = Modifier.testTag("host_identity_clear")) { Text(stringResource(R.string.remove)) }
                 }
             } else {
                 inheritedFrom(group, "identity_id", groups)?.let { (id, from) ->
-                    Text("Identity ${names[id] ?: ""}, from group $from", color = Tokens.textSecondary, modifier = Modifier.padding(start = 16.dp, bottom = 4.dp).testTag("host_identity"))
+                    Text(stringResource(R.string.identity_inherited, names[id].orEmpty(), from), color = Tokens.textSecondary, modifier = Modifier.padding(start = 16.dp, bottom = 4.dp).testTag("host_identity"))
                 }
             }
             FormField(
-                password, { password = it; clearPassword = false }, "Password", "host_password",
+                password, { password = it; clearPassword = false }, stringResource(R.string.password), "host_password",
                 placeholder = if (passwordSaved && !clearPassword) "Saved" else null,
                 error = state.errors["ssh.password"], secret = true, shown = showPassword,
                 action = {
-                    RoundAction(if (showPassword) Icons.Filled.LockOpen else Icons.Filled.Lock, if (showPassword) "Hide the password" else "Show the password", "host_password_show") {
+                    RoundAction(if (showPassword) Icons.Filled.LockOpen else Icons.Filled.Lock, if (showPassword) stringResource(R.string.hide_password) else "Show the password", "host_password_show") {
                         showPassword = !showPassword
                     }
                 },
             )
             if (passwordSaved && !clearPassword && password.isEmpty()) {
-                TextButton(onClick = { clearPassword = true }, modifier = Modifier.testTag("host_password_clear")) { Text("Remove the saved password") }
+                TextButton(onClick = { clearPassword = true }, modifier = Modifier.testTag("host_password_clear")) { Text(stringResource(R.string.remove_saved_password)) }
             }
             val key = state.data.at("ssh.key_id") as? String
             val keyFrom = inheritedFrom(group, "key_id", groups)
@@ -620,11 +628,11 @@ fun HostEditor(app: App, nav: Nav, record: Record?, groupId: String?, onClose: (
                 key?.let { names[it] ?: "A key" } ?: "", {}, "Key", "host_key",
                 note = keyFrom?.takeIf { key == null }?.let { "${names[it.first] ?: "A key"}, from group ${it.second}" },
                 readOnly = true, onTap = { state.picker = Picker.Key },
-                action = { RoundAction(Icons.Filled.Key, "Pick a key", "host_key_pick") { state.picker = Picker.Key } },
+                action = { RoundAction(Icons.Filled.Key, stringResource(R.string.change_sshkey), "host_key_pick") { state.picker = Picker.Key } },
             )
         }
         FormCard {
-            CheckRow("Agent forwarding", state.data.at("ssh.agent_forwarding") == true, "host_agent_forwarding") {
+            CheckRow(stringResource(R.string.agent_forwarding), state.data.at("ssh.agent_forwarding") == true, "host_agent_forwarding") {
                 state.set("ssh.agent_forwarding", if (it) true else null)
             }
             val chainJson = state.data.optJSONObject("ssh")?.optJSONArray("jump_chain")
@@ -633,27 +641,27 @@ fun HostEditor(app: App, nav: Nav, record: Record?, groupId: String?, onClose: (
                 if (chainJson != null && chain.isEmpty()) "Directly, no jump hosts" else chain.joinToString(" → ") { names[it] ?: "a host" }, {}, "Host chaining", "host_chain",
                 note = inheritedFrom(group, "jump_chain", groups)?.takeIf { chainJson == null }?.let { "Through the chain of group ${it.second}" },
                 readOnly = true, onTap = { state.picker = Picker.Chain },
-                action = { RoundAction(Icons.Filled.Lan, "Edit the chain", "host_chain_edit") { state.picker = Picker.Chain } },
+                action = { RoundAction(Icons.Filled.Lan, stringResource(R.string.edit_chain), "host_chain_edit") { state.picker = Picker.Chain } },
             )
             val proxy = state.data.optJSONObject("ssh")?.optJSONObject("proxy")
             FormField(
                 proxy?.let { "${it.optString("type").uppercase()} ${it.optString("address")}:${it.optInt("port")}" } ?: "", {}, "Proxy", "host_proxy",
                 readOnly = true, onTap = { state.picker = Picker.Proxy }, error = state.errors.entries.firstOrNull { it.key.startsWith("ssh.proxy") }?.value,
-                action = { RoundAction(Icons.Filled.Dns, "Edit the proxy", "host_proxy_edit") { state.picker = Picker.Proxy } },
+                action = { RoundAction(Icons.Filled.Dns, stringResource(R.string.edit_proxy), "host_proxy_edit") { state.picker = Picker.Proxy } },
             )
             EnvVars(state)
             ValueRow(
                 "Colour scheme",
                 state.data.optJSONObject("terminal_theme").let { theme ->
                     when {
-                        theme == null -> "Default"
+                        theme == null -> stringResource(R.string.default_value)
                         theme.has("record_id") -> "Custom (desktop)"
-                        else -> terminalTheme(theme.text("builtin"))?.name ?: "Default"
+                        else -> terminalTheme(theme.text("builtin"))?.name ?: stringResource(R.string.default_value)
                     }
                 },
                 "host_theme",
             ) { state.picker = Picker.Theme }
-            ValueRow("Charset", state.str("charset").ifBlank { "utf-8" }.uppercase(), "host_charset") { state.picker = Picker.Charset }
+            ValueRow(stringResource(R.string.key_charset), state.str("charset").ifBlank { "utf-8" }.uppercase(), "host_charset") { state.picker = Picker.Charset }
         }
         FormCard {
             val telnet = state.data.optJSONObject("telnet")
@@ -683,7 +691,7 @@ private fun EnvVars(state: EditorState) {
     for ((index, item) in vars.withIndex()) {
         Row(Modifier.fillMaxWidth().heightIn(min = 44.dp), verticalAlignment = Alignment.CenterVertically) {
             Text("${item.optString("name")} = ${item.optString("value")}", Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
-            BarIcon(Icons.Filled.Close, "Remove", "host_env_remove_$index") {
+            BarIcon(Icons.Filled.Close, stringResource(R.string.remove), "host_env_remove_$index") {
                 val copy = JSONArray()
                 vars.forEachIndexed { at, value -> if (at != index) copy.put(value) }
                 state.set("ssh.env", if (copy.length() == 0) null else copy)
@@ -701,9 +709,9 @@ private fun EnvVars(state: EditorState) {
         var value by remember { mutableStateOf("") }
         ModalBottomSheet(onDismissRequest = { state.picker = null }, containerColor = Tokens.bgRaised) {
             Column(Modifier.padding(horizontal = 24.dp).padding(bottom = 32.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                Text("New environment variable", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-                OutlinedTextField(name, { name = it.trim() }, label = { Text("Variable") }, singleLine = true, modifier = Modifier.fillMaxWidth().testTag("env_name"))
-                OutlinedTextField(value, { value = it }, label = { Text("Value") }, singleLine = true, modifier = Modifier.fillMaxWidth().testTag("env_value"))
+                Text(stringResource(R.string.env_variable), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                OutlinedTextField(name, { name = it.trim() }, label = { Text(stringResource(R.string.variable)) }, singleLine = true, modifier = Modifier.fillMaxWidth().testTag("env_name"))
+                OutlinedTextField(value, { value = it }, label = { Text(stringResource(R.string.type_value)) }, singleLine = true, modifier = Modifier.fillMaxWidth().testTag("env_value"))
                 Button(
                     enabled = name.isNotEmpty() && value.isNotEmpty(),
                     onClick = {
@@ -715,7 +723,7 @@ private fun EnvVars(state: EditorState) {
                     },
                     colors = ButtonDefaults.buttonColors(containerColor = Tokens.accent, contentColor = Tokens.onAccent),
                     modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("env_save"),
-                ) { Text("Save") }
+                ) { Text(stringResource(R.string.save)) }
             }
         }
     }
@@ -806,7 +814,7 @@ fun GroupEditor(app: App, nav: Nav, record: Record?, parentId: String?, onClose:
         else -> {}
     }
 
-    EditorFrame(if (record == null) "New group" else "Edit group", state, scroll, ::save, onClose, extraChanges = false) {
+    EditorFrame(if (record == null) stringResource(R.string.new_group) else stringResource(R.string.edit_group), state, scroll, ::save, onClose, extraChanges = false) {
         VaultSelector()
         FormCard {
             FormField(state.str("name"), { state.set("name", it) }, "Name", "group_name", error = state.errors["name"])
@@ -816,9 +824,9 @@ fun GroupEditor(app: App, nav: Nav, record: Record?, parentId: String?, onClose:
                 readOnly = true, onTap = { state.picker = Picker.Group }, error = state.errors["parent_id"],
                 action = {
                     if (parent != null) {
-                        RoundAction(Icons.Filled.Close, "Move to the top level", "group_parent_clear") { state.set("parent_id", null) }
+                        RoundAction(Icons.Filled.Close, stringResource(R.string.group_top), "group_parent_clear") { state.set("parent_id", null) }
                     } else {
-                        RoundAction(Icons.Filled.Folder, "Pick the parent group", "group_parent_pick") { state.picker = Picker.Group }
+                        RoundAction(Icons.Filled.Folder, stringResource(R.string.group_parent), "group_parent_pick") { state.picker = Picker.Group }
                     }
                 },
             )
@@ -826,29 +834,29 @@ fun GroupEditor(app: App, nav: Nav, record: Record?, parentId: String?, onClose:
         FormCard {
             val port = inheritedFrom(parentView, "port", groups)
             FormField(
-                state.str("ssh.port"), { text -> state.set("ssh.port", text.filter(Char::isDigit).take(5).toIntOrNull()) }, "Port", "group_port",
+                state.str("ssh.port"), { text -> state.set("ssh.port", text.filter(Char::isDigit).take(5).toIntOrNull()) }, stringResource(R.string.port), "group_port",
                 placeholder = "22", note = port?.takeIf { state.str("ssh.port").isEmpty() }?.let { "${it.first}, from group ${it.second}" }, error = state.errors["ssh.port"], number = true,
             )
         }
-        FormHeader("Credentials")
+        FormHeader(stringResource(R.string.credentials))
         FormCard {
             val user = inheritedFrom(parentView, "username", groups)
             FormField(
-                state.str("ssh.username"), { state.set("ssh.username", it.trim()) }, "Username", "group_username",
+                state.str("ssh.username"), { state.set("ssh.username", it.trim()) }, stringResource(R.string.username), "group_username",
                 note = user?.takeIf { state.str("ssh.username").isEmpty() }?.let { "${it.first}, from group ${it.second}" }, error = state.errors["ssh.username"],
-                action = { RoundAction(Icons.Filled.Person, "Pick an identity", "group_identity_pick") { state.picker = Picker.Identity } },
+                action = { RoundAction(Icons.Filled.Person, stringResource(R.string.pick_identity), "group_identity_pick") { state.picker = Picker.Identity } },
             )
             (state.data.at("ssh.identity_id") as? String)?.let { identity ->
                 Row(Modifier.fillMaxWidth().padding(start = 16.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Text("Identity: ${names[identity] ?: "an identity"}", Modifier.weight(1f), color = Tokens.textSecondary)
-                    TextButton(onClick = { state.set("ssh.identity_id", null) }) { Text("Remove") }
+                    Text(stringResource(R.string.identity_label, names[identity] ?: stringResource(R.string.identity)), Modifier.weight(1f), color = Tokens.textSecondary)
+                    TextButton(onClick = { state.set("ssh.identity_id", null) }) { Text(stringResource(R.string.remove)) }
                 }
             }
             val key = state.data.at("ssh.key_id") as? String
             FormField(
                 key?.let { names[it] ?: "A key" } ?: "", {}, "Key", "group_key",
                 readOnly = true, onTap = { state.picker = Picker.Key },
-                action = { RoundAction(Icons.Filled.Key, "Pick a key", "group_key_pick") { state.picker = Picker.Key } },
+                action = { RoundAction(Icons.Filled.Key, stringResource(R.string.change_sshkey), "group_key_pick") { state.picker = Picker.Key } },
             )
         }
         FormCard {
@@ -857,7 +865,7 @@ fun GroupEditor(app: App, nav: Nav, record: Record?, parentId: String?, onClose:
             FormField(
                 if (chainJson != null && chain.isEmpty()) "Directly, no jump hosts" else chain.joinToString(" → ") { names[it] ?: "a host" }, {}, "Host chaining", "group_chain",
                 readOnly = true, onTap = { state.picker = Picker.Chain },
-                action = { RoundAction(Icons.Filled.Lan, "Edit the chain", "group_chain_edit") { state.picker = Picker.Chain } },
+                action = { RoundAction(Icons.Filled.Lan, stringResource(R.string.edit_chain), "group_chain_edit") { state.picker = Picker.Chain } },
             )
         }
         // The one hidden field the first version shows (D223 item 4).
@@ -877,8 +885,8 @@ private fun PickerPage(title: String, onBack: () -> Unit, onConfirm: (() -> Unit
         Page(top = {
             TopBar(
                 title,
-                left = { BarIcon(Icons.AutoMirrored.Filled.ArrowBack, "Back", "picker_back", onClick = onBack) },
-                actions = { if (onConfirm != null) BarIcon(Icons.Filled.Check, "Done", "picker_done", tint = Tokens.accent, onClick = onConfirm) },
+                left = { BarIcon(Icons.AutoMirrored.Filled.ArrowBack, stringResource(R.string.back), "picker_back", onClick = onBack) },
+                actions = { if (onConfirm != null) BarIcon(Icons.Filled.Check, stringResource(R.string.done), "picker_done", tint = Tokens.accent, onClick = onConfirm) },
             )
         }, content = content)
         if (fab != null) Box(Modifier.align(Alignment.BottomEnd).padding(24.dp)) { fab() }
@@ -888,7 +896,7 @@ private fun PickerPage(title: String, onBack: () -> Unit, onConfirm: (() -> Unit
 @Composable
 private fun AddFab(tag: String, onClick: () -> Unit) {
     FloatingActionButton(onClick = onClick, containerColor = Tokens.accent, contentColor = Tokens.onAccent, shape = RoundedCornerShape(16.dp), modifier = Modifier.testTag(tag)) {
-        Icon(Icons.Filled.Add, contentDescription = "New")
+        Icon(Icons.Filled.Add, contentDescription = stringResource(R.string.new_action))
     }
 }
 
@@ -905,9 +913,9 @@ fun GroupPickerPage(current: String?, exclude: String?, onBack: () -> Unit, onPi
                 .sortedBy { it.title.lowercase() }
         }
     }
-    PickerPage("Group", onBack, onConfirm = { onPick(chosen) }, fab = { AddFab("picker_new_group") { creating = true } }) {
+    PickerPage(stringResource(R.string.group), onBack, onConfirm = { onPick(chosen) }, fab = { AddFab("picker_new_group") { creating = true } }) {
         LazyColumn(Modifier.fillMaxSize()) {
-            item { SectionHeader("Groups") }
+            item { SectionHeader(stringResource(R.string.groups)) }
             items(groups, key = { it.id }) { group ->
                 ListCard(
                     AnnotatedString(group.title), hostCount(group.hostCount), "pick_" + group.title,
@@ -919,7 +927,7 @@ fun GroupPickerPage(current: String?, exclude: String?, onBack: () -> Unit, onPi
         }
     }
     if (creating) {
-        NameDialog("New group", "Name", onDismiss = { creating = false }) { name ->
+        NameDialog(stringResource(R.string.new_group), "Name", onDismiss = { creating = false }) { name ->
             creating = false
             val made = runCatching {
                 Core.obj("record_save", JSONObject().put("vault_id", vaultId()).put("type", "group").put("data", JSONObject().put("name", name))).getString("record_id")
@@ -940,9 +948,9 @@ private fun NameDialog(title: String, label: String, onDismiss: () -> Unit, onDo
         title = { Text(title) },
         text = { OutlinedTextField(name, { name = it }, label = { Text(label) }, singleLine = true, modifier = Modifier.fillMaxWidth().testTag("name_field")) },
         confirmButton = {
-            TextButton(enabled = name.isNotBlank(), onClick = { scope.launch { withContext(Dispatchers.IO) { onDone(name.trim()) } } }, modifier = Modifier.testTag("name_ok")) { Text("Create") }
+            TextButton(enabled = name.isNotBlank(), onClick = { scope.launch { withContext(Dispatchers.IO) { onDone(name.trim()) } } }, modifier = Modifier.testTag("name_ok")) { Text(stringResource(R.string.identity_create)) }
         },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
+        dismissButton = { TextButton(onClick = onDismiss) { Text(stringResource(R.string.cancel)) } },
     )
 }
 
@@ -961,9 +969,9 @@ private fun TagPickerPage(current: List<String>, onBack: () -> Unit, onChange: (
         }
     }
     val tags = (all + current + added).distinctBy { it.lowercase() }.sortedBy { it.lowercase() }
-    PickerPage("Tags", onBack, fab = { AddFab("picker_new_tag") { creating = true } }) {
+    PickerPage(stringResource(R.string.tags), onBack, fab = { AddFab("picker_new_tag") { creating = true } }) {
         if (tags.isEmpty()) {
-            EmptyState(Icons.Filled.Sell, "No tags yet", "Tags group hosts across groups; add one with +.")
+            EmptyState(Icons.Filled.Sell, stringResource(R.string.no_tags), "Tags group hosts across groups; add one with +.")
         }
         LazyColumn(Modifier.fillMaxSize().padding(top = 8.dp)) {
             items(tags, key = { it }) { tag ->
@@ -1005,9 +1013,9 @@ private fun IdentityPickerPage(current: String?, onBack: () -> Unit, onPick: (St
             runCatching { Core.array("identities_list").let { list -> (0 until list.length()).map { list.getJSONObject(it) } } }.getOrDefault(emptyList())
         }
     }
-    PickerPage("Identities", onBack, fab = { AddFab("picker_new_identity") { creating = true } }) {
+    PickerPage(stringResource(R.string.identities), onBack, fab = { AddFab("picker_new_identity") { creating = true } }) {
         if (identities.isEmpty()) {
-            EmptyState(Icons.Filled.Badge, "No identities", "An identity is a username with its password or key, shared by the hosts that sign in with it.")
+            EmptyState(Icons.Filled.Badge, stringResource(R.string.no_identities), "An identity is a username with its password or key, shared by the hosts that sign in with it.")
         } else {
             LazyColumn(Modifier.fillMaxSize()) {
                 item {
@@ -1047,12 +1055,12 @@ fun IdentityDialog(onDismiss: () -> Unit, onDone: (String?) -> Unit) {
     val scope = rememberCoroutineScope()
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("New identity") },
+        title = { Text(stringResource(R.string.new_identity)) },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedTextField(label, { label = it }, label = { Text("Label") }, singleLine = true, modifier = Modifier.fillMaxWidth().testTag("identity_label"))
-                OutlinedTextField(username, { username = it.trim() }, label = { Text("Username") }, singleLine = true, modifier = Modifier.fillMaxWidth().testTag("identity_username"))
-                PasswordField(password, { password = it }, "Password (optional)", "identity_password")
+                OutlinedTextField(label, { label = it }, label = { Text(stringResource(R.string.label_field)) }, singleLine = true, modifier = Modifier.fillMaxWidth().testTag("identity_label"))
+                OutlinedTextField(username, { username = it.trim() }, label = { Text(stringResource(R.string.username)) }, singleLine = true, modifier = Modifier.fillMaxWidth().testTag("identity_username"))
+                PasswordField(password, { password = it }, stringResource(R.string.auth_pass), "identity_password")
                 error?.let { Text(it, color = Tokens.danger) }
             }
         },
@@ -1080,9 +1088,9 @@ fun IdentityDialog(onDismiss: () -> Unit, onDone: (String?) -> Unit) {
                         onDone(made)
                     }
                 }
-            }, modifier = Modifier.testTag("identity_save")) { Text("Create") }
+            }, modifier = Modifier.testTag("identity_save")) { Text(stringResource(R.string.identity_create)) }
         },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
+        dismissButton = { TextButton(onClick = onDismiss) { Text(stringResource(R.string.cancel)) } },
     )
 }
 
@@ -1095,14 +1103,14 @@ private fun KeyPickerPage(current: String?, onBack: () -> Unit, onPick: (String?
     val keys by produceState(listOf<JSONObject>()) {
         value = withContext(Dispatchers.IO) { runCatching { Core.array("keys_list").let { list -> (0 until list.length()).map { list.getJSONObject(it) } } }.getOrDefault(emptyList()) }
     }
-    PickerPage("Keys", onBack) {
+    PickerPage(stringResource(R.string.keys), onBack) {
         LazyColumn(Modifier.fillMaxSize()) {
             item {
                 Spacer(Modifier.height(8.dp))
                 GroupedList {
-                    GroupedRow("New SSH key…", "pick_key_new", Icons.Filled.Key, divider = false) { generating = true }
+                    GroupedRow(stringResource(R.string.new_key), "pick_key_new", Icons.Filled.Key, divider = false) { generating = true }
                 }
-                SectionHeader("Keys")
+                SectionHeader(stringResource(R.string.keys))
                 ListCard(AnnotatedString("None"), "No key: the password or the agent", "pick_key_none", tile = { IconTile(Icons.Filled.Close) }, selected = current == null, onClick = { onPick(null) })
             }
             items(keys, key = { it.getString("record_id") }) { key ->
@@ -1139,9 +1147,9 @@ private fun KeyPickerPage(current: String?, onBack: () -> Unit, onPick: (String?
     failure?.let { message ->
         AlertDialog(
             onDismissRequest = { failure = null },
-            title = { Text("The key was not made") },
+            title = { Text(stringResource(R.string.key_make_failed)) },
             text = { Text(message) },
-            confirmButton = { TextButton(onClick = { failure = null }) { Text("OK") } },
+            confirmButton = { TextButton(onClick = { failure = null }) { Text(stringResource(R.string.ok)) } },
         )
     }
 }
@@ -1164,24 +1172,24 @@ private fun ChainEditorPage(current: List<String>?, selfId: String?, selfTitle: 
     PickerPage("Host chaining", onBack, onConfirm = { onDone(if (inherit) null else chain) }) {
         Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp), horizontalAlignment = Alignment.CenterHorizontally) {
             Column(Modifier.fillMaxWidth().clip(CardShape).background(Tokens.bgRaised).padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                Text("Connect through these hosts first, top to bottom.", color = Tokens.textSecondary)
+                Text(stringResource(R.string.jump_first), color = Tokens.textSecondary)
                 if (inherit) {
                     Text(
                         if (inheritedFrom != null) "Now: the chain of group $inheritedFrom." else "Now: no jump hosts (none set in the groups).",
                         color = Tokens.textSecondary, modifier = Modifier.testTag("chain_inherits"),
                     )
                 } else if (chain.isEmpty()) {
-                    Text("Now: directly, without jump hosts.", color = Tokens.textSecondary, modifier = Modifier.testTag("chain_direct"))
+                    Text(stringResource(R.string.jump_direct), color = Tokens.textSecondary, modifier = Modifier.testTag("chain_direct"))
                 }
                 for ((index, id) in chain.withIndex()) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         OsTile(OsMark.of(byId[id]?.os), 36.dp)
                         Text(byId[id]?.title ?: "A host that is gone", Modifier.weight(1f).padding(start = 12.dp))
-                        BarIcon(Icons.Filled.Close, "Remove", "chain_remove_$index") { chain = chain.filterIndexed { at, _ -> at != index } }
+                        BarIcon(Icons.Filled.Close, stringResource(R.string.remove), "chain_remove_$index") { chain = chain.filterIndexed { at, _ -> at != index } }
                     }
                 }
                 OutlinedButton(onClick = { adding = true }, enabled = chain.size < 8, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("chain_add")) {
-                    Text("Add a host")
+                    Text(stringResource(R.string.new_host_help))
                 }
             }
             Icon(Icons.Filled.ArrowDownward, contentDescription = null, tint = Tokens.textMuted, modifier = Modifier.padding(8.dp))
@@ -1190,9 +1198,9 @@ private fun ChainEditorPage(current: List<String>?, selfId: String?, selfTitle: 
                 Text(selfTitle.ifBlank { "This host" }, Modifier.padding(start = 12.dp))
             }
             Spacer(Modifier.height(16.dp))
-            TextButton(onClick = { chain = emptyList(); inherit = false }, modifier = Modifier.align(Alignment.Start).testTag("chain_clear")) { Text("Clear: connect directly", color = Tokens.danger) }
+            TextButton(onClick = { chain = emptyList(); inherit = false }, modifier = Modifier.align(Alignment.Start).testTag("chain_clear")) { Text(stringResource(R.string.jump_clear), color = Tokens.danger) }
             if (!inherit) {
-                TextButton(onClick = { chain = emptyList(); inherit = true }, modifier = Modifier.align(Alignment.Start).testTag("chain_inherit")) { Text("Use the group's chain") }
+                TextButton(onClick = { chain = emptyList(); inherit = true }, modifier = Modifier.align(Alignment.Start).testTag("chain_inherit")) { Text(stringResource(R.string.jump_group)) }
             }
         }
     }
@@ -1200,7 +1208,7 @@ private fun ChainEditorPage(current: List<String>?, selfId: String?, selfTitle: 
         val choices = hosts.filter { it.id != selfId && it.id !in chain }.sortedBy { it.title.lowercase() }
         AlertDialog(
             onDismissRequest = { adding = false },
-            title = { Text("Add a jump host") },
+            title = { Text(stringResource(R.string.add_jump_host)) },
             text = {
                 LazyColumn {
                     items(choices, key = { it.id }) { host ->
@@ -1209,7 +1217,7 @@ private fun ChainEditorPage(current: List<String>?, selfId: String?, selfTitle: 
                 }
             },
             confirmButton = {},
-            dismissButton = { TextButton(onClick = { adding = false }) { Text("Cancel") } },
+            dismissButton = { TextButton(onClick = { adding = false }) { Text(stringResource(R.string.cancel)) } },
         )
     }
 }
@@ -1233,7 +1241,7 @@ private fun ProxyEditorPage(current: JSONObject?, passwordSaved: Boolean, onBack
     }) {
         Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp)) {
             Box {
-                ValueRow("Type", type.uppercase(), "proxy_type") { typeMenu = true }
+                ValueRow(stringResource(R.string.key_type), type.uppercase(), "proxy_type") { typeMenu = true }
                 DropdownMenu(expanded = typeMenu, onDismissRequest = { typeMenu = false }, containerColor = Tokens.bgRaised) {
                     for (choice in listOf("http", "socks5")) {
                         DropdownMenuItem(text = { Text(choice.uppercase()) }, onClick = { type = choice; typeMenu = false }, modifier = Modifier.testTag("proxy_type_$choice"))
@@ -1241,13 +1249,13 @@ private fun ProxyEditorPage(current: JSONObject?, passwordSaved: Boolean, onBack
                 }
             }
             FormField(address, { address = it.trim() }, "Address", "proxy_address")
-            FormField(port, { port = it.filter(Char::isDigit).take(5) }, "Port", "proxy_port", number = true)
-            FormHeader("Credentials")
-            FormField(username, { username = it }, "Username", "proxy_username")
-            FormField(password, { password = it }, "Password", "proxy_password", secret = true, placeholder = if (passwordSaved) "Saved" else null)
-            if (!valid && (address.isNotEmpty() || port.isNotEmpty())) Text("An address and a port from 1 to 65535.", color = Tokens.danger, modifier = Modifier.padding(top = 8.dp))
+            FormField(port, { port = it.filter(Char::isDigit).take(5) }, stringResource(R.string.port), "proxy_port", number = true)
+            FormHeader(stringResource(R.string.credentials))
+            FormField(username, { username = it }, stringResource(R.string.username), "proxy_username")
+            FormField(password, { password = it }, stringResource(R.string.password), "proxy_password", secret = true, placeholder = if (passwordSaved) "Saved" else null)
+            if (!valid && (address.isNotEmpty() || port.isNotEmpty())) Text(stringResource(R.string.address_invalid), color = Tokens.danger, modifier = Modifier.padding(top = 8.dp))
             if (current != null) {
-                TextButton(onClick = { onDone(null, null) }, modifier = Modifier.padding(top = 16.dp).testTag("proxy_remove")) { Text("Remove the proxy", color = Tokens.danger) }
+                TextButton(onClick = { onDone(null, null) }, modifier = Modifier.padding(top = 16.dp).testTag("proxy_remove")) { Text(stringResource(R.string.remove_proxy), color = Tokens.danger) }
             }
         }
     }
@@ -1281,7 +1289,7 @@ private fun ThemePickerPage(current: String?, onBack: () -> Unit, onPick: (Strin
     var chosen by remember { mutableStateOf(current) }
     PickerPage("Colour scheme", onBack, onConfirm = { onPick(chosen) }) {
         LazyVerticalGrid(GridCells.Fixed(3), Modifier.fillMaxSize().padding(horizontal = 10.dp)) {
-            item { ThemeTile(null, "Default", chosen == null, "theme_default") { chosen = null } }
+            item { ThemeTile(null, stringResource(R.string.default_value), chosen == null, "theme_default") { chosen = null } }
             items(TERMINAL_THEMES, key = { it.id }) { theme ->
                 ThemeTile(theme, theme.name, chosen == theme.id, "theme_" + theme.id) { chosen = theme.id }
             }
@@ -1299,15 +1307,15 @@ private val CHARSETS = listOf(
 /** The charset picker (reference-2 3.10): Current and Use default, then the list; a tap chooses. */
 @Composable
 private fun CharsetPickerPage(current: String, onBack: () -> Unit, onPick: (String?) -> Unit) {
-    PickerPage("Charset", onBack) {
+    PickerPage(stringResource(R.string.key_charset), onBack) {
         LazyColumn(Modifier.fillMaxSize().padding(horizontal = 20.dp)) {
             item {
                 Row(Modifier.fillMaxWidth().heightIn(min = 52.dp).clickable(onClick = onBack), verticalAlignment = Alignment.CenterVertically) {
-                    Text("Current", color = Tokens.accent, modifier = Modifier.weight(1f))
+                    Text(stringResource(R.string.current), color = Tokens.accent, modifier = Modifier.weight(1f))
                     Text(current.uppercase())
                 }
                 Row(Modifier.fillMaxWidth().heightIn(min = 52.dp).clickable { onPick(null) }.testTag("charset_default"), verticalAlignment = Alignment.CenterVertically) {
-                    Text("Use default", color = Tokens.accent, modifier = Modifier.weight(1f))
+                    Text(stringResource(R.string.use_default), color = Tokens.accent, modifier = Modifier.weight(1f))
                     Text("UTF-8")
                 }
                 HorizontalDivider(color = Tokens.border.copy(alpha = 0.4f))
@@ -1337,6 +1345,6 @@ fun ChoiceDialog(title: String, choices: List<Pair<String?, String>>, onDismiss:
             }
         },
         confirmButton = {},
-        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
+        dismissButton = { TextButton(onClick = onDismiss) { Text(stringResource(R.string.cancel)) } },
     )
 }

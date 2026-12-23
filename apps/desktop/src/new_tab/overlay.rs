@@ -115,6 +115,10 @@ impl SearchOverlay {
     }
 
     /// The search text.
+    pub(crate) fn commands(&mut self, rows: Vec<Row>, cx: &mut Context<Self>) {
+        self.picker.commands(rows, cx);
+        cx.notify();
+    }
     pub fn query(&self) -> &str {
         self.picker.query()
     }

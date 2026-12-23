@@ -52,6 +52,7 @@ pub const TEMPLATE_FILE_NAME: &str = "shellpp-hosts.csv";
 pub struct CsvState {
     /// The file, wiped when the dialog drops it (it may hold passwords).
     bytes: Arc<Zeroizing<Vec<u8>>>,
+    skipped: usize,
     termix_keys: Arc<BTreeMap<usize, super::termix::TermixKey>>,
     /// The settings in effect, the columns and the first rows.
     pub inspection: CsvInspection,
@@ -83,7 +84,7 @@ impl CsvState {
 /// The name of a role in the mapping's menu.
 pub fn role_label(role: Role) -> &'static str {
     match role {
-        Role::Ignore => strings::CSV_ROLE_IGNORE,
+        Role::Ignore => crate::language::label(strings::CSV_ROLE_IGNORE),
         Role::Label => "label",
         Role::Address => "address",
         Role::Port => "port",
@@ -98,7 +99,7 @@ pub fn role_label(role: Role) -> &'static str {
 /// How a delimiter is shown.
 fn delimiter_label(delimiter: char) -> SharedString {
     match delimiter {
-        '\t' => strings::CSV_TAB.into(),
+        '\t' => crate::language::label(strings::CSV_TAB).into(),
         other => format!("{other}").into(),
     }
 }
@@ -106,18 +107,20 @@ fn delimiter_label(delimiter: char) -> SharedString {
 /// Reads at most [`csv::MAX_FILE_BYTES`] of `path`.
 fn read_file(path: &Path) -> Result<Zeroizing<Vec<u8>>, &'static str> {
     match std::fs::metadata(path) {
-        Ok(meta) if meta.len() > csv::MAX_FILE_BYTES as u64 => return Err(strings::CSV_TOO_LARGE),
+        Ok(meta) if meta.len() > csv::MAX_FILE_BYTES as u64 => {
+            return Err(crate::language::label(strings::CSV_TOO_LARGE));
+        }
         Ok(_) => {}
-        Err(_) => return Err(strings::FILE_NOT_FOUND),
+        Err(_) => return Err(crate::language::label(strings::FILE_NOT_FOUND)),
     }
     let mut bytes = Zeroizing::new(Vec::new());
     std::fs::File::open(path)
-        .map_err(|_| strings::READ_FAILED)?
+        .map_err(|_| crate::language::label(strings::READ_FAILED))?
         .take(csv::MAX_FILE_BYTES as u64 + 1)
         .read_to_end(&mut bytes)
-        .map_err(|_| strings::READ_FAILED)?;
+        .map_err(|_| crate::language::label(strings::READ_FAILED))?;
     if bytes.len() > csv::MAX_FILE_BYTES {
-        return Err(strings::CSV_TOO_LARGE);
+        return Err(crate::language::label(strings::CSV_TOO_LARGE));
     }
     Ok(bytes)
 }
@@ -137,7 +140,7 @@ impl ImportSourcesDialog {
         let path = self.csv_path(cx);
         if path.as_os_str().is_empty() {
             self.step = Step::File {
-                error: Some(strings::FILE_MISSING),
+                error: Some(crate::language::label(strings::FILE_MISSING)),
             };
             cx.notify();
             return;
@@ -150,11 +153,11 @@ impl ImportSourcesDialog {
         let termix = self.source == super::Source::Termix;
         let work = cx.background_spawn(async move {
             let file = read_file(&path)?;
-            let (bytes, keys) = if termix {
+            let (bytes, keys, skipped) = if termix {
                 let parsed = super::termix::hosts_as_csv(&file)?;
-                (parsed.bytes, parsed.keys)
+                (parsed.bytes, parsed.keys, parsed.skipped)
             } else {
-                (file, BTreeMap::new())
+                (file, BTreeMap::new(), 0)
             };
             let bytes = Arc::new(bytes);
             let input = CsvInput {
@@ -165,17 +168,17 @@ impl ImportSourcesDialog {
                 ..CsvInput::default()
             };
             match core.csv_inspect(&input) {
-                Ok(inspection) => Ok((bytes, keys, inspection)),
+                Ok(inspection) => Ok((bytes, keys, inspection, skipped)),
                 Err(error) => {
                     tracing::info!(code = error.code(), "csv not read");
                     Err(match &error {
-                        CoreError::TooLarge => strings::CSV_TOO_LARGE,
+                        CoreError::TooLarge => crate::language::label(strings::CSV_TOO_LARGE),
                         CoreError::Validation(fields)
                             if fields.iter().any(|field| field.field == "quote") =>
                         {
-                            strings::CSV_OPEN_QUOTE
+                            crate::language::label(strings::CSV_OPEN_QUOTE)
                         }
-                        _ => strings::READ_FAILED,
+                        _ => crate::language::label(strings::READ_FAILED),
                     })
                 }
             }
@@ -185,10 +188,11 @@ impl ImportSourcesDialog {
             let _ = this.update_in(cx, |dialog, window, cx| {
                 dialog.task = None;
                 match result {
-                    Ok((bytes, keys, inspection)) => {
+                    Ok((bytes, keys, inspection, skipped)) => {
                         dialog.csv = Some(CsvState {
                             bytes,
                             termix_keys: Arc::new(keys),
+                            skipped,
                             roles: inspection.roles.clone(),
                             inspection,
                             preview: None,
@@ -309,7 +313,7 @@ impl ImportSourcesDialog {
                         tracing::info!(code = error.code(), "csv preview failed");
                         dialog.step = if dialog.source == super::Source::Termix {
                             Step::File {
-                                error: Some(strings::READ_FAILED),
+                                error: Some(crate::language::label(strings::READ_FAILED)),
                             }
                         } else {
                             Step::Mapping
@@ -333,8 +337,7 @@ impl ImportSourcesDialog {
             if csv.termix_keys.is_empty() {
                 core.csv_import(&csv.input())
             } else {
-                let keys = super::termix::import_keys(&core, &csv.termix_keys)?;
-                core.csv_import_with_keys(&csv.input(), &keys)
+                core.csv_import_with_private_keys(&csv.input(), &csv.termix_keys)
             }
         });
         self.task = Some(cx.spawn_in(window, async move |this, cx| {
@@ -346,7 +349,7 @@ impl ImportSourcesDialog {
                     Err(error) => {
                         tracing::warn!(code = error.code(), "csv not imported");
                         Step::File {
-                            error: Some(strings::IMPORT_FAILED),
+                            error: Some(crate::language::label(strings::IMPORT_FAILED)),
                         }
                     }
                 };
@@ -375,10 +378,10 @@ impl ImportSourcesDialog {
     /// Writes the CSV template to `path` and says how it went in a toast.
     pub fn write_template(&mut self, path: &Path, window: &mut Window, cx: &mut Context<Self>) {
         let message = match std::fs::write(path, csv::TEMPLATE) {
-            Ok(()) => strings::CSV_TEMPLATE_SAVED,
+            Ok(()) => crate::language::label(strings::CSV_TEMPLATE_SAVED),
             Err(_) => {
                 tracing::warn!("csv template not written");
-                strings::CSV_TEMPLATE_FAILED
+                crate::language::label(strings::CSV_TEMPLATE_FAILED)
             }
         };
         crate::shell::show_toast(message, window, cx);
@@ -388,11 +391,14 @@ impl ImportSourcesDialog {
     pub(super) fn render_csv_file_extras(&self, cx: &mut Context<Self>) -> impl IntoElement {
         v_flex()
             .gap(metrics::SPACE_2)
-            .child(widgets::caption(strings::CSV_FILE_HINT, cx))
+            .child(widgets::caption(
+                crate::language::label(strings::CSV_FILE_HINT),
+                cx,
+            ))
             .child(
                 h_flex().child(
                     ControlButton::new("import-csv-template", ControlKind::Neutral)
-                        .label(strings::CSV_TEMPLATE)
+                        .label(crate::language::label(strings::CSV_TEMPLATE))
                         .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
                             this.save_template(window, cx)
                         })),
@@ -461,13 +467,13 @@ impl ImportSourcesDialog {
             // Each menu keeps its own width under its label (a field stretches
             // its control, and a stretched button centres its text).
             .child(widgets::field(
-                strings::CSV_ENCODING,
+                crate::language::label(strings::CSV_ENCODING),
                 h_flex().child(encoding_menu),
                 None,
                 cx,
             ))
             .child(widgets::field(
-                strings::CSV_DELIMITER,
+                crate::language::label(strings::CSV_DELIMITER),
                 h_flex().child(delimiter_menu),
                 None,
                 cx,
@@ -475,7 +481,7 @@ impl ImportSourcesDialog {
             .child(
                 div().pb(metrics::SPACE_1).child(
                     Checkbox::new("import-csv-header")
-                        .label(strings::CSV_HEADER)
+                        .label(crate::language::label(strings::CSV_HEADER))
                         .checked(header)
                         .on_click(cx.listener(|this, checked: &bool, window, cx| {
                             this.set_csv_header(*checked, window, cx)
@@ -567,10 +573,10 @@ impl ImportSourcesDialog {
                         .test_support()
                         .text_size(metrics::FONT_SIZE_CAPTION)
                         .text_color(theme.danger)
-                        .child(strings::CSV_NO_ADDRESS),
+                        .child(crate::language::label(strings::CSV_NO_ADDRESS)),
                 )
             })
-            .child(section(strings::CSV_COLUMNS, cx))
+            .child(section(crate::language::label(strings::CSV_COLUMNS), cx))
             .child(widgets::caption(strings::csv_rows(csv.inspection.rows), cx))
             .child(columns);
         div()
@@ -607,7 +613,10 @@ impl ImportSourcesDialog {
         };
         let mut rows = v_flex().gap(metrics::SPACE_2);
         if preview.rows.is_empty() {
-            rows = rows.child(widgets::caption(strings::CSV_EMPTY, cx));
+            rows = rows.child(widgets::caption(
+                crate::language::label(strings::CSV_EMPTY),
+                cx,
+            ));
         }
         for row in preview.rows.iter().take(PREVIEW_ROWS) {
             let mut target = row.address.clone();
@@ -624,9 +633,9 @@ impl ImportSourcesDialog {
                 None => target,
             };
             let status = match row.status {
-                ImportStatus::New => strings::STATUS_NEW,
-                ImportStatus::Exists => strings::STATUS_EXISTS,
-                ImportStatus::Error => strings::STATUS_ERROR,
+                ImportStatus::New => crate::language::label(strings::STATUS_NEW),
+                ImportStatus::Exists => crate::language::label(strings::STATUS_EXISTS),
+                ImportStatus::Error => crate::language::label(strings::STATUS_ERROR),
             };
             let mut item = v_flex().gap(metrics::rpx(2.)).child(
                 h_flex()
@@ -675,7 +684,12 @@ impl ImportSourcesDialog {
         }
         let body = v_flex()
             .gap(metrics::SPACE_3)
-            .child(section(strings::PREVIEW_HOSTS, cx))
+            .child(section(crate::language::label(strings::PREVIEW_HOSTS), cx))
+            .when(self.source==super::Source::Termix,|view|{
+                let csv=self.csv.as_ref().expect("preview exists");
+                let keys=preview.rows.iter().filter(|row|row.status==ImportStatus::New && csv.termix_keys.contains_key(&row.line)).count();
+                view.child(widgets::caption(format!("Skipped non-SSH entries: {}. Passwords: {}. New hosts with key material: {}.",csv.skipped,preview.passwords,keys),cx))
+            })
             .child(widgets::caption(
                 strings::csv_counts(
                     count(ImportStatus::New),
@@ -689,7 +703,7 @@ impl ImportSourcesDialog {
                 self.csv
                     .as_ref()
                     .is_some_and(|csv| !csv.termix_keys.is_empty()),
-                |this| this.child(widgets::caption(strings::TERMIX_KEYS_PREVIEW, cx)),
+                |this| this.child(widgets::caption(crate::language::label(strings::TERMIX_KEYS_PREVIEW), cx)),
             )
             .when(preview.passwords > 0, |this| {
                 this.child(password_warning(cx))
@@ -752,28 +766,48 @@ impl ImportSourcesDialog {
             .test_support()
             .w_full()
             .gap(metrics::SPACE_1)
-            .child(row("import-added", strings::SUMMARY_ADDED, summary.added))
+            .child(row(
+                "import-added",
+                crate::language::label(strings::SUMMARY_ADDED),
+                summary.added,
+            ))
+            .when(
+                summary.keys_created + summary.keys_reused + summary.key_rows_skipped > 0,
+                |this| {
+                    this.child(row("import-keys-created", "New keys", summary.keys_created))
+                        .child(row(
+                            "import-keys-reused",
+                            "Reused key links",
+                            summary.keys_reused,
+                        ))
+                        .child(row(
+                            "import-keys-skipped",
+                            "Key rows without a link",
+                            summary.key_rows_skipped,
+                        ))
+                },
+            )
             .when(summary.keys_linked > 0, |this| {
                 this.child(row(
                     "import-keys-linked",
-                    strings::TERMIX_KEYS_LINKED,
+                    crate::language::label(strings::TERMIX_KEYS_LINKED),
                     summary.keys_linked,
                 ))
             })
             .child(row(
                 "import-skipped",
-                strings::CSV_SUMMARY_SKIPPED,
+                crate::language::label(strings::CSV_SUMMARY_SKIPPED),
                 summary.skipped,
             ))
             .child(row(
                 "import-errors",
-                strings::SUMMARY_ERRORS,
+                crate::language::label(strings::SUMMARY_ERRORS),
                 summary.errors.len(),
             ))
             .child(errors)
             .child(row(
                 "import-groups-added",
-                strings::CSV_SUMMARY_GROUPS,
+                crate::language::label(strings::CSV_SUMMARY_GROUPS),
                 summary.groups_added,
             ))
             .when(summary.passwords > 0, |this| {
@@ -782,7 +816,10 @@ impl ImportSourcesDialog {
                         .id("import-csv-delete-file")
                         .test_support()
                         .pt(metrics::SPACE_2)
-                        .child(widgets::caption(strings::CSV_DELETE_FILE, cx)),
+                        .child(widgets::caption(
+                            crate::language::label(strings::CSV_DELETE_FILE),
+                            cx,
+                        )),
                 )
             })
     }
@@ -796,5 +833,5 @@ fn password_warning(cx: &App) -> impl IntoElement {
         .test_support()
         .text_size(metrics::FONT_SIZE_CAPTION)
         .text_color(cx.theme().warning)
-        .child(strings::CSV_PASSWORDS)
+        .child(crate::language::label(strings::CSV_PASSWORDS))
 }

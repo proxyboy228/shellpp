@@ -1,5 +1,7 @@
 package dev.shellpp.android
 
+import androidx.compose.ui.res.stringResource
+
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -111,7 +113,7 @@ fun BackButton(onClick: () -> Unit, label: String? = null, tag: String = "screen
             .padding(start = 8.dp, end = if (label == null) 8.dp else 12.dp).testTag(tag),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
+        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = stringResource(R.string.back))
         if (label != null) {
             Spacer(Modifier.width(8.dp))
             Text(label, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.width(88.dp), color = Tokens.textSecondary)

@@ -30,6 +30,9 @@ pub const RENAME: &str = "Rename";
 pub const RENAME_WORKSPACE: &str = "Rename workspace";
 /// The rename button of a workspace (its tooltip).
 pub fn rename_workspace(name: &str) -> String {
+    if crate::language::russian_ui() {
+        return format!("Переименовать «{name}»");
+    }
     format!("Rename \"{name}\"")
 }
 pub const WORKSPACE_SAVED: &str = "Workspace saved";
@@ -38,6 +41,9 @@ pub const WORKSPACE_EMPTY: &str = "None of the workspace's hosts exists any more
 pub const WORKSPACE_NOT_REMOVED: &str = "The workspace was not removed";
 /// A workspace whose linked hosts do not exist here (D94).
 pub fn hosts_not_found(count: usize) -> String {
+    if crate::language::russian_ui() {
+        return format!("Хостов не найдено: {count}");
+    }
     if count == 1 {
         "1 host not found".to_owned()
     } else {
@@ -52,12 +58,15 @@ pub fn missing_hosts_tooltip(names: &[gpui::SharedString]) -> gpui::SharedString
         .iter()
         .map(|name| {
             if name.is_empty() {
-                UNKNOWN_HOST
+                crate::language::label(UNKNOWN_HOST)
             } else {
                 name.as_ref()
             }
         })
         .collect();
+    if crate::language::russian_ui() {
+        return format!("Не найдены: {}", names.join(", ")).into();
+    }
     format!("Not found here: {}", names.join(", ")).into()
 }
 
@@ -66,10 +75,16 @@ pub const UNKNOWN_HOST: &str = "an unknown host";
 
 /// The toast of a removal, with Undo (D90).
 pub fn workspace_removed(name: &str) -> String {
+    if crate::language::russian_ui() {
+        return format!("Рабочее пространство «{name}» удалено");
+    }
     format!("Workspace \"{name}\" removed")
 }
 /// The remove button of a workspace (its tooltip).
 pub fn remove_workspace(name: &str) -> String {
+    if crate::language::russian_ui() {
+        return format!("Удалить «{name}»");
+    }
     format!("Remove \"{name}\"")
 }
 pub const NO_RECENT: &str = "Hosts you connect to appear here.";
@@ -82,5 +97,8 @@ pub const PATH_SEPARATOR: &str = " / ";
 
 /// The row of an address that is not a saved host: "Connect to root@db.lan".
 pub fn connect_to(address: &str) -> String {
+    if crate::language::russian_ui() {
+        return format!("Подключиться к {address}");
+    }
     format!("Connect to {address}")
 }

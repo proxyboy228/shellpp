@@ -80,6 +80,12 @@ pub const CSV_DELETE_FILE: &str =
 
 /// "N rows in the file".
 pub fn csv_rows(count: usize) -> String {
+    if crate::language::russian_ui() {
+        return format!(
+            "В файле {}",
+            crate::language::counted(count, ["строка", "строки", "строк"])
+        );
+    }
     match count {
         1 => "1 row in the file".to_owned(),
         n => format!("{n} rows in the file"),
@@ -88,6 +94,13 @@ pub fn csv_rows(count: usize) -> String {
 
 /// The counts above the CSV preview.
 pub fn csv_counts(new: usize, existing: usize, errors: usize, groups: usize) -> String {
+    if crate::language::russian_ui() {
+        let mut text = format!("Новых: {new}, уже есть: {existing}, пропущено: {errors}");
+        if groups > 0 {
+            text.push_str(&format!(", новых групп: {groups}"));
+        }
+        return text;
+    }
     let exist = if existing == 1 { "exists" } else { "exist" };
     let mut text = format!("{new} new, {existing} already {exist}, {errors} not imported");
     match groups {
@@ -100,31 +113,52 @@ pub fn csv_counts(new: usize, existing: usize, errors: usize, groups: usize) -> 
 
 /// A row's group.
 pub fn csv_group(path: &str) -> String {
+    if crate::language::russian_ui() {
+        return format!("Группа: {path}");
+    }
     format!("Group: {path}")
 }
 
 /// Why a row is not imported.
 pub fn csv_reason(line: usize, reason: &str) -> String {
+    if crate::language::russian_ui() {
+        return format!("Строка {line}: {reason}");
+    }
     format!("Line {line}: {reason}")
 }
 
 /// A row without a label or address.
 pub fn csv_line(line: usize) -> String {
+    if crate::language::russian_ui() {
+        return format!("Строка {line}");
+    }
     format!("Line {line}")
 }
 
 /// Rows the preview leaves out.
 pub fn csv_more(count: usize) -> String {
+    if crate::language::russian_ui() {
+        return format!(
+            "и ещё {}",
+            crate::language::counted(count, ["строка", "строки", "строк"])
+        );
+    }
     format!("and {count} more rows")
 }
 
 /// "N of M hosts selected".
 pub fn selected(chosen: usize, total: usize) -> String {
+    if crate::language::russian_ui() {
+        return format!("Выбрано новых хостов: {chosen} из {total}");
+    }
     format!("{chosen} of {total} new hosts selected")
 }
 
 /// "N templates" line of the preview.
 pub fn templates(count: usize) -> String {
+    if crate::language::russian_ui() {
+        return format!("Строк Host с шаблонами: {count}. Шаблоны применены к хостам выше.");
+    }
     match count {
         1 => format!("1 Host line with patterns: {TEMPLATES}"),
         n => format!("{n} Host lines with patterns: {TEMPLATES}"),

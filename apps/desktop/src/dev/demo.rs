@@ -88,6 +88,7 @@ pub fn create_profile_in(parent: &std::path::Path) -> Result<TempProfile, DemoEr
 pub fn open(profile: TempProfile) -> Result<(OpenedCore, SeedSummary), DemoError> {
     let mut opened = open_core(profile)?;
     first_run(&opened.core)?;
+    super::startup::milestone("demo-unlocked");
     let summary = seed(&opened.core).map_err(DemoError::Core)?;
     // The seeding events are already reflected in the first load.
     while opened.events.try_recv().is_ok() {}

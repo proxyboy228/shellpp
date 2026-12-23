@@ -5,6 +5,9 @@ import android.app.Application
 import android.app.NotificationManager
 import android.content.Context
 import android.content.Intent
+import android.net.ConnectivityManager
+import android.net.Network
+import android.net.NetworkCapabilities
 import android.os.Build
 import android.os.Bundle
 import android.os.Handler
@@ -51,6 +54,7 @@ class App : Application() {
 
     /** The last view of each open session (title, state), for the Sessions screen. */
     val sessionViews = MutableStateFlow<Map<Long, JSONObject>>(emptyMap())
+    internal val recovery = SessionRecovery()
 
     /** The session shown last in the terminal screen (its host's mark is on the Connections tab). */
     val activeSessionId = MutableStateFlow<Long?>(null)
@@ -102,14 +106,42 @@ class App : Application() {
         File(cacheDir, "transfers").deleteRecursively()
         Core.onLocalChange = ::kickSync
         // A network that comes back: a sync (the core keeps its backoff).
-        getSystemService(android.net.ConnectivityManager::class.java)?.registerDefaultNetworkCallback(
-            object : android.net.ConnectivityManager.NetworkCallback() {
-                override fun onAvailable(network: android.net.Network) {
+        getSystemService(ConnectivityManager::class.java)?.registerDefaultNetworkCallback(
+            object : ConnectivityManager.NetworkCallback() {
+                private var active: Network? = null
+                private var transports: List<Int>? = null
+
+                override fun onAvailable(network: Network) {
+                    active = network
+                    transports = null
+                    networkChanged()
+                }
+
+                private fun networkChanged() {
+                    recovery.begin(RecoveryReason.Network, sessionViews.value)
                     if (started > 0) syncSoon()
-                    // Dropped sessions reconnect at once on a new network (M2).
+                    // Only wake a pending automatic retry. Keep cancelled sessions stopped.
                     if (ready && sessions.isNotEmpty()) worker.execute { runCatching { Native.reconnectDropped() } }
                 }
+
+                override fun onLost(network: Network) {
+                    if (network != active) return
+                    active = null
+                    recovery.begin(RecoveryReason.Offline, sessionViews.value)
+                }
+
+                override fun onCapabilitiesChanged(network: Network, capabilities: NetworkCapabilities) {
+                    if (network != active) return
+                    // A VPN can keep its Network while the underlying transport changes.
+                    val next = listOf(
+                        NetworkCapabilities.TRANSPORT_VPN, NetworkCapabilities.TRANSPORT_WIFI,
+                        NetworkCapabilities.TRANSPORT_CELLULAR, NetworkCapabilities.TRANSPORT_ETHERNET,
+                    ).filter(capabilities::hasTransport)
+                    if (transports != null && transports != next) networkChanged()
+                    transports = next
+                }
             },
+            main,
         )
         // The core opens its database off the main thread (architecture 2).
         Thread({
@@ -213,6 +245,7 @@ class App : Application() {
                     forget(id)
                 } else {
                     sessionViews.value = sessionViews.value + (id to event)
+                    recovery.update(id, event)
                 }
                 listeners[id]?.invoke(event)
             }
@@ -272,6 +305,7 @@ class App : Application() {
         }
         lastEvents.remove(id)
         sessionViews.value = sessionViews.value - id
+        recovery.forget(id)
         updateService()
     }
 
@@ -598,6 +632,11 @@ class App : Application() {
 
         override fun onActivityStopped(activity: Activity) {
             started -= 1
+            // Start observing before sleep, so a reconnect completed entirely in
+            // the background is still distinguishable from a surviving connection.
+            if (started == 0 && !activity.isChangingConfigurations) {
+                recovery.begin(RecoveryReason.Resume, sessionViews.value)
+            }
         }
 
         override fun onActivityCreated(activity: Activity, savedInstanceState: Bundle?) {}

@@ -515,6 +515,14 @@ fn termix_shares_a_key_between_new_and_existing_hosts(cx: &mut TestAppContext) {
     };
     assert!(summary.errors.is_empty());
     assert_eq!((summary.added, summary.keys_linked), (1, 1));
+    assert_eq!(
+        (
+            summary.keys_created,
+            summary.keys_reused,
+            summary.key_rows_skipped
+        ),
+        (1, 1, 0)
+    );
     let keys = core.keys_list().unwrap();
     assert_eq!(keys.len(), 1);
     let export = core.data_export(Default::default()).unwrap();
@@ -586,5 +594,52 @@ fn the_csv_counts_agree_with_their_numbers() {
     assert_eq!(
         strings::csv_counts(0, 0, 0, 0),
         "0 new, 0 already exist, 0 not imported"
+    );
+}
+
+#[gpui_kit::test]
+fn termix_rejected_row_does_not_store_a_key(cx: &mut TestAppContext) {
+    let ui = Ui::open(cx);
+    let core = ui
+        .state
+        .read_with(cx, |state, _| state.core().cloned().unwrap());
+    assert_eq!(core.keys_list().unwrap().len(), 0);
+    let key = key_text(None);
+    let export = serde_json::json!({"hosts":[
+        {"ip":"valid.example.test","username":"ops"},
+        {"ip":"valid.example.test","username":"ops","key":key},
+        {"ip":"invalid.example.test","port":99999,"username":"ops","key":key}
+    ]});
+    let file = ui.home.path().join("termix-hosts.json");
+    std::fs::write(&file, export.to_string()).unwrap();
+    let dialog = ui.dialog(cx);
+    dialog.update(cx, |dialog, cx| dialog.select(Source::Termix, cx));
+    ui.click(cx, "import-next");
+    ui.frame(cx, |window, cx| {
+        dialog.update(cx, |dialog, cx| dialog.set_path(&file, window, cx))
+    });
+    ui.click(cx, "import-next");
+    ui.click(cx, "import-next");
+
+    let Step::CsvSummary(summary) = dialog.read_with(cx, |dialog, _| dialog.step().clone()) else {
+        panic!("no summary");
+    };
+
+    assert_eq!(summary.keys_linked, 0);
+    assert_eq!(
+        (
+            summary.keys_created,
+            summary.keys_reused,
+            summary.key_rows_skipped
+        ),
+        (0, 0, 2)
+    );
+    assert_eq!(summary.skipped, 1);
+    assert_eq!(summary.added, 1);
+    assert_eq!(summary.errors.len(), 1);
+    assert_eq!(
+        core.keys_list().unwrap().len(),
+        0,
+        "orphan key after rejected row"
     );
 }

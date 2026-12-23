@@ -179,7 +179,7 @@ pub fn panel_host_id(id: Uuid) -> SharedString {
 /// The title of a card: the address in the OpenSSH form, or "Hashed host".
 pub fn card_title(view: &KnownHostView) -> String {
     if view.hashed {
-        strings::HASHED_HOST.to_owned()
+        crate::language::label(strings::HASHED_HOST).to_owned()
     } else {
         view.display_address
             .clone()
@@ -195,7 +195,7 @@ pub fn card_subtitle(view: &KnownHostView) -> String {
 /// The port of the details panel: hashed entries keep it inside the hash.
 pub fn port_text(view: &KnownHostView) -> String {
     if view.hashed {
-        strings::HASHED_PORT.to_owned()
+        crate::language::label(strings::HASHED_PORT).to_owned()
     } else {
         view.port.unwrap_or(22).to_string()
     }
@@ -311,8 +311,10 @@ impl Focusable for KnownHostsScreen {
 
 impl KnownHostsScreen {
     pub fn new(state: Entity<AppState>, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let search =
-            cx.new(|cx| InputState::new(window, cx).placeholder(strings::SEARCH_PLACEHOLDER));
+        let search = cx.new(|cx| {
+            InputState::new(window, cx)
+                .placeholder(crate::language::label(strings::SEARCH_PLACEHOLDER))
+        });
         let search_subscription = cx.subscribe_in(
             &search,
             window,
@@ -564,7 +566,11 @@ impl KnownHostsScreen {
             return;
         };
         cx.write_to_clipboard(ClipboardItem::new_string(fingerprint));
-        crate::shell::show_toast(strings::FINGERPRINT_COPIED, window, cx);
+        crate::shell::show_toast(
+            crate::language::label(strings::FINGERPRINT_COPIED),
+            window,
+            cx,
+        );
     }
 
     /// Remove (10.1): asks first, then removes and offers Undo.
@@ -595,7 +601,7 @@ impl KnownHostsScreen {
         });
         if let Err(error) = removed {
             tracing::warn!(code = error.code(), "known host not removed");
-            crate::shell::show_toast(strings::REMOVE_FAILED, window, cx);
+            crate::shell::show_toast(crate::language::label(strings::REMOVE_FAILED), window, cx);
             return;
         }
         if self.selected == Some(id) {
@@ -616,9 +622,9 @@ impl KnownHostsScreen {
         self.reload(cx);
         let screen = cx.entity().downgrade();
         crate::shell::show_toast(
-            Toast::new(strings::REMOVED).action_with_id(
+            Toast::new(crate::language::label(strings::REMOVED)).action_with_id(
                 "toast-undo",
-                crate::i18n::notifications::UNDO,
+                crate::language::label(crate::i18n::notifications::UNDO),
                 move |window, cx| {
                     let _ = screen.update(cx, |screen, cx| screen.undo_remove(window, cx));
                 },
@@ -631,7 +637,7 @@ impl KnownHostsScreen {
     /// Undo of the last removal: the entry comes back under its record id.
     pub fn undo_remove(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(undo) = self.undo.take() else {
-            crate::shell::show_toast(strings::UNDO_FAILED, window, cx);
+            crate::shell::show_toast(crate::language::label(strings::UNDO_FAILED), window, cx);
             return;
         };
         let (core, vault_id) = {
@@ -648,7 +654,7 @@ impl KnownHostsScreen {
             Ok(_) => tracing::info!("known host removal undone"),
             Err(error) => {
                 tracing::warn!(code = error.code(), "undo of known host removal failed");
-                crate::shell::show_toast(strings::UNDO_FAILED, window, cx);
+                crate::shell::show_toast(crate::language::label(strings::UNDO_FAILED), window, cx);
             }
         }
         self.reload(cx);
@@ -698,8 +704,8 @@ impl KnownHostsScreen {
                     .map_err(|_| tracing::warn!("known hosts file not written"))
             });
         let message = match written {
-            Ok(()) => strings::EXPORTED,
-            Err(()) => strings::EXPORT_FAILED,
+            Ok(()) => crate::language::label(strings::EXPORTED),
+            Err(()) => crate::language::label(strings::EXPORT_FAILED),
         };
         crate::shell::show_toast(message, window, cx);
     }

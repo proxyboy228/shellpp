@@ -1350,3 +1350,95 @@ fn a_removed_host_is_named_and_an_export_leaves_its_name_out() {
             .all(|data| data.get("host_names").is_none())
     );
 }
+
+#[test]
+fn vault_filters_round_trip_without_local_preferences_or_silent_truncation() {
+    let source = first_run();
+    let save_filter = |data: Value| {
+        source.core.host_filter_save(RecordInput {
+            vault_id: source.vault_id,
+            record_id: None,
+            data: data.as_object().unwrap().clone(),
+        })
+    };
+    for i in 0..26 {
+        save_filter(json!({"name":format!("filter-{i}"),"text":"is:all","tags":["prod"]})).unwrap();
+    }
+    for bad in [
+        json!({"name":"x","text":"a","tags":[],"path":"local"}),
+        json!({"name":"x","text":"","tags":[]}),
+        json!({"name":"x","text":"a","tags":["ya\n"]}),
+        json!({"name":"x","text":"a".repeat(1025),"tags":[]}),
+        json!({"name":"x","text":"","tags":["prod","PROD"]}),
+        json!({"name":"x","text":"","tags":["БОЙ","бой"]}),
+    ] {
+        assert!(save_filter(bad).is_err());
+    }
+    save_filter(json!({"name":"literal","text":source.vault_id.to_string(),"tags":["БОЙ"]}))
+        .unwrap();
+    source
+        .core
+        .save_device_preference("sftp_recovery_v1", json!(["device-private-only"]))
+        .unwrap();
+    let exported = source.core.data_export(DataExportInput::default()).unwrap();
+    assert!(
+        !exported
+            .text
+            .expose_secret()
+            .contains("device-private-only")
+    );
+    let target = first_run();
+    import(&target.core, &exported.text, None);
+    let filters = target.core.host_filters(target.vault_id).unwrap();
+    assert_eq!(filters.len(), 27);
+    assert_eq!(
+        filters
+            .iter()
+            .filter(|(_, f)| f.text == "is:all" && f.tags == ["prod"])
+            .count(),
+        26
+    );
+    assert!(
+        filters
+            .iter()
+            .any(|(_, f)| f.text == source.vault_id.to_string() && f.tags == ["БОЙ"])
+    );
+}
+
+#[test]
+fn vault_filter_conflict_copy_stays_visible_and_reimport_is_idempotent() {
+    let s = first_run();
+    let save = |record_id, text: &str| {
+        s.core
+            .host_filter_save(RecordInput {
+                vault_id: s.vault_id,
+                record_id,
+                data: json!({"name":"я".repeat(48),"text":text,"tags":[]})
+                    .as_object()
+                    .unwrap()
+                    .clone(),
+            })
+            .unwrap()
+    };
+    let id = save(None, "before");
+    let first = s.core.data_export(DataExportInput::default()).unwrap();
+    let snapshot = s.core.host_filters(s.vault_id).unwrap().remove(0).1;
+    save(Some(id), "after");
+    assert!(
+        s.core
+            .host_filter_delete_if_unchanged(s.vault_id, id, &snapshot)
+            .is_err()
+    );
+    assert_eq!(import(&s.core, &first.text, None).conflicts, 1);
+    assert_eq!(import(&s.core, &first.text, None).conflicts, 0);
+    let list = s.core.host_filters(s.vault_id).unwrap();
+    assert_eq!(list.len(), 2);
+    assert!(
+        list.iter()
+            .any(|(_, f)| f.text == "before" && f.name.chars().count() == 48)
+    );
+    let next = s.core.data_export(DataExportInput::default()).unwrap();
+    let t = first_run();
+    assert!(import(&t.core, &next.text, None).refused.is_empty());
+    assert_eq!(t.core.host_filters(t.vault_id).unwrap().len(), 2);
+}

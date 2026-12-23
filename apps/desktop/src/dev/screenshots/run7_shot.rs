@@ -354,10 +354,17 @@ pub async fn reach(
         }
         ShotState::SyncReview => {
             let state = _state.clone();
-            cx.update_window(handle, move |_, window, cx| {
-                crate::sync_ui::open_review(state, window, cx);
-            })
-            .map_err(|_| ScreenshotError::WindowClosed)?;
+            cx.update(|cx| add_duplicate(&state, cx));
+            settle(cx, handle).await?;
+            let populated = cx
+                .update_window(handle, move |_, window, cx| {
+                    let dialog = crate::sync_ui::open_review(state, window, cx);
+                    !dialog.read(cx).duplicates.is_empty()
+                })
+                .map_err(|_| ScreenshotError::WindowClosed)?;
+            if !populated {
+                return Err(failed(shot, "no duplicates in Review sync"));
+            }
             settle(cx, handle).await
         }
         ShotState::HostsDuplicates | ShotState::SyncDuplicates => {

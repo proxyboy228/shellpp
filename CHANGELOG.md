@@ -6,6 +6,19 @@ the release workflow takes the section whose heading names the tag's
 version (`docs/release.md`). The Android app has versions of its own
 ([docs/mobile/](docs/mobile/README.md)).
 
+## [Unreleased]
+
+- See a new output indicator on background terminal tabs.
+- Pin or mark a tab, move live terminal tabs between windows, reopen a closed layout, close other terminals with confirmation, maximize one pane, swap panes and reset their sizes. On Windows, drag terminals between windows or drag a tab out to detach it.
+- Search terminal output with `case:`, `word:` and `re:`. Use `literal:` to search for a prefix itself. Inspect HTTP and HTTPS links, save terminal output as plain text, or enable long-command alerts for shells that emit OSC 133 markers. Multiline broadcast paste lists the destinations and cancels if they change.
+- Combine host filters such as `group:prod user:deploy port:22 tag:web`. Save a filter on the device or in the personal vault, preview bulk edits, and compare duplicate hosts before merging. Vault filters sync and export with other host data. Older clients cannot display vault filters and skip them when importing JSON.
+- Use Ctrl+Shift+P to find commands and settings. Choose the theme, language, zoom, list density and session restore mode. **Offer restore** remains the default. **Layout only** restores tabs without starting SSH connections or local shells.
+- Review interrupted SSH sessions and see which have reconnected or still need input. Open the corresponding SFTP queues from the recovery summary.
+- Use SFTP path entry, folder bookmarks, linked browsing, batch rename and a remote text editor. Prioritize transfers and retry failed jobs together. Eligible file and folder transfers between the computer and one SFTP server can be recovered for seven days, including after an app restart. Continuing checks the source file and the copied bytes. Folder recovery asks before merging and skips identical files.
+- Duplicate snippets as drafts, filter results, copy output, stop queued work and retry failed targets with confirmation.
+- **Android:** search terminal scrollback, jump to the latest output, customize two key rows when space allows, and combine host filters. See which SSH sessions recovered or need input after returning to the app or changing networks. Android 13 and later offer System, English and Russian language settings. Version reporting uses the Android app version.
+- **Distribution:** check that the signed desktop and server assets are present before creating a draft, then verify anonymous downloads after publication. Build a local amd64 Debian package from the Linux archive.
+
 ## [1.0.0-rc.2]
 
 - **Desktop:** import SSH hosts from a Termix JSON export, with a preview

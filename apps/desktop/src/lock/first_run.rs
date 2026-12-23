@@ -201,7 +201,7 @@ impl FirstRunScreen {
         let shown = (self.password_checked && short && fields.password_chars > 0)
             || (self.submit_attempted && short)
             || self.core_too_short;
-        shown.then_some(strings::TOO_SHORT)
+        shown.then_some(crate::language::label(strings::TOO_SHORT))
     }
 
     /// The message under the second field, if any.
@@ -212,7 +212,7 @@ impl FirstRunScreen {
             && fields.repeat_chars > 0
             && (self.repeat_checked || fields.repeat_chars >= fields.password_chars))
             || (differs && self.submit_attempted);
-        shown.then_some(strings::PASSWORDS_DIFFER)
+        shown.then_some(crate::language::label(strings::PASSWORDS_DIFFER))
     }
 
     /// "Create vault" is enabled: at least 8 characters, both fields match.
@@ -262,7 +262,7 @@ impl FirstRunScreen {
                     }
                     Err(error) => {
                         tracing::warn!(code = error.code(), "first run failed");
-                        this.error = Some(strings::FAILED.into());
+                        this.error = Some(crate::language::label(strings::FAILED).into());
                     }
                 }
                 cx.notify();
@@ -326,7 +326,7 @@ impl FirstRunScreen {
             .child(
                 Switch::new("first-run-remember")
                     .checked(self.remember)
-                    .label(strings::REMEMBER_DEVICE)
+                    .label(crate::language::label(strings::REMEMBER_DEVICE))
                     .disabled(self.busy)
                     .on_click(cx.listener(|this, checked: &bool, _, cx| {
                         this.set_remember(*checked, cx);
@@ -334,7 +334,7 @@ impl FirstRunScreen {
             )
             .child(hint_line(
                 "first-run-remember-hint",
-                strings::REMEMBER_DEVICE_HINT,
+                crate::language::label(strings::REMEMBER_DEVICE_HINT),
                 cx,
             ))
     }
@@ -350,7 +350,11 @@ impl Render for FirstRunScreen {
         let repeat_error = self.repeat_error(cx);
         let password_below = match password_error {
             Some(error) => error_line("first-run-password-error", error, cx),
-            None => hint_line("first-run-min-length", strings::TOO_SHORT, cx),
+            None => hint_line(
+                "first-run-min-length",
+                crate::language::label(strings::TOO_SHORT),
+                cx,
+            ),
         };
         let create = Button::new("first-run-create")
             .accent_colors()
@@ -359,9 +363,9 @@ impl Render for FirstRunScreen {
             .h(metrics::HEIGHT_CONTROL)
             .rounded(metrics::to_px(metrics::RADIUS_CONTROL, cx))
             .label(if self.busy {
-                strings::WORKING
+                crate::language::label(strings::WORKING)
             } else {
-                strings::CREATE_VAULT
+                crate::language::label(strings::CREATE_VAULT)
             })
             .focus_ring(false)
             .focus_ring_visible(surface, cx)
@@ -371,7 +375,9 @@ impl Render for FirstRunScreen {
             "first-run-restore-sync",
             crate::hosts::controls::ControlKind::Ghost,
         )
-        .label(crate::sync_ui::strings::RESTORE_FROM_SYNC)
+        .label(crate::language::label(
+            crate::sync_ui::strings::RESTORE_FROM_SYNC,
+        ))
         .on_click({
             let state = self.state.clone();
             move |_, window, cx| {
@@ -390,7 +396,11 @@ impl Render for FirstRunScreen {
             // account instead of creating a vault; on the app name's line,
             // so the card keeps its height and the tagline its one line
             // (960 x 600, run 12).
-            .child(heading_with(strings::FIRST_RUN_TAGLINE, restore, cx))
+            .child(heading_with(
+                crate::language::label(strings::FIRST_RUN_TAGLINE),
+                restore,
+                cx,
+            ))
             .when_some(archived, |this, name| {
                 this.child(notice(
                     "first-run-archived",
@@ -401,7 +411,7 @@ impl Render for FirstRunScreen {
             })
             .child(
                 password_field(
-                    strings::MASTER_PASSWORD,
+                    crate::language::label(strings::MASTER_PASSWORD),
                     &self.password,
                     "first-run-password",
                     password_error.is_some(),
@@ -414,7 +424,7 @@ impl Render for FirstRunScreen {
             )
             .child(
                 password_field(
-                    strings::REPEAT_PASSWORD,
+                    crate::language::label(strings::REPEAT_PASSWORD),
                     &self.repeat,
                     "first-run-repeat",
                     repeat_error.is_some(),
@@ -430,7 +440,7 @@ impl Render for FirstRunScreen {
             .child(notice(
                 "first-run-warning",
                 NoticeKind::Warning,
-                strings::FIRST_RUN_WARNING,
+                crate::language::label(strings::FIRST_RUN_WARNING),
                 cx,
             ))
             .when(available, |this| this.child(self.render_remember(cx)))

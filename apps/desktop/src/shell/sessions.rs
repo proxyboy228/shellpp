@@ -257,6 +257,16 @@ impl SessionTabs {
         self.tabs.iter().position(|tab| tab.id == id)
     }
 
+    pub(super) fn move_to(&mut self, id: SessionId, anchor: SessionId) {
+        if let (Some(from), Some(to)) = (self.position(id), self.position(anchor)) {
+            let tab = self.tabs.remove(from);
+            self.tabs.insert(to, tab);
+        }
+    }
+    pub(super) fn group_pinned(&mut self, pinned: &std::collections::HashSet<SessionId>) {
+        self.tabs.sort_by_key(|t| !pinned.contains(&t.id));
+    }
+
     /// Adds a tab at the right end and returns its id.
     pub fn open(&mut self, request: SessionRequest) -> SessionId {
         self.open_at(self.tabs.len(), request)
@@ -369,6 +379,16 @@ mod tests {
             .map(|_| tabs.open(SessionRequest::new(SessionKind::Local)))
             .collect();
         (tabs, ids)
+    }
+
+    #[test]
+    fn fifty_tabs_keep_stable_order_with_pins() {
+        let (mut tabs, ids) = tabs(50);
+        tabs.group_pinned(&[ids[49], ids[23]].into_iter().collect());
+        assert_eq!(tabs.position(ids[23]), Some(0));
+        assert_eq!(tabs.position(ids[49]), Some(1));
+        assert_eq!(tabs.position(ids[0]), Some(2));
+        assert_eq!(tabs.close(ids[0]), Some(ids[49]));
     }
 
     #[test]

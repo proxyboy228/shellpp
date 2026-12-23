@@ -159,7 +159,7 @@ impl GenerationBlock {
             address
         };
         let Ok((host, _)) = generate::destination_of(&address) else {
-            self.key_note = Some(strings::GENERATION_KEY_ADDRESS);
+            self.key_note = Some(crate::language::label(strings::GENERATION_KEY_ADDRESS));
             cx.notify();
             return;
         };
@@ -173,9 +173,9 @@ impl GenerationBlock {
             let saved = work.await;
             let _ = this.update(cx, |this, cx| {
                 this.key_note = Some(match (saved, adding) {
-                    (true, true) => strings::GENERATION_KEY_SAVED,
-                    (true, false) => strings::GENERATION_KEY_REMOVED,
-                    (false, _) => strings::GENERATION_KEY_FAILED,
+                    (true, true) => crate::language::label(strings::GENERATION_KEY_SAVED),
+                    (true, false) => crate::language::label(strings::GENERATION_KEY_REMOVED),
+                    (false, _) => crate::language::label(strings::GENERATION_KEY_FAILED),
                 });
                 cx.notify();
             });
@@ -215,7 +215,10 @@ impl Render for GenerationBlock {
                         h_flex()
                             .justify_between()
                             .gap(metrics::SPACE_3)
-                            .child(super::label(strings::GENERATION, cx))
+                            .child(super::label(
+                                crate::language::label(strings::GENERATION),
+                                cx,
+                            ))
                             .child(
                                 Switch::new("settings-generation-on")
                                     .checked(enabled)
@@ -224,11 +227,14 @@ impl Render for GenerationBlock {
                                     })),
                             ),
                     )
-                    .child(widgets::caption(strings::GENERATION_HINT, cx)),
+                    .child(widgets::caption(
+                        crate::language::label(strings::GENERATION_HINT),
+                        cx,
+                    )),
             )
             .when(enabled, |this| {
                 this.child(Self::field(
-                    strings::GENERATION_URL,
+                    crate::language::label(strings::GENERATION_URL),
                     widgets::text_input(
                         &self.url,
                         "settings-generation-url",
@@ -236,11 +242,12 @@ impl Render for GenerationBlock {
                         window,
                         cx,
                     ),
-                    self.url_invalid.then_some(strings::GENERATION_URL_INVALID),
+                    self.url_invalid
+                        .then_some(crate::language::label(strings::GENERATION_URL_INVALID)),
                     cx,
                 ))
                 .child(Self::field(
-                    strings::GENERATION_MODEL,
+                    crate::language::label(strings::GENERATION_MODEL),
                     widgets::text_input(
                         &self.model,
                         "settings-generation-model",
@@ -252,7 +259,7 @@ impl Render for GenerationBlock {
                     cx,
                 ))
                 .child(Self::field(
-                    strings::GENERATION_KEY,
+                    crate::language::label(strings::GENERATION_KEY),
                     h_flex()
                         .w_full()
                         .gap(metrics::SPACE_2)
@@ -268,7 +275,7 @@ impl Render for GenerationBlock {
                                 "settings-generation-key-save",
                                 ControlKind::Neutral,
                             )
-                            .label(strings::GENERATION_KEY_SAVE)
+                            .label(crate::language::label(strings::GENERATION_KEY_SAVE))
                             .on_click(cx.listener(
                                 |this, _: &ClickEvent, window, cx| this.save_key(window, cx),
                             )),
@@ -277,7 +284,8 @@ impl Render for GenerationBlock {
                     cx,
                 ))
                 .child(widgets::caption(
-                    self.key_note.unwrap_or(strings::GENERATION_KEY_HINT),
+                    self.key_note
+                        .unwrap_or(crate::language::label(strings::GENERATION_KEY_HINT)),
                     cx,
                 ))
             })

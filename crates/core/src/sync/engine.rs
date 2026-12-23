@@ -786,22 +786,17 @@ pub fn apply_page(
                 // run 9). A replay of a version this device superseded
                 // changes nothing.
                 if fork || result.effects.conflicts > copies {
-                    let previous = RecordRow {
-                        revision: local.revision.max(row.revision),
-                        synced_revision: row.revision,
-                        server_seq: row.server_seq,
-                        envelope: row.envelope.clone(),
-                        base_envelope: Some(row.envelope.clone()),
-                        ..local.clone()
+                    // Rule 0 keeps the local bytes, including fields unknown
+                    // to this client. Only the new sync base is the fork.
+                    let Some(mut resealed) =
+                        vault::reseal_row(&mut session.ring, &local, &now_text)?
+                    else {
+                        result.effects.integrity_warnings += 1;
+                        continue;
                     };
-                    let resealed = vault::seal_row(
-                        &mut session.ring,
-                        local.class,
-                        local.record_id,
-                        &local_payload,
-                        Some(&previous),
-                        &now_text,
-                    )?;
+                    resealed.synced_revision = row.revision;
+                    resealed.server_seq = row.server_seq;
+                    resealed.base_envelope = Some(row.envelope.clone());
                     result.effects.put(resealed);
                     result.effects.repush = true;
                 }

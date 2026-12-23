@@ -82,6 +82,9 @@ pub const EXPORT_SELECT_ALL: &str = "Select all";
 
 /// "3 selected".
 pub fn export_selected(count: usize) -> String {
+    if crate::language::russian_ui() {
+        return format!("Выбрано: {count}");
+    }
     format!("{count} selected")
 }
 pub const EXPORT_HOSTS_HINT: &str = "Hosts sign in with their saved credentials; a host whose key \
@@ -139,6 +142,11 @@ pub const CANCEL: &str = "Cancel";
 
 /// The first line of the Remove confirmation.
 pub fn remove_body(label: &str) -> String {
+    if crate::language::russian_ui() {
+        return format!(
+            "Удалить ключ «{label}»? В течение нескольких секунд удаление можно отменить."
+        );
+    }
     format!("Remove the key \u{201c}{label}\u{201d}? Undo is offered for a few seconds.")
 }
 
@@ -197,6 +205,13 @@ pub const FILE_TOO_LARGE: &str = "The file is too large for a key.";
 
 /// The format of a key the import form recognized.
 pub fn format_text(format: &str, encrypted: bool) -> String {
+    if crate::language::russian_ui() {
+        return if encrypted {
+            format!("{format}, защищён парольной фразой")
+        } else {
+            format.to_owned()
+        };
+    }
     if encrypted {
         format!("{format}, protected by a passphrase")
     } else {
@@ -207,6 +222,19 @@ pub fn format_text(format: &str, encrypted: bool) -> String {
 /// Why a text cannot be imported (the type "unknown", UI 7.2): the
 /// meaning of the core's [`KeyProblem`].
 pub fn problem(problem: &KeyProblem) -> String {
+    if crate::language::russian_ui() {
+        return match problem {
+KeyProblem::NotAKey=>"Ожидается закрытый ключ в формате OpenSSH, PEM или PuTTY .ppk.".into(),
+KeyProblem::PublicKey=>"Это открытый ключ. Импортируйте закрытый ключ из одноимённого файла без расширения .pub.".into(),
+KeyProblem::Damaged=>"Ключ повреждён или неполон.".into(),
+KeyProblem::Algorithm(algorithm) if algorithm.is_empty()=>"Тип ключа не поддерживается.".into(),
+KeyProblem::Algorithm(algorithm)=>format!("Тип ключа {algorithm} не поддерживается."),
+KeyProblem::RsaTooSmall=>"Минимальная длина ключа RSA — 2048 бит.".into(),
+KeyProblem::Cipher(cipher)=>format!("Шифрование ключа {cipher} не поддерживается."),
+KeyProblem::KdfTooExpensive=>"Для проверки парольной фразы требуется больше ресурсов, чем разрешено.".into(),
+KeyProblem::PassphraseNeeded=>"Ключ защищён парольной фразой.".into(),
+KeyProblem::WrongPassphrase=>"Неверная парольная фраза ключа.".into(),};
+    }
     match problem {
         KeyProblem::NotAKey => "This is not a private key in a supported format \
              (OpenSSH, PEM or PuTTY .ppk)."
@@ -237,7 +265,7 @@ pub fn problem(problem: &KeyProblem) -> String {
 
 /// The reason under an invalid field of the Keychain's forms.
 pub fn reason(field: &str, reason: ValidationReason) -> &'static str {
-    match (field, reason) {
+    crate::language::label(match (field, reason) {
         ("label", ValidationReason::Required) => "Enter a label.",
         ("label", ValidationReason::TooLong) => "Use at most 256 characters.",
         ("private_key", ValidationReason::Required) => "Paste a key, choose a file or drop one.",
@@ -252,5 +280,5 @@ pub fn reason(field: &str, reason: ValidationReason) -> &'static str {
         ("passphrase", _) => "The passphrase does not open this key.",
         ("passphrase_repeat", _) => "The passphrases do not match.",
         _ => crate::panels::strings::reason(field, reason),
-    }
+    })
 }

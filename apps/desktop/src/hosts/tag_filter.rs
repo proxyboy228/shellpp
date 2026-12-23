@@ -162,8 +162,10 @@ impl Focusable for TagFilterMenu {
 impl TagFilterMenu {
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
         bind_keys(cx);
-        let search =
-            cx.new(|cx| InputState::new(window, cx).placeholder(strings::TAG_SEARCH_PLACEHOLDER));
+        let search = cx.new(|cx| {
+            InputState::new(window, cx)
+                .placeholder(crate::language::label(strings::TAG_SEARCH_PLACEHOLDER))
+        });
         let subscription = cx.subscribe_in(
             &search,
             window,
@@ -326,9 +328,9 @@ impl Render for TagFilterMenu {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let visible = self.visible_options(cx);
         let empty_text = if self.options.is_empty() {
-            Some(strings::TAG_NONE)
+            Some(crate::language::label(strings::TAG_NONE))
         } else if visible.is_empty() {
-            Some(strings::TAG_NO_MATCH)
+            Some(crate::language::label(strings::TAG_NO_MATCH))
         } else {
             None
         };
@@ -338,7 +340,7 @@ impl Render for TagFilterMenu {
             .collect();
         let theme = cx.theme();
         let clear = ControlButton::new("tag-filter-clear", ControlKind::Ghost)
-            .label(strings::TAG_CLEAR)
+            .label(crate::language::label(strings::TAG_CLEAR))
             .disabled(self.selected.is_empty())
             .on_click(cx.listener(|_, _, _, cx| cx.emit(TagFilterEvent::Clear)));
         v_flex()

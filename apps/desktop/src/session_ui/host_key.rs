@@ -95,24 +95,24 @@ fn key_rows(key: &HostKeyInfo, cx: &App) -> impl IntoElement {
     v_flex()
         .gap(metrics::SPACE_3)
         .child(dialog::key_row(
+            "host-key-fingerprint",
+            crate::language::label(strings::HOST_KEY_FINGERPRINT),
+            key.fingerprint.clone(),
+            true,
+            cx,
+        ))
+        .child(dialog::key_row(
             "host-key-address",
-            strings::HOST_KEY_ADDRESS,
+            crate::language::label(strings::HOST_KEY_ADDRESS),
             key.address.clone(),
             false,
             cx,
         ))
         .child(dialog::key_row(
             "host-key-type",
-            strings::HOST_KEY_TYPE,
+            crate::language::label(strings::HOST_KEY_TYPE),
             key.key_type.clone(),
             false,
-            cx,
-        ))
-        .child(dialog::key_row(
-            "host-key-fingerprint",
-            strings::HOST_KEY_FINGERPRINT,
-            key.fingerprint.clone(),
-            true,
             cx,
         ))
 }
@@ -128,7 +128,7 @@ fn warning(id: &'static str, text: String, cx: &App) -> impl IntoElement {
         .items_start()
         .gap(metrics::SPACE_2)
         .px(metrics::SPACE_3)
-        .py(metrics::SPACE_3)
+        .py(metrics::SPACE_1)
         .rounded(metrics::RADIUS_CONTROL)
         .bg(theme::tokens(cx).danger_subtle.hsla())
         .child(
@@ -158,34 +158,49 @@ fn unknown<T: AnswersHostKey>(
         .child(
             v_flex()
                 .gap(metrics::SPACE_2)
-                .child(dialog::title(strings::UNKNOWN_TITLE, cx))
+                .child(dialog::title(
+                    crate::language::label(strings::UNKNOWN_TITLE),
+                    cx,
+                ))
                 .child(dialog::body(strings::unknown_text(&key.address), cx)),
         )
-        .child(key_rows(key, cx))
-        .child(dialog::buttons([
-            dialog::button("host-key-cancel", strings::CANCEL, Kind::Neutral, true, cx)
-                .on_click(cx.listener(reply::<T>(HostKeyReply::Cancel)))
-                .into_any_element(),
-            dialog::button(
-                "host-key-once",
-                strings::CONNECT_ONCE,
-                Kind::Neutral,
-                true,
-                cx,
-            )
-            .on_click(cx.listener(reply::<T>(HostKeyReply::ConnectOnce)))
-            .into_any_element(),
-            dialog::button(
-                "host-key-accept",
-                strings::ACCEPT_AND_SAVE,
-                Kind::Accent,
-                true,
-                cx,
-            )
-            .on_click(cx.listener(reply::<T>(HostKeyReply::AcceptAndSave)))
-            .into_any_element(),
-        ]));
-    dialog::frame("host-key-unknown", focus, content, cx)
+        .child(key_rows(key, cx));
+    let content = div()
+        .id("host-key-scroll")
+        .min_h_0()
+        .overflow_y_scroll()
+        .child(content);
+    let footer = dialog::buttons([
+        dialog::button(
+            "host-key-cancel",
+            crate::language::label(strings::CANCEL),
+            Kind::Neutral,
+            true,
+            cx,
+        )
+        .on_click(cx.listener(reply::<T>(HostKeyReply::Cancel)))
+        .into_any_element(),
+        dialog::button(
+            "host-key-once",
+            crate::language::label(strings::CONNECT_ONCE),
+            Kind::Neutral,
+            true,
+            cx,
+        )
+        .on_click(cx.listener(reply::<T>(HostKeyReply::ConnectOnce)))
+        .into_any_element(),
+        dialog::button(
+            "host-key-accept",
+            crate::language::label(strings::ACCEPT_AND_SAVE),
+            Kind::Accent,
+            true,
+            cx,
+        )
+        .on_click(cx.listener(reply::<T>(HostKeyReply::AcceptAndSave)))
+        .into_any_element(),
+    ])
+    .flex_none();
+    dialog::frame_with_footer("host-key-unknown", focus, content, Some(footer), cx)
         .on_action(cx.listener(|this, _: &Confirm, _, cx| {
             this.answer_host_key(HostKeyReply::AcceptAndSave, cx)
         }))
@@ -213,8 +228,11 @@ fn changed<T: AnswersHostKey>(
         SharedString::from(format!("{} ({})", key.fingerprint, key.key_type))
     };
     let content = v_flex()
-        .gap(metrics::SPACE_4)
-        .child(dialog::title(strings::CHANGED_TITLE, cx).text_color(cx.theme().danger))
+        .gap(metrics::rpx(2.))
+        .child(
+            dialog::title(crate::language::label(strings::CHANGED_TITLE), cx)
+                .text_color(cx.theme().danger),
+        )
         .child(warning(
             "host-key-changed-warning",
             strings::changed_text(&key.address),
@@ -222,53 +240,68 @@ fn changed<T: AnswersHostKey>(
         ))
         .child(
             v_flex()
-                .gap(metrics::SPACE_3)
-                .child(dialog::key_row(
-                    "host-key-address",
-                    strings::HOST_KEY_ADDRESS,
-                    key.address.clone(),
-                    false,
-                    cx,
-                ))
+                .gap(metrics::SPACE_1)
                 .child(dialog::key_row(
                     "host-key-old",
-                    strings::CHANGED_OLD,
+                    crate::language::label(strings::CHANGED_OLD),
                     old,
                     true,
                     cx,
                 ))
                 .child(dialog::key_row(
                     "host-key-new",
-                    strings::CHANGED_NEW,
+                    crate::language::label(strings::CHANGED_NEW),
                     new,
                     true,
                     cx,
+                ))
+                .child(dialog::key_row(
+                    "host-key-address",
+                    crate::language::label(strings::HOST_KEY_ADDRESS),
+                    key.address.clone(),
+                    false,
+                    cx,
                 )),
         )
-        .child(dialog::body(strings::CHANGED_HINT, cx))
-        .child(dialog::buttons([
-            // The first focus stop: the dialog opens with the focus here.
-            dialog::button("host-key-cancel", strings::CANCEL, Kind::Neutral, true, cx)
-                .on_click(cx.listener(reply::<T>(HostKeyReply::Cancel)))
-                .into_any_element(),
-            // A click, or Space after Tab; Enter on it does nothing.
-            div()
-                .key_context(REPLACE_CONTEXT)
-                .on_action(|_: &EnterOnReplace, _, _| {})
-                .child(
-                    dialog::button(
-                        "host-key-replace",
-                        strings::REPLACE_KEY,
-                        Kind::Danger,
-                        true,
-                        cx,
-                    )
-                    .on_click(cx.listener(reply::<T>(HostKeyReply::Replace))),
+        .child(dialog::body(
+            crate::language::label(strings::CHANGED_HINT),
+            cx,
+        ));
+    let content = div()
+        .id("host-key-scroll")
+        .min_h_0()
+        .overflow_y_scroll()
+        .child(content);
+    let footer = dialog::buttons([
+        // The first focus stop: the dialog opens with the focus here.
+        dialog::button(
+            "host-key-cancel",
+            crate::language::label(strings::CANCEL),
+            Kind::Neutral,
+            true,
+            cx,
+        )
+        .on_click(cx.listener(reply::<T>(HostKeyReply::Cancel)))
+        .into_any_element(),
+        // A click, or Space after Tab; Enter on it does nothing.
+        div()
+            .key_context(REPLACE_CONTEXT)
+            .on_action(|_: &EnterOnReplace, _, _| {})
+            .child(
+                dialog::button(
+                    "host-key-replace",
+                    crate::language::label(strings::REPLACE_KEY),
+                    Kind::Danger,
+                    true,
+                    cx,
                 )
-                .into_any_element(),
-        ]));
+                .on_click(cx.listener(reply::<T>(HostKeyReply::Replace))),
+            )
+            .into_any_element(),
+    ])
+    .flex_none();
     // Enter never replaces the key: on the dialog and on Cancel it cancels.
-    dialog::frame("host-key-changed", focus, content, cx)
+    dialog::frame_with_footer("host-key-changed", focus, content, Some(footer), cx)
         .on_action(
             cx.listener(|this, _: &Confirm, _, cx| this.answer_host_key(HostKeyReply::Cancel, cx)),
         )
@@ -292,5 +325,8 @@ pub fn revoked_block(key: &HostKeyInfo, cx: &App) -> impl IntoElement {
             cx,
         ))
         .child(key_rows(key, cx))
-        .child(dialog::body(strings::REVOKED_HINT, cx))
+        .child(dialog::body(
+            crate::language::label(strings::REVOKED_HINT),
+            cx,
+        ))
 }

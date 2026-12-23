@@ -24,6 +24,10 @@ class StickyModifier(private val doubleTapMs: Long = 300) {
         }
     }
 
+    fun reset() {
+        state = State.OFF
+    }
+
     /** A key went out with the modifier: an armed one is used up. */
     fun consume() {
         if (state == State.ARMED) state = State.OFF

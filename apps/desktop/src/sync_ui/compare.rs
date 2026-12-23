@@ -55,7 +55,7 @@ pub type Resolved = Rc<dyn Fn(&mut Window, &mut App)>;
 
 /// The object type as the list names it.
 pub fn type_label(type_name: &str) -> &str {
-    match type_name {
+    crate::language::label(match type_name {
         "host" => "Host",
         "group" => "Group",
         "key" => "Key",
@@ -66,6 +66,7 @@ pub fn type_label(type_name: &str) -> &str {
         "forwarding_rule" => "Forwarding rule",
         "highlight_rule" => "Highlighting rule",
         "workspace" => "Workspace",
+        "host_filter" => crate::language::tr("Host filter", "Фильтр серверов"),
         "history_entry" => "History entry",
         "history_hint_state" => "History hint",
         "connection_log_entry" => "Connection log entry",
@@ -74,8 +75,8 @@ pub fn type_label(type_name: &str) -> &str {
         "vault_meta" => "Vault name",
         "recovery_key" => "Recovery key",
         "terminal_theme" => "Terminal theme",
-        other => other,
-    }
+        other => return other,
+    })
 }
 
 /// Which version a side shows.
@@ -189,12 +190,16 @@ fn device_text(item: &ConflictItem, side: Side) -> String {
         ),
     };
     if this {
-        return strings::VERSION_THIS_DEVICE.to_owned();
+        return crate::language::label(strings::VERSION_THIS_DEVICE).to_owned();
     }
     match (name, id) {
         (Some(name), _) => name.clone(),
-        (None, Some(id)) => format!("{} {}", strings::DEVICE, &id[..id.len().min(8)]),
-        (None, None) => strings::UNKNOWN_DEVICE.to_owned(),
+        (None, Some(id)) => format!(
+            "{} {}",
+            crate::language::label(strings::DEVICE),
+            &id[..id.len().min(8)]
+        ),
+        (None, None) => crate::language::label(strings::UNKNOWN_DEVICE).to_owned(),
     }
 }
 
@@ -215,9 +220,15 @@ fn origin_text(item: &ConflictItem, side: Side) -> String {
 /// longer here (data-model 15). The id suffix and the text.
 fn absent(item: &ConflictItem, side: Side) -> Option<(&'static str, &'static str)> {
     match side {
-        Side::Current if item.current_missing => Some(("missing", strings::MISSING)),
-        Side::Current if item.current_deleted => Some(("deleted", strings::DELETED)),
-        Side::Other if item.losing_deleted => Some(("deleted", strings::DELETED)),
+        Side::Current if item.current_missing => {
+            Some(("missing", crate::language::label(strings::MISSING)))
+        }
+        Side::Current if item.current_deleted => {
+            Some(("deleted", crate::language::label(strings::DELETED)))
+        }
+        Side::Other if item.losing_deleted => {
+            Some(("deleted", crate::language::label(strings::DELETED)))
+        }
         _ => None,
     }
 }
@@ -227,10 +238,10 @@ fn absent(item: &ConflictItem, side: Side) -> Option<(&'static str, &'static str
 pub fn keep_other_note(item: &ConflictItem) -> Option<&'static str> {
     match item.keep_other {
         KeepOther::Replaces => None,
-        KeepOther::KeepsRevocation => Some(strings::KEEPS_REVOCATION),
-        KeepOther::RevokedStays => Some(strings::REVOKED_STAYS),
-        KeepOther::Unsupported => Some(strings::TYPE_NOT_WRITTEN),
-        KeepOther::Unreadable => Some(strings::CURRENT_UNREADABLE),
+        KeepOther::KeepsRevocation => Some(crate::language::label(strings::KEEPS_REVOCATION)),
+        KeepOther::RevokedStays => Some(crate::language::label(strings::REVOKED_STAYS)),
+        KeepOther::Unsupported => Some(crate::language::label(strings::TYPE_NOT_WRITTEN)),
+        KeepOther::Unreadable => Some(crate::language::label(strings::CURRENT_UNREADABLE)),
     }
 }
 
@@ -245,9 +256,9 @@ pub fn same_fields_note(item: &ConflictItem) -> Option<&'static str> {
         return None;
     }
     Some(if current.get("order_key") != other.get("order_key") {
-        strings::ONLY_ORDER_DIFFERS
+        crate::language::label(strings::ONLY_ORDER_DIFFERS)
     } else {
-        strings::SAME_VALUES
+        crate::language::label(strings::SAME_VALUES)
     })
 }
 
@@ -295,8 +306,8 @@ impl CompareDialog {
     /// The head of a side: its name, the device and the time, "Deleted".
     fn side_head(&self, side: Side, cx: &App) -> impl IntoElement {
         let heading = match side {
-            Side::Current => strings::CURRENT_VERSION,
-            Side::Other => strings::OTHER_VERSION,
+            Side::Current => crate::language::label(strings::CURRENT_VERSION),
+            Side::Other => crate::language::label(strings::OTHER_VERSION),
         };
         v_flex()
             .id(SharedString::from(format!("sync-compare-{}", side.key())))
@@ -439,7 +450,10 @@ impl Render for CompareDialog {
                                 type_label(&item.original_type)
                             )),
                     )
-                    .child(widgets::caption(strings::COMPARE_HINT, cx)),
+                    .child(widgets::caption(
+                        crate::language::label(strings::COMPARE_HINT),
+                        cx,
+                    )),
             )
             .child(
                 h_flex()
@@ -464,7 +478,7 @@ impl Render for CompareDialog {
                     .items_start()
                     .child(div().flex_1().min_w_0().child(keep(
                         "sync-keep-this",
-                        strings::KEEP_THIS,
+                        crate::language::label(strings::KEEP_THIS),
                         ConflictChoice::Current,
                     )))
                     .child(
@@ -473,8 +487,12 @@ impl Render for CompareDialog {
                             .min_w_0()
                             .gap(metrics::SPACE_1)
                             .child(
-                                keep("sync-keep-other", strings::KEEP_OTHER, ConflictChoice::Copy)
-                                    .disabled(!item.keep_other.allowed()),
+                                keep(
+                                    "sync-keep-other",
+                                    crate::language::label(strings::KEEP_OTHER),
+                                    ConflictChoice::Copy,
+                                )
+                                .disabled(!item.keep_other.allowed()),
                             )
                             .children(other_note.map(|note| {
                                 div()
@@ -510,7 +528,7 @@ pub fn open(
             .bg(cx.theme().popover)
             .rounded(metrics::RADIUS_OVERLAY)
             .close_button(false)
-            .title(title(strings::COMPARE_TITLE))
+            .title(title(crate::language::label(strings::COMPARE_TITLE)))
             .child(view.clone())
             .footer(super::close_footer("sync-compare-close"))
     });
@@ -556,9 +574,13 @@ pub fn conflict_row(
     let detail = format!(
         "{} · {}: {}",
         type_label(&item.original_type),
-        strings::OTHER_VERSION,
+        crate::language::label(strings::OTHER_VERSION),
         if item.losing_deleted {
-            format!("{}, {}", strings::DELETED, origin_text(item, Side::Other))
+            format!(
+                "{}, {}",
+                crate::language::label(strings::DELETED),
+                origin_text(item, Side::Other)
+            )
         } else {
             origin_text(item, Side::Other)
         }
@@ -629,13 +651,15 @@ impl Render for ConflictsDialog {
             .w_full()
             .gap(metrics::SPACE_1);
         if self.items.is_empty() {
-            return body.child(widgets::caption(strings::NO_CONFLICTS, cx));
+            return body.child(widgets::caption(
+                crate::language::label(strings::NO_CONFLICTS),
+                cx,
+            ));
         }
-        body = body.child(
-            div()
-                .pb(metrics::SPACE_2)
-                .child(widgets::caption(strings::CONFLICTS_HINT, cx)),
-        );
+        body = body.child(div().pb(metrics::SPACE_2).child(widgets::caption(
+            crate::language::label(strings::CONFLICTS_HINT),
+            cx,
+        )));
         for (index, item) in self.items.iter().enumerate() {
             let opened = item.clone();
             let click = cx.listener(move |this, _: &ClickEvent, window, cx| {
@@ -656,7 +680,7 @@ pub fn open_list(
     let dialog = cx.new(|cx| ConflictsDialog::new(state, cx));
     super::open_simple(
         dialog.clone(),
-        strings::CONFLICTS_TITLE,
+        crate::language::label(strings::CONFLICTS_TITLE),
         "sync-conflicts-close",
         window,
         cx,
@@ -668,7 +692,10 @@ pub fn open_list(
 pub fn conflicts_button(state: &Entity<AppState>, count: usize) -> ControlButton {
     let state = state.clone();
     ControlButton::new("sync-conflicts", ControlKind::Neutral)
-        .label(format!("{}: {count}", strings::CONFLICTS))
+        .label(format!(
+            "{}: {count}",
+            crate::language::label(strings::CONFLICTS)
+        ))
         .on_click(move |_, window, cx| {
             window.close_dialog(cx);
             open_list(state.clone(), window, cx);
@@ -696,7 +723,7 @@ pub fn conflict_badge(
 ) -> impl IntoElement {
     conflict_chip(id, state, record_id, cx)
         .px(metrics::SPACE_2)
-        .child(strings::CONFLICT_BADGE)
+        .child(crate::language::label(strings::CONFLICT_BADGE))
         .test_support()
 }
 
@@ -739,7 +766,10 @@ fn conflict_chip(
         .whitespace_nowrap()
         .cursor_pointer()
         .tooltip(|window, cx| {
-            gpui_kit::component::tooltip::Tooltip::new(strings::CONFLICT_TOOLTIP).build(window, cx)
+            gpui_kit::component::tooltip::Tooltip::new(crate::language::label(
+                strings::CONFLICT_TOOLTIP,
+            ))
+            .build(window, cx)
         })
         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
         .on_click(move |_, window, cx| {
@@ -762,7 +792,7 @@ pub fn badge_width(window: &Window, label: &str) -> f32 {
 
 /// The width of the full conflict badge (design px).
 pub fn conflict_badge_width(window: &Window) -> f32 {
-    badge_width(window, strings::CONFLICT_BADGE)
+    badge_width(window, crate::language::label(strings::CONFLICT_BADGE))
 }
 
 /// Whether the badges of a list row's name take their compact form: `room`

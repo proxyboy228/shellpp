@@ -1453,6 +1453,13 @@ pub struct CsvInput {
 
 redacted_debug!(CsvInput);
 
+/// Private key supplied separately from the visible host columns.
+pub struct CsvKey {
+    pub private_key: SecretString,
+    pub passphrase: Option<SecretString>,
+}
+redacted_debug!(CsvKey);
+
 /// What `csv_inspect` found: the settings in effect and the columns.
 #[derive(Clone, PartialEq, Eq, Serialize)]
 pub struct CsvInspection {
@@ -1514,6 +1521,11 @@ pub struct CsvImportSummary {
     pub added: usize,
     /// Existing hosts linked to a key.
     pub keys_linked: usize,
+    /// New keys stored, subsequent links to the same or existing keys,
+    /// and supplied key rows that did not result in a link.
+    pub keys_created: usize,
+    pub keys_reused: usize,
+    pub key_rows_skipped: usize,
     /// Rows that match a host (or an earlier row).
     pub skipped: usize,
     /// Rows not imported: (record number, reason).

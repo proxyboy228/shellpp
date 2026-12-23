@@ -275,11 +275,11 @@ impl ExportDialog {
         let first = Zeroizing::new(self.password.read(cx).value().to_string());
         let second = Zeroizing::new(self.repeat.read(cx).value().to_string());
         let mismatch = match self.format {
-            ExportFormat::Data => strings::PASSWORD_MISMATCH,
-            ExportFormat::OpenSsh => strings::PASSPHRASE_MISMATCH,
+            ExportFormat::Data => crate::language::label(strings::PASSWORD_MISMATCH),
+            ExportFormat::OpenSsh => crate::language::label(strings::PASSPHRASE_MISMATCH),
         };
-        self.password_error =
-            (chars(&first) < MIN_PASSWORD_CHARS).then_some(strings::PASSWORD_TOO_SHORT);
+        self.password_error = (chars(&first) < MIN_PASSWORD_CHARS)
+            .then_some(crate::language::label(strings::PASSWORD_TOO_SHORT));
         self.repeat_error = (self.password_error.is_none() && first != second).then_some(mismatch);
         if self.password_error.is_some() || self.repeat_error.is_some() {
             cx.notify();
@@ -322,7 +322,9 @@ impl ExportDialog {
                 Ok(export) => export,
                 Err(error) => {
                     tracing::warn!(code = error.code(), "data not exported");
-                    let _ = this.update(cx, |dialog, cx| dialog.fail(strings::EXPORT_FAILED, cx));
+                    let _ = this.update(cx, |dialog, cx| {
+                        dialog.fail(crate::language::label(strings::EXPORT_FAILED), cx)
+                    });
                     return;
                 }
             };
@@ -348,7 +350,7 @@ impl ExportDialog {
                     window.close_dialog(cx);
                     crate::shell::show_toast(strings::exported(records), window, cx);
                 }
-                Err(()) => dialog.fail(strings::EXPORT_WRITE_FAILED, cx),
+                Err(()) => dialog.fail(crate::language::label(strings::EXPORT_WRITE_FAILED), cx),
             });
         }));
     }
@@ -377,7 +379,7 @@ impl ExportDialog {
                             files: false,
                             directories: true,
                             multiple: false,
-                            prompt: Some(strings::OPENSSH_CHOOSE.into()),
+                            prompt: Some(crate::language::label(strings::OPENSSH_CHOOSE).into()),
                         })
                     }) else {
                         return;
@@ -419,7 +421,7 @@ impl ExportDialog {
                 }
                 Err(error) => {
                     tracing::warn!(code = error.code(), "openssh files not exported");
-                    dialog.fail(strings::EXPORT_WRITE_FAILED, cx);
+                    dialog.fail(crate::language::label(strings::EXPORT_WRITE_FAILED), cx);
                 }
             });
         }));
@@ -466,7 +468,7 @@ impl Render for ExportDialog {
                         .id("data-export-replace-text")
                         .test_support()
                         .text_size(metrics::FONT_SIZE_BODY)
-                        .child(strings::OPENSSH_REPLACE),
+                        .child(crate::language::label(strings::OPENSSH_REPLACE)),
                 );
         }
         let openssh = self.format == ExportFormat::OpenSsh;
@@ -478,7 +480,7 @@ impl Render for ExportDialog {
                 .gap(metrics::SPACE_1)
                 .child(
                     Radio::new("data-export-format-data")
-                        .label(strings::FORMAT_DATA)
+                        .label(crate::language::label(strings::FORMAT_DATA))
                         .checked(!openssh)
                         .disabled(running)
                         .on_click(cx.listener(|this, _: &bool, _, cx| {
@@ -488,7 +490,7 @@ impl Render for ExportDialog {
                 .when(!trash, |this| {
                     this.child(
                         Radio::new("data-export-format-openssh")
-                            .label(strings::FORMAT_OPENSSH)
+                            .label(crate::language::label(strings::FORMAT_OPENSSH))
                             .checked(openssh)
                             .disabled(running)
                             .on_click(cx.listener(|this, _: &bool, _, cx| {
@@ -499,10 +501,13 @@ impl Render for ExportDialog {
         let mut body = v_flex().w_full().gap(metrics::SPACE_3).child(format);
         if openssh {
             body = body
-                .child(widgets::caption(strings::OPENSSH_HINT, cx))
+                .child(widgets::caption(
+                    crate::language::label(strings::OPENSSH_HINT),
+                    cx,
+                ))
                 .child(
                     Checkbox::new("data-export-keys")
-                        .label(strings::OPENSSH_KEYS)
+                        .label(crate::language::label(strings::OPENSSH_KEYS))
                         .checked(self.include_keys)
                         .disabled(running)
                         .on_click(cx.listener(|this, checked: &bool, _, cx| {
@@ -517,7 +522,7 @@ impl Render for ExportDialog {
                     .gap(metrics::SPACE_1)
                     .child(
                         Checkbox::new("data-export-history")
-                            .label(strings::EXPORT_HISTORY)
+                            .label(crate::language::label(strings::EXPORT_HISTORY))
                             .checked(self.include_history)
                             .disabled(running)
                             .on_click(cx.listener(|this, checked: &bool, _, cx| {
@@ -526,7 +531,7 @@ impl Render for ExportDialog {
                     )
                     .child(
                         Checkbox::new("data-export-connection-log")
-                            .label(strings::EXPORT_CONNECTION_LOG)
+                            .label(crate::language::label(strings::EXPORT_CONNECTION_LOG))
                             .checked(self.include_connection_log)
                             .disabled(running)
                             .on_click(cx.listener(|this, checked: &bool, _, cx| {
@@ -537,9 +542,12 @@ impl Render for ExportDialog {
         }
         if self.secret_asked() {
             let (label, hint) = if openssh {
-                (strings::OPENSSH_PROTECT, None)
+                (crate::language::label(strings::OPENSSH_PROTECT), None)
             } else {
-                (strings::EXPORT_ENCRYPT, Some(strings::EXPORT_ENCRYPT_HINT))
+                (
+                    crate::language::label(strings::EXPORT_ENCRYPT),
+                    Some(crate::language::label(strings::EXPORT_ENCRYPT_HINT)),
+                )
             };
             body = body.child(
                 v_flex()
@@ -558,15 +566,15 @@ impl Render for ExportDialog {
         }
         let (password_label, repeat_label, plain_warning) = if openssh {
             (
-                strings::OPENSSH_PASSPHRASE,
-                strings::OPENSSH_REPEAT,
-                strings::OPENSSH_PLAIN_WARNING,
+                crate::language::label(strings::OPENSSH_PASSPHRASE),
+                crate::language::label(strings::OPENSSH_REPEAT),
+                crate::language::label(strings::OPENSSH_PLAIN_WARNING),
             )
         } else {
             (
-                strings::EXPORT_PASSWORD,
-                strings::EXPORT_REPEAT,
-                strings::EXPORT_PLAIN_WARNING,
+                crate::language::label(strings::EXPORT_PASSWORD),
+                crate::language::label(strings::EXPORT_REPEAT),
+                crate::language::label(strings::EXPORT_PLAIN_WARNING),
             )
         };
         // No key files: nothing secret is written, nothing is asked.
@@ -608,7 +616,7 @@ impl Render for ExportDialog {
                 )
                 .child(
                     Checkbox::new("data-export-understand")
-                        .label(strings::EXPORT_UNDERSTAND)
+                        .label(crate::language::label(strings::EXPORT_UNDERSTAND))
                         .checked(self.understood)
                         .disabled(running)
                         .on_click(cx.listener(|this, checked: &bool, _, cx| {
@@ -634,7 +642,7 @@ fn export_footer(dialog: &Entity<ExportDialog>, cx: &App) -> impl IntoElement {
     let run = dialog.downgrade();
     let row = h_flex().w_full().justify_end().gap(metrics::SPACE_2).child(
         ControlButton::new("data-export-cancel", ControlKind::Neutral)
-            .label(strings::CANCEL)
+            .label(crate::language::label(strings::CANCEL))
             .on_click(|_, window, cx| window.close_dialog(cx)),
     );
     if step == ExportStep::Replace {
@@ -642,14 +650,14 @@ fn export_footer(dialog: &Entity<ExportDialog>, cx: &App) -> impl IntoElement {
         return row
             .child(
                 ControlButton::new("data-export-back", ControlKind::Neutral)
-                    .label(strings::BACK)
+                    .label(crate::language::label(strings::BACK))
                     .on_click(move |_, _, cx| {
                         let _ = back.update(cx, |dialog, cx| dialog.back(cx));
                     }),
             )
             .child(
                 ControlButton::new("data-export-replace", ControlKind::Danger)
-                    .label(strings::OPENSSH_REPLACE_RUN)
+                    .label(crate::language::label(strings::OPENSSH_REPLACE_RUN))
                     .on_click(move |_, window, cx| {
                         let _ = run.update(cx, |dialog, cx| dialog.run(window, cx));
                     }),
@@ -658,9 +666,9 @@ fn export_footer(dialog: &Entity<ExportDialog>, cx: &App) -> impl IntoElement {
     row.child(
         ControlButton::new("data-export-run", ControlKind::Accent)
             .label(if running {
-                strings::EXPORT_RUNNING
+                crate::language::label(strings::EXPORT_RUNNING)
             } else {
-                strings::EXPORT_RUN
+                crate::language::label(strings::EXPORT_RUN)
             })
             .disabled(!enabled)
             .on_click(move |_, window, cx| {
@@ -683,7 +691,7 @@ pub fn open_export(
             .bg(cx.theme().popover)
             .rounded(metrics::RADIUS_OVERLAY)
             .close_button(false)
-            .title(title(strings::EXPORT_TITLE))
+            .title(title(crate::language::label(strings::EXPORT_TITLE)))
             .child(shown.clone())
             .footer(export_footer(&shown, cx))
     });
@@ -750,29 +758,32 @@ impl std::fmt::Debug for ImportDialog {
 /// is not UTF-8 is wiped before it is dropped.
 fn read_file(path: &Path) -> Result<SecretString, &'static str> {
     let file = std::fs::File::open(path).map_err(|error| match error.kind() {
-        std::io::ErrorKind::NotFound => strings::FILE_NOT_FOUND,
-        _ => strings::FILE_UNREADABLE,
+        std::io::ErrorKind::NotFound => crate::language::label(strings::FILE_NOT_FOUND),
+        _ => crate::language::label(strings::FILE_UNREADABLE),
     })?;
-    let metadata = file.metadata().map_err(|_| strings::FILE_UNREADABLE)?;
+    let metadata = file
+        .metadata()
+        .map_err(|_| crate::language::label(strings::FILE_UNREADABLE))?;
     if !metadata.is_file() {
-        return Err(strings::FILE_UNREADABLE);
+        return Err(crate::language::label(strings::FILE_UNREADABLE));
     }
     if metadata.len() > MAX_FILE_BYTES {
-        return Err(strings::FILE_TOO_LARGE);
+        return Err(crate::language::label(strings::FILE_TOO_LARGE));
     }
     // Exactly the size: the text then fills its buffer, so neither the
     // read (which probes for the end on the stack) nor the secret (which
     // shrinks a buffer to its length) moves it and leaves a copy behind.
-    let size = usize::try_from(metadata.len()).map_err(|_| strings::FILE_TOO_LARGE)?;
+    let size = usize::try_from(metadata.len())
+        .map_err(|_| crate::language::label(strings::FILE_TOO_LARGE))?;
     let mut bytes = Zeroizing::new(Vec::with_capacity(size));
     file.take(MAX_FILE_BYTES + 1)
         .read_to_end(&mut bytes)
-        .map_err(|_| strings::FILE_NOT_EXPORT)?;
+        .map_err(|_| crate::language::label(strings::FILE_NOT_EXPORT))?;
     match String::from_utf8(std::mem::take(&mut *bytes)) {
         Ok(text) => Ok(SecretString::from(text)),
         Err(error) => {
             drop(Zeroizing::new(error.into_bytes()));
-            Err(strings::FILE_NOT_EXPORT)
+            Err(crate::language::label(strings::FILE_NOT_EXPORT))
         }
     }
 }
@@ -924,7 +935,7 @@ impl ImportDialog {
         let typed = self.path.read(cx).value().trim().to_owned();
         if typed.is_empty() {
             self.step = ImportStep::File {
-                error: Some(strings::FILE_MISSING),
+                error: Some(crate::language::label(strings::FILE_MISSING)),
             };
             cx.notify();
             return;
@@ -934,7 +945,8 @@ impl ImportDialog {
         cx.notify();
         let work = cx.background_spawn(async move {
             let text = read_file(&path)?;
-            let encrypted = encrypted(text.expose_secret()).ok_or(strings::FILE_NOT_EXPORT)?;
+            let encrypted = encrypted(text.expose_secret())
+                .ok_or(crate::language::label(strings::FILE_NOT_EXPORT))?;
             Ok::<_, &'static str>((text, encrypted))
         });
         self.task = Some(cx.spawn_in(window, async move |this, cx| {
@@ -1011,14 +1023,14 @@ impl ImportDialog {
                     }) =>
             {
                 ImportStep::Password {
-                    error: Some(strings::PASSWORD_WRONG),
+                    error: Some(crate::language::label(strings::PASSWORD_WRONG)),
                 }
             }
             CoreError::Validation(_) => {
                 self.text = None;
                 self.opened_with = None;
                 ImportStep::File {
-                    error: Some(strings::FILE_NOT_EXPORT),
+                    error: Some(crate::language::label(strings::FILE_NOT_EXPORT)),
                 }
             }
             error => {
@@ -1026,7 +1038,7 @@ impl ImportDialog {
                 self.text = None;
                 self.opened_with = None;
                 ImportStep::File {
-                    error: Some(strings::IMPORT_FAILED),
+                    error: Some(crate::language::label(strings::IMPORT_FAILED)),
                 }
             }
         }
@@ -1101,32 +1113,32 @@ impl ImportDialog {
             .gap(metrics::SPACE_1)
             .child(row(
                 "data-import-added",
-                strings::SUMMARY_ADDED,
+                crate::language::label(strings::SUMMARY_ADDED),
                 summary.added,
             ))
             .child(row(
                 "data-import-existing",
-                strings::SUMMARY_EXISTING,
+                crate::language::label(strings::SUMMARY_EXISTING),
                 summary.existing,
             ))
             .child(row(
                 "data-import-conflicts",
-                strings::SUMMARY_CONFLICTS,
+                crate::language::label(strings::SUMMARY_CONFLICTS),
                 summary.conflicts,
             ))
             .child(row(
                 "data-import-skipped",
-                strings::SUMMARY_SKIPPED,
+                crate::language::label(strings::SUMMARY_SKIPPED),
                 summary.skipped,
             ))
             .child(row(
                 "data-import-errors",
-                strings::SUMMARY_ERRORS,
+                crate::language::label(strings::SUMMARY_ERRORS),
                 summary.refused.len(),
             ))
             .child(row(
                 "data-import-settings-applied",
-                strings::SUMMARY_SETTINGS,
+                crate::language::label(strings::SUMMARY_SETTINGS),
                 summary.settings,
             ))
             // Settings an import never applies (D41), only when the file
@@ -1134,21 +1146,21 @@ impl ImportDialog {
             .when(summary.settings_left_out > 0, |this| {
                 this.child(row(
                     "data-import-settings-left-out",
-                    strings::SUMMARY_SETTINGS_LEFT_OUT,
+                    crate::language::label(strings::SUMMARY_SETTINGS_LEFT_OUT),
                     summary.settings_left_out,
                 ))
             })
             .when(summary.unknown_keys > 0, |this| {
                 this.child(row(
                     "data-import-unknown-keys",
-                    strings::SUMMARY_UNKNOWN_KEYS,
+                    crate::language::label(strings::SUMMARY_UNKNOWN_KEYS),
                     summary.unknown_keys,
                 ))
             })
             .when(summary.history_left_out > 0, |this| {
                 this.child(row(
                     "data-import-history-left-out",
-                    strings::SUMMARY_HISTORY_LEFT_OUT,
+                    crate::language::label(strings::SUMMARY_HISTORY_LEFT_OUT),
                     summary.history_left_out,
                 ))
             })
@@ -1156,7 +1168,7 @@ impl ImportDialog {
             .when(summary.rules_autostart_off > 0, |this| {
                 this.child(row(
                     "data-import-rules-autostart-off",
-                    strings::SUMMARY_RULES_AUTOSTART_OFF,
+                    crate::language::label(strings::SUMMARY_RULES_AUTOSTART_OFF),
                     summary.rules_autostart_off,
                 ))
             })
@@ -1164,7 +1176,7 @@ impl ImportDialog {
             .when(summary.hosts_agent_forwarding_off > 0, |this| {
                 this.child(row(
                     "data-import-hosts-agent-off",
-                    strings::SUMMARY_HOSTS_AGENT_FORWARDING_OFF,
+                    crate::language::label(strings::SUMMARY_HOSTS_AGENT_FORWARDING_OFF),
                     summary.hosts_agent_forwarding_off,
                 ))
             })
@@ -1180,7 +1192,10 @@ impl ImportDialog {
             .test_support()
             .w_full()
             .gap(metrics::SPACE_2)
-            .child(widgets::caption(strings::IMPORT_CONTENTS_HINT, cx))
+            .child(widgets::caption(
+                crate::language::label(strings::IMPORT_CONTENTS_HINT),
+                cx,
+            ))
             .when(contents.history > 0, |this| {
                 this.child(
                     Checkbox::new("data-import-history")
@@ -1217,7 +1232,7 @@ impl Render for ImportDialog {
                 .w_full()
                 .gap(metrics::SPACE_3)
                 .child(widgets::field(
-                    strings::IMPORT_FILE,
+                    crate::language::label(strings::IMPORT_FILE),
                     h_flex()
                         .w_full()
                         .gap(metrics::SPACE_2)
@@ -1230,7 +1245,7 @@ impl Render for ImportDialog {
                         )))
                         .child(
                             ControlButton::new("data-import-browse", ControlKind::Neutral)
-                                .label(strings::IMPORT_BROWSE)
+                                .label(crate::language::label(strings::IMPORT_BROWSE))
                                 .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
                                     this.browse(window, cx)
                                 })),
@@ -1242,7 +1257,7 @@ impl Render for ImportDialog {
                     Switch::new("data-import-settings")
                         .checked(self.apply_settings || self.full_restore)
                         .disabled(self.full_restore)
-                        .label(strings::IMPORT_SETTINGS)
+                        .label(crate::language::label(strings::IMPORT_SETTINGS))
                         .on_click(cx.listener(|this, checked: &bool, _, cx| {
                             this.set_apply_settings(*checked, cx)
                         })),
@@ -1253,7 +1268,7 @@ impl Render for ImportDialog {
                         .child(
                             Switch::new("data-import-full-restore")
                                 .checked(self.full_restore)
-                                .label(strings::IMPORT_FULL_RESTORE)
+                                .label(crate::language::label(strings::IMPORT_FULL_RESTORE))
                                 .on_click(cx.listener(|this, checked: &bool, _, cx| {
                                     this.set_full_restore(*checked, cx)
                                 })),
@@ -1265,7 +1280,9 @@ impl Render for ImportDialog {
                                     .test_support()
                                     .text_size(metrics::FONT_SIZE_BODY)
                                     .text_color(theme.danger)
-                                    .child(strings::IMPORT_FULL_RESTORE_WARNING),
+                                    .child(crate::language::label(
+                                        strings::IMPORT_FULL_RESTORE_WARNING,
+                                    )),
                             )
                         }),
                 )
@@ -1273,15 +1290,18 @@ impl Render for ImportDialog {
                     div()
                         .text_size(metrics::FONT_SIZE_CAPTION)
                         .text_color(theme.muted_foreground)
-                        .child(strings::IMPORT_HINT),
+                        .child(crate::language::label(strings::IMPORT_HINT)),
                 )
                 .into_any_element(),
             ImportStep::Password { error } => v_flex()
                 .w_full()
                 .gap(metrics::SPACE_2)
-                .child(widgets::caption(strings::IMPORT_PASSWORD_HINT, cx))
+                .child(widgets::caption(
+                    crate::language::label(strings::IMPORT_PASSWORD_HINT),
+                    cx,
+                ))
                 .child(crate::lock::password_field(
-                    strings::IMPORT_PASSWORD,
+                    crate::language::label(strings::IMPORT_PASSWORD),
                     &self.password,
                     "data-import-password",
                     error.is_some(),
@@ -1298,7 +1318,7 @@ impl Render for ImportDialog {
                 .test_support()
                 .text_size(metrics::FONT_SIZE_BODY)
                 .text_color(theme.muted_foreground)
-                .child(strings::IMPORT_RUNNING)
+                .child(crate::language::label(strings::IMPORT_RUNNING))
                 .into_any_element(),
         };
         div()
@@ -1316,22 +1336,22 @@ fn import_footer(dialog: &Entity<ImportDialog>, cx: &App) -> impl IntoElement {
     match step {
         ImportStep::Summary(_) => row.child(
             ControlButton::new("data-import-close", ControlKind::Accent)
-                .label(strings::CLOSE)
+                .label(crate::language::label(strings::CLOSE))
                 .on_click(|_, window, cx| window.close_dialog(cx)),
         ),
         _ => {
             let running = step == ImportStep::Running;
             row.child(
                 ControlButton::new("data-import-cancel", ControlKind::Neutral)
-                    .label(strings::CANCEL)
+                    .label(crate::language::label(strings::CANCEL))
                     .on_click(|_, window, cx| window.close_dialog(cx)),
             )
             .child(
                 ControlButton::new("data-import-run", ControlKind::Accent)
                     .label(if running {
-                        strings::IMPORT_RUNNING
+                        crate::language::label(strings::IMPORT_RUNNING)
                     } else {
-                        strings::IMPORT_NEXT
+                        crate::language::label(strings::IMPORT_NEXT)
                     })
                     .disabled(running)
                     .on_click(move |_, window, cx| {
@@ -1352,8 +1372,8 @@ pub fn open_import(
     let shown = dialog.clone();
     window.open_dialog(cx, move |modal, _, cx| {
         let heading = match shown.read(cx).step {
-            ImportStep::Summary(_) => strings::SUMMARY_TITLE,
-            _ => strings::IMPORT_TITLE,
+            ImportStep::Summary(_) => crate::language::label(strings::SUMMARY_TITLE),
+            _ => crate::language::label(strings::IMPORT_TITLE),
         };
         modal
             .w(metrics::scaled(DIALOG_WIDTH, cx))

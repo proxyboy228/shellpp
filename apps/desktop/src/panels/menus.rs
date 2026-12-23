@@ -41,10 +41,10 @@ pub const HOST_PANEL_MENU: [HostPanelAction; 4] = [
 impl HostPanelAction {
     pub fn label(self) -> &'static str {
         match self {
-            Self::Connect => strings::MENU_CONNECT,
-            Self::AddTelnet => strings::MENU_ADD_TELNET,
-            Self::Duplicate => strings::MENU_DUPLICATE,
-            Self::Remove => strings::MENU_REMOVE,
+            Self::Connect => crate::language::label(strings::MENU_CONNECT),
+            Self::AddTelnet => crate::language::label(strings::MENU_ADD_TELNET),
+            Self::Duplicate => crate::language::label(strings::MENU_DUPLICATE),
+            Self::Remove => crate::language::label(strings::MENU_REMOVE),
         }
     }
 
@@ -74,10 +74,10 @@ pub const GROUP_MENU: [GroupMenuAction; 4] = [
 impl GroupMenuAction {
     pub fn label(self) -> &'static str {
         match self {
-            Self::Open => strings::MENU_OPEN,
-            Self::Edit => strings::MENU_EDIT,
-            Self::MoveTo => strings::MENU_MOVE_TO,
-            Self::Remove => strings::MENU_REMOVE,
+            Self::Open => crate::language::label(strings::MENU_OPEN),
+            Self::Edit => crate::language::label(strings::MENU_EDIT),
+            Self::MoveTo => crate::language::label(strings::MENU_MOVE_TO),
+            Self::Remove => crate::language::label(strings::MENU_REMOVE),
         }
     }
 
@@ -118,7 +118,7 @@ pub fn group_move_choices(state: &AppState, group_id: Uuid) -> Vec<(Option<Uuid>
     let current_parent = state.group(group_id).and_then(|group| group.parent_id);
     let mut choices = Vec::new();
     if current_parent.is_some() {
-        choices.push((None, strings::TOP_LEVEL.to_owned()));
+        choices.push((None, crate::language::label(strings::TOP_LEVEL).to_owned()));
     }
     for group in state.group_move_targets(group_id) {
         if Some(group.record_id) != current_parent {
@@ -145,11 +145,11 @@ pub fn confirm_remove_hosts(
         let host_ids = host_ids.clone();
         let done = done.clone();
         alert
-            .title(strings::REMOVE_HOST_TITLE)
-            .description(strings::REMOVE_HOST_BODY)
-            .ok_text(strings::MENU_REMOVE)
+            .title(crate::language::label(strings::REMOVE_HOST_TITLE))
+            .description(crate::language::label(strings::REMOVE_HOST_BODY))
+            .ok_text(crate::language::label(strings::MENU_REMOVE))
             .ok_variant(ButtonVariant::Danger)
-            .cancel_text(strings::CANCEL)
+            .cancel_text(crate::language::label(strings::CANCEL))
             .show_cancel(true)
             .on_ok(move |_, window, cx| {
                 let ids = host_ids.clone();
@@ -182,11 +182,11 @@ pub fn confirm_remove_group(
         let state = state.clone();
         let done = done.clone();
         alert
-            .title(strings::REMOVE_GROUP_TITLE)
+            .title(crate::language::label(strings::REMOVE_GROUP_TITLE))
             .description(body)
-            .ok_text(strings::MENU_REMOVE)
+            .ok_text(crate::language::label(strings::MENU_REMOVE))
             .ok_variant(ButtonVariant::Danger)
-            .cancel_text(strings::CANCEL)
+            .cancel_text(crate::language::label(strings::CANCEL))
             .show_cancel(true)
             .on_ok(move |_, window, cx| {
                 let result = state.update(cx, |state, cx| state.delete_records(vec![group_id], cx));
@@ -202,8 +202,8 @@ pub fn confirm_remove_group(
 /// The confirmation text for removing a group (UI 3.4).
 pub fn remove_group_body(non_empty: bool) -> &'static str {
     if non_empty {
-        strings::REMOVE_GROUP_NON_EMPTY_BODY
+        crate::language::label(strings::REMOVE_GROUP_NON_EMPTY_BODY)
     } else {
-        strings::REMOVE_GROUP_EMPTY_BODY
+        crate::language::label(strings::REMOVE_GROUP_EMPTY_BODY)
     }
 }

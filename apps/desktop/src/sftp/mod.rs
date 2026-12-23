@@ -9,11 +9,14 @@ use gpui::prelude::*;
 use gpui::{Context, IntoElement, SharedString, Window, div};
 use gpui_kit::component::ActiveTheme as _;
 
+mod editor;
 pub mod listing;
 pub mod local;
 pub mod menu;
+mod navigation;
 pub mod open;
 pub mod panel;
+mod places;
 pub mod queue;
 pub mod screen;
 pub mod strings;
@@ -138,7 +141,8 @@ pub fn copy_needs_question(
 #[derive(Clone, Debug)]
 pub struct DraggedFiles {
     pub side: panel::Side,
-    pub entries: Vec<listing::Entry>,
+    pub entries: std::sync::Arc<[listing::Entry]>,
+    pub generation: u64,
 }
 
 /// The label under the pointer while files are dragged.

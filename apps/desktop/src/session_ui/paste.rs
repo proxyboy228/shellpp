@@ -73,26 +73,42 @@ pub fn render(
                 )
                 .when(paste.broadcast() > 0, |this| {
                     this.child(
-                        dialog::body(strings::paste_broadcast(paste.broadcast()), cx)
-                            .id("paste-broadcast")
-                            .test_support(),
+                        dialog::body(
+                            format!(
+                                "{} {}",
+                                strings::paste_broadcast(paste.broadcast()),
+                                paste.labels()
+                            ),
+                            cx,
+                        )
+                        .id("paste-broadcast")
+                        .test_support(),
                     )
                 }),
         )
-        .child(block)
-        .child(dialog::buttons([
-            dialog::button("paste-cancel", strings::CANCEL, Kind::Neutral, true, cx)
-                .on_click(
-                    cx.listener(|this, _: &ClickEvent, _: &mut Window, cx| this.cancel_paste(cx)),
-                )
-                .into_any_element(),
-            dialog::button("paste-confirm", strings::PASTE, Kind::Accent, true, cx)
-                .on_click(
-                    cx.listener(|this, _: &ClickEvent, window, cx| this.accept_paste(window, cx)),
-                )
-                .into_any_element(),
-        ]));
-    dialog::frame("paste-dialog", focus, content, cx)
+        .child(block);
+    let footer = dialog::buttons([
+        dialog::button(
+            "paste-cancel",
+            crate::language::label(strings::CANCEL),
+            Kind::Neutral,
+            true,
+            cx,
+        )
+        .on_click(cx.listener(|this, _: &ClickEvent, _: &mut Window, cx| this.cancel_paste(cx)))
+        .into_any_element(),
+        dialog::button(
+            "paste-confirm",
+            crate::language::label(strings::PASTE),
+            Kind::Accent,
+            true,
+            cx,
+        )
+        .on_click(cx.listener(|this, _: &ClickEvent, window, cx| this.accept_paste(window, cx)))
+        .into_any_element(),
+    ])
+    .flex_none();
+    dialog::frame_with_footer("paste-dialog", focus, content, Some(footer), cx)
         .on_action(cx.listener(|this, _: &Confirm, window, cx| this.accept_paste(window, cx)))
         .on_action(cx.listener(|this, _: &Dismiss, _, cx| this.cancel_paste(cx)))
 }

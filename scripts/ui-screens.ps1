@@ -51,7 +51,8 @@
     keychain-import-unknown, keychain-conflict, keychain-empty;
   - 960x600 (the minimum window size): root, host-panel, first-run, and the
     other main screens (run 6, D96): sftp-local, keychain, forwarding-cards,
-    snippets, known-hosts, logs, settings-shortcuts, new-tab;
+    snippets, known-hosts, logs, settings-shortcuts, new-tab, terminal-tofu,
+    terminal-host-key-changed;
   - any other size: root, group, host-panel.
 
   Stage 3, the data transfer dialogs (1280x800, after new-host; temporary
@@ -68,6 +69,7 @@
     a missing one, a ProxyCommand that is not imported;
   - import-putty: the preview of a fixed list of PuTTY sessions (D140; never
     the registry): SSH and Telnet sessions, a proxy, a refused protocol;
+  - import-termix-preview: an accepted row and an invalid port;
   - import-csv-mapping, import-csv-preview: the column mapping of a sample
     CSV file (D141: delimiter, character set, the columns' roles, the
     password warning) and its preview (new rows, a duplicate, an error).
@@ -115,8 +117,8 @@
   both themes. Only the PNGs of those states at the run's sizes are
   replaced in the output folder.
 
-  Output: target\ui-screens\<W>x<H>-<theme>-<state>.png (268 files for the
-  default sizes against OpenSSH, 248 on the russh server, which leaves the
+  Output: target\ui-screens\<W>x<H>-<theme>-<state>.png (274 files for the
+  default sizes against OpenSSH, 254 on the russh server, which leaves the
   ten terminal program states out; -Zoom other than 100 puts the zoom in the names:
   <W>x<H>-<theme>-<zoom>-<state>.png). Exits with 1 when the build, the run or
   a file check fails.
@@ -150,6 +152,8 @@ param(
     [string] $Server = 'auto',
     # Only these states (names as in the file names, e.g. terminal-drop).
     [string[]] $States = @(),
+    # Capture explicitly requested states even outside their default sizes.
+    [switch] $AllSizes,
     # The states of stage 2b, step 5.1 (added to -States).
     [switch] $Stage2b,
     # The Keychain states of stage 3 (added to -States).
@@ -209,59 +213,11 @@ function Test-DockerLinux {
     return $null
 }
 
-# The states of a size (src/dev/screenshots.rs, `states_for`), with the
-# terminal states named as on OpenSSH.
-$allStates = @('root', 'group', 'host-panel', 'context-menu', 'search-address', 'search-results',
-    'search-no-results', 'three-selected', 'empty', 'list-view', 'new-host', 'tag-filter', 'tag-chips',
-    'show-more', 'agent-forwarding', 'known-hosts', 'keychain', 'keychain-key-panel', 'keychain-generate', 'keychain-import-unknown',
-    'keychain-conflict', 'keychain-empty', 'first-run', 'unlock', 'terminal-tofu', 'terminal-ls-color', 'terminal-htop',
-    'terminal-drop', 'terminal-local', 'terminal-tabs', 'terminal-connecting', 'terminal-splits',
-    'split-picker', 'tab-menu', 'new-tab', 'new-tab-search', 'sidebar-tools', 'terminal-scrollback', 'broadcast-tabs', 'broadcast-marks', 'sidebar-snippets',
-    'sidebar-history', 'sidebar-appearance', 'sidebar-font', 'quick-connect-toast', 'terminal-host-key-changed',
-    'host-panel-telnet', 'serial-dialog', 'telnet-tab', 'serial-tab', 'new-tab-workspaces-missing',
-    'serial-dialog-manual-port', 'settings-updates', 'top-bar-update',
-    'sync-connect', 'sync-trust', 'sync-account', 'recently-deleted', 'sync-review', 'hosts-duplicates',
-    'sync-duplicates', 'sync-conflict', 'sync-reset')
-# Run 9: the recovery key and the password change (ShotState::RecoveryKey*,
-# PasswordChange, LostOrStolen, SyncRegisteredKey).
-$allStates += @('recovery-key-show', 'recovery-key-reissue', 'password-change', 'lost-or-stolen',
-    'sync-registered-key')
-# Run 9 (D187): the changed-certificate dialog and a CA file's confirmation.
-$allStates += @('sync-certificate-changed', 'sync-trust-ca', 'sync-weaker-kdf')
-# Run 10 (D197, D200): the second step of deleting the local copy, and the
-# wizard after the key derivation settings changed elsewhere.
-$allStates += @('sync-sign-out-confirm', 'sync-kdf-changed')
-# Stage 3, the data transfer dialogs (ShotState::ExportData and the
-# imports, captured after new-host; the PuTTY and CSV ones from run 8).
-$allStates += @('export-data', 'export-data-plain', 'export-openssh', 'import-data', 'import-ssh-config',
-    'import-putty', 'import-csv-mapping', 'import-csv-preview')
-# Run 8: the snippet form's Generate row (ShotState::SnippetGenerate).
-$allStates += @('snippet-generate')
-# Stage 4 (run 3): the SFTP tab and the Keychain's Export to host and
-# certificate (ShotState::Sftp*, Keychain{Export,Certificate}).
-$stage4States = @('sftp-local', 'sftp-picker', 'sftp-queue', 'sftp-actions', 'sftp-delete', 'sftp-permissions',
-    'keychain-export', 'keychain-certificate')
-$allStates += $stage4States
-# Stage 5 (run 3): Port Forwarding and Snippets (ShotState::Forwarding*,
-# Snippet*).
-$stage5States = @('forwarding-empty', 'forwarding-cards', 'forwarding-form', 'snippets', 'snippet-panel',
-    'snippet-variables', 'snippet-confirm', 'snippet-results', 'shell-history')
-# Stage 6 (run 3): the Logs screen and the Logs settings (ShotState::Logs,
-# SettingsLogs).
-$stage6States = @('logs', 'settings-logs', 'settings-shortcuts')
-# Run 4 (D68 and the rest of run 3).
-$run4States = @('snippet-leave', 'forwarding-wizard-type', 'forwarding-wizard-remote',
-    'forwarding-wizard-dynamic', 'forwarding-wizard-host', 'forwarding-wizard-listen', 'forwarding-wizard-dest',
-    'forwarding-wizard-summary')
-$allStates += $run4States
 # Run 4, plan 9.2: full-screen programs and Unicode (ShotState::Terminal{Tmux,
 # TmuxResize,Mc,Vim,Nano,Less,Emacs,Vttest,Vttest132,Unicode}); OpenSSH only, left out
 # on the russh test server.
 $programStates = @('terminal-tmux', 'terminal-tmux-resize', 'terminal-mc', 'terminal-vim', 'terminal-nano',
     'terminal-less', 'terminal-emacs', 'terminal-vttest', 'terminal-vttest-132', 'terminal-unicode')
-$allStates += $programStates
-$allStates += $stage6States
-$allStates += $stage5States
 # Stage 2b, step 5.1 (src/dev/screenshots.rs, ShotState::STAGE_2B, plus
 # htop in the light theme after the contrast change and the drop's dot).
 $stage2bStates = @('known-hosts', 'terminal-connecting', 'terminal-splits', 'split-picker', 'tab-menu',
@@ -270,14 +226,6 @@ $stage2bStates = @('known-hosts', 'terminal-connecting', 'terminal-splits', 'spl
 # Stage 3, the Keychain (src/dev/screenshots.rs, ShotState::STAGE_3).
 $stage3States = @('keychain', 'keychain-key-panel', 'keychain-generate', 'keychain-import-unknown',
     'keychain-conflict', 'keychain-empty')
-function Get-SizeStates([string] $size) {
-    if ($size -eq '1280x800') { return $allStates }
-    if ($size -eq '960x600') {
-        return @('root', 'host-panel', 'first-run', 'sftp-local', 'keychain', 'forwarding-cards', 'snippets',
-            'known-hosts', 'logs', 'settings-shortcuts', 'new-tab')
-    }
-    return @('root', 'group', 'host-panel')
-}
 # The file label of a state on the russh test server (no ls, no htop).
 $russhLabels = @{ 'terminal-ls-color' = 'terminal-colors'; 'terminal-htop' = 'terminal-alt-screen' }
 
@@ -291,8 +239,8 @@ if ($Stage2b) { $States = @($States) + $stage2bStates }
 if ($Stage3) { $States = @($States) + $stage3States }
 $States = @($States | ForEach-Object { $_ -split ',' } | ForEach-Object { $_.Trim() } | Where-Object { $_ } | Select-Object -Unique)
 foreach ($state in $States) {
-    $known = $allStates + @($russhLabels.Values)
-    if ($state -notin $known) { Fail "unknown state '$state'" }
+    # Keep file filters literal. The executable validates names against ShotState.
+    if ($state -cnotmatch '^[a-z0-9-]+$') { Fail "invalid state '$state'" }
 }
 # A russh file label names the same state.
 $States = @($States | ForEach-Object {
@@ -405,6 +353,7 @@ try {
     if ($bash) { $info.EnvironmentVariables['SHELLPP_BASH'] = $bash }
     if ($serverJson) { $info.EnvironmentVariables['SHELLPP_TEST_SERVER_JSON'] = $serverJson }
     if ($States.Count -gt 0) { $info.EnvironmentVariables['SHELLPP_SCREENSHOT_STATES'] = ($States -join ',') }
+    if ($AllSizes) { $info.EnvironmentVariables['SHELLPP_SCREENSHOT_ALL_SIZES'] = '1' }
     $info.EnvironmentVariables['SHELLPP_SCREENSHOT_ZOOM'] = "$Zoom"
     # The local terminal state types commands into Windows PowerShell, which
     # keeps its history (PSReadLine) under APPDATA: they go to the temporary
@@ -429,8 +378,13 @@ try {
         $process.Kill()
     }
     $process.WaitForExit()
+    $expected = @()
     foreach ($line in ($stdout.Result -split "`r?`n")) {
         if (-not $line) { continue }
+        if ($line -match '^Expected ([a-z0-9-]+\.png)$') {
+            $expected += $Matches[1]
+            continue
+        }
         Write-Host "  $line"
         if ($line -match '^Saved (.+\.png) \((\d+)x(\d+)\)$') {
             $saved += , @($Matches[1], [int]$Matches[2], [int]$Matches[3])
@@ -473,37 +427,17 @@ foreach ($entry in $saved) {
         $failures += "size of $file is $($pixels[0])x$($pixels[1]), reported $($entry[1])x$($entry[2])"
     }
 }
-# One file per size, state and theme; each size has at least root and
-# host-panel in both themes, the default size every terminal state. A run
-# limited by -States has exactly its states at the sizes that have them.
-$terminalStates = @('terminal-tofu', 'terminal-host-key-changed', 'terminal-drop', 'terminal-local', 'terminal-tabs',
-    'terminal-ls-color', 'terminal-htop') + $stage2bStates + $stage3States + $programStates
-# (PowerShell names ignore case: a `$states` here would overwrite -States.)
-$expectedCount = 0
-foreach ($size in $Sizes) {
-    if ($States.Count -gt 0) {
-        $sizeStates = @(Get-SizeStates $size | Where-Object { $_ -in $States })
-        if (-not $serverJson) { $sizeStates = @($sizeStates | Where-Object { $_ -notin $programStates }) }
-        $expectedCount += 2 * $sizeStates.Count
-    }
-    else {
-        $sizeStates = @('root', 'host-panel')
-        if ($size -eq '1280x800') { $sizeStates += $terminalStates }
-        if (-not $serverJson) { $sizeStates = @($sizeStates | Where-Object { $_ -notin $programStates }) }
-    }
-    foreach ($theme in @('dark', 'light')) {
-        foreach ($state in $sizeStates) {
-            $label = $state
-            if (-not $serverJson -and $russhLabels.ContainsKey($state)) { $label = $russhLabels[$state] }
-            $file = Join-Path $OutDir "$size-$theme$zoomPart-$label.png"
-            if (-not (Test-Path -LiteralPath $file)) { $failures += "missing $file" }
-        }
-    }
+# The Rust state registry provides the manifest for both full and filtered runs.
+$expectedCount = $expected.Count
+$reported = @($saved | ForEach-Object { [IO.Path]::GetFileName($_[0]) })
+if (@($expected | Sort-Object -Unique).Count -ne $expectedCount) { $failures += "duplicate manifest entry" }
+foreach ($name in $expected) {
+    if ($name -notin $reported) { $failures += "not saved this run: $name" }
+    $file = Join-Path $OutDir $name
+    if (-not (Test-Path -LiteralPath $file -PathType Leaf)) { $failures += "missing $file" }
 }
-if ($States.Count -gt 0) {
-    if ($expectedCount -eq 0) { $failures += "no size of '$($Sizes -join ',')' has the states '$($States -join ',')'" }
-    elseif ($saved.Count -ne $expectedCount) { $failures += "$($saved.Count) screenshots saved, expected $expectedCount" }
-}
+if ($expectedCount -eq 0) { $failures += "no size of '$($Sizes -join ',')' has the states '$($States -join ',')'" }
+elseif ($saved.Count -ne $expectedCount) { $failures += "$($saved.Count) screenshots saved, expected $expectedCount" }
 
 if ($failures.Count -gt 0) {
     foreach ($failure in $failures) { Write-Host "ui-screens: $failure" -ForegroundColor Red }

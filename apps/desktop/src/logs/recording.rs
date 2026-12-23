@@ -62,8 +62,10 @@ impl RecordingViewer {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        let search =
-            cx.new(|cx| InputState::new(window, cx).placeholder(strings::RECORDING_SEARCH));
+        let search = cx.new(|cx| {
+            InputState::new(window, cx)
+                .placeholder(crate::language::label(strings::RECORDING_SEARCH))
+        });
         let subscription = cx.subscribe(&search, |this: &mut Self, _, event: &InputEvent, cx| {
             if matches!(event, InputEvent::Change) {
                 this.refilter(cx);
@@ -132,7 +134,7 @@ impl RecordingViewer {
                     div()
                         .text_size(metrics::FONT_SIZE_TITLE)
                         .font_weight(FontWeight::SEMIBOLD)
-                        .child(strings::EXPORT_TITLE),
+                        .child(crate::language::label(strings::EXPORT_TITLE)),
                 )
                 .child(
                     div()
@@ -140,7 +142,7 @@ impl RecordingViewer {
                         .test_support()
                         .text_size(metrics::FONT_SIZE_BODY)
                         .text_color(cx.theme().muted_foreground)
-                        .child(strings::EXPORT_BODY),
+                        .child(crate::language::label(strings::EXPORT_BODY)),
                 )
                 .on_ok(move |_, window, cx| {
                     window.close_dialog(cx);
@@ -154,12 +156,12 @@ impl RecordingViewer {
                         .gap(metrics::SPACE_2)
                         .child(
                             ControlButton::new("recording-export-cancel", ControlKind::Neutral)
-                                .label(strings::CANCEL)
+                                .label(crate::language::label(strings::CANCEL))
                                 .on_click(|_, window, cx| window.close_dialog(cx)),
                         )
                         .child(
                             ControlButton::new("recording-export-confirm", ControlKind::Accent)
-                                .label(strings::EXPORT_CONFIRM)
+                                .label(crate::language::label(strings::EXPORT_CONFIRM))
                                 .on_click(move |_, window, cx| {
                                     window.close_dialog(cx);
                                     confirm(window, cx);
@@ -193,10 +195,10 @@ impl RecordingViewer {
         let written = cx.background_spawn(async move { core.recording_export_txt(log_id, &path) });
         cx.spawn_in(window, async move |_, cx| {
             let message = match written.await {
-                Ok(()) => strings::EXPORTED,
+                Ok(()) => crate::language::label(strings::EXPORTED),
                 Err(error) => {
                     tracing::warn!(code = error.code(), "recording not exported");
-                    strings::EXPORT_FAILED
+                    crate::language::label(strings::EXPORT_FAILED)
                 }
             };
             let _ = cx.update(|window, cx| crate::shell::show_toast(message, window, cx));
@@ -252,7 +254,10 @@ impl Render for RecordingViewer {
                 this.child(widgets::caption(strings::matching_lines(count), cx))
             })
             .when(self.cut, |this| {
-                this.child(widgets::caption(strings::RECORDING_CUT, cx))
+                this.child(widgets::caption(
+                    crate::language::label(strings::RECORDING_CUT),
+                    cx,
+                ))
             })
             .when(!self.complete, |this| {
                 this.child(
@@ -261,7 +266,7 @@ impl Render for RecordingViewer {
                         .test_support()
                         .text_size(metrics::FONT_SIZE_CAPTION)
                         .text_color(theme.warning)
-                        .child(strings::RECORDING_INCOMPLETE),
+                        .child(crate::language::label(strings::RECORDING_INCOMPLETE)),
                 )
             })
             .child(
@@ -292,7 +297,7 @@ pub fn open(viewer: Entity<RecordingViewer>, window: &mut Window, cx: &mut App) 
                 div()
                     .text_size(metrics::FONT_SIZE_TITLE)
                     .font_weight(FontWeight::SEMIBOLD)
-                    .child(strings::RECORDING_TITLE),
+                    .child(crate::language::label(strings::RECORDING_TITLE)),
             )
             .child(viewer.clone())
             .footer(
@@ -302,14 +307,14 @@ pub fn open(viewer: Entity<RecordingViewer>, window: &mut Window, cx: &mut App) 
                     .gap(metrics::SPACE_2)
                     .child(
                         ControlButton::new("recording-export", ControlKind::Neutral)
-                            .label(strings::EXPORT_TXT)
+                            .label(crate::language::label(strings::EXPORT_TXT))
                             .on_click(move |_, window, cx| {
                                 export.update(cx, |viewer, cx| viewer.export(window, cx))
                             }),
                     )
                     .child(
                         ControlButton::new("recording-close", ControlKind::Accent)
-                            .label(strings::CLOSE)
+                            .label(crate::language::label(strings::CLOSE))
                             .on_click(|_, window, cx| window.close_dialog(cx)),
                     ),
             )

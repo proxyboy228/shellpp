@@ -1,11 +1,11 @@
 //! Restore (UI 6; lead decision L5): the windows, tabs, pane trees and the
-//! titles set with Rename of the previous launch come back, and their
-//! sessions connect. The first saved window is restored into the window
+//! titles set with Rename of the previous launch come back. Layout mode
+//! waits for an explicit start. The first saved window is restored into the window
 //! where Restore was chosen (its tabs are added), the others open as new
 //! windows.
 //!
-//! The app saves the set when it exits (`crate::app::run`), when its last
-//! window closes ([`super::windows::before_close`]) and before it locks
+//! The app checkpoints every minute, when it exits (`crate::app::run`),
+//! when a window closes ([`super::windows::before_close`]) and before it locks
 //! (the keys are needed, so a quit while locked keeps what the lock saved)
 //! [decision for the lock]. It holds only structure and targets (host
 //! record ids, quick-connect `user@host:port`, local shell ids, custom
@@ -15,76 +15,204 @@
 //!
 //! What Restore offers is read once, at the first unlock of the run
 //! ([`load_previous_launch`]): the saves of this run replace the record,
-//! not that copy. Restore can run once per launch [decision].
+//! not that copy. Each tab can be restored once per launch.
 
-use gpui::{App, BorrowAppContext as _, Context, Entity, EntityId, Global, Window};
+use std::collections::{HashMap, HashSet};
+
+use gpui::{App, BorrowAppContext as _, Context, Entity, EntityId, Global, Subscription, Window};
 use shellpp_core::service::last_session::{
     LastSession, MAX_PANES, MAX_TABS, MAX_WINDOWS, SavedPane, SavedTab, SavedWindow, check_tab,
 };
 
-use super::{Shell, all_shells, sessions, strings, windows};
-use crate::panes::{Layout, PaneTarget};
+use super::{
+    Shell, all_shells, placement::SavedPlacement, placement::WindowState, sessions, strings,
+    windows,
+};
+use crate::panes::{Layout, PaneGroup, PaneStatus, PaneTarget};
+use crate::session_ui::SessionPane;
 use crate::state::AppState;
+
+// Count individual handshakes across all windows, including all leaves in
+// a split. The reservation spans the deferred launch and ends on the first
+// successful connection, failure or close. Ordinary tabs never reserve a slot.
+const PARALLEL: usize = 3;
+
+#[derive(Default)]
+struct Connections {
+    pending: HashSet<EntityId>,
+    active: HashMap<EntityId, Subscription>,
+    paused: HashSet<EntityId>,
+}
+
+impl Global for Connections {}
+
+pub(super) fn enqueue(group: &Entity<PaneGroup>, cx: &mut App) {
+    let sessions: Vec<_> = group.read(cx).sessions().into_iter().cloned().collect();
+    for session in sessions {
+        let id = session.entity_id();
+        cx.default_global::<Connections>().pending.insert(id);
+        cx.observe_release(&session, move |_, cx| finished(id, cx))
+            .detach();
+    }
+}
+
+pub(super) fn has_pending(cx: &App) -> bool {
+    cx.try_global::<Connections>()
+        .is_some_and(|queue| !queue.pending.is_empty())
+}
+
+fn wake_windows(cx: &mut App) {
+    for shell in all_shells(cx) {
+        cx.notify(shell.entity_id());
+    }
+}
+
+pub(crate) fn finished(id: EntityId, cx: &mut App) {
+    if !cx.has_global::<Connections>() {
+        return;
+    }
+    let queue = cx.default_global::<Connections>();
+    queue.pending.remove(&id);
+    queue.paused.remove(&id);
+    if queue.active.remove(&id).is_some() && !queue.pending.is_empty() {
+        wake_windows(cx);
+    }
+}
+
+/// Called only for a not-yet-started pane, from either rendering path.
+pub(crate) fn allow_start(session: &Entity<SessionPane>, cx: &mut App) -> bool {
+    let Some(queue) = cx.try_global::<Connections>() else {
+        return true;
+    };
+    let id = session.entity_id();
+    if !queue.pending.contains(&id) {
+        return !queue.paused.contains(&id);
+    }
+    if queue.active.len() >= PARALLEL {
+        return false;
+    }
+    let watch = cx.observe(session, move |session, cx| {
+        if PaneStatus::of(session.read(cx).phase()) != Some(PaneStatus::Connecting) {
+            finished(id, cx);
+        }
+    });
+    let queue = cx.default_global::<Connections>();
+    queue.pending.remove(&id);
+    queue.active.insert(id, watch);
+    true
+}
+
+pub(super) fn cancel_pending(cx: &mut App) {
+    let queue = cx.default_global::<Connections>();
+    queue.paused.extend(queue.pending.drain());
+    wake_windows(cx);
+}
+
+pub(crate) fn paused(id: EntityId, cx: &App) -> bool {
+    cx.try_global::<Connections>()
+        .is_some_and(|queue| queue.paused.contains(&id))
+}
+
+pub(crate) fn resume(id: EntityId, cx: &mut App) {
+    let queue = cx.default_global::<Connections>();
+    if queue.paused.remove(&id) {
+        queue.pending.insert(id);
+        wake_windows(cx);
+    }
+}
 
 /// One window's tabs for Restore: each tab's pane tree and its title set
 /// with Rename.
-pub type WindowSnapshot = Vec<(Layout<PaneTarget>, Option<String>)>;
+pub use shellpp_core::service::last_session::TabStyle;
+pub type TabSnapshot = (Layout<PaneTarget>, Option<String>, TabStyle);
+pub type WindowSnapshot = Vec<TabSnapshot>;
 
 /// The session of the previous launch, read at the first unlock.
 #[derive(Debug, Default)]
 struct PreviousLaunch {
-    loaded: bool,
+    vault: Option<uuid::Uuid>,
     session: Option<LastSession>,
-    used: bool,
+    placements: Vec<WindowState>,
+    // Keep indices stable when two windows have the menu open at once.
+    selected: HashSet<(usize, usize)>,
+    checkpointed: bool,
 }
 
 impl Global for PreviousLaunch {}
 
-/// Reads what Restore offers, once per run (the first unlock; later calls
-/// do nothing).
-pub fn load_previous_launch(state: &Entity<AppState>, cx: &mut App) {
+/// Returns true only on the first unlock. Changing the mode while using
+/// the app must not trigger automatic connections on opening a new window.
+pub fn load_previous_launch(state: &Entity<AppState>, cx: &mut App) -> bool {
+    let vault = state.read(cx).vault_id();
     if cx
         .try_global::<PreviousLaunch>()
-        .is_some_and(|previous| previous.loaded)
+        .is_some_and(|previous| previous.vault == vault && vault.is_some())
     {
-        return;
+        return false;
     }
     let Some(core) = state.read(cx).core().cloned() else {
-        return;
+        return false;
     };
     if !state.read(cx).is_unlocked() {
-        return;
+        return false;
     }
-    let session = match core.last_session() {
-        Ok(session) => session.filter(LastSession::has_tabs),
-        Err(error) => {
-            tracing::warn!(code = error.code(), "last session not read");
-            None
+    let session = if restore_mode(&core) == "never" {
+        None
+    } else {
+        match core.last_session() {
+            Ok(session) => session.filter(LastSession::has_tabs),
+            Err(error) => {
+                tracing::warn!(code = error.code(), "last session not read");
+                None
+            }
         }
     };
+    let placements = core
+        .device_preference("window_state")
+        .ok()
+        .flatten()
+        .and_then(|v| serde_json::from_value::<SavedPlacement>(v).ok())
+        .filter(|saved| {
+            session
+                .as_ref()
+                .is_some_and(|s| s.windows.len() == saved.windows.len())
+        })
+        .map(|saved| saved.windows)
+        .unwrap_or_default();
     cx.set_global(PreviousLaunch {
-        loaded: true,
+        vault,
         session,
-        used: false,
+        placements,
+        ..Default::default()
     });
+    true
 }
 
 /// Whether Restore has something to bring back (UI 6: the button is
 /// disabled otherwise).
 pub fn can_restore(cx: &App) -> bool {
     cx.try_global::<PreviousLaunch>()
-        .is_some_and(|previous| !previous.used && previous.session.is_some())
+        .is_some_and(|previous| previous.session.is_some())
 }
 
 /// Takes the previous launch's session for Restore (once).
-fn take_previous_launch(cx: &mut App) -> Option<LastSession> {
-    let previous = cx.try_global::<PreviousLaunch>()?;
-    if previous.used {
+fn take_previous_launch(cx: &mut App) -> Option<(LastSession, Vec<WindowState>)> {
+    if !can_restore(cx) {
         return None;
     }
-    let session = previous.session.clone();
-    cx.update_global::<PreviousLaunch, _>(|previous, _| previous.used = true);
-    session
+    let previous = cx.global_mut::<PreviousLaunch>();
+    let mut session = previous.session.take()?;
+    for (w, window) in session.windows.iter_mut().enumerate() {
+        for i in (0..window.tabs.len()).rev() {
+            if previous.selected.contains(&(w, i)) {
+                window.tabs.remove(i);
+                if !window.styles.is_empty() {
+                    window.styles.remove(i);
+                }
+            }
+        }
+    }
+    Some((session, std::mem::take(&mut previous.placements)))
 }
 
 /// The saved form of a pane tree (the shapes are the same:
@@ -101,7 +229,11 @@ fn layout_of(pane: &SavedPane, state: &AppState) -> Option<Layout<PaneTarget>> {
     let value = serde_json::to_value(pane).ok()?;
     let layout: Layout<PaneTarget> = serde_json::from_value(value).ok()?;
     layout.filter_map(&mut |target| match target {
-        PaneTarget::Host { record_id, .. } if state.host(*record_id).is_none() => None,
+        PaneTarget::Host { record_id, .. } | PaneTarget::Telnet { record_id, .. }
+            if state.host(*record_id).is_none() =>
+        {
+            None
+        }
         _ => Some(target.clone()),
     })
 }
@@ -153,7 +285,8 @@ pub(super) fn saved_windows(snapshots: Vec<WindowSnapshot>) -> Vec<SavedWindow> 
     let mut windows = Vec::new();
     for snapshot in snapshots.into_iter().take(MAX_WINDOWS) {
         let mut tabs = Vec::new();
-        for (layout, title) in snapshot {
+        let mut styles = Vec::new();
+        for (layout, title, style) in snapshot {
             if tabs.len() == MAX_TABS || panes + layout.leaf_count() > MAX_PANES {
                 break;
             }
@@ -169,61 +302,129 @@ pub(super) fn saved_windows(snapshots: Vec<WindowSnapshot>) -> Vec<SavedWindow> 
                 Ok(count) => {
                     panes += count;
                     tabs.push(tab);
+                    styles.push(style);
                 }
                 Err(_) => tracing::warn!("a tab could not be saved for Restore"),
             }
         }
-        windows.push(SavedWindow { tabs });
+        windows.push(SavedWindow { tabs, styles });
     }
     windows
 }
 
-/// Saves the tabs of every window for Restore. `own` is the snapshot of a
-/// shell that is being updated (its entity cannot be read now). Does
-/// nothing while locked, and when no window is left (the app quits after
-/// its last window closed, which saved already).
+/// Commit a single snapshot of all windows. The current shell is borrowed
+/// by its update, so use that borrow directly instead of reading its entity.
+/// Compare with the last *committed* record on every retry.
 pub fn save_last_session(
     state: &Entity<AppState>,
-    own: Option<(EntityId, WindowSnapshot)>,
+    own: Option<(EntityId, &Shell)>,
     cx: &mut App,
-) {
+) -> bool {
     if !state.read(cx).is_unlocked() {
-        return;
+        return false;
     }
     let Some(core) = state.read(cx).core().cloned() else {
-        return;
+        return false;
     };
     let shells = all_shells(cx);
-    if shells.is_empty() && own.is_none() {
-        return;
-    }
-    let mut own = own;
-    let mut snapshots: Vec<WindowSnapshot> = Vec::new();
-    for shell in shells {
-        match own.take() {
-            Some((id, snapshot)) if id == shell.entity_id() => snapshots.push(snapshot),
-            other => {
-                own = other;
-                snapshots.push(shell.read(cx).snapshot(cx));
+    let views: Vec<_> = shells
+        .iter()
+        .filter_map(|shell| {
+            let view = match own {
+                Some((id, current)) if shell.entity_id() == id => current,
+                _ => shell.read(cx),
+            };
+            (&view.state == state).then_some(view)
+        })
+        .collect();
+    let Some(first) = views.first() else {
+        // Quit after the last window closed: its on-close save stands.
+        return false;
+    };
+    let main = first.navigation();
+    let fallback_geometry = first.geometry.clone();
+    let never = restore_mode(&core) == "never";
+    let mut windows = Vec::new();
+    let mut states = Vec::new();
+    if !never {
+        let (snapshots, placements): (Vec<_>, Vec<_>) = views
+            .iter()
+            .filter_map(|view| {
+                let snapshot = view.snapshot(cx);
+                (!snapshot.is_empty()).then(|| (snapshot, view.window_state()))
+            })
+            .take(MAX_WINDOWS)
+            .unzip();
+        for (window, placement) in saved_windows(snapshots).into_iter().zip(placements) {
+            if !window.tabs.is_empty() {
+                windows.push(window);
+                states.push(placement);
             }
         }
     }
-    if let Some((_, snapshot)) = own {
-        snapshots.push(snapshot);
+    // The first surviving tab group will reuse the first application
+    // window. Its placement may differ from that of an empty Vaults window.
+    let geometry = states
+        .first()
+        .and_then(|state| state.geometry.clone())
+        .or(fallback_geometry);
+    // Leave the previous offer intact while the user is still on the
+    // initial empty window. Once this run has saved tabs, closing the last
+    // one must clear them even if the old offer is still open in memory.
+    let preserve = !never
+        && windows.is_empty()
+        && cx
+            .try_global::<PreviousLaunch>()
+            .is_some_and(|p| p.session.is_some() && !p.checkpointed);
+    let result = (|| -> Result<(), shellpp_core::CoreError> {
+        let previous = core.device_preference("window_state")?;
+        if preserve {
+            let previous_windows = previous
+                .as_ref()
+                .and_then(|v| v.get("windows"))
+                .cloned()
+                .unwrap_or_else(|| serde_json::json!([]));
+            core.save_device_preference(
+                "window_state",
+                serde_json::json!({"main":main, "windows":previous_windows}),
+            )?;
+        } else {
+            let placement = serde_json::json!(SavedPlacement {
+                main,
+                windows: states
+            });
+            if previous.as_ref() != Some(&placement)
+                || core
+                    .last_session()?
+                    .map_or(!windows.is_empty(), |last| last.windows != windows)
+            {
+                core.last_session_save_with_window_state(windows, placement)?;
+            }
+        }
+        Ok(())
+    })();
+    if let Err(error) = result {
+        tracing::warn!(code = error.code(), "window checkpoint failed; will retry");
+        return false;
     }
-    if let Err(error) = core.last_session_save(saved_windows(snapshots)) {
-        tracing::warn!(code = error.code(), "tabs not saved for Restore");
+    if !preserve
+        && let Some(previous) = cx.try_global::<PreviousLaunch>()
+        && !previous.checkpointed
+    {
+        cx.global_mut::<PreviousLaunch>().checkpointed = true;
     }
+    if let Some(geometry) = geometry
+        && let Err(error) = geometry.persist(&core)
+    {
+        tracing::warn!(code = error.code(), "window placement failed; will retry");
+        return false;
+    }
+    true
 }
 
-/// [`save_last_session`] from inside a shell's update: `own` is that
-/// shell's snapshot.
-pub(super) fn save_from(shell: &Shell, cx: &mut Context<Shell>) {
-    let own = (cx.entity_id(), shell.snapshot(cx));
-    let state = shell.state.clone();
-    save_last_session(&state, Some(own), cx);
+pub(super) fn save_from(shell: &Shell, cx: &mut Context<Shell>) -> bool {
+    save_last_session(&shell.state, Some((cx.entity_id(), shell)), cx)
 }
-
 /// Restore (UI 6): the previous launch's first window into `shell`, the
 /// others as new windows; their sessions connect. Returns the number of
 /// tabs opened in this window. A notification (UI 1.5: the notification
@@ -233,42 +434,59 @@ pub fn restore_previous_launch(
     window: &mut Window,
     cx: &mut Context<Shell>,
 ) -> usize {
-    let Some(session) = take_previous_launch(cx) else {
+    let Some(dormant) = restore_dormant(shell.state.read(cx)) else {
+        return 0;
+    };
+    let Some((session, placements)) = take_previous_launch(cx) else {
         return 0;
     };
     let state = shell.state.clone();
-    let mut windows: Vec<Vec<(Layout<PaneTarget>, Option<String>)>> = session
+    let mut windows: Vec<(WindowSnapshot, Option<WindowState>)> = session
         .windows
         .into_iter()
-        .map(|saved| {
-            saved
+        .enumerate()
+        .map(|(index, saved)| {
+            let tabs = saved
                 .tabs
                 .into_iter()
-                .filter_map(|tab| Some((layout_of(&tab.root, state.read(cx))?, tab.title)))
-                .collect()
+                .enumerate()
+                .filter_map(|(i, tab)| {
+                    Some((
+                        layout_of(&tab.root, state.read(cx))?,
+                        tab.title,
+                        saved.styles.get(i).copied().unwrap_or_default(),
+                    ))
+                })
+                .collect();
+            (tabs, placements.get(index).cloned())
         })
         .collect();
-    windows.retain(|tabs| !tabs.is_empty());
+    windows.retain(|(tabs, _)| !tabs.is_empty());
     let mut windows_left = windows.into_iter();
     let mut opened = 0;
-    if let Some(first) = windows_left.next() {
-        for (layout, title) in first {
-            shell.open_snapshot(layout, title, cx);
-            opened += 1;
+    if let Some((first, placement)) = windows_left.next() {
+        if let Some(saved) = placement {
+            shell.apply_window_state(saved);
         }
+        opened = first.len();
+        shell.restore_tabs(first, dormant, cx);
     }
     let mut others = 0;
-    for (step, tabs) in windows_left.enumerate() {
+    for (step, (tabs, placement)) in windows_left.enumerate() {
         others += tabs.len();
         windows::open_in_new_window_at(
             shell.state.clone(),
             window,
             step + 1,
+            placement
+                .as_ref()
+                .and_then(|p| p.geometry.as_ref()?.fit(cx)),
             cx,
             move |shell, _, cx| {
-                for (layout, title) in tabs {
-                    shell.open_snapshot(layout, title, cx);
+                if let Some(placement) = placement {
+                    shell.apply_window_state(placement);
                 }
+                shell.restore_tabs(tabs, dormant, cx);
             },
         );
     }
@@ -278,12 +496,94 @@ pub fn restore_previous_launch(
     opened
 }
 
+fn restore_dormant(state: &AppState) -> Option<bool> {
+    if !state.is_unlocked() {
+        return None;
+    }
+    match restore_mode(state.core()?).as_str() {
+        "never" => None,
+        "layout" => Some(true),
+        _ => Some(false),
+    }
+}
+
 /// Tests: forget what was read, so the next unlock reads again (a new run).
 #[cfg(test)]
 pub(crate) fn forget_previous_launch(cx: &mut App) {
     cx.set_global(PreviousLaunch::default());
 }
 
+pub(crate) fn restore_mode(core: &shellpp_core::Core) -> String {
+    core.settings_get()
+        .ok()
+        .and_then(|v| v.get("workspace.restore")?.as_str().map(str::to_owned))
+        .unwrap_or_else(|| "offer".into())
+}
+
+pub(crate) fn forget(cx: &mut App) {
+    cancel_pending(cx);
+    if cx.try_global::<PreviousLaunch>().is_some() {
+        cx.update_global::<PreviousLaunch, _>(|previous, _| previous.session = None);
+    }
+}
+
+pub(super) fn choices(state: &AppState, cx: &App) -> Vec<(usize, usize, String, bool)> {
+    let Some(previous) = cx.try_global::<PreviousLaunch>() else {
+        return Vec::new();
+    };
+    let Some(session) = &previous.session else {
+        return Vec::new();
+    };
+    let mut rows = Vec::new();
+    for (w, window) in session.windows.iter().enumerate() {
+        for (i, tab) in window.tabs.iter().enumerate() {
+            if previous.selected.contains(&(w, i)) {
+                continue;
+            }
+            let layout = layout_of(&tab.root, state);
+            let title = tab
+                .title
+                .clone()
+                .or_else(|| {
+                    layout
+                        .as_ref()?
+                        .leaves()
+                        .first()
+                        .map(|target| target.session(state).0.title().to_string())
+                })
+                .unwrap_or_else(|| crate::language::tr("Unavailable", "Недоступно").to_string());
+            rows.push((w, i, format!("{} · {}", w + 1, title), layout.is_some()));
+        }
+    }
+    rows
+}
+
+pub(super) fn restore_one(shell: &mut Shell, w: usize, i: usize, cx: &mut Context<Shell>) {
+    let Some(dormant) = restore_dormant(shell.state.read(cx)) else {
+        return;
+    };
+    if !can_restore(cx) {
+        return;
+    }
+    let entry = cx.update_global::<PreviousLaunch, _>(|previous, cx| {
+        let session = previous.session.as_ref()?;
+        let window = session.windows.get(w)?;
+        let tab = window.tabs.get(i)?;
+        let layout = layout_of(&tab.root, shell.state.read(cx))?;
+        if !previous.selected.insert((w, i)) {
+            return None;
+        }
+        let style = window.styles.get(i).copied().unwrap_or_default();
+        let title = tab.title.clone();
+        if previous.selected.len() == session.windows.iter().map(|w| w.tabs.len()).sum::<usize>() {
+            previous.session = None;
+        }
+        Some((layout, title, style))
+    });
+    if let Some(tab) = entry {
+        shell.restore_tabs(vec![tab], dormant, cx);
+    }
+}
 #[cfg(test)]
 mod tests {
     use shellpp_core::service::last_session::{MAX_TITLE, check_windows};
@@ -305,10 +605,14 @@ mod tests {
             port: None,
         }));
         let windows = saved_windows(vec![vec![
-            (local(), Some("prod\tdb".to_owned())),
-            (local(), Some("t".repeat(MAX_TITLE + 5))),
-            (refused, Some("refused".to_owned())),
-            (local(), Some("\u{7}".to_owned())),
+            (local(), Some("prod\tdb".to_owned()), TabStyle::default()),
+            (
+                local(),
+                Some("t".repeat(MAX_TITLE + 5)),
+                TabStyle::default(),
+            ),
+            (refused, Some("refused".to_owned()), TabStyle::default()),
+            (local(), Some("\u{7}".to_owned()), TabStyle::default()),
         ]]);
         assert!(check_windows(&windows).is_ok());
         let titles: Vec<Option<usize>> = windows[0]

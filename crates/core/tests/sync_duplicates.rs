@@ -10,6 +10,84 @@ use serde_json::json;
 use common::{first_run, random_hex};
 
 #[test]
+fn local_host_review_masks_passwords_and_stale_merges_do_not_remove_any_host() {
+    use shellpp_core::CoreError;
+    use shellpp_core::service::dto::RecordType;
+    let app = first_run();
+    let core = &app.core;
+    let group = app.group(json!({"name":"Production"}));
+    let left = app.host_with_password(json!({"address":"web.example.org"}), &random_hex());
+    let secret = random_hex();
+    let right = app.host_with_password(
+        json!({"address":"web.example.org","group_id":group.record_id}),
+        &secret,
+    );
+    let (a, b) = (left.record_id, right.record_id);
+    let hosts = [(a, left.revision), (b, right.revision)];
+    let review = |a, b, versions: &[(uuid::Uuid, u64)]| {
+        core.host_merge_preview(app.vault_id, a, b, versions)
+    };
+    assert!(matches!(review(a, a, &hosts), Err(CoreError::NotFound)));
+    assert!(matches!(review(a, b, &hosts), Err(CoreError::NotFound)));
+    let mut versions = hosts.to_vec();
+    versions.push((group.record_id, group.revision));
+    let preview = review(a, b, &versions).unwrap();
+    let password = preview
+        .fields()
+        .iter()
+        .find(|f| f.path == "ssh.password")
+        .unwrap();
+    assert!(password.differs);
+    assert!(
+        !serde_json::to_string(preview.fields())
+            .unwrap()
+            .contains(&secret)
+    );
+    let changed = common::save(
+        core,
+        app.vault_id,
+        Some(group.record_id),
+        RecordType::Group,
+        json!({"name":"Renamed"}),
+        &[],
+    )
+    .unwrap();
+    assert!(matches!(
+        core.merge_hosts_if_current(&preview),
+        Err(CoreError::NotFound)
+    ));
+    versions[2].1 = common::as_group(changed).revision;
+    let preview = review(a, b, &versions).unwrap();
+    let edited = common::save(
+        core,
+        app.vault_id,
+        Some(a),
+        RecordType::Host,
+        json!({"address":"web.example.org","notes":"changed"}),
+        &[],
+    )
+    .unwrap();
+    assert!(matches!(
+        core.merge_hosts_if_current(&preview),
+        Err(CoreError::NotFound)
+    ));
+    versions[0].1 = common::as_host(edited).revision;
+    let preview = review(a, b, &versions).unwrap();
+    core.merge_hosts_if_current(&preview)
+        .expect("confirmed merge");
+    assert!(matches!(
+        core.merge_hosts_if_current(&preview),
+        Err(CoreError::NotFound)
+    ));
+    let live = app.query(
+        &[RecordType::Host],
+        shellpp_core::service::dto::QueryScope::All,
+        shellpp_core::service::dto::SortMode::Manual,
+    );
+    assert_eq!(live, vec![a]);
+}
+
+#[test]
 fn a_pair_shows_both_sides_masked_and_merges_into_either() {
     let unlocked = first_run();
     let core = &unlocked.core;
@@ -157,4 +235,94 @@ fn keep_both_is_not_offered_again() {
     );
     assert!(core.sync_duplicates().expect("pairs").is_empty());
     assert_eq!(core.sync_status().expect("status").duplicates, 0);
+}
+
+#[test]
+fn local_merge_only_rewrites_host_references() {
+    use secrecy::ExposeSecret as _;
+    use shellpp_core::service::{
+        dto::{RecordRef, SecretFieldRef},
+        snippets::RecordInput,
+    };
+    let app = first_run();
+    let core = &app.core;
+    let keep = app.host(json!({"address":"shared.example.org"}));
+    let remove = app.host(json!({"address":"shared.example.org"}));
+    let literal = remove.record_id.to_string();
+    let third = app.host_with_password(
+        json!({"address":"other.example.org","notes":literal}),
+        &literal,
+    );
+    core.workspace_save(RecordInput{
+        vault_id:app.vault_id,record_id:None,
+        data:common::map(json!({"name":literal,"tabs":[{"title":literal,"root":{"session":{"kind":"ssh","host":{"vault_id":app.vault_id,"record_id":remove.record_id}}}}]})),
+    }).unwrap();
+    let preview = core
+        .host_merge_preview(
+            app.vault_id,
+            keep.record_id,
+            remove.record_id,
+            &[
+                (keep.record_id, keep.revision),
+                (remove.record_id, remove.revision),
+            ],
+        )
+        .unwrap();
+    core.merge_hosts_if_current(&preview).unwrap();
+    let current = common::as_host(
+        core.record_get(RecordRef {
+            vault_id: app.vault_id,
+            record_id: third.record_id,
+        })
+        .unwrap(),
+    );
+    assert_eq!(current.data["notes"], literal);
+    assert_eq!(current.revision, third.revision);
+    let secret = core
+        .secret_reveal(SecretFieldRef {
+            vault_id: app.vault_id,
+            record_id: third.record_id,
+            path: "ssh.password".into(),
+        })
+        .unwrap();
+    assert!(secret.expose_secret() == literal);
+    let workspaces = core.workspaces_list(app.vault_id).unwrap();
+    assert_eq!(workspaces[0].name, literal);
+    let tab = serde_json::to_value(&workspaces[0].tabs[0]).unwrap();
+    assert_eq!(tab["title"], literal);
+    assert_eq!(
+        tab["root"]["session"]["host"]["record_id"],
+        keep.record_id.to_string()
+    );
+}
+
+#[test]
+fn local_merge_refuses_a_cycle_through_an_intermediate_host() {
+    use shellpp_core::service::dto::RecordRef;
+    let app = first_run();
+    let core = &app.core;
+    let remove = app.host(json!({"address":"shared.example.org"}));
+    let hop =
+        app.host(json!({"address":"jump.example.org","ssh":{"jump_chain":[remove.record_id]}}));
+    let keep =
+        app.host(json!({"address":"shared.example.org","ssh":{"jump_chain":[hop.record_id]}}));
+    let preview = core
+        .host_merge_preview(
+            app.vault_id,
+            keep.record_id,
+            remove.record_id,
+            &[
+                (keep.record_id, keep.revision),
+                (remove.record_id, remove.revision),
+            ],
+        )
+        .unwrap();
+    assert!(core.merge_hosts_if_current(&preview).is_err());
+    assert!(
+        core.record_get(RecordRef {
+            vault_id: app.vault_id,
+            record_id: remove.record_id
+        })
+        .is_ok()
+    );
 }

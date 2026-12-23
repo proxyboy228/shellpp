@@ -92,7 +92,7 @@ const MAX_GROUP_DEPTH: usize = 32;
 /// The record types an import takes, in the order they are written: the
 /// snippets after their packages, the workspaces, the history and the
 /// connection log after the hosts they name (D51, D63, D84).
-const IMPORTED: [RecordKind; 13] = [
+const IMPORTED: [RecordKind; 14] = [
     RecordKind::Group,
     RecordKind::Key,
     RecordKind::Identity,
@@ -103,6 +103,7 @@ const IMPORTED: [RecordKind; 13] = [
     RecordKind::ForwardingRule,
     RecordKind::HighlightRule,
     RecordKind::Workspace,
+    RecordKind::HostFilter,
     RecordKind::HistoryEntry,
     RecordKind::HistoryHintState,
     RecordKind::ConnectionLogEntry,
@@ -156,6 +157,9 @@ pub fn device_setting(key: &str) -> bool {
     key.starts_with("serial.")
         || key.starts_with("snippets.generation")
         || key == "updates.last_check"
+        || key == "workspace.restore"
+        || key == "workspace.geometry"
+        || key == "appearance.ui_zoom"
         || key == crate::settings::SYSTEM_AGENT_WHILE_LOCKED_KEY
 }
 
@@ -183,7 +187,10 @@ fn imported(kind: RecordKind, input: &DataImportInput) -> bool {
 /// The label member of a record type (for the conflict suffix).
 fn label_member(kind: RecordKind) -> Option<&'static str> {
     match kind {
-        RecordKind::Group | RecordKind::SnippetPackage | RecordKind::Workspace => Some("name"),
+        RecordKind::Group
+        | RecordKind::SnippetPackage
+        | RecordKind::Workspace
+        | RecordKind::HostFilter => Some("name"),
         RecordKind::Host
         | RecordKind::Key
         | RecordKind::Identity
@@ -305,7 +312,7 @@ fn same_copy(
                 == incoming
                     .get(member)
                     .and_then(Value::as_str)
-                    .map(suffixed)
+                    .map(|s| suffixed(kind, s))
                     .as_deref()
         })
 }
@@ -356,8 +363,13 @@ fn rewrite_ids(value: &mut Value, map: &HashMap<Uuid, Uuid>) {
 }
 
 /// `label` with the conflict suffix, within the label limit.
-fn suffixed(label: &str) -> String {
-    let keep = key::MAX_LABEL_CHARS.saturating_sub(CONFLICT_SUFFIX.chars().count());
+fn suffixed(kind: RecordKind, label: &str) -> String {
+    let max = if kind == RecordKind::HostFilter {
+        48
+    } else {
+        key::MAX_LABEL_CHARS
+    };
+    let keep = max.saturating_sub(CONFLICT_SUFFIX.chars().count());
     let mut out: String = label.chars().take(keep).collect();
     out.push_str(CONFLICT_SUFFIX);
     out
@@ -509,6 +521,10 @@ fn check(
         // neither here nor in the file stays, as every reference (D63),
         // and opening leaves that pane out (D81).
         RecordKind::Workspace => crate::model::workspace::build(&input, None)?,
+        RecordKind::HostFilter => {
+            input.remove("import_key");
+            super::snippets::filter_data(&input)?
+        }
         _ => return Err(vec![FieldError::new("type", ValidationReason::NotAllowed)]),
     };
     if let Some(Value::String(order_key)) = order_key
@@ -706,6 +722,7 @@ fn restore_managed(
             | RecordKind::Snippet
             | RecordKind::ForwardingRule
             | RecordKind::Workspace
+            | RecordKind::HostFilter
     ) && let Some(raw) = incoming.get("import_key").and_then(Value::as_str)
         && let Ok(Some(import_key)) = text::string(raw, MAX_IMPORT_KEY_CHARS)
     {
@@ -868,6 +885,17 @@ impl Core {
                                 .get_kind(&link.record_id, RecordKind::Host)
                                 .is_some()
                         })
+                    }
+                    RecordKind::LastSession => {
+                        let mut data = record.data().clone();
+                        data.remove("device_preferences");
+                        if let Some(windows) = data.get_mut("windows").and_then(Value::as_array_mut)
+                        {
+                            for window in windows.iter_mut().filter_map(Value::as_object_mut) {
+                                window.remove("styles");
+                            }
+                        }
+                        data
                     }
                     _ => record.data().clone(),
                 };
@@ -1197,11 +1225,22 @@ impl Core {
             // they stay local, and a group or host that names one of them
             // points to the local record (export-format.md, section 4).
             let mut rest: Vec<Incoming> = Vec::new();
+            // Host-filter strings are literals even if they look like a record UUID.
+            let no_links = HashMap::new();
             for record in incoming {
                 let local = parts.session.index.get(&record.record_id);
                 if local.is_some_and(|local| {
                     local.kind == record.kind
-                        && same_content_except(local.data(), &record.data, &map, record.ignored())
+                        && same_content_except(
+                            local.data(),
+                            &record.data,
+                            if record.kind == RecordKind::HostFilter {
+                                &no_links
+                            } else {
+                                &map
+                            },
+                            record.ignored(),
+                        )
                 }) {
                     summary.existing += 1;
                     continue;
@@ -1241,7 +1280,11 @@ impl Core {
                             && same_content_except(
                                 local.data(),
                                 &record.data,
-                                &map,
+                                if record.kind == RecordKind::HostFilter {
+                                    &no_links
+                                } else {
+                                    &map
+                                },
                                 record.ignored(),
                             )
                         {
@@ -1256,7 +1299,11 @@ impl Core {
                                         record.kind,
                                         held.data(),
                                         &record.data,
-                                        &map,
+                                        if record.kind == RecordKind::HostFilter {
+                                            &no_links
+                                        } else {
+                                            &map
+                                        },
                                         record.ignored(),
                                     )
                                 })
@@ -1284,7 +1331,11 @@ impl Core {
                             && same_content_except(
                                 local.data(),
                                 &record.data,
-                                &map,
+                                if record.kind == RecordKind::HostFilter {
+                                    &no_links
+                                } else {
+                                    &map
+                                },
                                 record.ignored(),
                             ) =>
                     {
@@ -1300,7 +1351,9 @@ impl Core {
             }
             for (mut record, copy) in decided {
                 let mut value = Value::Object(std::mem::take(&mut *record.data));
-                rewrite_ids(&mut value, &map);
+                if record.kind != RecordKind::HostFilter {
+                    rewrite_ids(&mut value, &map);
+                }
                 if let Value::Object(data) = value {
                     *record.data = data;
                 }
@@ -1336,7 +1389,7 @@ impl Core {
                     if let Some(member) = label_member(record.kind)
                         && let Some(label) = data.get(member).and_then(Value::as_str)
                     {
-                        let label = suffixed(label);
+                        let label = suffixed(record.kind, label);
                         data.insert(member.into(), Value::String(label));
                     }
                     // A later import of the same record finds this copy.

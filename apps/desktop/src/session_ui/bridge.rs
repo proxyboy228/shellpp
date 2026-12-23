@@ -99,6 +99,12 @@ impl Control {
 }
 
 impl SessionControl for Control {
+    fn send_for_login(&self, login: u64, bytes: Vec<u8>) {
+        if let Err(error) = self.handle.write_for_login(login, &bytes) {
+            tracing::debug!(session = self.handle.id(), %error, "delayed input dropped");
+        }
+    }
+
     fn cancel(&self, _: &mut App) {
         self.handle.cancel();
     }
@@ -199,6 +205,12 @@ pub fn apply(
     let revoked = (view.error == Some(SessionError::HostKeyRevoked))
         .then(|| view.host_key.as_ref().map(host_key_of))
         .flatten();
+    // Even if the UI first sees a replacement shell, a split-run script
+    // was requested for the first login only.
+    if view.login > 1 {
+        pane.run_on_connect = None;
+        pane.run_task = None;
+    }
     pane.set_phase(phase, reconnect, cx);
     pane.set_startup_ask(view.startup_ask.as_ref(), cx);
     pane.set_place(
@@ -282,8 +294,12 @@ pub(crate) fn place_of(place: &crate::sessions::types::ErrorPlace) -> SharedStri
             count,
             title,
         } => strings::place_jump_host(*index, *count, title).into(),
-        crate::sessions::types::ErrorPlace::Proxy => strings::PLACE_PROXY.into(),
-        crate::sessions::types::ErrorPlace::Chain { .. } => strings::PLACE_CHAIN.into(),
+        crate::sessions::types::ErrorPlace::Proxy => {
+            crate::language::label(strings::PLACE_PROXY).into()
+        }
+        crate::sessions::types::ErrorPlace::Chain { .. } => {
+            crate::language::label(strings::PLACE_CHAIN).into()
+        }
     }
 }
 

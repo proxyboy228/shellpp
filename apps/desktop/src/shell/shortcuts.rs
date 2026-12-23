@@ -174,7 +174,7 @@ const fn terminal(
 }
 
 /// Every action of the table, in its order.
-pub const SHORTCUTS: [Shortcut; 33] = [
+pub const SHORTCUTS: [Shortcut; 38] = [
     app("show_vaults", "Go to Vaults", &["ctrl-1"], &["cmd-1"]),
     app("show_sftp", "Go to SFTP", &["ctrl-2"], &["cmd-2"]),
     app("tab_3", "Go to tab 3", &["ctrl-3"], &["cmd-3"]),
@@ -228,6 +228,36 @@ pub const SHORTCUTS: [Shortcut; 33] = [
         "Search hosts and tabs",
         &["ctrl-k", "ctrl-shift-k"],
         &["cmd-k", "cmd-shift-k"],
+    ),
+    app(
+        "palette",
+        "Command palette",
+        &["ctrl-shift-p"],
+        &["cmd-shift-p"],
+    ),
+    app(
+        "reopen",
+        "Reopen closed tab",
+        &["ctrl-alt-t"],
+        &["cmd-alt-t"],
+    ),
+    app(
+        "recent",
+        "Previous active tab",
+        &["ctrl-alt-r"],
+        &["cmd-alt-r"],
+    ),
+    app(
+        "move_left",
+        "Move tab left",
+        &["ctrl-shift-pageup"],
+        &["cmd-shift-pageup"],
+    ),
+    app(
+        "move_right",
+        "Move tab right",
+        &["ctrl-shift-pagedown"],
+        &["cmd-shift-pagedown"],
     ),
     app("open_settings", "Settings", &["ctrl-,"], &["cmd-,"]),
     // Everywhere but in a terminal, where they go to the program (D96).
@@ -448,6 +478,15 @@ fn binding(id: &str, keys: &str, context: Option<&str>) -> Option<KeyBinding> {
         "close_tab" => Some(KeyBinding::new(keys, CloseTab, context)),
         "next_tab" => Some(KeyBinding::new(keys, NextTab, context)),
         "previous_tab" => Some(KeyBinding::new(keys, PreviousTab, context)),
+        "palette" => Some(KeyBinding::new(
+            keys,
+            super::actions::CommandPalette,
+            context,
+        )),
+        "reopen" => Some(KeyBinding::new(keys, super::actions::ReopenTab, context)),
+        "recent" => Some(KeyBinding::new(keys, super::actions::RecentTab, context)),
+        "move_left" => Some(KeyBinding::new(keys, super::actions::MoveTabLeft, context)),
+        "move_right" => Some(KeyBinding::new(keys, super::actions::MoveTabRight, context)),
         "open_search" => Some(KeyBinding::new(keys, OpenSearch, context)),
         "open_settings" => Some(KeyBinding::new(keys, OpenSettings, context)),
         "zoom_in" => Some(KeyBinding::new(keys, super::actions::ZoomIn, context)),

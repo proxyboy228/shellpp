@@ -132,6 +132,7 @@ impl Ui {
     fn show(&self, cx: &mut TestAppContext) {
         let terminal = cx.update(|cx| self.root.read(cx).terminal.clone());
         let tab = self.tab(cx);
+        terminal.update(cx, |v, _| v.set_connected(true));
         let target = SidebarTarget::new(&terminal).session(Some(1));
         tab.update(cx, |tab, cx| tab.set_target(Some(target), cx));
         self.settle(cx);
@@ -225,6 +226,15 @@ fn snippets_are_inserted_or_run_in_the_pane(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn variables_are_asked_before_insert(cx: &mut TestAppContext) {
+    check_variable_prompt(cx, false);
+}
+
+#[gpui::test]
+fn reconnect_invalidates_the_variable_prompt(cx: &mut TestAppContext) {
+    check_variable_prompt(cx, true);
+}
+
+fn check_variable_prompt(cx: &mut TestAppContext, reconnect: bool) {
     let ui = Ui::open(cx);
     ui.show(cx);
     let disk = ui.save(json!({"label": "Disk", "script": "df -h {{path}}"}), cx);
@@ -238,8 +248,15 @@ fn variables_are_asked_before_insert(cx: &mut TestAppContext) {
     })
     .unwrap();
     ui.settle(cx);
+    if reconnect {
+        let terminal = cx.update(|cx| ui.root.read(cx).terminal.clone());
+        terminal.update(cx, |v, _| {
+            v.set_connected(false);
+            v.set_connected(true);
+        });
+    }
     ui.click("snippet-variables-run", cx);
-    assert_eq!(ui.take_sent(), "df -h /var\r");
+    assert_eq!(ui.take_sent(), if reconnect { "" } else { "df -h /var\r" });
     assert!(!ui.visible("snippet-variables-form", cx));
     ui.finish(cx);
 }

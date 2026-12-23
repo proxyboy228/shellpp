@@ -13,7 +13,7 @@
 //!   is a folder, never as what it points to.
 //! - [`Sftp::download`] and [`Sftp::upload`]: into `<name>.part` first,
 //!   renamed when complete; with `resume`, a `.part` left by an interrupted
-//!   transfer is continued from its length once its last block matches the
+//!   transfer is continued from its length once every byte matches the
 //!   source (else the transfer starts over). The modification time is kept
 //!   where the server allows; a new upload's permissions follow the server's
 //!   umask, a replaced file keeps its own.
@@ -26,6 +26,11 @@
 //!   with [`SftpError::ConnectionLost`].
 //!
 //! Nothing here logs paths or file content.
+
+pub mod editor;
+pub mod options;
+use options::CopyOptions;
+use sha2::{Digest as _, Sha256};
 
 use std::io::SeekFrom;
 use std::path::{Path, PathBuf};
@@ -63,8 +68,6 @@ const WRITES_IN_FLIGHT: usize = 64;
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(60);
 /// Links resolved at once while listing a folder.
 const LINKS_AT_ONCE: usize = 16;
-/// The block a resumed transfer compares before it goes on.
-const RESUME_CHECK: u64 = 64 * 1024;
 
 fn session_config() -> russh_sftp::client::Config {
     russh_sftp::client::Config {
@@ -186,6 +189,14 @@ pub struct RemoteEntry {
     pub permissions: Option<u32>,
 }
 
+/// Recursive operations may only consume a real, immediate child.
+fn checked_child(dir: &str, name: &str) -> Result<String, SftpError> {
+    if name.is_empty() || matches!(name, "." | "..") || name.contains(['/', '\0']) {
+        return Err(SftpError::NotAFile);
+    }
+    Ok(join(dir, name))
+}
+
 /// `dir` and `name` joined with `/` (remote paths are POSIX).
 pub fn join(dir: &str, name: &str) -> String {
     match dir {
@@ -244,39 +255,79 @@ fn entry(name: String, attrs: &FileAttributes) -> RemoteEntry {
 async fn copy<R, W>(
     source: &mut R,
     target: &mut W,
-    mut done: u64,
+    (mut done, mut sha): (u64, Option<Sha256>),
+    options: &CopyOptions,
     progress: &mut (dyn FnMut(u64) + Send),
     read_error: &(dyn Fn(std::io::Error) -> SftpError + Sync),
     write_error: &(dyn Fn(std::io::Error) -> SftpError + Sync),
-) -> Result<u64, SftpError>
+) -> Result<(u64, Option<[u8; 32]>), SftpError>
 where
     R: AsyncRead + Unpin,
     W: AsyncWrite + Unpin,
 {
     let mut buffer = vec![0u8; COPY_BUFFER];
     loop {
-        let read = source.read(&mut buffer).await.map_err(read_error)?;
+        let started = std::time::Instant::now();
+        let size = options.block_size(buffer.len());
+        let read = source.read(&mut buffer[..size]).await.map_err(read_error)?;
         if read == 0 {
             break;
+        }
+        if let Some(sha) = &mut sha {
+            sha.update(&buffer[..read]);
         }
         target
             .write_all(&buffer[..read])
             .await
             .map_err(write_error)?;
+        options.throttle(read, started).await;
         done += read as u64;
         progress(done);
     }
     target.flush().await.map_err(write_error)?;
-    Ok(done)
+    let digest = sha.map(|sha| sha.finalize().into());
+    if options.identity.is_some() && options.identity != digest {
+        return Err(SftpError::Changed);
+    }
+    Ok((done, digest))
 }
 
-/// Reads exactly `buffer.len()` bytes from `offset` of `file`.
-async fn read_at<F>(file: &mut F, offset: u64, buffer: &mut [u8]) -> std::io::Result<()>
-where
-    F: AsyncRead + tokio::io::AsyncSeek + Unpin,
-{
-    file.seek(SeekFrom::Start(offset)).await?;
-    file.read_exact(buffer).await.map(|_| ())
+/// Compare every byte, using bounded memory and tolerating short reads.
+async fn same_prefix(
+    local: &mut (impl AsyncRead + Unpin),
+    remote: &mut (impl AsyncRead + Unpin),
+    mut remaining: u64,
+    sha: &mut Option<Sha256>,
+    options: &CopyOptions,
+) -> Result<bool, SftpError> {
+    let mut a = vec![0; COPY_BUFFER];
+    let mut b = vec![0; COPY_BUFFER];
+    while remaining > 0 {
+        let started = std::time::Instant::now();
+        let n = options.block_size(remaining.min(COPY_BUFFER as u64) as usize);
+        local.read_exact(&mut a[..n]).await.map_err(local_io)?;
+        remote.read_exact(&mut b[..n]).await.map_err(remote_io)?;
+        options.throttle(n, started).await;
+        if a[..n] != b[..n] {
+            return Ok(false);
+        }
+        if let Some(sha) = sha {
+            sha.update(&a[..n]);
+        }
+        remaining -= n as u64;
+    }
+    Ok(true)
+}
+
+fn resume_offset(matches: bool, offset: u64, options: &CopyOptions) -> Result<u64, SftpError> {
+    if matches {
+        Ok(offset)
+    } else if options.private_part() {
+        // The user must decide what to do. Never truncate a queued partial.
+        Err(SftpError::Changed)
+    } else {
+        Ok(0)
+    }
 }
 
 /// The channel of a session, watched for its end: the server's side ends
@@ -356,9 +407,37 @@ impl<S: AsyncWrite + Unpin> AsyncWrite for Watched<S> {
     }
 }
 
+/// Once a two-rename replacement starts, a cancelled caller must not
+/// interrupt its commit or rollback. Session close waits for the same
+/// gate before sending EOF. The server may still disconnect at any time.
+#[derive(Clone, Default)]
+struct PublicationGate(Arc<tokio::sync::Mutex<()>>);
+
+impl PublicationGate {
+    async fn run<T, E>(
+        &self,
+        publish: impl Future<Output = Result<T, E>> + Send + 'static,
+    ) -> Result<T, E>
+    where
+        T: Send + 'static,
+        E: From<SftpError> + Send + 'static,
+    {
+        let guard = self.0.clone().lock_owned().await;
+        // Dropping a Tokio JoinHandle detaches the task, including its
+        // guard. There is no yield between taking the guard and spawning.
+        tokio::spawn(async move {
+            let _guard = guard;
+            publish.await
+        })
+        .await
+        .map_err(|_| SftpError::ConnectionLost)?
+    }
+}
+
 /// An SFTP session on one channel of a [`crate::Connection`].
 pub struct Sftp {
-    session: SftpSession,
+    session: Arc<SftpSession>,
+    publications: PublicationGate,
     /// The connection: kept alive while the session is open, and asked
     /// whether it is gone when a request fails.
     link: Arc<ConnCore>,
@@ -373,6 +452,17 @@ impl std::fmt::Debug for Sftp {
 }
 
 impl Sftp {
+    /// Keep the exact session (including its serialization gate) alive
+    /// for the whole commit, even if the UI drops its caller.
+    fn for_publication(&self) -> Self {
+        Self {
+            session: self.session.clone(),
+            publications: self.publications.clone(),
+            link: self.link.clone(),
+            ended: self.ended.clone(),
+        }
+    }
+
     pub(crate) async fn start<S>(stream: S, link: Arc<ConnCore>) -> Result<Self, SftpError>
     where
         S: AsyncRead + AsyncWrite + Unpin + Send + 'static,
@@ -384,7 +474,8 @@ impl Sftp {
         };
         let session = SftpSession::new_with_config(stream, session_config()).await?;
         Ok(Self {
-            session,
+            session: Arc::new(session),
+            publications: PublicationGate::default(),
             link,
             ended,
         })
@@ -533,19 +624,45 @@ impl Sftp {
             .map_err(|error| self.fail(error))
     }
 
-    /// Edit Permissions with "apply recursively" (UI 5.4): `mode` on `path`
-    /// and on every folder and file in it; links are left alone and never
-    /// entered (a link's own mode means nothing, and following it would
-    /// change what lies outside). Returns how many entries were changed.
+    /// Edit only rwx. Special bits belong to this particular object,
+    /// never to the first item in a multi-selection or its parent.
+    pub async fn set_access_mode(&self, path: &str, mode: u32) -> Result<(), SftpError> {
+        let path = trimmed(path);
+        let attrs = self
+            .session
+            .symlink_metadata(path)
+            .await
+            .map_err(|e| self.fail(e))?;
+        let kind = attrs.file_type();
+        if !kind.is_file() && !kind.is_dir() {
+            return Err(SftpError::NotAFile);
+        }
+        let current = attrs.permissions.ok_or(SftpError::PermissionDenied)?;
+        self.set_permissions(path, (mode & 0o777) | (current & 0o7000))
+            .await
+    }
+
+    /// Edit Permissions with "apply recursively" (UI 5.4). Apply the
+    /// directory's rwx last, while its descendants are still accessible.
+    /// Never traverse a symlink, including one selected as a root.
     pub async fn set_permissions_tree(&self, path: &str, mode: u32) -> Result<usize, SftpError> {
         let path = trimmed(path);
-        self.set_permissions(path, mode).await?;
         if !self.is_real_dir(path).await? {
+            self.set_access_mode(path, mode).await?;
             return Ok(1);
         }
-        let mut changed = 1;
-        let mut stack = vec![path.to_owned()];
-        while let Some(dir) = stack.pop() {
+        let mut changed = 0;
+        let mut stack = vec![(path.to_owned(), false)];
+        while let Some((dir, visited)) = stack.pop() {
+            if visited {
+                self.set_access_mode(&dir, mode).await?;
+                changed += 1;
+                continue;
+            }
+            if !self.is_real_dir(&dir).await? {
+                return Err(SftpError::Changed);
+            }
+            stack.push((dir.clone(), true));
             let items = self
                 .session
                 .read_dir(dir.as_str())
@@ -556,15 +673,12 @@ impl Sftp {
                 if name == "." || name == ".." || item.file_type().is_symlink() {
                     continue;
                 }
-                let child = join(&dir, &name);
-                let folder = item.file_type().is_dir() && self.is_real_dir(&child).await?;
-                if !folder && !item.file_type().is_file() {
-                    continue;
-                }
-                self.set_permissions(&child, mode).await?;
-                changed += 1;
-                if folder {
-                    stack.push(child);
+                let child = checked_child(&dir, &name)?;
+                if item.file_type().is_dir() {
+                    stack.push((child, false));
+                } else if item.file_type().is_file() {
+                    self.set_access_mode(&child, mode).await?;
+                    changed += 1;
                 }
             }
         }
@@ -613,7 +727,7 @@ impl Sftp {
                 if name == "." || name == ".." {
                     continue;
                 }
-                let child = join(&dir, &name);
+                let child = checked_child(&dir, &name)?;
                 if item.file_type().is_dir() && self.is_real_dir(&child).await? {
                     stack.push((child, false));
                 } else {
@@ -647,7 +761,7 @@ impl Sftp {
                 if name == "." || name == ".." {
                     continue;
                 }
-                let child = join(&dir, &name);
+                let child = checked_child(&dir, &name)?;
                 if item.file_type().is_dir() && self.is_real_dir(&child).await? {
                     stack.push(child);
                 } else {
@@ -658,24 +772,10 @@ impl Sftp {
         Ok((files, folders))
     }
 
-    /// Whether the last block before `offset` of the remote `path` holds
-    /// `local` (the same block of the local side). A remote file that is
-    /// shorter does not; an error (a timeout, no permission) is returned, so
-    /// a partial transfer is never thrown away on a guess.
-    async fn tail_matches(&self, path: &str, offset: u64, local: &[u8]) -> Result<bool, SftpError> {
-        let mut file = self
-            .session
-            .open(path)
-            .await
-            .map_err(|error| self.fail(error))?;
-        let mut remote = vec![0u8; local.len()];
-        let read = read_at(&mut file, offset - local.len() as u64, &mut remote).await;
-        let _ = file.shutdown().await;
-        match read {
-            Ok(()) => Ok(remote == local),
-            Err(error) if error.kind() == std::io::ErrorKind::UnexpectedEof => Ok(false),
-            Err(error) => Err(self.fail_io(error)),
-        }
+    /// Identity of this channel's authenticated server, independent of
+    /// subsequent edits to known hosts.
+    pub fn server_fingerprint(&self) -> Option<String> {
+        self.link.accepted_fingerprint()
     }
 
     /// The permission bits of `path`, when it exists.
@@ -701,13 +801,25 @@ impl Sftp {
     }
 
     /// Downloads `remote` to `local` through `local.part`; with `resume` a
-    /// `.part` that is there is continued when its last block matches.
+    /// `.part` that is there is continued when the entire prefix matches.
     /// Returns the size.
     pub async fn download(
         &self,
         remote: &str,
         local: &Path,
         resume: bool,
+        progress: &mut (dyn FnMut(u64) + Send),
+    ) -> Result<u64, SftpError> {
+        self.download_with(remote, local, resume, &CopyOptions::legacy(), progress)
+            .await
+    }
+
+    pub async fn download_with(
+        &self,
+        remote: &str,
+        local: &Path,
+        resume: bool,
+        options: &CopyOptions,
         progress: &mut (dyn FnMut(u64) + Send),
     ) -> Result<u64, SftpError> {
         let attrs = self
@@ -719,51 +831,46 @@ impl Sftp {
             return Err(SftpError::NotAFile);
         }
         let size = attrs.size;
-        let part = local_part(local);
-        let mut offset = if resume {
-            tokio::fs::metadata(&part)
-                .await
-                .map_or(0, |meta| meta.len())
-        } else {
-            0
+        let part = options.local_part(local);
+        let previous = match tokio::fs::symlink_metadata(&part).await {
+            Ok(meta) if meta.is_file() && (!options.private_part() || resume) => Some(meta.len()),
+            Ok(_) => return Err(SftpError::NotAFile),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
+            Err(error) => return Err(local_io(error)),
         };
+        let mut sha = options.private_part().then(Sha256::new);
+        let mut offset = if resume { previous.unwrap_or(0) } else { 0 };
+        let mut source = self.open_read(remote).await?;
         if size.is_some_and(|size| offset > size) {
-            offset = 0;
+            offset = resume_offset(false, offset, options)?;
         }
         if offset > 0 {
-            let check = offset.min(RESUME_CHECK);
-            let mut tail = vec![0u8; check as usize];
             let mut file = tokio::fs::File::open(&part).await.map_err(local_io)?;
-            read_at(&mut file, offset - check, &mut tail)
-                .await
-                .map_err(local_io)?;
-            drop(file);
-            if !self.tail_matches(remote, offset, &tail).await? {
-                // Another file by now: start over.
-                offset = 0;
+            let matches = same_prefix(&mut file, &mut source, offset, &mut sha, options).await?;
+            offset = resume_offset(matches, offset, options)?;
+            if offset == 0 {
+                source
+                    .seek(SeekFrom::Start(0))
+                    .await
+                    .map_err(|error| self.fail_io(error))?;
             }
-        }
-        let mut source = self
-            .session
-            .open(remote)
-            .await
-            .map_err(|error| self.fail(error))?;
-        if offset > 0 {
-            source
-                .seek(SeekFrom::Start(offset))
-                .await
-                .map_err(|error| self.fail_io(error))?;
         }
         // Written at `offset`, not appended: whatever lies past it (a write
         // of the cut transfer that landed late) is cut off first.
         let mut target = tokio::fs::OpenOptions::new()
-            .create(true)
+            .create_new(previous.is_none())
             .write(true)
             .truncate(false)
             .open(&part)
             .await
             .map_err(local_io)?;
-        target.set_len(offset).await.map_err(local_io)?;
+        if options.private_part() {
+            if target.metadata().await.map_err(local_io)?.len() != offset {
+                return Err(SftpError::Changed);
+            }
+        } else {
+            target.set_len(offset).await.map_err(local_io)?;
+        }
         target
             .seek(SeekFrom::Start(offset))
             .await
@@ -772,7 +879,8 @@ impl Sftp {
         let copied = copy(
             &mut source,
             &mut target,
-            offset,
+            (offset, sha),
+            options,
             progress,
             &|error| self.fail_io(error),
             &local_io,
@@ -781,12 +889,12 @@ impl Sftp {
         // What was copied is on disk before any error is reported, so a
         // resume measures the .part right.
         let _ = target.flush().await;
-        let done = copied?;
+        let (done, digest) = copied?;
         target.sync_all().await.map_err(local_io)?;
         drop(target);
         let _ = source.shutdown().await;
-        let written = tokio::fs::metadata(&part).await.map_err(local_io)?.len();
-        if written != done || size.is_some_and(|size| size != done) {
+        let written = tokio::fs::symlink_metadata(&part).await.map_err(local_io)?;
+        if !written.is_file() || written.len() != done || size.is_some_and(|size| size != done) {
             return Err(SftpError::Changed);
         }
         if let Some(mtime) = attrs.mtime
@@ -795,12 +903,27 @@ impl Sftp {
             // Best effort: the content is what counts.
             let _ = file.set_modified(UNIX_EPOCH + Duration::from_secs(u64::from(mtime)));
         }
-        tokio::fs::rename(&part, local).await.map_err(local_io)?;
+        let current = self
+            .session
+            .metadata(remote)
+            .await
+            .map_err(|error| self.fail(error))?;
+        if current.mtime != attrs.mtime || current.size != attrs.size {
+            return Err(SftpError::Changed);
+        }
+        // The stream hash alone cannot detect another writer modifying
+        // already verified bytes in the scratch file during this transfer.
+        if let Some(digest) = digest
+            && crate::transfer::local_identity(&part, done, options).await? != digest
+        {
+            return Err(SftpError::Changed);
+        }
+        options.publish_local(&part, local).await?;
         Ok(done)
     }
 
     /// Uploads `local` to `remote` through `remote.part`; with `resume` a
-    /// `.part` that is there is continued when its last block matches. An
+    /// `.part` that is there is continued when the entire prefix matches. An
     /// existing `remote` is replaced once the upload is complete and keeps
     /// its permissions. Returns the size.
     pub async fn upload(
@@ -810,41 +933,56 @@ impl Sftp {
         resume: bool,
         progress: &mut (dyn FnMut(u64) + Send),
     ) -> Result<u64, SftpError> {
+        self.upload_with(local, remote, resume, &CopyOptions::legacy(), progress)
+            .await
+    }
+
+    pub async fn upload_with(
+        &self,
+        local: &Path,
+        remote: &str,
+        resume: bool,
+        options: &CopyOptions,
+        progress: &mut (dyn FnMut(u64) + Send),
+    ) -> Result<u64, SftpError> {
         let mut source = tokio::fs::File::open(local).await.map_err(local_io)?;
         let meta = source.metadata().await.map_err(local_io)?;
         if !meta.is_file() {
             return Err(SftpError::NotAFile);
         }
         let size = meta.len();
-        let part = format!("{remote}{PART_SUFFIX}");
-        let mut offset = if resume {
-            self.session
-                .metadata(part.as_str())
-                .await
-                .ok()
-                .and_then(|attrs| attrs.size)
-                .filter(|length| *length <= size)
-                .unwrap_or(0)
-        } else {
-            0
-        };
-        if offset > 0 {
-            let check = offset.min(RESUME_CHECK);
-            let mut tail = vec![0u8; check as usize];
-            read_at(&mut source, offset - check, &mut tail)
-                .await
-                .map_err(local_io)?;
-            if !self.tail_matches(&part, offset, &tail).await? {
-                offset = 0;
+        let part = options.remote_part(remote);
+        if resume && options.private_part() {
+            self.check_backup(&options.remote_backup(remote)).await?;
+        }
+        let previous = match self.session.symlink_metadata(part.as_str()).await {
+            Ok(attrs) if attrs.file_type().is_file() && (!options.private_part() || resume) => {
+                attrs.size
             }
+            Ok(_) => return Err(SftpError::NotAFile),
+            Err(error) if matches!(SftpError::from(&error), SftpError::NotFound) => None,
+            Err(error) => return Err(self.fail(error)),
+        };
+        let mut sha = options.private_part().then(Sha256::new);
+        let mut offset = if resume { previous.unwrap_or(0) } else { 0 };
+        if offset > size {
+            offset = resume_offset(false, offset, options)?;
+        }
+        if offset > 0 {
+            let mut file = self.open_read(&part).await?;
+            let matches = same_prefix(&mut source, &mut file, offset, &mut sha, options).await?;
+            let _ = file.shutdown().await;
+            offset = resume_offset(matches, offset, options)?;
         }
         // A file that is replaced keeps its permissions, from its .part on
         // (an edited 0600 file never sits there as 0644).
         let mode = self.mode_of(remote).await;
-        let flags = if offset > 0 {
+        let flags = if offset > 0 || (options.private_part() && previous.is_some()) {
             OpenFlags::WRITE
+        } else if previous.is_none() {
+            OpenFlags::WRITE | OpenFlags::CREATE | OpenFlags::EXCLUDE
         } else {
-            OpenFlags::WRITE | OpenFlags::CREATE | OpenFlags::TRUNCATE
+            OpenFlags::WRITE | OpenFlags::TRUNCATE
         };
         let attrs = FileAttributes {
             permissions: mode,
@@ -869,10 +1007,11 @@ impl Sftp {
             .await
             .map_err(local_io)?;
         progress(offset);
-        let done = copy(
+        let (done, digest) = copy(
             &mut source,
             &mut target,
-            offset,
+            (offset, sha),
+            options,
             progress,
             &local_io,
             &|error| self.fail_io(error),
@@ -886,6 +1025,12 @@ impl Sftp {
         if done != size {
             return Err(SftpError::Changed);
         }
+        if options.private_part() {
+            let written = self.stat(&part).await?;
+            if written.kind != EntryKind::File || written.size != done {
+                return Err(SftpError::Changed);
+            }
+        }
         if let Ok(modified) = meta.modified()
             && let Ok(since) = modified.duration_since(UNIX_EPOCH)
             && let Ok(seconds) = u32::try_from(since.as_secs())
@@ -898,7 +1043,16 @@ impl Sftp {
             // Best effort: a server may refuse SETSTAT (sftp-server -P).
             let _ = self.session.set_metadata(part.as_str(), attrs).await;
         }
-        self.replace(&part, remote).await?;
+        let current = source.metadata().await.map_err(local_io)?;
+        if current.len() != meta.len() || current.modified().ok() != meta.modified().ok() {
+            return Err(SftpError::Changed);
+        }
+        if let Some(digest) = digest
+            && crate::transfer::remote_identity(self, &part, done, options).await? != digest
+        {
+            return Err(SftpError::Changed);
+        }
+        options.publish_remote(self, &part, remote).await?;
         Ok(done)
     }
 
@@ -908,7 +1062,16 @@ impl Sftp {
     /// one is removed; if the part cannot take the name, the old one gets
     /// it back. Any other error (a timeout, a lost connection) is returned
     /// as it is: nothing is removed on a guess.
-    pub(crate) async fn replace(&self, part: &str, target: &str) -> Result<(), SftpError> {
+    async fn replace(
+        &self,
+        part: &str,
+        target: &str,
+        options: &CopyOptions,
+    ) -> Result<(), SftpError> {
+        let aside = options.remote_backup(target);
+        self.check_backup(&aside).await?;
+        options.check_remote(self, target).await?;
+        options.begin_publication()?;
         let refused = match self.session.rename(part, target).await {
             Ok(()) => return Ok(()),
             Err(LibError::Status(status)) if status.status_code == StatusCode::Failure => status,
@@ -929,23 +1092,35 @@ impl Sftp {
             Some(_) if part_there => {}
             _ => return Err(SftpError::Failure(refused.error_message)),
         }
-        let aside = format!(
-            "{target}.{:04x}.old",
-            std::time::SystemTime::now()
-                .duration_since(UNIX_EPOCH)
-                .map_or(0, |elapsed| elapsed.subsec_nanos() & 0xffff)
-        );
-        self.rename(target, &aside).await?;
-        if let Err(error) = self.rename(part, target).await {
-            if self.session.rename(aside.as_str(), target).await.is_err() {
-                return Err(SftpError::Failure(format!(
-                    "{error}; the old file is kept as {aside}"
-                )));
-            }
-            return Err(error);
+        options.check_remote(self, target).await?;
+        let recovery = || SftpError::Failure(format!("check the previous version at {aside}"));
+        if let Err(error) = self.rename(target, &aside).await {
+            return Err(match error {
+                SftpError::ConnectionLost | SftpError::Timeout => recovery(),
+                error => error,
+            });
         }
-        let _ = self.session.remove_file(aside).await;
-        Ok(())
+        if let Err(error) = self.rename(part, target).await {
+            // Never roll back over a new target or on an ambiguous error.
+            if matches!(self.session.symlink_metadata(target).await,
+                Err(ref e) if SftpError::from(e) == SftpError::NotFound)
+                && self.rename(&aside, target).await.is_ok()
+            {
+                return Err(error);
+            }
+            return Err(recovery());
+        }
+        self.remove_file(&aside).await.map_err(|_| recovery())
+    }
+
+    pub(crate) async fn check_backup(&self, aside: &str) -> Result<(), SftpError> {
+        match self.session.symlink_metadata(aside).await {
+            Err(error) if SftpError::from(&error) == SftpError::NotFound => Ok(()),
+            Err(error) => Err(self.fail(error)),
+            Ok(_) => Err(SftpError::Failure(format!(
+                "check the previous version at {aside}"
+            ))),
+        }
     }
 
     /// The file `path` open for reading (pipelined reads).
@@ -962,8 +1137,15 @@ impl Sftp {
         &self,
         path: &str,
         mode: Option<u32>,
+        exclusive: bool,
     ) -> Result<RemoteFile, SftpError> {
-        let flags = OpenFlags::WRITE | OpenFlags::CREATE | OpenFlags::TRUNCATE;
+        let flags = OpenFlags::WRITE
+            | OpenFlags::CREATE
+            | if exclusive {
+                OpenFlags::EXCLUDE
+            } else {
+                OpenFlags::TRUNCATE
+            };
         let file = self
             .session
             .open_with_flags(path, flags)
@@ -987,6 +1169,7 @@ impl Sftp {
 
     /// Ends the session (the channel closes; the connection stays).
     pub async fn close(&self) {
+        let _guard = self.publications.0.lock().await;
         let _ = self.session.close().await;
     }
 }
@@ -994,6 +1177,89 @@ impl Sftp {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn cancellation_after_moving_the_original_still_completes_publication_before_close() {
+        use tokio::sync::oneshot;
+        let gate = Arc::new(PublicationGate::default());
+        let (moved, wait_moved) = oneshot::channel();
+        let (resume, wait_resume) = oneshot::channel();
+        let published = Arc::new(AtomicBool::new(false));
+        let worker = tokio::spawn({
+            let gate = gate.clone();
+            let published = published.clone();
+            async move {
+                gate.run(async move {
+                    moved.send(()).unwrap();
+                    wait_resume.await.unwrap();
+                    published.store(true, Ordering::SeqCst);
+                    Ok::<(), SftpError>(())
+                })
+                .await
+            }
+        });
+        wait_moved.await.unwrap();
+        worker.abort();
+        assert!(worker.await.unwrap_err().is_cancelled());
+        assert!(gate.0.try_lock().is_err());
+        resume.send(()).unwrap();
+        let _closing = gate.0.lock().await;
+        assert!(published.load(Ordering::SeqCst));
+    }
+
+    #[tokio::test]
+    async fn early_damage_refuses_a_queued_resume_even_with_a_matching_tail() {
+        let data = vec![1u8; COPY_BUFFER * 2 + 17];
+        let mut damaged = data.clone();
+        damaged[0] = 9;
+        let size = data.len() as u64;
+        let options = CopyOptions::queued(Arc::default());
+        let matches = same_prefix(
+            &mut data.as_slice(),
+            &mut damaged.as_slice(),
+            size,
+            &mut None,
+            &options,
+        )
+        .await
+        .unwrap();
+        assert!(!matches);
+        assert_eq!(
+            resume_offset(matches, size, &options),
+            Err(SftpError::Changed)
+        );
+        assert_eq!(resume_offset(matches, size, &CopyOptions::legacy()), Ok(0));
+        assert!(
+            same_prefix(
+                &mut data.as_slice(),
+                &mut data.as_slice(),
+                size,
+                &mut None,
+                &options
+            )
+            .await
+            .unwrap()
+        );
+    }
+
+    #[tokio::test]
+    async fn prefix_verification_respects_the_bandwidth_limit() {
+        let options = CopyOptions::queued(Arc::new(std::sync::atomic::AtomicU64::new(1024)));
+        let data = [1u8; 128];
+        let start = std::time::Instant::now();
+        assert!(
+            same_prefix(
+                &mut data.as_slice(),
+                &mut data.as_slice(),
+                128,
+                &mut None,
+                &options
+            )
+            .await
+            .unwrap()
+        );
+        assert!(start.elapsed() >= Duration::from_millis(100));
+    }
 
     #[test]
     fn remote_paths_join_with_one_slash() {

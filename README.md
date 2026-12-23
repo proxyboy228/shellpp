@@ -21,7 +21,7 @@ The screenshots show demo data: made-up hosts on documentation addresses and a t
 
 ## Status
 
-Shell++ 1.0.0-rc.1 is the release candidate of release 1.0, for Windows and Linux ([CHANGELOG.md](CHANGELOG.md)). The desktop app has:
+Shell++ 1.0.0-rc.2 is the release candidate of release 1.0, for Windows and Linux ([CHANGELOG.md](CHANGELOG.md)). The desktop app has:
 
 - hosts and groups with tags, search and quick connect (`ssh user@host`), and Recently deleted;
 - a keychain: SSH keys (generated or imported), identities, FIDO2 security keys on Windows, a built-in SSH agent, agent forwarding and Known Hosts;
@@ -41,8 +41,9 @@ Not in 1.0:
 - the archive of a previous account: signing in on a device whose vault belongs to another account is refused, and the app says what to do instead;
 - FIDO2 security keys on Linux (see Known limitations);
 - changing the account's email, and publishing the SSH ID again;
-- SSH host certificates: `@cert-authority` lines of `known_hosts` are skipped;
-- a theme choice in Settings: the interface follows the system's light or dark mode.
+- SSH host certificates: `@cert-authority` lines of `known_hosts` are skipped.
+
+**Unreleased desktop changes** include light, dark and system theme options, layout-only session restore, and a recovery journal for interrupted transfers between the computer and an SFTP server. See the [changelog](CHANGELOG.md#unreleased).
 
 **Linux** is checked in containers, not yet on a real desktop: the build and every test, and the packaged app on a clean Ubuntu 22.04 under a virtual display with Mesa's OpenGL (first run, the device key in the Secret Service, lock and unlock, SSH and SFTP to OpenSSH; the same connections in both themes with a test build on demo data; Mesa's software Vulkan driver shows only a black screen there, so these checks run on OpenGL; `scripts\verify-linux-desktop.ps1`). If something does not work on yours, please [open an issue](https://github.com/proxyboy228/shellpp/issues).
 

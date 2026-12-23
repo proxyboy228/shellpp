@@ -91,6 +91,9 @@ class TerminalActivity : ComponentActivity(), TerminalView.Modifiers, KeySink {
     private var openingSftp by mutableStateOf<Record?>(null)
     private var keyboardShown by mutableStateOf(false)
     private var modifiersVersion by mutableIntStateOf(0)
+    private val shiftKey = StickyModifier()
+    private var twoRows by mutableStateOf(false)
+    private var searching by mutableStateOf<Long?>(null)
     private val ctrlKey = StickyModifier()
     private val altKey = StickyModifier()
     private var cursorOn by mutableStateOf(false)
@@ -143,6 +146,7 @@ class TerminalActivity : ComponentActivity(), TerminalView.Modifiers, KeySink {
             testAcceptHostKey = intent.getBooleanExtra(EXTRA_TEST_ACCEPT_HOST_KEY, false)
         }
         keyGroups = XKey.groups(this)
+        twoRows = TerminalPrefs.of(this).getBoolean(TerminalPrefs.DOUBLE_ROW, false)
         content = FrameLayout(this)
         sftpView = ComposeView(this).apply {
             setContent {
@@ -182,6 +186,11 @@ class TerminalActivity : ComponentActivity(), TerminalView.Modifiers, KeySink {
         setContentView(root)
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
             override fun handleOnBackPressed() {
+                if (searching != null) {
+                    searching = null
+                    terminal.requestFocus()
+                    return
+                }
                 // A selection goes first; then the lists (D220).
                 if (views[active]?.clearSelectionIfAny() == true) return
                 finish()
@@ -360,9 +369,28 @@ class TerminalActivity : ComponentActivity(), TerminalView.Modifiers, KeySink {
     }
 
     private fun showView(view: View) {
-        if (content.childCount == 1 && content.getChildAt(0) == view) return
+        if (content.getChildAt(0) == view) return
+        (content.getChildAt(0) as? TerminalView)?.scrollback?.onChange = null
         content.removeAllViews()
         content.addView(view, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
+        if (view is TerminalView) {
+            // Overlay the grid: showing a control must never resize the remote PTY.
+            val latest = android.widget.Button(this).apply {
+                isAllCaps = false
+                visibility = View.GONE
+                setOnClickListener { view.jumpToLatest() }
+            }
+            content.addView(latest, FrameLayout.LayoutParams(
+                android.view.ViewGroup.LayoutParams.WRAP_CONTENT,
+                android.view.ViewGroup.LayoutParams.WRAP_CONTENT,
+                android.view.Gravity.BOTTOM or android.view.Gravity.END,
+            ))
+            view.scrollback.onChange = { visible, unread ->
+                latest.text = getString(if (unread) R.string.new_output else R.string.jump_latest)
+                latest.contentDescription = getString(if (unread) R.string.new_jump else R.string.jump_latest)
+                latest.visibility = if (visible) View.VISIBLE else View.GONE
+            }
+        }
     }
 
     private fun hideKeyboard() {
@@ -547,9 +575,16 @@ class TerminalActivity : ComponentActivity(), TerminalView.Modifiers, KeySink {
         val sessions = sessionViews.values.sortedBy { it.optLong("id") }.map { view ->
             val id = view.optLong("id")
             BarSession(
-                id, view.optString("title").ifBlank { "Session" }, view.optString("state"), id in app.sftpSessions,
+                id, view.optString("title").ifBlank { "Session" }, view.sessionState(), id in app.sftpSessions,
                 marks[view.optString("recordId")] ?: OsMark(null, null),
             )
+        }
+        LaunchedEffect(active) {
+            if (searching != active) searching = null
+            ctrlKey.reset()
+            altKey.reset()
+            shiftKey.reset()
+            modifiersVersion += 1
         }
         val onTerminal = openingSftp == null && active !in app.sftpSessions
         val theme = TerminalPrefs.theme(this, isDark)
@@ -562,15 +597,19 @@ class TerminalActivity : ComponentActivity(), TerminalView.Modifiers, KeySink {
             BarColors(Tokens.bgBase, Tokens.bgRaised, Tokens.text, Tokens.accent, Tokens.textSecondary)
         }
         Column {
-            SessionBar(
-                sessions, active, colors, keyboardShown, showKeyboardButton = onTerminal,
-                onBack = { finish() },
-                onSwitch = { show(it) },
-                onClose = { close(it) },
-                onConnect = { connectAgain() },
-                onSftp = { sftpAgain() },
-                onKeyboard = { terminal.toggleKeyboard() },
-            )
+            WithRecovery(app, ::show) { label, details ->
+                SessionBar(
+                    sessions, active, colors, keyboardShown, showKeyboardButton = onTerminal,
+                    onBack = { finish() },
+                    onSwitch = { show(it) },
+                    onClose = { close(it) },
+                    onConnect = { connectAgain() },
+                    onSftp = { sftpAgain() },
+                    onKeyboard = { terminal.toggleKeyboard() },
+                    onSearch = { searching = active },
+                    recoveryLabel = label, onRecovery = details,
+                )
+            }
             if (onTerminal) {
                 val saved = sessionViews[active]?.optString("recordId")?.isNotBlank() == true
                 // A session that connects, drops or reconnects may start or
@@ -578,10 +617,18 @@ class TerminalActivity : ComponentActivity(), TerminalView.Modifiers, KeySink {
                 val state = sessionViews[active]?.optString("state")
                 val recording = sessionViews[active]?.optBoolean("recording")
                 LaunchedEffect(active, state, recording) { refreshPassword() }
-                ExtraKeysRow(
-                    keyGroups, colors, this@TerminalActivity, modifiersVersion,
-                    password = passwordState == Native.PASSWORD_SENT, passwordWhy = passwordReason(passwordState), attach = saved,
-                )
+                if (searching == active && active != 0L) {
+                    FindBar(active, terminal) { searching = null; terminal.requestFocus() }
+                } else {
+                    val height = androidx.compose.ui.platform.LocalConfiguration.current.screenHeightDp
+                    XKey.rows(keyGroups, twoRows, height).forEachIndexed { index, groups ->
+                        ExtraKeysRow(
+                            if (index == 0) "extra_keys" else "extra_keys_second",
+                            groups, colors, this@TerminalActivity, modifiersVersion,
+                            password = passwordState == Native.PASSWORD_SENT, passwordWhy = passwordReason(passwordState), attach = saved,
+                        )
+                    }
+                }
             }
         }
         confirmingPassword?.let { session ->
@@ -629,15 +676,18 @@ class TerminalActivity : ComponentActivity(), TerminalView.Modifiers, KeySink {
 
     // ----- keys --------------------------------------------------------------
 
+    override val shift: Boolean get() = shiftKey.active
     override val ctrl: Boolean get() = ctrlKey.active
     override val alt: Boolean get() = altKey.active
 
     override fun consume() {
+        shiftKey.consume()
         ctrlKey.consume()
         altKey.consume()
         modifiersVersion += 1
     }
 
+    override val shiftState: StickyModifier.State get() = shiftKey.state
     override val ctrlState: StickyModifier.State get() = ctrlKey.state
     override val altState: StickyModifier.State get() = altKey.state
     override val cursorMode: Boolean get() = cursorOn
@@ -669,6 +719,8 @@ class TerminalActivity : ComponentActivity(), TerminalView.Modifiers, KeySink {
                 ctrlKey.tap(System.currentTimeMillis())
                 modifiersVersion += 1
             }
+            XKey.Latest -> view.jumpToLatest()
+            XKey.Shift -> shiftKey.tap(System.currentTimeMillis())
             XKey.Alt -> {
                 altKey.tap(System.currentTimeMillis())
                 modifiersVersion += 1
@@ -860,10 +912,14 @@ class TerminalActivity : ComponentActivity(), TerminalView.Modifiers, KeySink {
         // Locked: a live terminal asks for the password first (UI spec 5);
         // the session keeps running meanwhile.
         app.onLockChange(onLock)
-        if (app.ready && !app.lock.value.unlocked) leaveForUnlock()
+        if (app.ready && !app.lock.value.unlocked) {
+            leaveForUnlock()
+            return
+        }
         // Snapshots of the screen only while it is seen (M2).
         for (view in views.values) view.paused = false
         keyGroups = XKey.groups(this)
+        twoRows = TerminalPrefs.of(this).getBoolean(TerminalPrefs.DOUBLE_ROW, false)
         if (TerminalPrefs.of(this).getBoolean(TerminalPrefs.KEEP_ON, false)) {
             window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         } else {
@@ -872,6 +928,7 @@ class TerminalActivity : ComponentActivity(), TerminalView.Modifiers, KeySink {
     }
 
     override fun onStop() {
+        searching = null
         super.onStop()
         app.removeLockListener(onLock)
         for (view in views.values) view.paused = true
@@ -884,6 +941,28 @@ class TerminalActivity : ComponentActivity(), TerminalView.Modifiers, KeySink {
 
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
         app.noteActivity()
+        if (event.action == KeyEvent.ACTION_DOWN && event.isCtrlPressed && event.isAltPressed &&
+            event.keyCode in listOf(KeyEvent.KEYCODE_PAGE_UP, KeyEvent.KEYCODE_PAGE_DOWN)
+        ) {
+            val sessions = app.sessionViews.value.keys.sorted()
+            val index = sessions.indexOf(active)
+            if (index >= 0 && sessions.size > 1) {
+                val step = if (event.keyCode == KeyEvent.KEYCODE_PAGE_UP) -1 else 1
+                show(sessions[(index + step + sessions.size) % sessions.size])
+                return true
+            }
+        }
+        if (event.action == KeyEvent.ACTION_DOWN && active in views) {
+            if (event.keyCode == KeyEvent.KEYCODE_F && event.isShiftPressed && event.isCtrlPressed) {
+                searching = active
+                return true
+            }
+            if (event.keyCode == KeyEvent.KEYCODE_ESCAPE && searching != null) {
+                searching = null
+                terminal.requestFocus()
+                return true
+            }
+        }
         return super.dispatchKeyEvent(event)
     }
 

@@ -589,6 +589,21 @@ impl<T: EventListener> Handler for Capped<'_, T> {
 
     #[inline]
     fn clear_screen(&mut self, mode: ClearMode) {
+        // A taller view may have pulled all grid history onto the screen.
+        // In that case ED 3 (or a local history clear) still has to drop
+        // the journal, even though `counting` sees no change in grid size.
+        if matches!(mode, ClearMode::Saved)
+            && !self.0.mode().contains(TermMode::ALT_SCREEN)
+            && self.0.grid().history_size() == 0
+            && let Some(mut count) = EVICTIONS.get()
+            && count.journal > 0
+        {
+            with_journal(Journal::clear);
+            count.dropped += count.journal;
+            count.journal = 0;
+            self.0.grid_mut().update_history(count.limit);
+            EVICTIONS.set(Some(count));
+        }
         self.counting(|term| Handler::clear_screen(term, mode));
     }
 

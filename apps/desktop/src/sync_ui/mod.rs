@@ -149,10 +149,12 @@ fn focus_once(
 /// The text for an error of a sync operation.
 pub fn error_text(error: &CoreError) -> &'static str {
     match error {
-        CoreError::InvalidPassword => strings::ERROR_PASSWORD,
-        CoreError::Sync(HttpError::Origin(OriginError::HttpNotLocal)) => strings::ERROR_HTTP,
+        CoreError::InvalidPassword => crate::language::label(strings::ERROR_PASSWORD),
+        CoreError::Sync(HttpError::Origin(OriginError::HttpNotLocal)) => {
+            crate::language::label(strings::ERROR_HTTP)
+        }
         CoreError::Sync(error) => code_text(&error.code()),
-        _ => strings::ERROR_OTHER,
+        _ => crate::language::label(strings::ERROR_OTHER),
     }
 }
 
@@ -162,46 +164,54 @@ pub fn error_text(error: &CoreError) -> &'static str {
 /// stays in the log.
 pub fn code_text(code: &str) -> &'static str {
     match code {
-        "invalid_origin" => strings::ERROR_ADDRESS,
-        "network" | "timeout" => strings::ERROR_NETWORK,
-        "invalid_credentials" => strings::ERROR_CREDENTIALS,
-        "invalid_totp" => strings::ERROR_TOTP,
-        "ticket_expired" => strings::ERROR_TICKET,
-        "rate_limited" => strings::ERROR_RATE_LIMITED,
-        "registration_closed" => strings::ERROR_CLOSED,
-        "email_taken" => strings::ERROR_TAKEN,
-        "unsafe_kdf" | "weak_kdf_params" => strings::ERROR_KDF,
-        "weaker_kdf" => strings::ERROR_WEAKER_KDF,
-        "kdf_changed" => strings::ERROR_KDF_CHANGED,
-        "previous_account" => strings::ERROR_PREVIOUS,
-        "rolled_back" => strings::ERROR_ROLLED_BACK,
-        "forged_epoch" => strings::FORGED_EPOCH,
-        "integrity" => strings::ERROR_INTEGRITY,
-        "signed_out" | "unauthenticated" | "refresh_token_reused" => strings::ERROR_SIGNED_OUT,
-        "account_binding" => strings::ERROR_ACCOUNT_BINDING,
-        "bad_request" | "validation_failed" | "invalid_envelope" | "class_not_allowed" => {
-            strings::ERROR_REQUEST
+        "invalid_origin" => crate::language::label(strings::ERROR_ADDRESS),
+        "network" | "timeout" => crate::language::label(strings::ERROR_NETWORK),
+        "invalid_credentials" => crate::language::label(strings::ERROR_CREDENTIALS),
+        "invalid_totp" => crate::language::label(strings::ERROR_TOTP),
+        "ticket_expired" => crate::language::label(strings::ERROR_TICKET),
+        "rate_limited" => crate::language::label(strings::ERROR_RATE_LIMITED),
+        "registration_closed" => crate::language::label(strings::ERROR_CLOSED),
+        "email_taken" => crate::language::label(strings::ERROR_TAKEN),
+        "unsafe_kdf" | "weak_kdf_params" => crate::language::label(strings::ERROR_KDF),
+        "weaker_kdf" => crate::language::label(strings::ERROR_WEAKER_KDF),
+        "kdf_changed" => crate::language::label(strings::ERROR_KDF_CHANGED),
+        "previous_account" => crate::language::label(strings::ERROR_PREVIOUS),
+        "rolled_back" => crate::language::label(strings::ERROR_ROLLED_BACK),
+        "forged_epoch" => crate::language::label(strings::FORGED_EPOCH),
+        "integrity" => crate::language::label(strings::ERROR_INTEGRITY),
+        "signed_out" | "unauthenticated" | "refresh_token_reused" => {
+            crate::language::label(strings::ERROR_SIGNED_OUT)
         }
-        "account_deleted" => strings::ERROR_ACCOUNT_DELETED,
-        "account_disabled" => strings::ERROR_ACCOUNT_DISABLED,
-        "forbidden" | "not_member" | "insufficient_role" | "sole_owner" => strings::ERROR_FORBIDDEN,
-        "not_found" | "invitation_expired" | "invitation_state" => strings::ERROR_NOT_FOUND,
-        "revision_conflict" | "stale_key_epoch" | "epoch_conflict" => strings::ERROR_SAME_TIME,
-        "cursor_expired" => strings::ERROR_RESYNC,
-        "payload_too_large" => strings::ERROR_TOO_LARGE,
-        "answer_too_large" => strings::ERROR_ANSWER_TOO_LARGE,
-        "internal" | "unavailable" => strings::ERROR_SERVER_DOWN,
-        "quota_exceeded" => strings::ERROR_QUOTA,
-        "malformed_answer" => strings::ERROR_MALFORMED,
-        "certificate_refused" => strings::ERROR_CERTIFICATE,
-        "certificate_changed" => strings::ERROR_CERTIFICATE_CHANGED,
-        "incomplete_snapshot" => strings::ERROR_SNAPSHOT,
-        "newer_epoch" => strings::ERROR_NEWER_EPOCH,
-        "unsupported_server" => strings::ERROR_UNSUPPORTED_SERVER,
-        "totp_secret" => strings::ERROR_TOTP_SECRET,
-        "email_mismatch" => strings::ERROR_EMAIL_MISMATCH,
-        "already_bound" => strings::ERROR_ALREADY_BOUND,
-        _ => strings::ERROR_OTHER,
+        "account_binding" => crate::language::label(strings::ERROR_ACCOUNT_BINDING),
+        "bad_request" | "validation_failed" | "invalid_envelope" | "class_not_allowed" => {
+            crate::language::label(strings::ERROR_REQUEST)
+        }
+        "account_deleted" => crate::language::label(strings::ERROR_ACCOUNT_DELETED),
+        "account_disabled" => crate::language::label(strings::ERROR_ACCOUNT_DISABLED),
+        "forbidden" | "not_member" | "insufficient_role" | "sole_owner" => {
+            crate::language::label(strings::ERROR_FORBIDDEN)
+        }
+        "not_found" | "invitation_expired" | "invitation_state" => {
+            crate::language::label(strings::ERROR_NOT_FOUND)
+        }
+        "revision_conflict" | "stale_key_epoch" | "epoch_conflict" => {
+            crate::language::label(strings::ERROR_SAME_TIME)
+        }
+        "cursor_expired" => crate::language::label(strings::ERROR_RESYNC),
+        "payload_too_large" => crate::language::label(strings::ERROR_TOO_LARGE),
+        "answer_too_large" => crate::language::label(strings::ERROR_ANSWER_TOO_LARGE),
+        "internal" | "unavailable" => crate::language::label(strings::ERROR_SERVER_DOWN),
+        "quota_exceeded" => crate::language::label(strings::ERROR_QUOTA),
+        "malformed_answer" => crate::language::label(strings::ERROR_MALFORMED),
+        "certificate_refused" => crate::language::label(strings::ERROR_CERTIFICATE),
+        "certificate_changed" => crate::language::label(strings::ERROR_CERTIFICATE_CHANGED),
+        "incomplete_snapshot" => crate::language::label(strings::ERROR_SNAPSHOT),
+        "newer_epoch" => crate::language::label(strings::ERROR_NEWER_EPOCH),
+        "unsupported_server" => crate::language::label(strings::ERROR_UNSUPPORTED_SERVER),
+        "totp_secret" => crate::language::label(strings::ERROR_TOTP_SECRET),
+        "email_mismatch" => crate::language::label(strings::ERROR_EMAIL_MISMATCH),
+        "already_bound" => crate::language::label(strings::ERROR_ALREADY_BOUND),
+        _ => crate::language::label(strings::ERROR_OTHER),
     }
 }
 
@@ -382,7 +392,7 @@ impl ConnectDialog {
         self.kdf_changed = false;
         let address = input_text(&self.server, cx);
         if address.trim().is_empty() {
-            self.error = Some(strings::ERROR_ADDRESS);
+            self.error = Some(crate::language::label(strings::ERROR_ADDRESS));
             cx.notify();
             return;
         }
@@ -558,7 +568,8 @@ impl ConnectDialog {
                         }
                         Some(Err(error)) => {
                             tracing::warn!(code = error.code(), "recovery key not shown");
-                            self.error = Some(strings::KEY_REGISTERED_NOT_SHOWN);
+                            self.error =
+                                Some(crate::language::label(strings::KEY_REGISTERED_NOT_SHOWN));
                         }
                         None => {}
                     }
@@ -617,12 +628,18 @@ impl ConnectDialog {
             .id("sync-registered-key")
             .test_support()
             .gap(metrics::SPACE_2)
-            .child(label(strings::KEY_REGISTERED_TITLE, cx))
-            .child(widgets::caption(strings::KEY_REGISTERED_TEXT, cx))
+            .child(label(
+                crate::language::label(strings::KEY_REGISTERED_TITLE),
+                cx,
+            ))
+            .child(widgets::caption(
+                crate::language::label(strings::KEY_REGISTERED_TEXT),
+                cx,
+            ))
             .child(block)
             .child(
                 Checkbox::new("sync-key-saved")
-                    .label(strings::KEY_SAVED)
+                    .label(crate::language::label(strings::KEY_SAVED))
                     .checked(self.key_saved)
                     .on_click(cx.listener(|this, checked: &bool, _, cx| {
                         this.key_saved = *checked;
@@ -651,7 +668,7 @@ impl ConnectDialog {
                                 ControlKind::Accent
                             },
                         )
-                        .label(strings::MODE_SIGN_IN)
+                        .label(crate::language::label(strings::MODE_SIGN_IN))
                         .on_click(cx.listener(
                             |this, _: &ClickEvent, _, cx| {
                                 this.register = false;
@@ -668,7 +685,7 @@ impl ConnectDialog {
                                 ControlKind::Neutral
                             },
                         )
-                        .label(strings::MODE_REGISTER)
+                        .label(crate::language::label(strings::MODE_REGISTER))
                         .on_click(cx.listener(
                             |this, _: &ClickEvent, _, cx| {
                                 this.register = true;
@@ -680,37 +697,43 @@ impl ConnectDialog {
         }
         body = body
             .child(widgets::field(
-                strings::EMAIL,
+                crate::language::label(strings::EMAIL),
                 widgets::text_input(&self.email, "sync-email", false, window, cx),
                 None,
                 cx,
             ))
             .child(widgets::field(
-                strings::PASSWORD,
+                crate::language::label(strings::PASSWORD),
                 widgets::text_input(&self.password, "sync-password", false, window, cx),
                 None,
                 cx,
             ))
             .child(widgets::caption(
                 if register {
-                    strings::PASSWORD_HINT_REGISTER
+                    crate::language::label(strings::PASSWORD_HINT_REGISTER)
                 } else {
-                    strings::PASSWORD_HINT_SIGN_IN
+                    crate::language::label(strings::PASSWORD_HINT_SIGN_IN)
                 },
                 cx,
             ));
         if register && self.invite_only {
             body = body
                 .child(widgets::field(
-                    strings::INVITE_CODE,
+                    crate::language::label(strings::INVITE_CODE),
                     widgets::text_input(&self.invite, "sync-invite", false, window, cx),
                     None,
                     cx,
                 ))
-                .child(widgets::caption(strings::INVITE_HINT, cx));
+                .child(widgets::caption(
+                    crate::language::label(strings::INVITE_HINT),
+                    cx,
+                ));
         }
         if !register && !self.first_run {
-            body = body.child(widgets::caption(strings::MERGE_NOTE, cx));
+            body = body.child(widgets::caption(
+                crate::language::label(strings::MERGE_NOTE),
+                cx,
+            ));
         }
         body.into_any_element()
     }
@@ -737,7 +760,7 @@ impl Render for ConnectDialog {
                 .test_support()
                 .gap(metrics::SPACE_2)
                 .child(widgets::field(
-                    strings::SERVER_ADDRESS,
+                    crate::language::label(strings::SERVER_ADDRESS),
                     widgets::text_input(
                         &self.server,
                         "sync-server-address",
@@ -748,7 +771,10 @@ impl Render for ConnectDialog {
                     None,
                     cx,
                 ))
-                .child(widgets::caption(strings::SERVER_HINT, cx))
+                .child(widgets::caption(
+                    crate::language::label(strings::SERVER_HINT),
+                    cx,
+                ))
                 .into_any_element(),
             ConnectStep::Trust(_) => match &self.trust {
                 Some(panel) => panel.clone().into_any_element(),
@@ -759,9 +785,9 @@ impl Render for ConnectDialog {
                 .id("sync-totp")
                 .test_support()
                 .gap(metrics::SPACE_2)
-                .child(label(strings::TOTP_TITLE, cx))
+                .child(label(crate::language::label(strings::TOTP_TITLE), cx))
                 .child(widgets::field(
-                    strings::TOTP_CODE,
+                    crate::language::label(strings::TOTP_CODE),
                     widgets::text_input(
                         &self.totp,
                         "sync-totp-code",
@@ -778,8 +804,11 @@ impl Render for ConnectDialog {
                 .id("sync-done")
                 .test_support()
                 .gap(metrics::SPACE_2)
-                .child(label(strings::DONE_TITLE, cx))
-                .child(widgets::caption(strings::DONE_TEXT, cx))
+                .child(label(crate::language::label(strings::DONE_TITLE), cx))
+                .child(widgets::caption(
+                    crate::language::label(strings::DONE_TEXT),
+                    cx,
+                ))
                 .into_any_element(),
         };
         v_flex()
@@ -809,7 +838,7 @@ fn connect_footer(dialog: &Entity<ConnectDialog>, cx: &App) -> AnyElement {
         return row
             .child(
                 ControlButton::new("sync-close", ControlKind::Accent)
-                    .label(strings::CLOSE)
+                    .label(crate::language::label(strings::CLOSE))
                     .on_click(|_, window, cx| window.close_dialog(cx)),
             )
             .into_any_element();
@@ -820,7 +849,7 @@ fn connect_footer(dialog: &Entity<ConnectDialog>, cx: &App) -> AnyElement {
         return row
             .child(
                 ControlButton::new("sync-finish", ControlKind::Accent)
-                    .label(strings::FINISH)
+                    .label(crate::language::label(strings::FINISH))
                     .disabled(!saved)
                     .on_click(move |_, window, cx| {
                         let _ = handle.update(cx, |dialog, cx| {
@@ -835,7 +864,7 @@ fn connect_footer(dialog: &Entity<ConnectDialog>, cx: &App) -> AnyElement {
     }
     let row = row.child(
         ControlButton::new("sync-cancel", ControlKind::Neutral)
-            .label(strings::CANCEL)
+            .label(crate::language::label(strings::CANCEL))
             .disabled(trust_busy)
             .on_click({
                 let handle = handle.clone();
@@ -857,7 +886,7 @@ fn connect_footer(dialog: &Entity<ConnectDialog>, cx: &App) -> AnyElement {
         let back = handle.clone();
         row.child(
             ControlButton::new("sync-back", ControlKind::Neutral)
-                .label(strings::BACK)
+                .label(crate::language::label(strings::BACK))
                 .disabled(busy)
                 .on_click(move |_, _, cx| {
                     let _ = back.update(cx, |dialog, cx| dialog.back(cx));
@@ -868,9 +897,9 @@ fn connect_footer(dialog: &Entity<ConnectDialog>, cx: &App) -> AnyElement {
         ConnectStep::Server => (
             "sync-check",
             if busy {
-                strings::CHECKING
+                crate::language::label(strings::CHECKING)
             } else {
-                strings::CHECK
+                crate::language::label(strings::CHECK)
             },
         ),
         // The certificate panel's own choices (none for a refusal).
@@ -885,14 +914,14 @@ fn connect_footer(dialog: &Entity<ConnectDialog>, cx: &App) -> AnyElement {
         ConnectStep::Account => (
             "sync-run",
             if busy {
-                strings::RUNNING
+                crate::language::label(strings::RUNNING)
             } else if register {
-                strings::RUN_REGISTER
+                crate::language::label(strings::RUN_REGISTER)
             } else {
-                strings::RUN_SIGN_IN
+                crate::language::label(strings::RUN_SIGN_IN)
             },
         ),
-        ConnectStep::Totp => ("sync-verify", strings::TOTP_RUN),
+        ConnectStep::Totp => ("sync-verify", crate::language::label(strings::TOTP_RUN)),
         ConnectStep::RecoveryKey | ConnectStep::Done => unreachable!("handled above"),
     };
     row.child(
@@ -939,9 +968,9 @@ pub fn open_connect(
             .rounded(metrics::RADIUS_OVERLAY)
             .close_button(false)
             .title(title(if first_run {
-                strings::RESTORE_FROM_SYNC
+                crate::language::label(strings::RESTORE_FROM_SYNC)
             } else {
-                strings::CONNECT_TITLE
+                crate::language::label(strings::CONNECT_TITLE)
             }))
             .child(shown.clone())
             .footer(connect_footer(&shown, cx))
@@ -970,17 +999,25 @@ pub const TOGGLES: [(&str, &str, bool); 10] = [
 fn status_line(status: &SyncStatus) -> String {
     let mut parts = Vec::new();
     match &status.last_sync_at {
-        Some(at) => parts.push(format!("{} {}", strings::STATUS_SYNCED, when(at))),
-        None => parts.push(strings::STATUS_NEVER.to_owned()),
+        Some(at) => parts.push(format!(
+            "{} {}",
+            crate::language::label(strings::STATUS_SYNCED),
+            when(at)
+        )),
+        None => parts.push(crate::language::label(strings::STATUS_NEVER).to_owned()),
     }
     if status.pending > 0 {
-        parts.push(format!("{} {}", status.pending, strings::STATUS_PENDING));
+        parts.push(format!(
+            "{} {}",
+            status.pending,
+            crate::language::label(strings::STATUS_PENDING)
+        ));
     }
     if status.integrity_warnings > 0 {
         parts.push(format!(
             "{} {}",
             status.integrity_warnings,
-            strings::INTEGRITY
+            crate::language::label(strings::INTEGRITY)
         ));
     }
     parts.join(" · ")
@@ -989,21 +1026,36 @@ fn status_line(status: &SyncStatus) -> String {
 /// The Account & Sync block: the connect button, or the bound account.
 pub fn account_block(state: &Entity<AppState>, cx: &App) -> AnyElement {
     let status = state.read(cx).sync_status().cloned().unwrap_or_default();
+    let notice = (status.unsupported_records > 0).then(|| {
+        widgets::caption(
+            format!(
+                "Records requiring a newer version: {}. Update Shell++ to view them.",
+                status.unsupported_records
+            ),
+            cx,
+        )
+    });
     if !status.bound {
         let connect = state.clone();
         return v_flex()
             .id("sync-block")
             .test_support()
             .gap(metrics::SPACE_2)
-            .child(label(crate::settings::strings::SYNC_SERVER, cx))
+            .child(label(
+                crate::language::label(crate::settings::strings::SYNC_SERVER),
+                cx,
+            ))
+            .children(notice)
             .child(widgets::caption(
-                crate::settings::strings::SYNC_SERVER_HINT,
+                crate::language::label(crate::settings::strings::SYNC_SERVER_HINT),
                 cx,
             ))
             .child(
                 h_flex().child(
                     ControlButton::new("settings-connect-sync", ControlKind::Neutral)
-                        .label(crate::settings::strings::CONNECT_SYNC)
+                        .label(crate::language::label(
+                            crate::settings::strings::CONNECT_SYNC,
+                        ))
                         .on_click(move |_, window, cx| {
                             window.close_dialog(cx);
                             open_connect(connect.clone(), false, window, cx);
@@ -1021,7 +1073,8 @@ pub fn account_block(state: &Entity<AppState>, cx: &App) -> AnyElement {
         .id("sync-block")
         .test_support()
         .gap(metrics::SPACE_3)
-        .child(label(strings::ACCOUNT, cx))
+        .child(label(crate::language::label(strings::ACCOUNT), cx))
+        .children(notice)
         .child(
             v_flex()
                 .gap(metrics::SPACE_1)
@@ -1054,7 +1107,7 @@ pub fn account_block(state: &Entity<AppState>, cx: &App) -> AnyElement {
                 .child(if status.signed_in {
                     status_line(&status)
                 } else {
-                    strings::STATUS_SIGNED_OUT.to_owned()
+                    crate::language::label(strings::STATUS_SIGNED_OUT).to_owned()
                 }),
         );
     let warning = |id: &'static str, text: &'static str, cx: &App| {
@@ -1069,8 +1122,12 @@ pub fn account_block(state: &Entity<AppState>, cx: &App) -> AnyElement {
     let forged = status.last_error.as_deref() == Some("forged_epoch");
     // A changed or refused certificate stops sync (SP 2.1): its dialog.
     let certificate = match status.last_error.as_deref() {
-        Some("certificate_changed") => Some(strings::CERTIFICATE_CHANGED_ROW),
-        Some("certificate_refused") => Some(strings::CERTIFICATE_REFUSED_ROW),
+        Some("certificate_changed") => {
+            Some(crate::language::label(strings::CERTIFICATE_CHANGED_ROW))
+        }
+        Some("certificate_refused") => {
+            Some(crate::language::label(strings::CERTIFICATE_REFUSED_ROW))
+        }
         _ => None,
     };
     if let (Some(text), Some(origin)) = (certificate, status.server_url.clone()) {
@@ -1082,7 +1139,7 @@ pub fn account_block(state: &Entity<AppState>, cx: &App) -> AnyElement {
                 .child(
                     h_flex().child(
                         ControlButton::new("sync-certificate-review", ControlKind::Neutral)
-                            .label(strings::CERTIFICATE_REVIEW)
+                            .label(crate::language::label(strings::CERTIFICATE_REVIEW))
                             .on_click(move |_, window, cx| {
                                 window.close_dialog(cx);
                                 trust::review(review.clone(), origin.clone(), window, cx);
@@ -1091,24 +1148,40 @@ pub fn account_block(state: &Entity<AppState>, cx: &App) -> AnyElement {
                 ),
         );
     } else if rolled_back {
-        block = block.child(warning("sync-rolled-back", strings::ROLLED_BACK, cx));
+        block = block.child(warning(
+            "sync-rolled-back",
+            crate::language::label(strings::ROLLED_BACK),
+            cx,
+        ));
     } else if forged {
-        block = block.child(warning("sync-forged-epoch", strings::FORGED_EPOCH, cx));
+        block = block.child(warning(
+            "sync-forged-epoch",
+            crate::language::label(strings::FORGED_EPOCH),
+            cx,
+        ));
     } else if let Some(error) = &status.last_error
         && status.signed_in
     {
         block = block.child(widgets::caption(
-            format!("{}: {}", strings::STATUS_ERROR, code_text(error)),
+            format!(
+                "{}: {}",
+                crate::language::label(strings::STATUS_ERROR),
+                code_text(error)
+            ),
             cx,
         ));
     }
     if status.newer_epoch {
-        block = block.child(warning("sync-newer-epoch", strings::NEWER_EPOCH, cx));
+        block = block.child(warning(
+            "sync-newer-epoch",
+            crate::language::label(strings::NEWER_EPOCH),
+            cx,
+        ));
     }
     if status.recovery_mismatch {
         block = block.child(warning(
             "sync-recovery-mismatch",
-            strings::RECOVERY_MISMATCH,
+            crate::language::label(strings::RECOVERY_MISMATCH),
             cx,
         ));
     }
@@ -1119,13 +1192,13 @@ pub fn account_block(state: &Entity<AppState>, cx: &App) -> AnyElement {
         block = block
             .child(warning(
                 "sync-recovery-reissue-needed",
-                strings::RECOVERY_REISSUE_NEEDED,
+                crate::language::label(strings::RECOVERY_REISSUE_NEEDED),
                 cx,
             ))
             .child(
                 h_flex().child(
                     ControlButton::new("sync-recovery-reissue", ControlKind::Accent)
-                        .label(strings::KEY_REISSUE)
+                        .label(crate::language::label(strings::KEY_REISSUE))
                         .on_click(move |_, window, cx| {
                             window.close_dialog(cx);
                             open_recovery_key(
@@ -1153,13 +1226,13 @@ pub fn account_block(state: &Entity<AppState>, cx: &App) -> AnyElement {
     buttons = if status.signed_in {
         buttons.child(
             ControlButton::new("sync-now", ControlKind::Accent)
-                .label(strings::SYNC_NOW)
+                .label(crate::language::label(strings::SYNC_NOW))
                 .on_click(move |_, _, cx| now.update(cx, |state, cx| state.sync_now(cx))),
         )
     } else {
         buttons.child(
             ControlButton::new("sync-sign-in-again", ControlKind::Accent)
-                .label(strings::SIGN_IN_AGAIN)
+                .label(crate::language::label(strings::SIGN_IN_AGAIN))
                 .on_click(move |_, window, cx| {
                     window.close_dialog(cx);
                     let dialog = open_connect(again.clone(), false, window, cx);
@@ -1180,7 +1253,7 @@ pub fn account_block(state: &Entity<AppState>, cx: &App) -> AnyElement {
     if rolled_back {
         buttons = buttons.child(
             ControlButton::new("sync-repost", ControlKind::Neutral)
-                .label(strings::REPOST)
+                .label(crate::language::label(strings::REPOST))
                 .on_click(move |_, window, cx| {
                     window.close_dialog(cx);
                     open_password_action(repost.clone(), PasswordAction::Repost, window, cx);
@@ -1190,7 +1263,7 @@ pub fn account_block(state: &Entity<AppState>, cx: &App) -> AnyElement {
     if forged && status.signed_in {
         buttons = buttons.child(
             ControlButton::new("sync-reset", ControlKind::Neutral)
-                .label(strings::RESET_SYNC)
+                .label(crate::language::label(strings::RESET_SYNC))
                 .on_click(move |_, window, cx| {
                     window.close_dialog(cx);
                     open_reset(reset.clone(), window, cx);
@@ -1205,7 +1278,7 @@ pub fn account_block(state: &Entity<AppState>, cx: &App) -> AnyElement {
     buttons = buttons
         .child(
             ControlButton::new("sync-devices", ControlKind::Neutral)
-                .label(strings::DEVICES)
+                .label(crate::language::label(strings::DEVICES))
                 .on_click(move |_, window, cx| {
                     window.close_dialog(cx);
                     open_devices(devices.clone(), window, cx);
@@ -1214,9 +1287,12 @@ pub fn account_block(state: &Entity<AppState>, cx: &App) -> AnyElement {
         .child(
             ControlButton::new("sync-review", ControlKind::Neutral)
                 .label(if review_count > 0 {
-                    format!("{} ({review_count})", strings::REVIEW)
+                    format!(
+                        "{} ({review_count})",
+                        crate::language::label(strings::REVIEW)
+                    )
                 } else {
-                    strings::REVIEW.to_owned()
+                    crate::language::label(strings::REVIEW).to_owned()
                 })
                 .on_click(move |_, window, cx| {
                     window.close_dialog(cx);
@@ -1226,7 +1302,7 @@ pub fn account_block(state: &Entity<AppState>, cx: &App) -> AnyElement {
         .child(
             // The screen of its own (UI 14), below the sidebar's separator.
             ControlButton::new("sync-trash", ControlKind::Neutral)
-                .label(strings::RECENTLY_DELETED)
+                .label(crate::language::label(strings::RECENTLY_DELETED))
                 .on_click(move |_, window, cx| {
                     window.close_dialog(cx);
                     crate::shell::open_section(crate::shell::Section::RecentlyDeleted, window, cx);
@@ -1249,8 +1325,11 @@ pub fn account_block(state: &Entity<AppState>, cx: &App) -> AnyElement {
         .id("sync-toggles")
         .test_support()
         .gap(metrics::SPACE_2)
-        .child(label(strings::TOGGLES, cx))
-        .child(widgets::caption(strings::TOGGLES_HINT, cx));
+        .child(label(crate::language::label(strings::TOGGLES), cx))
+        .child(widgets::caption(
+            crate::language::label(strings::TOGGLES_HINT),
+            cx,
+        ));
     for (key, text, default) in TOGGLES {
         let on = toggles.get(key).and_then(Value::as_bool).unwrap_or(default);
         let writer = state.clone();
@@ -1280,7 +1359,7 @@ pub fn account_block(state: &Entity<AppState>, cx: &App) -> AnyElement {
                 .gap(metrics::SPACE_2)
                 .child(
                     ControlButton::new("sync-totp-setup", ControlKind::Neutral)
-                        .label(strings::TOTP_SETUP)
+                        .label(crate::language::label(strings::TOTP_SETUP))
                         .on_click(move |_, window, cx| {
                             window.close_dialog(cx);
                             open_totp(totp.clone(), window, cx);
@@ -1288,7 +1367,7 @@ pub fn account_block(state: &Entity<AppState>, cx: &App) -> AnyElement {
                 )
                 .child(
                     ControlButton::new("sync-sign-out", ControlKind::Neutral)
-                        .label(strings::SIGN_OUT)
+                        .label(crate::language::label(strings::SIGN_OUT))
                         .on_click(move |_, window, cx| {
                             window.close_dialog(cx);
                             open_sign_out(out.clone(), window, cx);
@@ -1296,7 +1375,7 @@ pub fn account_block(state: &Entity<AppState>, cx: &App) -> AnyElement {
                 )
                 .child(
                     ControlButton::new("sync-delete-account", ControlKind::Danger)
-                        .label(strings::DELETE_ACCOUNT)
+                        .label(crate::language::label(strings::DELETE_ACCOUNT))
                         .on_click(move |_, window, cx| {
                             window.close_dialog(cx);
                             open_password_action(
@@ -1409,12 +1488,18 @@ impl Render for ReviewDialog {
             .w_full()
             .gap(metrics::SPACE_3);
         if self.conflicts.is_empty() && self.duplicates.is_empty() && self.brought_back.is_empty() {
-            body = body.child(widgets::caption(strings::NOTHING_TO_REVIEW, cx));
+            body = body.child(widgets::caption(
+                crate::language::label(strings::NOTHING_TO_REVIEW),
+                cx,
+            ));
         }
         if !self.conflicts.is_empty() {
             body = body
-                .child(label(strings::CONFLICTS, cx))
-                .child(widgets::caption(strings::CONFLICTS_HINT, cx));
+                .child(label(crate::language::label(strings::CONFLICTS), cx))
+                .child(widgets::caption(
+                    crate::language::label(strings::CONFLICTS_HINT),
+                    cx,
+                ));
             // A click opens the comparison (UI 13.6); the choice is made
             // there and the list reloads after it.
             for (index, item) in self.conflicts.iter().enumerate() {
@@ -1436,8 +1521,11 @@ impl Render for ReviewDialog {
         }
         if !self.duplicates.is_empty() {
             body = body
-                .child(label(strings::DUPLICATES, cx))
-                .child(widgets::caption(strings::DUPLICATES_HINT, cx));
+                .child(label(crate::language::label(strings::DUPLICATES), cx))
+                .child(widgets::caption(
+                    crate::language::label(strings::DUPLICATES_HINT),
+                    cx,
+                ));
             for (index, item) in self.duplicates.clone().into_iter().enumerate() {
                 let of = duplicates::DuplicatesOf::Pair(item.record_id, item.other_record_id);
                 body = body.child(
@@ -1452,7 +1540,7 @@ impl Render for ReviewDialog {
                         ))
                         .child(
                             ControlButton::new(("sync-compare", index), ControlKind::Neutral)
-                                .label(strings::COMPARE)
+                                .label(crate::language::label(strings::COMPARE))
                                 .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
                                     // The comparison opens over Review, which
                                     // reads the pairs again after a choice.
@@ -1474,8 +1562,11 @@ impl Render for ReviewDialog {
         }
         if !self.brought_back.is_empty() {
             body = body
-                .child(label(strings::BROUGHT_BACK, cx))
-                .child(widgets::caption(strings::BROUGHT_BACK_HINT, cx));
+                .child(label(crate::language::label(strings::BROUGHT_BACK), cx))
+                .child(widgets::caption(
+                    crate::language::label(strings::BROUGHT_BACK_HINT),
+                    cx,
+                ));
             for (index, item) in self.brought_back.clone().into_iter().enumerate() {
                 let id = item.record_id;
                 body = body.child(
@@ -1486,7 +1577,7 @@ impl Render for ReviewDialog {
                         .child(row_text(item.title.clone(), None, cx))
                         .child(
                             ControlButton::new(("sync-keep", index), ControlKind::Neutral)
-                                .label(strings::KEEP)
+                                .label(crate::language::label(strings::KEEP))
                                 .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
                                     let core = this.state.read(cx).core().cloned();
                                     if let Some(core) = core {
@@ -1497,7 +1588,7 @@ impl Render for ReviewDialog {
                         )
                         .child(
                             ControlButton::new(("sync-delete-again", index), ControlKind::Danger)
-                                .label(strings::DELETE_AGAIN)
+                                .label(crate::language::label(strings::DELETE_AGAIN))
                                 .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
                                     let core = this.state.read(cx).core().cloned();
                                     if let Some(core) = core {
@@ -1519,7 +1610,7 @@ fn close_footer(id: &'static str) -> AnyElement {
         .justify_end()
         .child(
             ControlButton::new(id, ControlKind::Neutral)
-                .label(strings::CLOSE)
+                .label(crate::language::label(strings::CLOSE))
                 .on_click(|_, window, cx| window.close_dialog(cx)),
         )
         .into_any_element()
@@ -1554,7 +1645,7 @@ pub fn open_review(
     let dialog = cx.new(|cx| ReviewDialog::new(state, cx));
     open_simple(
         dialog.clone(),
-        strings::REVIEW_TITLE,
+        crate::language::label(strings::REVIEW_TITLE),
         "sync-review-close",
         window,
         cx,
@@ -1650,16 +1741,26 @@ impl Render for DevicesDialog {
             .w_full()
             .gap(metrics::SPACE_3);
         if self.loading {
-            body = body.child(widgets::caption(strings::CHECKING, cx));
+            body = body.child(widgets::caption(
+                crate::language::label(strings::CHECKING),
+                cx,
+            ));
         }
         for (index, device) in self.devices.clone().into_iter().enumerate() {
             let id = device.device_id;
-            let mut detail = format!("{} {}", strings::LAST_SEEN, when(&device.last_seen_at));
+            let mut detail = format!(
+                "{} {}",
+                crate::language::label(strings::LAST_SEEN),
+                when(&device.last_seen_at)
+            );
             if device.current {
-                detail = format!("{} · {detail}", strings::THIS_DEVICE);
+                detail = format!(
+                    "{} · {detail}",
+                    crate::language::label(strings::THIS_DEVICE)
+                );
             }
             if device.revoked {
-                detail = format!("{detail} · {}", strings::REVOKED);
+                detail = format!("{detail} · {}", crate::language::label(strings::REVOKED));
             }
             let asking = self.asking == Some(id);
             body = body.child(
@@ -1671,7 +1772,7 @@ impl Render for DevicesDialog {
                     .when(!device.current && !device.revoked && !asking, |row| {
                         row.child(
                             ControlButton::new(("sync-revoke", index), ControlKind::Danger)
-                                .label(strings::REVOKE)
+                                .label(crate::language::label(strings::REVOKE))
                                 .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
                                     this.asking = Some(id);
                                     cx.notify();
@@ -1685,13 +1786,13 @@ impl Render for DevicesDialog {
                         .id("sync-lost-question")
                         .test_support()
                         .gap(metrics::SPACE_2)
-                        .child(label(strings::LOST_QUESTION, cx))
+                        .child(label(crate::language::label(strings::LOST_QUESTION), cx))
                         .child(
                             h_flex()
                                 .gap(metrics::SPACE_2)
                                 .child(
                                     ControlButton::new("sync-revoke-only", ControlKind::Neutral)
-                                        .label(strings::REVOKE_ONLY)
+                                        .label(crate::language::label(strings::REVOKE_ONLY))
                                         .on_click(cx.listener(
                                             move |this, _: &ClickEvent, window, cx| {
                                                 this.revoke(id, false, window, cx)
@@ -1700,7 +1801,7 @@ impl Render for DevicesDialog {
                                 )
                                 .child(
                                     ControlButton::new("sync-lost", ControlKind::Danger)
-                                        .label(strings::LOST_OR_STOLEN)
+                                        .label(crate::language::label(strings::LOST_OR_STOLEN))
                                         .on_click(cx.listener(
                                             move |this, _: &ClickEvent, window, cx| {
                                                 this.revoke(id, true, window, cx)
@@ -1723,7 +1824,7 @@ pub fn open_devices(
     let dialog = cx.new(|cx| DevicesDialog::new(state, window, cx));
     open_simple(
         dialog.clone(),
-        strings::DEVICES_TITLE,
+        crate::language::label(strings::DEVICES_TITLE),
         "sync-devices-close",
         window,
         cx,
@@ -1816,7 +1917,10 @@ impl Render for SignOutDialog {
                 .test_support()
                 .w_full()
                 .gap(metrics::SPACE_3)
-                .child(widgets::caption(strings::DELETE_CONFIRM_TEXT, cx))
+                .child(widgets::caption(
+                    crate::language::label(strings::DELETE_CONFIRM_TEXT),
+                    cx,
+                ))
                 .when_some(only, |this, text| {
                     this.child(
                         div()
@@ -1828,20 +1932,23 @@ impl Render for SignOutDialog {
                     )
                 })
                 .when(!lines.is_empty(), |this| {
-                    this.child(widgets::caption(strings::DELETE_CONFIRM_FILES, cx))
-                        .child(
-                            v_flex()
-                                .id("sync-delete-local-files")
-                                .test_support()
-                                .gap(metrics::SPACE_1)
-                                .children(lines.into_iter().enumerate().map(|(n, line)| {
-                                    div()
-                                        .id(("sync-delete-local-file", n))
-                                        .text_size(metrics::FONT_SIZE_CAPTION)
-                                        .text_color(cx.theme().warning)
-                                        .child(line)
-                                })),
-                        )
+                    this.child(widgets::caption(
+                        crate::language::label(strings::DELETE_CONFIRM_FILES),
+                        cx,
+                    ))
+                    .child(
+                        v_flex()
+                            .id("sync-delete-local-files")
+                            .test_support()
+                            .gap(metrics::SPACE_1)
+                            .children(lines.into_iter().enumerate().map(|(n, line)| {
+                                div()
+                                    .id(("sync-delete-local-file", n))
+                                    .text_size(metrics::FONT_SIZE_CAPTION)
+                                    .text_color(cx.theme().warning)
+                                    .child(line)
+                            })),
+                    )
                 })
                 .children(error_line(self.error, cx))
                 .into_any_element();
@@ -1851,10 +1958,13 @@ impl Render for SignOutDialog {
             .test_support()
             .w_full()
             .gap(metrics::SPACE_3)
-            .child(widgets::caption(strings::SIGN_OUT_TEXT, cx))
+            .child(widgets::caption(
+                crate::language::label(strings::SIGN_OUT_TEXT),
+                cx,
+            ))
             .child(
                 Checkbox::new("sync-delete-local")
-                    .label(strings::DELETE_LOCAL)
+                    .label(crate::language::label(strings::DELETE_LOCAL))
                     .checked(self.delete_local)
                     .on_click(cx.listener(|this, checked: &bool, _, cx| {
                         this.delete_local = *checked;
@@ -1863,7 +1973,10 @@ impl Render for SignOutDialog {
             )
             // What "delete" does (D197): everything on this device goes.
             .when(self.delete_local, |this| {
-                this.child(widgets::caption(strings::DELETE_LOCAL_HINT, cx))
+                this.child(widgets::caption(
+                    crate::language::label(strings::DELETE_LOCAL_HINT),
+                    cx,
+                ))
             })
             // What is not on the server is deleted with the local copy.
             .when_some(
@@ -1919,7 +2032,7 @@ pub fn open_sign_out(
             .bg(cx.theme().popover)
             .rounded(metrics::RADIUS_OVERLAY)
             .close_button(false)
-            .title(title(strings::SIGN_OUT_TITLE))
+            .title(title(crate::language::label(strings::SIGN_OUT_TITLE)))
             .child(shown.clone())
             .footer(
                 h_flex()
@@ -1928,7 +2041,7 @@ pub fn open_sign_out(
                     .gap(metrics::SPACE_2)
                     .child(
                         ControlButton::new("sync-sign-out-cancel", ControlKind::Neutral)
-                            .label(strings::CANCEL)
+                            .label(crate::language::label(strings::CANCEL))
                             .on_click(|_, window, cx| window.close_dialog(cx)),
                     )
                     .child(
@@ -1948,9 +2061,9 @@ pub fn open_sign_out(
                             },
                         )
                         .label(if confirming {
-                            strings::DELETE_CONFIRM_RUN
+                            crate::language::label(strings::DELETE_CONFIRM_RUN)
                         } else {
-                            strings::SIGN_OUT_RUN
+                            crate::language::label(strings::SIGN_OUT_RUN)
                         })
                         .disabled(busy)
                         .on_click(move |event: &ClickEvent, window, cx| {
@@ -2008,8 +2121,14 @@ impl Render for ResetDialog {
             .test_support()
             .w_full()
             .gap(metrics::SPACE_3)
-            .child(widgets::caption(strings::RESET_TEXT, cx))
-            .child(widgets::caption(strings::RESET_HINT, cx))
+            .child(widgets::caption(
+                crate::language::label(strings::RESET_TEXT),
+                cx,
+            ))
+            .child(widgets::caption(
+                crate::language::label(strings::RESET_HINT),
+                cx,
+            ))
             .children(error_line(self.error, cx))
     }
 }
@@ -2036,7 +2155,7 @@ pub fn open_reset(
             .bg(cx.theme().popover)
             .rounded(metrics::RADIUS_OVERLAY)
             .close_button(false)
-            .title(title(strings::RESET_TITLE))
+            .title(title(crate::language::label(strings::RESET_TITLE)))
             .child(shown.clone())
             .footer(
                 h_flex()
@@ -2045,12 +2164,12 @@ pub fn open_reset(
                     .gap(metrics::SPACE_2)
                     .child(
                         ControlButton::new("sync-reset-cancel", ControlKind::Neutral)
-                            .label(strings::CANCEL)
+                            .label(crate::language::label(strings::CANCEL))
                             .on_click(|_, window, cx| window.close_dialog(cx)),
                     )
                     .child(
                         ControlButton::new("sync-reset-run", ControlKind::Accent)
-                            .label(strings::RESET_RUN)
+                            .label(crate::language::label(strings::RESET_RUN))
                             .disabled(busy)
                             .on_click(move |_, window, cx| {
                                 let _ = run.update(cx, |dialog, cx| dialog.run(window, cx));
@@ -2124,8 +2243,8 @@ impl Render for PasswordDialog {
         let input = self.password.clone();
         focus_once(&mut self.focused, 1, &input, window, cx);
         let text = match self.action {
-            PasswordAction::DeleteAccount => strings::DELETE_TEXT,
-            PasswordAction::Repost => strings::REPOST_TEXT,
+            PasswordAction::DeleteAccount => crate::language::label(strings::DELETE_TEXT),
+            PasswordAction::Repost => crate::language::label(strings::REPOST_TEXT),
         };
         let export = self.state.clone();
         v_flex()
@@ -2138,7 +2257,7 @@ impl Render for PasswordDialog {
                 this.child(
                     h_flex().child(
                         ControlButton::new("sync-export-first", ControlKind::Neutral)
-                            .label(strings::EXPORT_FIRST)
+                            .label(crate::language::label(strings::EXPORT_FIRST))
                             .on_click(move |_, window, cx| {
                                 window.close_dialog(cx);
                                 crate::data_transfer::open_export(export.clone(), window, cx);
@@ -2147,7 +2266,7 @@ impl Render for PasswordDialog {
                 )
             })
             .child(widgets::field(
-                strings::PASSWORD,
+                crate::language::label(strings::PASSWORD),
                 widgets::text_input(
                     &self.password,
                     "sync-action-password",
@@ -2160,7 +2279,7 @@ impl Render for PasswordDialog {
             ))
             .when(self.action == PasswordAction::DeleteAccount, |this| {
                 this.child(widgets::field(
-                    strings::TOTP_CODE,
+                    crate::language::label(strings::TOTP_CODE),
                     widgets::text_input(&self.code, "sync-action-code", false, window, cx),
                     None,
                     cx,
@@ -2209,13 +2328,13 @@ pub fn open_password_action(
     let shown = dialog.clone();
     let (heading, run_text, kind) = match action {
         PasswordAction::DeleteAccount => (
-            strings::DELETE_TITLE,
-            strings::DELETE_RUN,
+            crate::language::label(strings::DELETE_TITLE),
+            crate::language::label(strings::DELETE_RUN),
             ControlKind::Danger,
         ),
         PasswordAction::Repost => (
-            strings::REPOST_TITLE,
-            strings::REPOST_RUN,
+            crate::language::label(strings::REPOST_TITLE),
+            crate::language::label(strings::REPOST_RUN),
             ControlKind::Accent,
         ),
     };
@@ -2238,7 +2357,7 @@ pub fn open_password_action(
                     .gap(metrics::SPACE_2)
                     .child(
                         ControlButton::new("sync-action-cancel", ControlKind::Neutral)
-                            .label(strings::CANCEL)
+                            .label(crate::language::label(strings::CANCEL))
                             .on_click(|_, window, cx| window.close_dialog(cx)),
                     )
                     .child(
@@ -2383,9 +2502,12 @@ impl Render for TotpDialog {
         let body = match self.step.clone() {
             TotpStep::Password => v_flex()
                 .gap(metrics::SPACE_2)
-                .child(widgets::caption(strings::TOTP_INTRO, cx))
+                .child(widgets::caption(
+                    crate::language::label(strings::TOTP_INTRO),
+                    cx,
+                ))
                 .child(widgets::field(
-                    strings::PASSWORD,
+                    crate::language::label(strings::PASSWORD),
                     widgets::text_input(
                         &self.password,
                         "sync-totp-password",
@@ -2399,7 +2521,10 @@ impl Render for TotpDialog {
                 .into_any_element(),
             TotpStep::Code { secret, uri } => v_flex()
                 .gap(metrics::SPACE_2)
-                .child(widgets::caption(strings::TOTP_SECRET_HINT, cx))
+                .child(widgets::caption(
+                    crate::language::label(strings::TOTP_SECRET_HINT),
+                    cx,
+                ))
                 // Only an otpauth://totp/ URI of this secret (D188).
                 .children(uri.as_ref().and_then(|uri| qr_code(uri.as_str())))
                 .child(
@@ -2416,7 +2541,7 @@ impl Render for TotpDialog {
                         .map(|uri| widgets::caption(SharedString::new(uri.as_str()), cx)),
                 )
                 .child(widgets::field(
-                    strings::TOTP_CODE,
+                    crate::language::label(strings::TOTP_CODE),
                     widgets::text_input(
                         &self.code,
                         "sync-totp-confirm",
@@ -2428,7 +2553,9 @@ impl Render for TotpDialog {
                     cx,
                 ))
                 .into_any_element(),
-            TotpStep::Done => widgets::caption(strings::TOTP_ON, cx).into_any_element(),
+            TotpStep::Done => {
+                widgets::caption(crate::language::label(strings::TOTP_ON), cx).into_any_element()
+            }
         };
         v_flex()
             .id("sync-totp-dialog")
@@ -2477,18 +2604,18 @@ pub fn open_totp(state: Entity<AppState>, window: &mut Window, cx: &mut App) -> 
         let row = if done {
             row.child(
                 ControlButton::new("sync-totp-close", ControlKind::Accent)
-                    .label(strings::CLOSE)
+                    .label(crate::language::label(strings::CLOSE))
                     .on_click(|_, window, cx| window.close_dialog(cx)),
             )
         } else {
             row.child(
                 ControlButton::new("sync-totp-cancel", ControlKind::Neutral)
-                    .label(strings::CANCEL)
+                    .label(crate::language::label(strings::CANCEL))
                     .on_click(|_, window, cx| window.close_dialog(cx)),
             )
             .child(
                 ControlButton::new("sync-totp-next", ControlKind::Accent)
-                    .label(strings::CHECK)
+                    .label(crate::language::label(strings::CHECK))
                     .disabled(busy)
                     .on_click(move |_, window, cx| {
                         let _ = next.update(cx, |dialog, cx| dialog.next(window, cx));
@@ -2502,7 +2629,7 @@ pub fn open_totp(state: Entity<AppState>, window: &mut Window, cx: &mut App) -> 
             .bg(cx.theme().popover)
             .rounded(metrics::RADIUS_OVERLAY)
             .close_button(false)
-            .title(title(strings::TOTP_TITLE))
+            .title(title(crate::language::label(strings::TOTP_TITLE)))
             .child(shown.clone())
             .footer(row)
     });
@@ -2535,12 +2662,12 @@ impl RecoveryDialog {
     fn checked(&mut self, cx: &mut Context<Self>) -> Option<(SecretString, SecretString)> {
         let new = input_text(&self.new, cx);
         if new != input_text(&self.repeat, cx) {
-            self.error = Some(strings::PASSWORDS_DIFFER);
+            self.error = Some(crate::language::label(strings::PASSWORDS_DIFFER));
             cx.notify();
             return None;
         }
         if new.chars().count() < 8 {
-            self.error = Some(strings::PASSWORD_SHORT);
+            self.error = Some(crate::language::label(strings::PASSWORD_SHORT));
             cx.notify();
             return None;
         }
@@ -2575,7 +2702,7 @@ impl RecoveryDialog {
                     Err(CoreError::Sync(HttpError::Tls(problem))) => {
                         // Local recovery stays on offer, as for a server that
                         // does not answer.
-                        dialog.error = Some(strings::RECOVERY_CERTIFICATE);
+                        dialog.error = Some(crate::language::label(strings::RECOVERY_CERTIFICATE));
                         dialog.offer_local = true;
                         let origin = dialog
                             .state
@@ -2597,16 +2724,18 @@ impl RecoveryDialog {
                     }
                     Err(error) => {
                         dialog.error = Some(match &error {
-                            CoreError::InvalidRecoveryKey => strings::RECOVERY_KEY_WRONG,
+                            CoreError::InvalidRecoveryKey => {
+                                crate::language::label(strings::RECOVERY_KEY_WRONG)
+                            }
                             CoreError::Sync(HttpError::Api { status: 401, .. }) => {
-                                strings::RECOVERY_REFUSED
+                                crate::language::label(strings::RECOVERY_REFUSED)
                             }
                             other => error_text(other),
                         });
                         // Anything but a wrong key or a TOTP step offers the
                         // local recovery (UI 13.2).
                         dialog.offer_local = !matches!(error, CoreError::InvalidRecoveryKey)
-                            && error_text(&error) != strings::ERROR_TOTP;
+                            && error_text(&error) != crate::language::label(strings::ERROR_TOTP);
                     }
                 }
                 cx.notify();
@@ -2649,40 +2778,46 @@ impl Render for RecoveryDialog {
             .test_support()
             .w_full()
             .gap(metrics::SPACE_3)
-            .child(widgets::caption(strings::RECOVERY_TEXT, cx))
+            .child(widgets::caption(
+                crate::language::label(strings::RECOVERY_TEXT),
+                cx,
+            ))
             .child(widgets::field(
-                strings::RECOVERY_KEY,
+                crate::language::label(strings::RECOVERY_KEY),
                 widgets::text_input(&self.key, "sync-recovery-key", false, window, cx),
                 None,
                 cx,
             ))
             .child(widgets::field(
-                strings::EMAIL,
+                crate::language::label(strings::EMAIL),
                 widgets::text_input(&self.email, "sync-recovery-email", false, window, cx),
                 None,
                 cx,
             ))
             .child(widgets::field(
-                strings::NEW_PASSWORD,
+                crate::language::label(strings::NEW_PASSWORD),
                 widgets::text_input(&self.new, "sync-recovery-new", false, window, cx),
                 None,
                 cx,
             ))
             .child(widgets::field(
-                strings::REPEAT_PASSWORD,
+                crate::language::label(strings::REPEAT_PASSWORD),
                 widgets::text_input(&self.repeat, "sync-recovery-repeat", false, window, cx),
                 None,
                 cx,
             ))
             .child(widgets::field(
-                strings::RECOVERY_TOTP,
+                crate::language::label(strings::RECOVERY_TOTP),
                 widgets::text_input(&self.totp, "sync-recovery-totp", false, window, cx),
                 None,
                 cx,
             ))
             .children(error_line(self.error, cx))
             .when(self.offer_local, |this| {
-                this.child(widgets::caption(strings::RECOVER_LOCAL_HINT, cx))
+                this.child(widgets::caption(
+                    crate::language::label(strings::RECOVER_LOCAL_HINT),
+                    cx,
+                ))
             })
     }
 }
@@ -2744,13 +2879,13 @@ pub fn open_recovery(
             .gap(metrics::SPACE_2)
             .child(
                 ControlButton::new("sync-recovery-cancel", ControlKind::Neutral)
-                    .label(strings::CANCEL)
+                    .label(crate::language::label(strings::CANCEL))
                     .on_click(|_, window, cx| window.close_dialog(cx)),
             )
             .when(offer_local, |row| {
                 row.child(
                     ControlButton::new("sync-recovery-local", ControlKind::Neutral)
-                        .label(strings::RECOVER_LOCAL)
+                        .label(crate::language::label(strings::RECOVER_LOCAL))
                         .disabled(busy)
                         .on_click(move |_, window, cx| {
                             let _ = local.update(cx, |dialog, cx| dialog.run_local(window, cx));
@@ -2759,7 +2894,7 @@ pub fn open_recovery(
             })
             .child(
                 ControlButton::new("sync-recovery-run", ControlKind::Accent)
-                    .label(strings::RECOVERY_RUN)
+                    .label(crate::language::label(strings::RECOVERY_RUN))
                     .disabled(busy)
                     .on_click(move |_, window, cx| {
                         let _ = run.update(cx, |dialog, cx| dialog.run(window, cx));
@@ -2772,7 +2907,7 @@ pub fn open_recovery(
             .bg(cx.theme().popover)
             .rounded(metrics::RADIUS_OVERLAY)
             .close_button(false)
-            .title(title(strings::RESTORE_FROM_SYNC))
+            .title(title(crate::language::label(strings::RESTORE_FROM_SYNC)))
             .child(shown.clone())
             .footer(row)
     });

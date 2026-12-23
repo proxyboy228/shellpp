@@ -1,0 +1,38 @@
+name: Public release files
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Published desktop tag to recheck
+        required: true
+        type: string
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    env:
+      TAG: ${{ github.event.release.tag_name || inputs.tag }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Check anonymous downloads and signatures
+        run: |
+          set -euo pipefail
+          node scripts/release-assets.mjs "$TAG" > files
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends minisign
+          mkdir dist
+          while read -r name; do
+            curl --fail --location --retry 3 --output "dist/$name" "https://github.com/$GITHUB_REPOSITORY/releases/download/$TAG/$name"
+          done < files
+          cd dist
+          for signature in *.minisig; do
+            minisign -V -p ../release/minisign.pub -m "${signature%.minisig}"
+          done
+          sha256sum --check SHA256SUMS
+          jq -e --arg version "${TAG#v}" '.version == $version' latest.json

@@ -26,6 +26,7 @@ use gpui::{
 };
 use gpui_kit::TestSupportExt as _;
 use gpui_kit::assets::IconName as Lucide;
+use gpui_kit::base::input::{Escape, MoveDown, MovePageDown, MovePageUp, MoveUp};
 use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::component::menu::{ContextMenuExt as _, DropdownMenu as _, PopupMenu};
 use gpui_kit::component::scroll::Scrollbar;
@@ -38,6 +39,9 @@ use shellpp_ssh::Sftp;
 
 use super::listing::{self, Column, Entry, History, Kind, PathStyle, Sort};
 use super::local;
+mod area;
+mod operations;
+use super::places::Places;
 use super::strings;
 use crate::hosts::controls::{ControlButton, ControlKind, ICON_SIZE};
 use crate::panels::{menus, widgets};
@@ -59,6 +63,29 @@ const MODIFIED_COLUMN: gpui::Rems = metrics::rpx(150.);
 const SIZE_COLUMN: gpui::Rems = metrics::rpx(80.);
 const KIND_COLUMN: gpui::Rems = metrics::rpx(80.);
 /// The filter field of the header.
+// File panels share the viewport equally. Reserve room for the name
+// before adding metadata, using one layout for headings and virtual rows.
+#[derive(Clone, Copy)]
+pub(super) struct Columns {
+    pub size: bool,
+    pub modified: bool,
+    pub kind: bool,
+}
+
+impl Columns {
+    fn for_width(width: f32) -> Self {
+        Self {
+            size: width >= 270.,
+            modified: width >= 420.,
+            kind: width >= 500.,
+        }
+    }
+
+    pub(super) fn of(window: &Window) -> Self {
+        Self::for_width((window.viewport_size().width / metrics::zoom_of(window)).as_f32() * 0.5)
+    }
+}
+
 const FILTER_WIDTH: gpui::Rems = metrics::rpx(160.);
 /// The host selection list.
 const PICKER_WIDTH: gpui::Rems = metrics::rpx(360.);
@@ -85,6 +112,9 @@ impl Side {
 pub enum PanelEvent {
     /// The folder, the source or the selection changed.
     Changed,
+    Link(bool),
+    /// A successful step into a real child folder, or up one level.
+    Step(Option<String>),
     /// "Copy to target directory": these entries of the current folder.
     Copy(Vec<Entry>),
     /// A double click on a file, or Open (UI 5.4).
@@ -176,6 +206,8 @@ pub enum Load {
 /// The host selection of the empty panel.
 struct Picker {
     search: Entity<InputState>,
+    scroll: VirtualListScrollHandle,
+    current: Option<RecordRef>,
     _subscription: Subscription,
 }
 
@@ -186,6 +218,10 @@ pub struct FilePanel {
     source: Source,
     style: PathStyle,
     history: History,
+    bookmark: Option<String>,
+    home: String,
+    pub(super) linked: bool,
+    pending_step: Option<Option<String>>,
     /// The folder's entries as listed.
     entries: Vec<Entry>,
     /// What the table shows: sorted, filtered, hidden files left out.
@@ -194,6 +230,8 @@ pub struct FilePanel {
     filter: Entity<InputState>,
     show_hidden: bool,
     selected: BTreeSet<String>,
+    pub(super) selecting: bool,
+    area: Option<area::Area>,
     anchor: Option<String>,
     /// The row the arrow keys move from: the last one clicked or reached.
     cursor: Option<String>,
@@ -302,7 +340,9 @@ impl FilePanel {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        let filter = cx.new(|cx| InputState::new(window, cx).placeholder(strings::FILTER));
+        let filter = cx.new(|cx| {
+            InputState::new(window, cx).placeholder(crate::language::label(strings::FILTER))
+        });
         let subscriptions =
             vec![
                 cx.subscribe(&filter, |this: &mut Self, _, event: &InputEvent, cx| {
@@ -318,12 +358,18 @@ impl FilePanel {
             source: Source::Empty,
             style: PathStyle::Posix,
             history: History::new(""),
+            bookmark: None,
+            home: String::new(),
+            linked: false,
+            pending_step: None,
             entries: Vec::new(),
             rows: Vec::new(),
             sort: Sort::default(),
             filter,
             show_hidden,
             selected: BTreeSet::new(),
+            selecting: false,
+            area: None,
             anchor: None,
             cursor: None,
             load: Load::Idle,
@@ -389,6 +435,10 @@ impl FilePanel {
         self.history.current()
     }
 
+    pub(super) fn generation(&self) -> u64 {
+        self.generation
+    }
+
     pub fn style(&self) -> PathStyle {
         self.style
     }
@@ -437,7 +487,7 @@ impl FilePanel {
     pub fn title(&self) -> SharedString {
         match &self.source {
             Source::Empty => SharedString::default(),
-            Source::Local => strings::LOCAL.into(),
+            Source::Local => crate::language::label(strings::LOCAL).into(),
             Source::Remote(remote) => remote.title.clone(),
         }
     }
@@ -450,13 +500,19 @@ impl FilePanel {
 
     /// Shows the local file system at `start`.
     pub fn open_local(&mut self, start: PathBuf, cx: &mut Context<Self>) {
+        self.unlink(cx);
         self.close_remote();
         self.show_hidden = hidden_setting(&self.state, cx);
         self.source = Source::Local;
         self.picker = None;
         self.style = local_style();
         let start = start.to_string_lossy().into_owned();
+        self.restore_preferences(cx);
+        self.home = local_start().to_string_lossy().into_owned();
         self.history = History::new(&start);
+        if self.home == start {
+            self.restore_folder(cx);
+        }
         self.list(cx);
     }
 
@@ -485,6 +541,7 @@ impl FilePanel {
                 return;
             }
         };
+        self.unlink(cx);
         self.close_remote();
         self.picker = None;
         let view = opened.handle.view();
@@ -501,6 +558,8 @@ impl FilePanel {
             _events: events,
         }));
         self.style = PathStyle::Posix;
+        self.restore_preferences(cx);
+        self.home.clear();
         self.history = History::new("");
         self.entries.clear();
         self.selected.clear();
@@ -511,9 +570,12 @@ impl FilePanel {
 
     /// Close (UI 5.5): the connection ends and the panel is empty again.
     pub fn close(&mut self, cx: &mut Context<Self>) {
+        self.unlink(cx);
         self.close_remote();
         self.source = Source::Empty;
         self.picker = None;
+        self.bookmark = None;
+        self.home.clear();
         self.history = History::new("");
         self.entries.clear();
         self.selected.clear();
@@ -544,7 +606,10 @@ impl FilePanel {
             return;
         };
         if view.state == SessionState::Closed {
+            self.unlink(cx);
             self.source = Source::Empty;
+            self.bookmark = None;
+            self.home.clear();
             self.history = History::new("");
             self.entries.clear();
             self.selected.clear();
@@ -626,10 +691,14 @@ impl FilePanel {
                 match home {
                     Ok(Ok(home)) => {
                         this.history = History::new(&home);
+                        this.home = home;
+                        this.restore_folder(cx);
                         this.list(cx);
                     }
                     Ok(Err(error)) => this.failed(error.to_string(), cx),
-                    Err(_) => this.failed(strings::LIST_FAILED.to_owned(), cx),
+                    Err(_) => {
+                        this.failed(crate::language::label(strings::LIST_FAILED).to_owned(), cx)
+                    }
                 }
             });
         }));
@@ -687,9 +756,9 @@ impl FilePanel {
                         .map_err(|error| error.to_string())
                 });
                 self.listing = Some(cx.spawn(async move |this, cx| {
-                    let listed = work
-                        .await
-                        .unwrap_or_else(|_| Err(strings::LIST_FAILED.to_owned()));
+                    let listed = work.await.unwrap_or_else(|_| {
+                        Err(crate::language::label(strings::LIST_FAILED).to_owned())
+                    });
                     let _ = this.update(cx, |this, cx| this.listed(generation, listed, cx));
                 }));
             }
@@ -707,8 +776,19 @@ impl FilePanel {
             return;
         }
         self.listing = None;
+        let step = self.pending_step.take();
         match listed {
             Ok(entries) => {
+                if let Some((core, scope)) = self.place_store(cx) {
+                    let mut places = Places::load(&core, &scope, self.style);
+                    places.visit(&core, &scope, self.path(), self.style);
+                    self.bookmark = places.pins.into_iter().next();
+                }
+                if self.linked
+                    && let Some(step) = step
+                {
+                    cx.emit(PanelEvent::Step(step));
+                }
                 self.entries = entries;
                 self.load = Load::Idle;
                 let names: BTreeSet<String> = self
@@ -725,14 +805,19 @@ impl FilePanel {
     }
 
     fn failed(&mut self, reason: String, cx: &mut Context<Self>) {
+        self.unlink(cx);
         self.entries.clear();
         self.selected.clear();
-        self.load = Load::Failed(strings::failed(strings::LIST_FAILED, &reason).into());
+        self.load = Load::Failed(
+            strings::failed(crate::language::label(strings::LIST_FAILED), &reason).into(),
+        );
         self.rebuild(cx);
     }
 
     /// The table's rows from the entries: filter, hidden files, sort.
     fn rebuild(&mut self, cx: &mut Context<Self>) {
+        self.area = None;
+        self.selecting = false;
         let filter = self.filter.read(cx).value().to_string();
         let shown: Vec<Entry> = listing::visible(&self.entries, &filter, self.show_hidden)
             .into_iter()
@@ -741,7 +826,10 @@ impl FilePanel {
         self.rows = listing::sorted(&shown, self.sort);
         let parent = usize::from(listing::parent(self.path(), self.style).is_some());
         self.row_sizes = Rc::new(vec![
-            size(px(1.), metrics::at_100(ROW_HEIGHT));
+            size(
+                px(1.),
+                metrics::at_100(crate::theme::list_height(ROW_HEIGHT, cx))
+            );
             self.rows.len() + parent
         ]);
         cx.notify();
@@ -749,8 +837,138 @@ impl FilePanel {
 
     // -- Navigation --------------------------------------------------------------
 
+    fn place_store(&self, cx: &App) -> Option<(Arc<shellpp_core::Core>, String)> {
+        let scope = match &self.source {
+            Source::Empty => return None,
+            Source::Local => "local".to_owned(),
+            Source::Remote(remote) => format!("{}:{}", remote.host.vault_id, remote.host.record_id),
+        };
+        Some((self.state.read(cx).core()?.clone(), scope))
+    }
+
+    pub(super) fn places(&self, cx: &App) -> Places {
+        self.place_store(cx)
+            .map(|(core, scope)| Places::load(&core, &scope, self.style))
+            .unwrap_or_default()
+    }
+
+    fn restore_preferences(&mut self, cx: &App) {
+        let places = self.places(cx);
+        self.sort = places.sort;
+        self.bookmark = places.pins.into_iter().next();
+    }
+
+    fn restore_folder(&mut self, cx: &App) {
+        let places = self.places(cx);
+        if places.restore
+            && let Some(path) = places.recent.first()
+        {
+            self.history.go(path);
+        }
+    }
+
+    pub(super) fn go_home(&mut self, cx: &mut Context<Self>) {
+        if !self.home.is_empty() {
+            self.go(&self.home.clone(), cx);
+        }
+    }
+
+    pub(super) fn toggle_pin(
+        &mut self,
+        path: &str,
+        label: Option<&str>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some((core, scope)) = self.place_store(cx) else {
+            return;
+        };
+        let mut places = Places::load(&core, &scope, self.style);
+        if !places.toggle(&core, &scope, path, label, self.style) {
+            crate::shell::show_toast(
+                crate::language::tr(
+                    "Could not update bookmarks (up to 24 per host)",
+                    "Не удалось обновить закладки (до 24 на хост)",
+                ),
+                window,
+                cx,
+            );
+            return;
+        }
+        self.bookmark = places.pins.into_iter().next();
+        cx.notify();
+    }
+
+    pub(super) fn history_setting(
+        &mut self,
+        remember: bool,
+        restore: bool,
+        clear: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some((core, scope)) = self.place_store(cx) else {
+            return;
+        };
+        let mut places = Places::load(&core, &scope, self.style);
+        places.restore = restore && remember;
+        places.remember = remember;
+        if ((!remember || clear) && !Places::clear(&core, &scope))
+            || !places.save_preferences(&core, &scope)
+        {
+            crate::shell::show_toast(
+                crate::language::tr(
+                    "Could not update folder history",
+                    "Не удалось обновить историю папок",
+                ),
+                window,
+                cx,
+            );
+        }
+        cx.notify();
+    }
+
     /// Opens `path` (a folder of this source).
     pub fn go(&mut self, path: &str, cx: &mut Context<Self>) {
+        self.unlink(cx);
+        self.navigate(path, cx);
+    }
+
+    fn unlink(&mut self, cx: &mut Context<Self>) {
+        self.pending_step = None;
+        if self.linked {
+            self.linked = false;
+            cx.emit(PanelEvent::Link(false));
+        }
+    }
+
+    /// The peer follows only a child it already listed as a real directory.
+    /// No path sent by the other panel is interpreted as an absolute path.
+    pub(super) fn follow(&mut self, step: Option<&str>, cx: &mut Context<Self>) -> bool {
+        if !self.linked || !self.is_ready() || self.load != Load::Idle {
+            return false;
+        }
+        let path = match step {
+            Some(name)
+                if valid_name(name)
+                    && self
+                        .entries
+                        .iter()
+                        .any(|entry| entry.name == name && entry.kind == Kind::Folder) =>
+            {
+                self.child_path(name)
+            }
+            None => match listing::parent(self.path(), self.style) {
+                Some(parent) => parent,
+                None => return false,
+            },
+            _ => return false,
+        };
+        self.navigate(&path, cx);
+        true
+    }
+
+    fn navigate(&mut self, path: &str, cx: &mut Context<Self>) {
         if !self.is_ready() {
             return;
         }
@@ -764,14 +982,20 @@ impl FilePanel {
 
     pub fn back(&mut self, cx: &mut Context<Self>) {
         if self.history.back().is_some() {
+            self.unlink(cx);
             self.selected.clear();
+            self.anchor = None;
+            self.cursor = None;
             self.list(cx);
         }
     }
 
     pub fn forward(&mut self, cx: &mut Context<Self>) {
         if self.history.forward().is_some() {
+            self.unlink(cx);
             self.selected.clear();
+            self.anchor = None;
+            self.cursor = None;
             self.list(cx);
         }
     }
@@ -779,7 +1003,8 @@ impl FilePanel {
     /// The ".." row.
     pub fn up(&mut self, cx: &mut Context<Self>) {
         if let Some(parent) = listing::parent(self.path(), self.style) {
-            self.go(&parent, cx);
+            self.pending_step = self.linked.then_some(None);
+            self.navigate(&parent, cx);
         }
     }
 
@@ -792,7 +1017,11 @@ impl FilePanel {
     pub fn open_entry(&mut self, entry: &Entry, cx: &mut Context<Self>) {
         if entry.is_folder_like() {
             let path = self.child_path(&entry.name);
-            self.go(&path, cx);
+            if entry.kind != Kind::Folder {
+                self.unlink(cx);
+            }
+            self.pending_step = self.linked.then(|| Some(entry.name.clone()));
+            self.navigate(&path, cx);
         } else {
             cx.emit(PanelEvent::Open(entry.clone()));
         }
@@ -800,6 +1029,11 @@ impl FilePanel {
 
     pub fn set_sort(&mut self, column: Column, cx: &mut Context<Self>) {
         self.sort = self.sort.clicked(column);
+        if let Some((core, scope)) = self.place_store(cx) {
+            let mut places = Places::load(&core, &scope, self.style);
+            places.sort = self.sort;
+            places.save_preferences(&core, &scope);
+        }
         self.rebuild(cx);
     }
 
@@ -898,6 +1132,10 @@ impl FilePanel {
         let keystroke = &event.keystroke;
         let modifiers = keystroke.modifiers;
         match keystroke.key.as_str() {
+            "escape" if self.selecting => {
+                cx.stop_propagation();
+                self.end_area(cx);
+            }
             "up" | "down" if !modifiers.control && !modifiers.alt && !modifiers.platform => {
                 cx.stop_propagation();
                 self.move_cursor(keystroke.key == "down", modifiers.shift, cx);
@@ -906,6 +1144,49 @@ impl FilePanel {
                 if let [entry] = self.selection().as_slice() {
                     cx.stop_propagation();
                     self.open_entry(entry, cx);
+                }
+            }
+            "f" if modifiers.secondary() && !modifiers.shift && !modifiers.alt => {
+                cx.stop_propagation();
+                self.filter.update(cx, |field, cx| field.focus(window, cx));
+            }
+            "l" if modifiers.secondary() && !modifiers.shift && !modifiers.alt => {
+                cx.stop_propagation();
+                let panel = cx.entity();
+                window.defer(cx, move |window, cx| {
+                    super::navigation::open_path(&panel, window, cx)
+                });
+            }
+            "left" if modifiers.alt => {
+                cx.stop_propagation();
+                self.back(cx);
+            }
+            "right" if modifiers.alt => {
+                cx.stop_propagation();
+                self.forward(cx);
+            }
+            "home" if modifiers.alt => {
+                cx.stop_propagation();
+                self.go_home(cx);
+            }
+            "up" if modifiers.alt => {
+                cx.stop_propagation();
+                self.up(cx);
+            }
+            "f5" if !modifiers.modified() => {
+                cx.stop_propagation();
+                self.refresh(cx);
+            }
+            "f4" if !modifiers.modified() && !self.is_local() => {
+                if let [entry] = self.selection().as_slice()
+                    && entry.kind == Kind::File
+                {
+                    cx.stop_propagation();
+                    let panel = cx.entity();
+                    let name = entry.name.clone();
+                    window.defer(cx, move |window, cx| {
+                        super::editor::open(&panel, &name, window, cx)
+                    });
                 }
             }
             "backspace" if !modifiers.modified() => {
@@ -927,11 +1208,42 @@ impl FilePanel {
     // -- Host selection (UI 5.2) ------------------------------------------------
 
     pub fn open_picker(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let search = cx.new(|cx| InputState::new(window, cx).placeholder(strings::PICKER_SEARCH));
-        let subscription = cx.subscribe(&search, |_: &mut Self, _, _: &InputEvent, cx| cx.notify());
+        let search = cx.new(|cx| {
+            InputState::new(window, cx).placeholder(crate::language::label(strings::PICKER_SEARCH))
+        });
+        let subscription = cx.subscribe_in(
+            &search,
+            window,
+            |this: &mut Self, _, event: &InputEvent, window, cx| match event {
+                InputEvent::Change => {
+                    if let Some(picker) = &mut this.picker {
+                        picker.current = None;
+                        picker.scroll.scroll_to_item(0, gpui::ScrollStrategy::Top);
+                        cx.notify();
+                    }
+                }
+                InputEvent::PressEnter {
+                    secondary: false,
+                    shift: false,
+                } => {
+                    let Some(picker) = &this.picker else { return };
+                    let current = picker.current;
+                    if let Some((host, title)) = this
+                        .picker_hosts(cx)
+                        .into_iter()
+                        .find(|(host, _)| current.is_none_or(|selected| selected == *host))
+                    {
+                        this.connect(host, title, window, cx);
+                    }
+                }
+                _ => {}
+            },
+        );
         search.update(cx, |input, cx| input.focus(window, cx));
         self.picker = Some(Picker {
             search,
+            scroll: VirtualListScrollHandle::new(),
+            current: None,
             _subscription: subscription,
         });
         cx.notify();
@@ -944,6 +1256,37 @@ impl FilePanel {
 
     pub fn is_picking(&self) -> bool {
         self.picker.is_some()
+    }
+
+    fn move_picker(&mut self, down: bool, page: bool, cx: &mut Context<Self>) {
+        cx.stop_propagation();
+        let hosts = self.picker_hosts(cx);
+        let Some(picker) = &mut self.picker else {
+            return;
+        };
+        let Some(last) = hosts.len().checked_sub(1) else {
+            return;
+        };
+        let current = hosts
+            .iter()
+            .position(|(id, _)| Some(*id) == picker.current)
+            .unwrap_or(0);
+        let count = if page {
+            let height = metrics::scaled(metrics::at_100(metrics::HEIGHT_NAV_ITEM).as_f32(), cx);
+            ((picker.scroll.bounds().size.height / height).floor() as usize).max(1)
+        } else {
+            1
+        };
+        let next = if down {
+            current.saturating_add(count).min(last)
+        } else {
+            current.saturating_sub(count)
+        };
+        picker.current = Some(hosts[next].0);
+        picker
+            .scroll
+            .scroll_to_item(next, gpui::ScrollStrategy::Nearest);
+        cx.notify();
     }
 
     /// The saved hosts the picker lists for its search: (host, title).
@@ -999,8 +1342,9 @@ impl FilePanel {
                 };
                 let work = remote_source.handle.spawn(remote(sftp));
                 cx.background_spawn(async move {
-                    work.await
-                        .unwrap_or_else(|_| Err(strings::LIST_FAILED.to_owned()))
+                    work.await.unwrap_or_else(|_| {
+                        Err(crate::language::label(strings::LIST_FAILED).to_owned())
+                    })
                 })
             }
             Source::Empty => return,
@@ -1017,15 +1361,52 @@ impl FilePanel {
         .detach();
     }
 
-    /// New Folder: `name` in the current folder.
-    pub fn new_folder(&mut self, name: &str, window: &mut Window, cx: &mut Context<Self>) {
-        if !valid_name(name) {
+    fn valid_target(&self, name: &str) -> bool {
+        valid_name(name)
+            && super::display_name(name) == name
+            && !(self.is_local()
+                && cfg!(windows)
+                && shellpp_ssh::local_names::windows_safe_name(name.trim()).is_some())
+    }
+
+    /// Exclusive creation on both sides. A concurrent file is never truncated.
+    pub fn new_file(&mut self, name: &str, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.valid_target(name) {
             return;
         }
         let path = self.child_path(name.trim());
         let remote_path = path.clone();
         self.operate(
-            strings::CREATE_FAILED,
+            crate::language::label(strings::CREATE_FAILED),
+            move || {
+                std::fs::OpenOptions::new()
+                    .create_new(true)
+                    .write(true)
+                    .open(&path)
+                    .map(drop)
+                    .map_err(|error| error.to_string())
+            },
+            move |sftp| {
+                Box::pin(async move {
+                    sftp.create_empty(&remote_path)
+                        .await
+                        .map_err(|error| error.to_string())
+                })
+            },
+            window,
+            cx,
+        );
+    }
+
+    /// New Folder: `name` in the current folder.
+    pub fn new_folder(&mut self, name: &str, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.valid_target(name) {
+            return;
+        }
+        let path = self.child_path(name.trim());
+        let remote_path = path.clone();
+        self.operate(
+            crate::language::label(strings::CREATE_FAILED),
             move || std::fs::create_dir(&path).map_err(|error| error.to_string()),
             move |sftp| {
                 Box::pin(async move {
@@ -1041,7 +1422,7 @@ impl FilePanel {
 
     /// Rename: `from` to `to` in the current folder.
     pub fn rename(&mut self, from: &str, to: &str, window: &mut Window, cx: &mut Context<Self>) {
-        if !valid_name(to) || from == to.trim() {
+        if !self.valid_target(to) || from == to.trim() {
             return;
         }
         let old = self.child_path(from);
@@ -1049,7 +1430,10 @@ impl FilePanel {
         let (remote_old, remote_new) = (old.clone(), new.clone());
         if self.entries.iter().any(|entry| entry.name == to.trim()) {
             crate::shell::show_toast(
-                strings::failed(strings::RENAME_FAILED, strings::NAME_TAKEN),
+                strings::failed(
+                    crate::language::label(strings::RENAME_FAILED),
+                    crate::language::label(strings::NAME_TAKEN),
+                ),
                 window,
                 cx,
             );
@@ -1057,13 +1441,20 @@ impl FilePanel {
         }
         self.selected.remove(from);
         self.operate(
-            strings::RENAME_FAILED,
+            crate::language::label(strings::RENAME_FAILED),
             move || {
-                // Not over an item that appeared meanwhile.
-                if std::fs::symlink_metadata(&new).is_ok() {
-                    return Err(strings::NAME_TAKEN.to_owned());
+                #[cfg(windows)]
+                {
+                    rename_without_replace(&old, &new)
                 }
-                std::fs::rename(&old, &new).map_err(|error| error.to_string())
+                #[cfg(not(windows))]
+                {
+                    // Not over an item that appeared meanwhile.
+                    if std::fs::symlink_metadata(&new).is_ok() {
+                        return Err(crate::language::label(strings::NAME_TAKEN).to_owned());
+                    }
+                    std::fs::rename(&old, &new).map_err(|error| error.to_string())
+                }
             },
             move |sftp| {
                 Box::pin(async move {
@@ -1093,7 +1484,7 @@ impl FilePanel {
             self.selected.remove(&entry.name);
         }
         self.operate(
-            strings::DELETE_FAILED,
+            crate::language::label(strings::DELETE_FAILED),
             move || {
                 for (path, folder) in &targets {
                     // A link (to a folder too) is removed itself, never what
@@ -1149,7 +1540,7 @@ impl FilePanel {
             .collect();
         let local_targets = targets.clone();
         self.operate(
-            strings::PERMISSIONS_FAILED,
+            crate::language::label(strings::PERMISSIONS_FAILED),
             move || set_local_permissions(&local_targets, mode),
             move |sftp| {
                 Box::pin(async move {
@@ -1157,7 +1548,7 @@ impl FilePanel {
                         let result = if *tree {
                             sftp.set_permissions_tree(path, mode).await.map(drop)
                         } else {
-                            sftp.set_permissions(path, mode).await
+                            sftp.set_access_mode(path, mode).await
                         };
                         result.map_err(|error| error.to_string())?;
                     }
@@ -1177,7 +1568,11 @@ fn set_local_permissions(targets: &[(String, bool)], mode: u32) -> Result<(), St
     {
         use std::os::unix::fs::PermissionsExt as _;
         fn apply(path: &Path, mode: u32, tree: bool) -> std::io::Result<()> {
-            std::fs::set_permissions(path, std::fs::Permissions::from_mode(mode))?;
+            let meta = std::fs::symlink_metadata(path)?;
+            if !meta.is_dir() && !meta.is_file() {
+                return Ok(());
+            }
+            let keep = meta.permissions().mode() & 0o7000;
             if tree {
                 for entry in std::fs::read_dir(path)? {
                     let entry = entry?;
@@ -1188,7 +1583,7 @@ fn set_local_permissions(targets: &[(String, bool)], mode: u32) -> Result<(), St
                     }
                 }
             }
-            Ok(())
+            std::fs::set_permissions(path, std::fs::Permissions::from_mode(keep | (mode & 0o777)))
         }
         for (path, tree) in targets {
             apply(Path::new(path), mode, *tree).map_err(|error| error.to_string())?;
@@ -1236,18 +1631,18 @@ impl FilePanel {
                     .text_size(metrics::FONT_SIZE_HEADING)
                     .font_weight(FontWeight::SEMIBOLD)
                     .text_color(theme.foreground)
-                    .child(strings::EMPTY_TITLE),
+                    .child(crate::language::label(strings::EMPTY_TITLE)),
             )
             .child(
                 div()
                     .text_size(metrics::FONT_SIZE_BODY)
                     .text_color(theme.muted_foreground)
-                    .child(strings::EMPTY_TEXT),
+                    .child(crate::language::label(strings::EMPTY_TEXT)),
             )
             .child(
                 ControlButton::new(self.id("choose-host"), ControlKind::Neutral)
                     .icon(Lucide::Server)
-                    .label(strings::CHOOSE_HOST)
+                    .label(crate::language::label(strings::CHOOSE_HOST))
                     .on_click(
                         cx.listener(|this, _: &ClickEvent, window, cx| {
                             this.open_picker(window, cx)
@@ -1263,48 +1658,72 @@ impl FilePanel {
         };
         let search = picker.search.clone();
         let hosts = self.picker_hosts(cx);
+        let empty = hosts.is_empty();
+        let selected = picker
+            .current
+            .or_else(|| hosts.first().map(|(host, _)| *host));
         let none = self.state.read(cx).hosts().is_empty();
         let theme = cx.theme();
+        let row_height = metrics::scaled(metrics::at_100(metrics::HEIGHT_NAV_ITEM).as_f32(), cx);
+        let rows = v_virtual_list(
+            cx.entity(),
+            self.id("picker-rows"),
+            Rc::new(vec![size(px(1.), row_height); hosts.len()]),
+            move |this, range, _, cx| {
+                let theme = cx.theme();
+                range
+                    .map(|index| {
+                        let (host, title) = hosts[index].clone();
+                        let picked = title.clone();
+                        h_flex()
+                            .id(SharedString::from(format!(
+                                "sftp-{}-pick-{}",
+                                this.side.name(),
+                                host.record_id
+                            )))
+                            .test_support()
+                            .h(metrics::HEIGHT_NAV_ITEM)
+                            .px(metrics::SPACE_3)
+                            .gap(metrics::SPACE_2)
+                            .rounded(metrics::RADIUS_CONTROL)
+                            .when(selected == Some(host), |row| row.bg(theme.list_active))
+                            .when(selected != Some(host), |row| {
+                                row.hover(|style| style.bg(theme.list_hover))
+                            })
+                            .child(
+                                Icon::new(Lucide::Server)
+                                    .size(ICON_SIZE)
+                                    .text_color(theme.muted_foreground),
+                            )
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .truncate()
+                                    .text_size(metrics::FONT_SIZE_BODY)
+                                    .text_color(theme.foreground)
+                                    .child(title),
+                            )
+                            .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
+                                this.connect(host, picked.clone(), window, cx)
+                            }))
+                            .into_any_element()
+                    })
+                    .collect::<Vec<_>>()
+            },
+        )
+        .track_scroll(&picker.scroll)
+        .size_full();
         let list = v_flex()
             .id(self.id("picker-list"))
             .test_support()
+            .relative()
             .flex_1()
             .min_h_0()
-            .overflow_y_scroll()
-            .gap(metrics::rpx(2.))
-            .children(hosts.into_iter().map(|(host, title)| {
-                let picked = title.clone();
-                h_flex()
-                    .id(SharedString::from(format!(
-                        "sftp-{}-pick-{}",
-                        self.side.name(),
-                        host.record_id
-                    )))
-                    .test_support()
-                    .h(metrics::HEIGHT_NAV_ITEM)
-                    .px(metrics::SPACE_3)
-                    .gap(metrics::SPACE_2)
-                    .rounded(metrics::RADIUS_CONTROL)
-                    .hover(|style| style.bg(cx.theme().list_hover))
-                    .child(
-                        Icon::new(Lucide::Server)
-                            .size(ICON_SIZE)
-                            .text_color(theme.muted_foreground),
-                    )
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .truncate()
-                            .text_size(metrics::FONT_SIZE_BODY)
-                            .text_color(theme.foreground)
-                            .child(title),
-                    )
-                    .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
-                        this.connect(host, picked.clone(), window, cx)
-                    }))
-            }))
-            .when(self.picker_hosts(cx).is_empty(), |this| {
+            .when(!empty, |this| {
+                this.child(rows).child(Scrollbar::vertical(&picker.scroll))
+            })
+            .when(empty, |this| {
                 this.child(
                     div()
                         .id(self.id("picker-none"))
@@ -1313,9 +1732,9 @@ impl FilePanel {
                         .text_size(metrics::FONT_SIZE_BODY)
                         .text_color(theme.muted_foreground)
                         .child(if none {
-                            strings::PICKER_NO_HOSTS
+                            crate::language::label(strings::PICKER_NO_HOSTS)
                         } else {
-                            strings::PICKER_EMPTY
+                            crate::language::label(strings::PICKER_EMPTY)
                         }),
                 )
             });
@@ -1327,8 +1746,31 @@ impl FilePanel {
                 v_flex()
                     .id(self.id("picker"))
                     .test_support()
+                    .capture_action(
+                        cx.listener(|this, _: &MoveUp, _, cx| this.move_picker(false, false, cx)),
+                    )
+                    .capture_action(
+                        cx.listener(|this, _: &MoveDown, _, cx| this.move_picker(true, false, cx)),
+                    )
+                    .capture_action(
+                        cx.listener(|this, _: &MovePageUp, _, cx| {
+                            this.move_picker(false, true, cx)
+                        }),
+                    )
+                    .capture_action(
+                        cx.listener(|this, _: &MovePageDown, _, cx| {
+                            this.move_picker(true, true, cx)
+                        }),
+                    )
+                    .capture_action(cx.listener(|this, _: &Escape, window, cx| {
+                        cx.stop_propagation();
+                        this.close_picker(cx);
+                        this.focus.focus(window, cx);
+                    }))
                     .w(PICKER_WIDTH)
                     .h(PICKER_HEIGHT)
+                    .max_w_full()
+                    .max_h_full()
                     .p(metrics::SPACE_3)
                     .gap(metrics::SPACE_2)
                     .rounded(metrics::RADIUS_CARD)
@@ -1346,12 +1788,11 @@ impl FilePanel {
                     .child(
                         h_flex().justify_end().child(
                             ControlButton::new(self.id("picker-cancel"), ControlKind::Neutral)
-                                .label(strings::CANCEL)
-                                .on_click(
-                                    cx.listener(|this, _: &ClickEvent, _, cx| {
-                                        this.close_picker(cx)
-                                    }),
-                                ),
+                                .label(crate::language::label(strings::CANCEL))
+                                .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
+                                    this.close_picker(cx);
+                                    this.focus.focus(window, cx)
+                                })),
                         ),
                     ),
             )
@@ -1441,7 +1882,7 @@ impl FilePanel {
                         .text_size(metrics::FONT_SIZE_HEADING)
                         .font_weight(FontWeight::SEMIBOLD)
                         .text_color(theme.foreground)
-                        .child(strings::CONNECTING),
+                        .child(crate::language::label(strings::CONNECTING)),
                 )
                 .when_some(view.step, |this, step| {
                     this.child(
@@ -1453,7 +1894,7 @@ impl FilePanel {
                 })
                 .child(
                     ControlButton::new(self.id("connect-cancel"), ControlKind::Neutral)
-                        .label(strings::CANCEL)
+                        .label(crate::language::label(strings::CANCEL))
                         .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
                             if let Some(handle) = this.handle() {
                                 handle.cancel();
@@ -1468,9 +1909,9 @@ impl FilePanel {
                     .map(|error| bridge::failure_of(error).text())
                     .unwrap_or(model::Failure::Other.text());
                 let retry = if view.state == SessionState::Dropped {
-                    strings::RECONNECT
+                    crate::language::label(strings::RECONNECT)
                 } else {
-                    strings::RETRY
+                    crate::language::label(strings::RETRY)
                 };
                 v_flex()
                     .id(self.id("failure"))
@@ -1493,7 +1934,7 @@ impl FilePanel {
                             .gap(metrics::SPACE_2)
                             .child(
                                 ControlButton::new(self.id("failure-close"), ControlKind::Neutral)
-                                    .label(strings::CLOSE)
+                                    .label(crate::language::label(strings::CLOSE))
                                     .on_click(
                                         cx.listener(|this, _: &ClickEvent, _, cx| this.close(cx)),
                                     ),
@@ -1528,7 +1969,7 @@ impl FilePanel {
                 let host = panel.clone();
                 menu.min_w(metrics::scaled(200., cx))
                     .item(menus::menu_item(
-                        strings::SOURCE_LOCAL,
+                        crate::language::label(strings::SOURCE_LOCAL),
                         false,
                         false,
                         move |_, cx| {
@@ -1537,7 +1978,7 @@ impl FilePanel {
                         },
                     ))
                     .item(menus::menu_item(
-                        strings::SOURCE_HOST,
+                        crate::language::label(strings::SOURCE_HOST),
                         false,
                         false,
                         move |window, cx| {
@@ -1557,13 +1998,19 @@ impl FilePanel {
             .gap(metrics::SPACE_2)
             .child(h_flex().flex_1().min_w_0().justify_start().child(source))
             .when(self.is_ready(), |this| {
-                this.child(div().w(FILTER_WIDTH).flex_none().child(widgets::text_input(
-                    &self.filter,
-                    self.id("filter"),
-                    false,
-                    window,
-                    cx,
-                )))
+                this.child(
+                    div()
+                        .w(FILTER_WIDTH)
+                        .max_w(gpui::relative(0.36))
+                        .flex_none()
+                        .child(widgets::text_input(
+                            &self.filter,
+                            self.id("filter"),
+                            false,
+                            window,
+                            cx,
+                        )),
+                )
                 .child(self.render_actions(cx))
             })
             .text_color(foreground)
@@ -1576,7 +2023,7 @@ impl FilePanel {
         let panel = cx.entity().downgrade();
         ControlButton::new(self.id("actions"), ControlKind::Ghost)
             .icon(Lucide::Ellipsis)
-            .tooltip(strings::ACTIONS)
+            .tooltip(crate::language::label(strings::ACTIONS))
             .dropdown_menu(move |menu: PopupMenu, window, cx| {
                 let Some(panel) = panel.upgrade() else {
                     return menu;
@@ -1598,16 +2045,48 @@ impl FilePanel {
             .child(
                 ControlButton::new(self.id("back"), ControlKind::Ghost)
                     .icon(Lucide::ArrowLeft)
-                    .tooltip(strings::BACK)
+                    .tooltip(crate::language::label(strings::BACK))
                     .disabled(!self.history.can_back())
                     .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.back(cx))),
             )
             .child(
                 ControlButton::new(self.id("forward"), ControlKind::Ghost)
                     .icon(Lucide::ArrowRight)
-                    .tooltip(strings::FORWARD)
+                    .tooltip(crate::language::label(strings::FORWARD))
                     .disabled(!self.history.can_forward())
                     .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.forward(cx))),
+            )
+            .child(
+                ControlButton::new(self.id("copy-path"), ControlKind::Ghost)
+                    .icon(Lucide::Copy)
+                    .tooltip(crate::language::label("Copy current path"))
+                    .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
+                        cx.write_to_clipboard(gpui::ClipboardItem::new_string(
+                            this.path().to_owned(),
+                        ));
+                    })),
+            )
+            .child(
+                ControlButton::new(self.id("bookmark"), ControlKind::Ghost)
+                    .icon(if self.bookmark.is_none() {
+                        Lucide::Star
+                    } else {
+                        Lucide::Bookmark
+                    })
+                    .tooltip(match self.bookmark.as_deref() {
+                        None => "Bookmark this folder",
+                        Some(path) if path == self.path() => "Remove bookmark",
+                        _ => "Go to bookmarked folder",
+                    })
+                    .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
+                        match this.places(cx).pins.into_iter().next() {
+                            Some(path) if path != this.path() => this.go(&path, cx),
+                            _ => {
+                                let current = this.path().to_owned();
+                                this.toggle_pin(&current, None, window, cx);
+                            }
+                        }
+                    })),
             )
             .child(
                 h_flex()
@@ -1666,7 +2145,7 @@ impl FilePanel {
             .child(
                 ControlButton::new(self.id("refresh"), ControlKind::Ghost)
                     .icon(Lucide::RefreshCw)
-                    .tooltip(strings::REFRESH)
+                    .tooltip(crate::language::label(strings::REFRESH))
                     .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.refresh(cx))),
             )
             .into_any_element()
@@ -1721,7 +2200,7 @@ impl FilePanel {
         )
     }
 
-    fn render_columns(&self, cx: &mut Context<Self>) -> AnyElement {
+    fn render_columns(&self, cols: Columns, cx: &mut Context<Self>) -> AnyElement {
         let theme = cx.theme();
         let sort = self.sort;
         let header = |column: Column, label: &'static str, width: Option<gpui::Rems>| {
@@ -1766,26 +2245,43 @@ impl FilePanel {
             .h(metrics::rpx(28.))
             .border_b_1()
             .border_color(theme.border)
-            .child(header(Column::Name, strings::COLUMN_NAME, None))
             .child(header(
-                Column::Modified,
-                strings::COLUMN_MODIFIED,
-                Some(MODIFIED_COLUMN),
+                Column::Name,
+                crate::language::label(strings::COLUMN_NAME),
+                None,
             ))
-            .child(header(
-                Column::Size,
-                strings::COLUMN_SIZE,
-                Some(SIZE_COLUMN),
-            ))
-            .child(header(
-                Column::Kind,
-                strings::COLUMN_KIND,
-                Some(KIND_COLUMN),
-            ))
+            .when(cols.modified, |this| {
+                this.child(header(
+                    Column::Modified,
+                    crate::language::label(strings::COLUMN_MODIFIED),
+                    Some(MODIFIED_COLUMN),
+                ))
+            })
+            .when(cols.size, |this| {
+                this.child(header(
+                    Column::Size,
+                    crate::language::label(strings::COLUMN_SIZE),
+                    Some(SIZE_COLUMN),
+                ))
+            })
+            .when(cols.kind, |this| {
+                this.child(header(
+                    Column::Kind,
+                    crate::language::label(strings::COLUMN_KIND),
+                    Some(KIND_COLUMN),
+                ))
+            })
             .into_any_element()
     }
 
-    fn render_row(&mut self, index: usize, keyboard: bool, cx: &mut Context<Self>) -> AnyElement {
+    fn render_row(
+        &mut self,
+        index: usize,
+        keyboard: bool,
+        selection: Option<&Arc<[Entry]>>,
+        cols: Columns,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let has_parent = listing::parent(self.path(), self.style).is_some();
         if has_parent && index == 0 {
             return self.render_parent_row(cx);
@@ -1812,13 +2308,13 @@ impl FilePanel {
         // A drag takes the selection when it starts on a selected row.
         let dragged = super::DraggedFiles {
             side: self.side,
-            entries: if selected {
-                self.selection()
-            } else {
-                vec![entry.clone()]
-            },
+            generation: self.generation,
+            entries: selection
+                .filter(|_| selected)
+                .cloned()
+                .unwrap_or_else(|| Arc::from([entry.clone()])),
         };
-        let label: SharedString = match dragged.entries.as_slice() {
+        let label: SharedString = match dragged.entries.as_ref() {
             [one] => one.name.clone().into(),
             many => format!("{} items", many.len()).into(),
         };
@@ -1830,7 +2326,7 @@ impl FilePanel {
             .test_support()
             .relative()
             .w_full()
-            .h(ROW_HEIGHT)
+            .h(crate::theme::list_height(ROW_HEIGHT, cx))
             .rounded(metrics::RADIUS_CONTROL)
             .when(cursor, |this| {
                 this.child(
@@ -1886,19 +2382,25 @@ impl FilePanel {
                             }),
                     ),
             )
-            .child(
-                cell(date_text(entry.modified), MODIFIED_COLUMN, muted)
-                    .id(SharedString::from(format!(
-                        "sftp-{}-modified-{}",
-                        self.side.name(),
-                        entry.name
-                    )))
-                    .when_some(date_tooltip(entry.modified), |this, utc| {
-                        this.tooltip(crate::dates::utc_tooltip(utc))
-                    }),
-            )
-            .child(cell(entry.size_text(), SIZE_COLUMN, muted))
-            .child(cell(entry.kind_text(), KIND_COLUMN, muted))
+            .when(cols.modified, |this| {
+                this.child(
+                    cell(date_text(entry.modified), MODIFIED_COLUMN, muted)
+                        .id(SharedString::from(format!(
+                            "sftp-{}-modified-{}",
+                            self.side.name(),
+                            entry.name
+                        )))
+                        .when_some(date_tooltip(entry.modified), |this, utc| {
+                            this.tooltip(crate::dates::utc_tooltip(utc))
+                        }),
+                )
+            })
+            .when(cols.size, |this| {
+                this.child(cell(entry.size_text(), SIZE_COLUMN, muted))
+            })
+            .when(cols.kind, |this| {
+                this.child(cell(entry.kind_text(), KIND_COLUMN, muted))
+            })
             .on_click(cx.listener(move |this, event: &ClickEvent, window, cx| {
                 this.focus.focus(window, cx);
                 if event.click_count() >= 2
@@ -1940,7 +2442,7 @@ impl FilePanel {
             .id(self.id("parent"))
             .test_support()
             .w_full()
-            .h(ROW_HEIGHT)
+            .h(crate::theme::list_height(ROW_HEIGHT, cx))
             .px(metrics::SPACE_2)
             .gap(metrics::SPACE_2)
             .rounded(metrics::RADIUS_CONTROL)
@@ -1954,7 +2456,7 @@ impl FilePanel {
                 div()
                     .text_size(metrics::FONT_SIZE_BODY)
                     .text_color(theme.foreground)
-                    .child(strings::PARENT_ROW),
+                    .child(crate::language::label(strings::PARENT_ROW)),
             )
             .on_click(cx.listener(|this, event: &ClickEvent, _, cx| {
                 if event.click_count() >= 2 {
@@ -1965,14 +2467,27 @@ impl FilePanel {
     }
 
     fn render_table(&mut self, cx: &mut Context<Self>) -> AnyElement {
+        let row_height = metrics::at_100(crate::theme::list_height(ROW_HEIGHT, cx));
+        if self
+            .row_sizes
+            .first()
+            .is_some_and(|size| size.height != row_height)
+        {
+            self.area = None;
+            self.row_sizes = Rc::new(vec![size(px(1.), row_height); self.row_sizes.len()]);
+        }
         let theme = cx.theme();
         let empty_text = match &self.load {
-            Load::Loading if self.rows.is_empty() => Some(strings::LOADING.into()),
+            Load::Loading if self.rows.is_empty() => {
+                Some(crate::language::label(strings::LOADING).into())
+            }
             Load::Failed(reason) => Some(reason.clone()),
             _ if self.rows.is_empty() && self.entries.is_empty() => {
-                Some(strings::FOLDER_EMPTY.into())
+                Some(crate::language::label(strings::FOLDER_EMPTY).into())
             }
-            _ if self.rows.is_empty() => Some(strings::NOTHING_MATCHES.into()),
+            _ if self.rows.is_empty() => {
+                Some(crate::language::label(strings::NOTHING_MATCHES).into())
+            }
             _ => None,
         };
         let list = v_virtual_list(
@@ -1982,8 +2497,13 @@ impl FilePanel {
             |this: &mut Self, range, window, cx| {
                 // The keyboard cursor shows only while the keyboard is used.
                 let keyboard = this.focus.is_focused(window) && window.last_input_was_keyboard();
+                // One snapshot shared by all selected rows in this frame.
+                // Dragging a large selection must not clone it per visible row.
+                let selection: Option<Arc<[Entry]>> =
+                    (!this.selecting && !this.selected.is_empty()).then(|| this.selection().into());
+                let columns = Columns::of(window);
                 range
-                    .map(|row| this.render_row(row, keyboard, cx))
+                    .map(|row| this.render_row(row, keyboard, selection.as_ref(), columns, cx))
                     .collect::<Vec<_>>()
             },
         )
@@ -1996,15 +2516,21 @@ impl FilePanel {
             .flex_1()
             .min_h_0()
             .w_full()
+            .on_mouse_down(gpui::MouseButton::Left, cx.listener(Self::start_area))
+            .on_mouse_up(
+                gpui::MouseButton::Left,
+                cx.listener(|this, _, _, cx| this.end_area(cx)),
+            )
             .child(list)
             .child(Scrollbar::vertical(&self.scroll))
+            .when(self.selecting, |this| this.child(self.area_overlay(cx)))
             .when_some(empty_text, |this, text: SharedString| {
                 this.child(
                     div()
                         .id(self.id("note"))
                         .test_support()
                         .absolute()
-                        .top(ROW_HEIGHT * 2.)
+                        .top(crate::theme::list_height(ROW_HEIGHT, cx) * 2.)
                         .left_0()
                         .right_0()
                         .flex()
@@ -2044,7 +2570,7 @@ impl Render for FilePanel {
                 .gap(metrics::SPACE_2)
                 .child(self.render_nav(cx))
                 .children(self.render_drives(cx))
-                .child(self.render_columns(cx))
+                .child(self.render_columns(Columns::of(window), cx))
                 .child(self.render_table(cx))
                 .into_any_element(),
         };
@@ -2064,4 +2590,59 @@ impl Render for FilePanel {
             })
             .child(content)
     }
+}
+
+#[cfg(test)]
+mod column_tests {
+    use super::Columns;
+
+    #[test]
+    fn names_retain_room_at_every_zoom() {
+        for window in [960., 1280., 1920.] {
+            for zoom in crate::theme::zoom::STEPS {
+                let width = window / zoom / 2.;
+                let cols = Columns::for_width(width);
+                let metadata = 80. * u8::from(cols.size) as f32
+                    + 150. * u8::from(cols.modified) as f32
+                    + 80. * u8::from(cols.kind) as f32;
+                assert!(width - metadata - 25. >= 140.);
+            }
+        }
+    }
+}
+
+// MoveFileW accepts a case-only rename and never replaces an existing destination.
+#[cfg(windows)]
+#[allow(unsafe_code)]
+fn rename_without_replace(old: &str, new: &str) -> Result<(), String> {
+    let wide = |s: &str| s.encode_utf16().chain([0]).collect::<Vec<_>>();
+    if old.contains('\0') || new.contains('\0') {
+        return Err(crate::language::label(strings::NAME_TAKEN).to_owned());
+    }
+    let (old, new) = (wide(old), wide(new));
+    // SAFETY: both arrays are alive, zero terminated and read only for this call.
+    if unsafe { windows_sys::Win32::Storage::FileSystem::MoveFileW(old.as_ptr(), new.as_ptr()) }
+        == 0
+    {
+        return Err(std::io::Error::last_os_error().to_string());
+    }
+    Ok(())
+}
+
+#[cfg(all(test, windows))]
+#[test]
+fn local_case_rename_never_overwrites() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = |name: &str| dir.path().join(name).to_str().unwrap().to_owned();
+    let (a, b, c) = (path("Case.txt"), path("case.txt"), path("other.txt"));
+    std::fs::write(&a, "source").unwrap();
+    std::fs::write(&c, "keep").unwrap();
+    rename_without_replace(&a, &b).unwrap();
+    assert!(
+        std::fs::read_dir(dir.path())
+            .unwrap()
+            .any(|e| e.unwrap().file_name() == "case.txt")
+    );
+    assert!(rename_without_replace(&b, &c).is_err());
+    assert_eq!(std::fs::read_to_string(c).unwrap(), "keep");
 }

@@ -1,5 +1,7 @@
 package dev.shellpp.android
 
+import androidx.compose.ui.res.stringResource
+
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
@@ -126,7 +128,7 @@ fun LicensesScreen(onClose: () -> Unit) {
         list + files
     }
     BackHandler(onBack = onClose)
-    Page(top = { TopBar("Open-source licenses", left = { BackButton(onClose) }) }) {
+    Page(top = { TopBar(stringResource(R.string.licenses), left = { BackButton(onClose) }) }) {
         LazyColumn(Modifier.fillMaxSize().testTag("licenses")) {
             items(items) { item ->
                 when (item) {

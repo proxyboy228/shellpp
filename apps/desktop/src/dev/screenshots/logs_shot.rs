@@ -16,10 +16,11 @@ use crate::shell::{Section, TopTab};
 use crate::state::AppState;
 
 /// The states of this module.
-pub const STATES: [ShotState; 3] = [
+pub const STATES: [ShotState; 4] = [
     ShotState::Logs,
     ShotState::SettingsLogs,
     ShotState::SettingsShortcuts,
+    ShotState::SettingsAppearance,
 ];
 
 fn not_reached(state: ShotState, reason: &str) -> ScreenshotError {
@@ -103,8 +104,10 @@ pub async fn reach(
             cx.update(|cx| screen.update(cx, |screen, cx| screen.select(Some(first), cx)));
             settle(cx, handle).await
         }
-        ShotState::SettingsLogs | ShotState::SettingsShortcuts => {
-            let nav = if shot == ShotState::SettingsLogs {
+        ShotState::SettingsLogs | ShotState::SettingsShortcuts | ShotState::SettingsAppearance => {
+            let nav = if shot == ShotState::SettingsAppearance {
+                "settings-nav-appearance"
+            } else if shot == ShotState::SettingsLogs {
                 "settings-nav-logs"
             } else {
                 "settings-nav-shortcuts"
@@ -116,6 +119,8 @@ pub async fn reach(
             })
             .map_err(|_| ScreenshotError::WindowClosed)?;
             settle(cx, handle).await?;
+            super::scroll_to_bottom(cx, handle, "settings-nav-items")?;
+            super::scroll_until_visible(cx, handle, "settings-nav-items", nav)?;
             cx.update_window(handle, |_, window, cx| {
                 window.render_frame(cx);
                 window.click(nav, cx);
@@ -136,6 +141,7 @@ pub fn check(
     let wanted: &[&str] = match shot {
         ShotState::Logs => &["log-rows", "log-panel"],
         ShotState::SettingsLogs => &["settings-logs"],
+        ShotState::SettingsAppearance => &["theme-dark"],
         ShotState::SettingsShortcuts => &["settings-shortcuts"],
         _ => return Err(not_reached(shot, "not a stage 6 state")),
     };

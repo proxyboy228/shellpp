@@ -934,7 +934,11 @@ pub fn check(
                         "no first-connection question",
                     )?;
                     need(visible(window, "host-key-unknown"), "no host key dialog")?;
-                    need(visible(window, "host-key-accept"), "no \"Accept and save\"")
+                    need(
+                        super::fully_visible(window, "host-key-accept")
+                            && super::fully_visible(window, "host-key-cancel"),
+                        "no \"Accept and save\"",
+                    )
                 }
                 ShotState::TerminalLsColor => {
                     need(running, "the session does not run")?;
@@ -999,7 +1003,8 @@ pub fn check(
                         "no changed key warning",
                     )?;
                     need(
-                        visible(window, "host-key-replace"),
+                        super::fully_visible(window, "host-key-replace")
+                            && super::fully_visible(window, "host-key-cancel"),
                         "no \"Replace saved key\"",
                     )
                 }

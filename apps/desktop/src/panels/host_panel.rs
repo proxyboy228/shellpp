@@ -201,52 +201,102 @@ impl HostPanel {
                 .any(|path| path == "ssh.proxy.password")
         });
 
-        let address = new_input(strings::ADDRESS_PLACEHOLDER, &draft.address, window, cx);
-        let label = new_input(strings::LABEL_PLACEHOLDER, &draft.label, window, cx);
+        let address = new_input(
+            crate::language::label(strings::ADDRESS_PLACEHOLDER),
+            &draft.address,
+            window,
+            cx,
+        );
+        let label = new_input(
+            crate::language::label(strings::LABEL_PLACEHOLDER),
+            &draft.label,
+            window,
+            cx,
+        );
         let notes_value = draft.notes.clone();
         let notes = cx.new(|cx| {
             TextareaState::new(window, cx)
                 .auto_grow(3, 10)
-                .placeholder(strings::NOTES_PLACEHOLDER)
+                .placeholder(crate::language::label(strings::NOTES_PLACEHOLDER))
                 .default_value(notes_value)
         });
         let port = new_input(strings::DEFAULT_PORT, &draft.port, window, cx);
-        let username = new_input(strings::USERNAME, &draft.username, window, cx);
+        let username = new_input(
+            crate::language::label(strings::USERNAME),
+            &draft.username,
+            window,
+            cx,
+        );
         let password_placeholder = if password_stored {
-            strings::PASSWORD_SAVED
+            crate::language::label(strings::PASSWORD_SAVED)
         } else {
-            strings::PASSWORD
+            crate::language::label(strings::PASSWORD)
         };
         let password = cx.new(|cx| {
             InputState::new(window, cx)
                 .masked(true)
                 .placeholder(password_placeholder)
         });
-        let keepalive = new_input(strings::KEEPALIVE_PLACEHOLDER, &draft.keepalive, window, cx);
+        let keepalive = new_input(
+            crate::language::label(strings::KEEPALIVE_PLACEHOLDER),
+            &draft.keepalive,
+            window,
+            cx,
+        );
         let telnet = draft.telnet.clone().unwrap_or_default();
         let telnet_port = new_input(strings::TELNET_DEFAULT_PORT, &telnet.port, window, cx);
-        let telnet_username = new_input(strings::USERNAME, &telnet.username, window, cx);
+        let telnet_username = new_input(
+            crate::language::label(strings::USERNAME),
+            &telnet.username,
+            window,
+            cx,
+        );
         let proxy_address = new_input(
-            strings::ADDRESS_PLACEHOLDER,
+            crate::language::label(strings::ADDRESS_PLACEHOLDER),
             &draft.proxy_address,
             window,
             cx,
         );
-        let proxy_port = new_input(strings::PROXY_PORT, &draft.proxy_port, window, cx);
-        let proxy_username = new_input(strings::USERNAME, &draft.proxy_username, window, cx);
+        let proxy_port = new_input(
+            crate::language::label(strings::PROXY_PORT),
+            &draft.proxy_port,
+            window,
+            cx,
+        );
+        let proxy_username = new_input(
+            crate::language::label(strings::USERNAME),
+            &draft.proxy_username,
+            window,
+            cx,
+        );
         let proxy_password_placeholder = if proxy_password_stored {
-            strings::PASSWORD_SAVED
+            crate::language::label(strings::PASSWORD_SAVED)
         } else {
-            strings::PASSWORD
+            crate::language::label(strings::PASSWORD)
         };
         let proxy_password = cx.new(|cx| {
             InputState::new(window, cx)
                 .masked(true)
                 .placeholder(proxy_password_placeholder)
         });
-        let tag_input = new_input(strings::TAGS_PLACEHOLDER, "", window, cx);
-        let group_search = new_input(strings::SEARCH_GROUPS, "", window, cx);
-        let jump_search = new_input(strings::SEARCH_HOSTS, "", window, cx);
+        let tag_input = new_input(
+            crate::language::label(strings::TAGS_PLACEHOLDER),
+            "",
+            window,
+            cx,
+        );
+        let group_search = new_input(
+            crate::language::label(strings::SEARCH_GROUPS),
+            "",
+            window,
+            cx,
+        );
+        let jump_search = new_input(
+            crate::language::label(strings::SEARCH_HOSTS),
+            "",
+            window,
+            cx,
+        );
 
         // Legacy algorithms on (D80): Show more opens, so its warning shows.
         let show_more = draft.allow_legacy_algorithms;
@@ -400,9 +450,9 @@ impl HostPanel {
     /// The panel title (UI 1.3).
     pub fn title(&self) -> &'static str {
         if self.record_id.is_some() {
-            strings::HOST_DETAILS
+            crate::language::label(strings::HOST_DETAILS)
         } else {
-            strings::NEW_HOST
+            crate::language::label(strings::NEW_HOST)
         }
     }
 
@@ -624,15 +674,15 @@ impl HostPanel {
             .username
             .as_ref()
             .map(|user| strings::inherited(&user.value, &group_name(user.group_id)))
-            .unwrap_or_else(|| strings::USERNAME.to_owned());
+            .unwrap_or_else(|| crate::language::label(strings::USERNAME).to_owned());
         self.port
             .update(cx, |input, cx| input.set_placeholder(port, window, cx));
         self.username
             .update(cx, |input, cx| input.set_placeholder(username, window, cx));
         let password = if self.password_stored {
-            strings::PASSWORD_SAVED
+            crate::language::label(strings::PASSWORD_SAVED)
         } else {
-            strings::PASSWORD
+            crate::language::label(strings::PASSWORD)
         };
         self.password
             .update(cx, |input, cx| input.set_placeholder(password, window, cx));
@@ -694,12 +744,16 @@ impl HostPanel {
                     .update(cx, |state, cx| state.create_group_named(&name, parent, cx));
                 match created {
                     Ok(group) => {
-                        cx.emit(PanelEvent::Toast(strings::GROUP_CREATED.into()));
+                        cx.emit(PanelEvent::Toast(
+                            crate::language::label(strings::GROUP_CREATED).into(),
+                        ));
                         self.set_group(Some(group.record_id), cx);
                     }
                     Err(error) => {
                         tracing::warn!(code = error.code(), "group not created");
-                        cx.emit(PanelEvent::Toast(strings::NOT_SAVED.into()));
+                        cx.emit(PanelEvent::Toast(
+                            crate::language::label(strings::NOT_SAVED).into(),
+                        ));
                     }
                 }
             }
@@ -775,7 +829,9 @@ impl HostPanel {
             tracing::warn!(code = error.code(), "host not moved");
             // The host stays where it is; the autosave must not move it.
             self.draft.group_id = previous;
-            cx.emit(PanelEvent::Toast(strings::NOT_SAVED.into()));
+            cx.emit(PanelEvent::Toast(
+                crate::language::label(strings::NOT_SAVED).into(),
+            ));
         }
         cx.notify();
     }
@@ -809,8 +865,18 @@ impl HostPanel {
     }
 
     fn push_env_row(&mut self, var: &EnvVar, window: &mut Window, cx: &mut Context<Self>) {
-        let name = new_input(strings::ENV_NAME, &var.name, window, cx);
-        let value = new_input(strings::ENV_VALUE, &var.value, window, cx);
+        let name = new_input(
+            crate::language::label(strings::ENV_NAME),
+            &var.name,
+            window,
+            cx,
+        );
+        let value = new_input(
+            crate::language::label(strings::ENV_VALUE),
+            &var.value,
+            window,
+            cx,
+        );
         for input in [&name, &value] {
             let subscription = cx.subscribe_in(input, window, Self::on_field_event);
             self._subscriptions.push(subscription);
@@ -843,7 +909,9 @@ impl HostPanel {
     }
 
     fn placeholder(&mut self, cx: &mut Context<Self>) {
-        cx.emit(PanelEvent::Toast(strings::IN_DEVELOPMENT.into()));
+        cx.emit(PanelEvent::Toast(
+            crate::language::label(strings::IN_DEVELOPMENT).into(),
+        ));
     }
 
     /// Add Telnet (UI 3.1, 3.3): a Telnet block on the same host, port 23
@@ -911,12 +979,16 @@ impl HostPanel {
                         self.state.update(cx, |state, cx| {
                             state.select(copy_id, SelectMode::Replace, &[], cx)
                         });
-                        cx.emit(PanelEvent::Toast(strings::DUPLICATED.into()));
+                        cx.emit(PanelEvent::Toast(
+                            crate::language::label(strings::DUPLICATED).into(),
+                        ));
                         cx.emit(PanelRequest::OpenHost(copy_id));
                     }
                     Err(error) => {
                         tracing::warn!(code = error.code(), "host not duplicated");
-                        cx.emit(PanelEvent::Toast(strings::NOT_SAVED.into()));
+                        cx.emit(PanelEvent::Toast(
+                            crate::language::label(strings::NOT_SAVED).into(),
+                        ));
                     }
                 }
             }
@@ -1012,7 +1084,7 @@ impl HostPanel {
         let trigger = widgets::select_trigger(
             "host-vault",
             Some(crate::app::assets::vault_icon().small().into_any_element()),
-            strings::PERSONAL_VAULT,
+            crate::language::label(strings::PERSONAL_VAULT),
             open,
             cx,
         )
@@ -1027,7 +1099,7 @@ impl HostPanel {
                     PickerRow::new(
                         "personal",
                         PickValue::PersonalVault,
-                        strings::PERSONAL_VAULT,
+                        crate::language::label(strings::PERSONAL_VAULT),
                     )
                     .checked(true),
                 ],
@@ -1042,7 +1114,7 @@ impl HostPanel {
             )
         });
         widgets::block("host-block-vault", None, cx).child(widgets::field(
-            strings::VAULT,
+            crate::language::label(strings::VAULT),
             v_flex()
                 .w_full()
                 .gap(metrics::SPACE_1)
@@ -1068,7 +1140,7 @@ impl HostPanel {
             metrics::HEIGHT_CONTROL,
         ));
         widgets::block("host-block-address", None, cx).child(widgets::field(
-            strings::ADDRESS,
+            crate::language::label(strings::ADDRESS),
             h_flex()
                 .w_full()
                 .gap(metrics::SPACE_2)
@@ -1094,7 +1166,7 @@ impl HostPanel {
             .group_id
             .map(|id| state.group_path_label(id))
             .filter(|label| !label.is_empty())
-            .unwrap_or_else(|| strings::TOP_LEVEL.to_owned());
+            .unwrap_or_else(|| crate::language::label(strings::TOP_LEVEL).to_owned());
         let current_color = self
             .draft
             .group_id
@@ -1117,10 +1189,14 @@ impl HostPanel {
             let query = self.group_search.read(cx).value().to_string();
             let state = self.state.read(cx);
             let mut rows = Vec::new();
-            if picker::matches(&query, strings::TOP_LEVEL) {
+            if picker::matches(&query, crate::language::label(strings::TOP_LEVEL)) {
                 rows.push(
-                    PickerRow::new("top", PickValue::TopLevel, strings::TOP_LEVEL)
-                        .checked(self.draft.group_id.is_none()),
+                    PickerRow::new(
+                        "top",
+                        PickValue::TopLevel,
+                        crate::language::label(strings::TOP_LEVEL),
+                    )
+                    .checked(self.draft.group_id.is_none()),
                 );
             }
             let mut exact = false;
@@ -1163,7 +1239,7 @@ impl HostPanel {
             )
         });
         widgets::field(
-            strings::PARENT_GROUP,
+            crate::language::label(strings::PARENT_GROUP),
             v_flex()
                 .w_full()
                 .gap(metrics::SPACE_1)
@@ -1227,7 +1303,7 @@ impl HostPanel {
         });
         let error = self.error("tags");
         widgets::field(
-            strings::TAGS,
+            crate::language::label(strings::TAGS),
             v_flex()
                 .id("host-tags")
                 .test_support()
@@ -1265,7 +1341,7 @@ impl HostPanel {
             })
             .collect();
         widgets::field(
-            strings::COLOR,
+            crate::language::label(strings::COLOR),
             h_flex()
                 .id("host-color")
                 .test_support()
@@ -1281,9 +1357,9 @@ impl HostPanel {
     fn render_backspace(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let options = BackspaceMode::ALL.map(|mode| {
             let label = match mode {
-                BackspaceMode::Default => strings::BACKSPACE_DEFAULT,
-                BackspaceMode::Del => strings::BACKSPACE_DEL,
-                BackspaceMode::CtrlH => strings::BACKSPACE_CTRL_H,
+                BackspaceMode::Default => crate::language::label(strings::BACKSPACE_DEFAULT),
+                BackspaceMode::Del => crate::language::label(strings::BACKSPACE_DEL),
+                BackspaceMode::CtrlH => crate::language::label(strings::BACKSPACE_CTRL_H),
             };
             widgets::segment(
                 SharedString::from(format!("host-backspace-{}", mode.as_str())),
@@ -1300,7 +1376,7 @@ impl HostPanel {
             .into_any_element()
         });
         widgets::field(
-            strings::BACKSPACE,
+            crate::language::label(strings::BACKSPACE),
             widgets::segments(options),
             self.error("backspace"),
             cx,
@@ -1322,7 +1398,7 @@ impl HostPanel {
             .rounded(metrics::RADIUS_CONTROL)
             .when(error.is_some(), |this| this.border_color(danger));
         widgets::field(
-            strings::NOTES,
+            crate::language::label(strings::NOTES),
             div()
                 .id("host-notes")
                 .test_support()
@@ -1337,27 +1413,36 @@ impl HostPanel {
 
     fn render_general(&self, window: &Window, cx: &mut Context<Self>) -> impl IntoElement {
         let label_error = self.error("label");
-        widgets::block("host-block-general", Some(strings::GENERAL), cx)
-            // UI 3.1 General, in this order (lead decision 4).
-            .child(widgets::field(
-                strings::LABEL,
-                widgets::text_input(&self.label, "host-label", label_error.is_some(), window, cx),
-                label_error,
-                cx,
-            ))
-            .child(self.render_parent_group(window, cx))
-            .child(self.render_tags(window, cx))
-            .child(self.render_color(cx))
-            .child(self.render_backspace(cx))
-            .child(self.render_notes(cx))
+        widgets::block(
+            "host-block-general",
+            Some(crate::language::label(strings::GENERAL)),
+            cx,
+        )
+        // UI 3.1 General, in this order (lead decision 4).
+        .child(widgets::field(
+            crate::language::label(strings::LABEL),
+            widgets::text_input(&self.label, "host-label", label_error.is_some(), window, cx),
+            label_error,
+            cx,
+        ))
+        .child(self.render_parent_group(window, cx))
+        .child(self.render_tags(window, cx))
+        .child(self.render_color(cx))
+        .child(self.render_backspace(cx))
+        .child(self.render_notes(cx))
     }
 
     fn render_share(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let enabled = self.record_id.is_some();
-        let button = widgets::text_button("host-share", strings::SHARE_HOST, enabled, cx)
-            .when(enabled, |this| {
-                this.on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.placeholder(cx)))
-            });
+        let button = widgets::text_button(
+            "host-share",
+            crate::language::label(strings::SHARE_HOST),
+            enabled,
+            cx,
+        )
+        .when(enabled, |this| {
+            this.on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.placeholder(cx)))
+        });
         widgets::block("host-block-share", None, cx).child(button)
     }
 
@@ -1376,7 +1461,7 @@ impl HostPanel {
         );
         let error = self.error("ssh.password");
         widgets::field(
-            strings::PASSWORD,
+            crate::language::label(strings::PASSWORD),
             widgets::text_input_with(
                 Input::new(&self.password).suffix(toggle),
                 &self.password,
@@ -1403,9 +1488,9 @@ impl HostPanel {
                     .text_size(metrics::FONT_SIZE_BODY)
                     .font_weight(metrics::FONT_WEIGHT_SEMIBOLD)
                     .text_color(cx.theme().foreground)
-                    .child(strings::SSH),
+                    .child(crate::language::label(strings::SSH)),
             )
-            .child(widgets::caption(strings::PORT, cx))
+            .child(widgets::caption(crate::language::label(strings::PORT), cx))
             .child(
                 div()
                     .flex_1()
@@ -1419,9 +1504,9 @@ impl HostPanel {
                     )),
             );
         let more_label = if self.show_more {
-            strings::SHOW_LESS
+            crate::language::label(strings::SHOW_LESS)
         } else {
-            strings::SHOW_MORE
+            crate::language::label(strings::SHOW_MORE)
         };
         let show_more = widgets::text_button("host-show-more", more_label, true, cx).on_click(
             cx.listener(|this, _: &ClickEvent, _, cx| {
@@ -1436,7 +1521,7 @@ impl HostPanel {
             })
             .children(self.render_identity_hint(cx))
             .child(widgets::field(
-                strings::USERNAME,
+                crate::language::label(strings::USERNAME),
                 widgets::text_input(
                     &self.username,
                     "host-username",
@@ -1503,7 +1588,7 @@ impl HostPanel {
                     .map(|group| group.name.clone())
                     .unwrap_or_default();
                 let hops = if chain.value.is_empty() {
-                    strings::DIRECT.to_owned()
+                    crate::language::label(strings::DIRECT).to_owned()
                 } else {
                     chain
                         .value
@@ -1517,7 +1602,7 @@ impl HostPanel {
         let open = self.dropdown == Some(Dropdown::JumpHost);
         let add = widgets::text_button(
             "host-jump-add",
-            strings::ADD_JUMP_HOST,
+            crate::language::label(strings::ADD_JUMP_HOST),
             chain.len() < crate::state::records_edit::MAX_JUMP_HOSTS,
             cx,
         )
@@ -1562,7 +1647,7 @@ impl HostPanel {
             )
         });
         widgets::field(
-            strings::HOST_CHAINING,
+            crate::language::label(strings::HOST_CHAINING),
             v_flex()
                 .id("host-jump-hosts")
                 .test_support()
@@ -1587,9 +1672,9 @@ impl HostPanel {
     fn render_proxy(&self, window: &Window, cx: &mut Context<Self>) -> impl IntoElement {
         let options = ProxyKind::ALL.map(|kind| {
             let (key, label) = match kind {
-                ProxyKind::None => ("none", strings::PROXY_NONE),
-                ProxyKind::Http => ("http", strings::PROXY_HTTP),
-                ProxyKind::Socks5 => ("socks5", strings::PROXY_SOCKS5),
+                ProxyKind::None => ("none", crate::language::label(strings::PROXY_NONE)),
+                ProxyKind::Http => ("http", crate::language::label(strings::PROXY_HTTP)),
+                ProxyKind::Socks5 => ("socks5", crate::language::label(strings::PROXY_SOCKS5)),
             };
             widgets::segment(
                 SharedString::from(format!("host-proxy-{key}")),
@@ -1652,7 +1737,7 @@ impl HostPanel {
                 ))
         });
         widgets::field(
-            strings::PROXY,
+            crate::language::label(strings::PROXY),
             v_flex()
                 .w_full()
                 .gap(metrics::SPACE_2)
@@ -1703,17 +1788,21 @@ impl HostPanel {
                     .into_any_element()
             })
             .collect();
-        let add = widgets::text_button("host-env-add", strings::ADD_VARIABLE, true, cx).on_click(
-            cx.listener(|this, _: &ClickEvent, window, cx| {
-                this.push_env_row(&EnvVar::default(), window, cx);
-                if let Some(row) = this.env_rows.last() {
-                    row.name.update(cx, |input, cx| input.focus(window, cx));
-                }
-                cx.notify();
-            }),
-        );
+        let add = widgets::text_button(
+            "host-env-add",
+            crate::language::label(strings::ADD_VARIABLE),
+            true,
+            cx,
+        )
+        .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
+            this.push_env_row(&EnvVar::default(), window, cx);
+            if let Some(row) = this.env_rows.last() {
+                row.name.update(cx, |input, cx| input.focus(window, cx));
+            }
+            cx.notify();
+        }));
         widgets::field(
-            strings::ENVIRONMENT,
+            crate::language::label(strings::ENVIRONMENT),
             v_flex()
                 .id("host-env")
                 .test_support()
@@ -1736,9 +1825,9 @@ impl HostPanel {
     ) -> impl IntoElement {
         let options = OverrideMode::ALL.map(|mode| {
             let text = match mode {
-                OverrideMode::Default => strings::AS_IN_SETTINGS,
-                OverrideMode::On => strings::ON,
-                OverrideMode::Off => strings::OFF,
+                OverrideMode::Default => crate::language::label(strings::AS_IN_SETTINGS),
+                OverrideMode::On => crate::language::label(strings::ON),
+                OverrideMode::Off => crate::language::label(strings::OFF),
             };
             widgets::segment(
                 SharedString::from(format!("{prefix}-{}", mode.as_str())),
@@ -1813,21 +1902,25 @@ impl HostPanel {
 
     fn render_startup_snippet(&self, window: &Window, cx: &mut Context<Self>) -> impl IntoElement {
         let value: SharedString = match self.draft.startup_snippet_id {
-            None => strings::NONE.into(),
+            None => crate::language::label(strings::NONE).into(),
             // Snippets arrive with their screen; a stored reference is kept.
-            Some(_) => strings::MISSING_ITEM.into(),
+            Some(_) => crate::language::label(strings::MISSING_ITEM).into(),
         };
         let list = (self.dropdown == Some(Dropdown::StartupSnippet)).then(|| {
             let mut rows = vec![
-                PickerRow::new("none", PickValue::Snippet(None), strings::NONE)
-                    .checked(self.draft.startup_snippet_id.is_none()),
+                PickerRow::new(
+                    "none",
+                    PickValue::Snippet(None),
+                    crate::language::label(strings::NONE),
+                )
+                .checked(self.draft.startup_snippet_id.is_none()),
             ];
             if let Some(id) = self.draft.startup_snippet_id {
                 rows.push(
                     PickerRow::new(
                         "current",
                         PickValue::Snippet(Some(id)),
-                        strings::MISSING_ITEM,
+                        crate::language::label(strings::MISSING_ITEM),
                     )
                     .checked(true),
                 );
@@ -1843,12 +1936,15 @@ impl HostPanel {
                     cx,
                     self.on_pick(),
                 ))
-                .child(widgets::caption(strings::NO_SNIPPETS, cx))
+                .child(widgets::caption(
+                    crate::language::label(strings::NO_SNIPPETS),
+                    cx,
+                ))
                 .into_any_element()
         });
         let error = self.error("ssh.startup_snippet_id");
         widgets::field(
-            strings::STARTUP_SNIPPET,
+            crate::language::label(strings::STARTUP_SNIPPET),
             self.select_field(
                 Dropdown::StartupSnippet,
                 "host-startup-snippet",
@@ -1865,7 +1961,7 @@ impl HostPanel {
     fn render_charset(&self, window: &Window, cx: &mut Context<Self>) -> impl IntoElement {
         let current = self.draft.charset.trim().to_lowercase();
         let value: SharedString = if current.is_empty() || current == CHARSETS[0] {
-            strings::CHARSET_DEFAULT.into()
+            crate::language::label(strings::CHARSET_DEFAULT).into()
         } else {
             current.to_uppercase().into()
         };
@@ -1885,7 +1981,7 @@ impl HostPanel {
                         label == current
                     };
                     let title = if label == CHARSETS[0] {
-                        strings::CHARSET_DEFAULT.to_owned()
+                        crate::language::label(strings::CHARSET_DEFAULT).to_owned()
                     } else {
                         label.to_uppercase()
                     };
@@ -1898,7 +1994,7 @@ impl HostPanel {
         });
         let error = self.error("charset");
         widgets::field(
-            strings::CHARSET,
+            crate::language::label(strings::CHARSET),
             self.select_field(Dropdown::Charset, "host-charset", None, value, list, cx),
             error,
             cx,
@@ -1919,7 +2015,7 @@ impl HostPanel {
             .or_else(|| self.terminal_themes.first());
         let value: SharedString = chosen
             .map(|(_, theme)| SharedString::from(theme.name.clone()))
-            .unwrap_or_else(|| strings::DEFAULT_THEME_NAME.into());
+            .unwrap_or_else(|| crate::language::label(strings::DEFAULT_THEME_NAME).into());
         let leading = chosen.map(|(_, theme)| Self::theme_preview(theme, cx).into_any_element());
         let list = (self.dropdown == Some(Dropdown::TerminalTheme)).then(|| {
             let rows = self
@@ -1947,7 +2043,7 @@ impl HostPanel {
         });
         let error = self.error("terminal_theme");
         widgets::field(
-            strings::TERMINAL_THEME,
+            crate::language::label(strings::TERMINAL_THEME),
             self.select_field(
                 Dropdown::TerminalTheme,
                 "host-terminal-theme",
@@ -1983,12 +2079,12 @@ impl HostPanel {
                         .test_support()
                         .text_size(metrics::FONT_SIZE_CAPTION)
                         .text_color(theme.warning)
-                        .child(strings::AGENT_FORWARDING_WARNING),
+                        .child(crate::language::label(strings::AGENT_FORWARDING_WARNING)),
                 )
                 .child(
                     Checkbox::new("host-agent-system")
                         .checked(self.draft.agent_forward_system)
-                        .label(strings::AGENT_FORWARD_SYSTEM)
+                        .label(crate::language::label(strings::AGENT_FORWARD_SYSTEM))
                         .on_click(cx.listener(|this, checked: &bool, _, cx| {
                             this.draft.agent_forward_system = *checked;
                             this.changed(cx);
@@ -1997,14 +2093,17 @@ impl HostPanel {
                 .child(
                     Checkbox::new("host-agent-confirm")
                         .checked(self.draft.agent_confirm)
-                        .label(strings::AGENT_CONFIRM)
+                        .label(crate::language::label(strings::AGENT_CONFIRM))
                         .on_click(cx.listener(|this, checked: &bool, _, cx| {
                             this.draft.agent_confirm = *checked;
                             this.changed(cx);
                         })),
                 )
                 .when(self.draft.agent_confirm, |this| {
-                    this.child(widgets::caption(strings::AGENT_CONFIRM_NOTE, cx))
+                    this.child(widgets::caption(
+                        crate::language::label(strings::AGENT_CONFIRM_NOTE),
+                        cx,
+                    ))
                 })
         });
         // Legacy algorithms (D80): off by default; on, the warning stays.
@@ -2020,7 +2119,7 @@ impl HostPanel {
                 .test_support()
                 .text_size(metrics::FONT_SIZE_CAPTION)
                 .text_color(cx.theme().warning)
-                .child(strings::LEGACY_ALGORITHMS_WARNING)
+                .child(crate::language::label(strings::LEGACY_ALGORITHMS_WARNING))
         });
         let keepalive_error = self.error("ssh.keepalive_s");
         v_flex()
@@ -2030,7 +2129,11 @@ impl HostPanel {
             .gap(metrics::SPACE_3)
             .child(widgets::divider(cx))
             // UI 3.1 "Show more", one field per line, in this order.
-            .child(widgets::inline_row(strings::AGENT_FORWARDING, agent, cx))
+            .child(widgets::inline_row(
+                crate::language::label(strings::AGENT_FORWARDING),
+                agent,
+                cx,
+            ))
             .children(agent_options)
             .child(self.render_startup_snippet(window, cx))
             .child(self.render_jump_hosts(window, cx))
@@ -2038,7 +2141,7 @@ impl HostPanel {
             .child(self.render_env(window, cx))
             .child(self.render_charset(window, cx))
             .child(widgets::field(
-                strings::KEEPALIVE,
+                crate::language::label(strings::KEEPALIVE),
                 widgets::text_input(
                     &self.keepalive,
                     "host-keepalive",
@@ -2051,19 +2154,23 @@ impl HostPanel {
             ))
             .child(self.render_override(
                 "host-history",
-                strings::RECORD_HISTORY,
+                crate::language::label(strings::RECORD_HISTORY),
                 self.draft.record_history,
                 |draft, mode| draft.record_history = mode,
                 cx,
             ))
             .child(self.render_override(
                 "host-output",
-                strings::RECORD_OUTPUT,
+                crate::language::label(strings::RECORD_OUTPUT),
                 self.draft.record_output,
                 |draft, mode| draft.record_output = mode,
                 cx,
             ))
-            .child(widgets::inline_row(strings::LEGACY_ALGORITHMS, legacy, cx))
+            .child(widgets::inline_row(
+                crate::language::label(strings::LEGACY_ALGORITHMS),
+                legacy,
+                cx,
+            ))
             .children(legacy_warning)
             .child(self.render_terminal_theme(window, cx))
     }
@@ -2075,7 +2182,7 @@ impl HostPanel {
                 widgets::outline_button(
                     "host-add-telnet",
                     Some(IconName::Plus),
-                    strings::ADD_TELNET,
+                    crate::language::label(strings::ADD_TELNET),
                     cx,
                 )
                 .on_click(
@@ -2097,9 +2204,9 @@ impl HostPanel {
                     .text_size(metrics::FONT_SIZE_BODY)
                     .font_weight(metrics::FONT_WEIGHT_SEMIBOLD)
                     .text_color(cx.theme().foreground)
-                    .child(strings::TELNET),
+                    .child(crate::language::label(strings::TELNET)),
             )
-            .child(widgets::caption(strings::PORT, cx))
+            .child(widgets::caption(crate::language::label(strings::PORT), cx))
             .child(
                 div()
                     .flex_1()
@@ -2124,10 +2231,10 @@ impl HostPanel {
                     .test_support()
                     .text_size(metrics::FONT_SIZE_CAPTION)
                     .text_color(cx.theme().warning)
-                    .child(strings::TELNET_WARNING),
+                    .child(crate::language::label(strings::TELNET_WARNING)),
             )
             .child(widgets::field(
-                strings::USERNAME,
+                crate::language::label(strings::USERNAME),
                 widgets::text_input(
                     &self.telnet_username,
                     "host-telnet-username",
@@ -2160,7 +2267,7 @@ impl HostPanel {
             .w_full()
             .h(metrics::HEIGHT_CONTROL)
             .rounded(metrics::to_px(metrics::RADIUS_CONTROL, cx))
-            .label(strings::CONNECT)
+            .label(crate::language::label(strings::CONNECT))
             .focus_ring(false)
             .focus_ring_visible(surface, cx)
             .disabled_as_designed(

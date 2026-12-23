@@ -617,6 +617,7 @@ fn last_session_round_trip() {
     let host = u.host(json!({"address": "r.example.com"}));
     let windows = vec![
         SavedWindow {
+            styles: Vec::new(),
             tabs: vec![
                 SavedTab {
                     title: Some("prod".to_owned()),
@@ -649,15 +650,40 @@ fn last_session_round_trip() {
             ],
         },
         // An empty window is not kept.
-        SavedWindow { tabs: vec![] },
+        SavedWindow {
+            styles: Vec::new(),
+            tabs: vec![],
+        },
     ];
+    u.core
+        .save_device_preference("host_searches", json!([["one", "tag:prod"]]))
+        .unwrap();
+    assert!(u.core.last_session().unwrap().is_none());
     u.core.last_session_save(windows.clone()).unwrap();
+    u.core
+        .save_device_preference("sftp_bookmarks", json!(["/a"]))
+        .unwrap();
+    assert_eq!(
+        u.core.device_preference("host_searches").unwrap(),
+        Some(json!([["one", "tag:prod"]]))
+    );
+    assert!(
+        u.core
+            .save_device_preference("unknown", json!(true))
+            .is_err()
+    );
+    assert!(
+        u.core
+            .save_device_preference("host_searches", json!("a".repeat(65536)))
+            .is_err()
+    );
     let saved = u.core.last_session().unwrap().expect("saved");
     assert_eq!(saved.windows, windows[..1].to_vec());
     assert!(saved.has_tabs());
     // One record, replaced by the next save.
     u.core
         .last_session_save(vec![SavedWindow {
+            styles: Vec::new(),
             tabs: windows[0].tabs[1..].to_vec(),
         }])
         .unwrap();
@@ -667,6 +693,7 @@ fn last_session_round_trip() {
     let error = u
         .core
         .last_session_save(vec![SavedWindow {
+            styles: Vec::new(),
             tabs: vec![SavedTab {
                 title: Some("a\u{7}".to_owned()),
                 root: windows[0].tabs[0].root.clone(),
@@ -680,6 +707,14 @@ fn last_session_round_trip() {
     assert!(u.core.last_session().unwrap().is_some());
     // Nothing open: nothing to restore.
     u.core.last_session_save(vec![]).unwrap();
+    assert_eq!(
+        u.core.device_preference("sftp_bookmarks").unwrap(),
+        Some(json!(["/a"]))
+    );
+    u.core
+        .save_device_preference("sftp_bookmarks", serde_json::Value::Null)
+        .unwrap();
+    assert_eq!(u.core.device_preference("sftp_bookmarks").unwrap(), None);
     assert_eq!(u.core.last_session().unwrap(), None);
     // It needs the keys.
     u.core.lock().unwrap();

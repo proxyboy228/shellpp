@@ -1,5 +1,7 @@
 package dev.shellpp.android
 
+import androidx.compose.ui.res.stringResource
+
 import android.content.Intent
 import android.provider.OpenableColumns
 import androidx.activity.compose.BackHandler
@@ -101,7 +103,7 @@ private fun Page(title: String, onBack: (() -> Unit)?, fab: @Composable () -> Un
                 navigationIcon = {
                     if (onBack != null) {
                         IconButton(onClick = onBack, modifier = Modifier.testTag("page_back")) {
-                            Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
+                            Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = stringResource(R.string.back))
                         }
                     }
                 },
@@ -168,25 +170,25 @@ fun GenerateKeyDialog(onDismiss: () -> Unit, onGenerate: (JSONObject, CharArray)
     var save by remember { mutableStateOf(false) }
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("Generate a key") },
+        title = { Text(stringResource(R.string.generate_key)) },
         text = {
             // A dialog is a window of its own: its tags too as ids for the emulator test.
             Column(
                 Modifier.verticalScroll(rememberScrollState()).semantics { testTagsAsResourceId = true },
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                OutlinedTextField(label, { label = it }, label = { Text("Label") }, singleLine = true, modifier = Modifier.fillMaxWidth().testTag("key_label"))
+                OutlinedTextField(label, { label = it }, label = { Text(stringResource(R.string.label_field)) }, singleLine = true, modifier = Modifier.fillMaxWidth().testTag("key_label"))
                 for ((value, name) in KEY_KINDS) {
                     Row(Modifier.fillMaxWidth().clickable { kind = value }.heightIn(min = 40.dp), verticalAlignment = Alignment.CenterVertically) {
                         androidx.compose.material3.RadioButton(selected = kind == value, onClick = { kind = value })
                         Text(name)
                     }
                 }
-                PasswordField(passphrase, { passphrase = it }, "Passphrase (optional)", "key_passphrase")
+                PasswordField(passphrase, { passphrase = it }, stringResource(R.string.passphrase_optional), "key_passphrase")
                 if (passphrase.isNotEmpty()) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Checkbox(save, { save = it })
-                        Text("Save the passphrase in the vault")
+                        Text(stringResource(R.string.passphrase_save))
                     }
                 }
             }
@@ -197,15 +199,16 @@ fun GenerateKeyDialog(onDismiss: () -> Unit, onGenerate: (JSONObject, CharArray)
                 val secret = passphrase.toCharArray()
                 passphrase = ""
                 onGenerate(input, secret)
-            }) { Text("Generate") }
+            }) { Text(stringResource(R.string.generate)) }
         },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
+        dismissButton = { TextButton(onClick = onDismiss) { Text(stringResource(R.string.cancel)) } },
     )
 }
 
 /** Imports the text of a picked key file; asks for its passphrase when it has one (UI spec 7). */
 @Composable
 internal fun ImportKeyDialog(text: CharArray, onDone: (String?) -> Unit) {
+    val importContext = androidx.compose.ui.platform.LocalContext.current
     var passphrase by remember { mutableStateOf("") }
     var save by remember { mutableStateOf(false) }
     var askPassphrase by remember { mutableStateOf(false) }
@@ -238,15 +241,15 @@ internal fun ImportKeyDialog(text: CharArray, onDone: (String?) -> Unit) {
             }
             busy = false
             when {
-                result == "imported" -> onDone("Key imported")
-                result == "exists" -> onDone("This key is already in the Keychain")
+                result == "imported" -> onDone(importContext.getString(R.string.key_imported))
+                result == "exists" -> onDone(importContext.getString(R.string.key_in_keychain))
                 result.startsWith("passphrase:") -> {
                     askPassphrase = true
-                    error = if (result.endsWith("wrong")) "Wrong passphrase" else null
+                    error = if (result.endsWith("wrong")) importContext.getString(R.string.wrong_passphrase) else null
                     passphrase = ""
                 }
                 else -> onDone(
-                    if (result.contains("validation")) "This file is not a key: nothing was imported." else result.removePrefix("error:"),
+                    if (result.contains("validation")) importContext.getString(R.string.not_a_key) else result.removePrefix("error:"),
                 )
             }
         }
@@ -258,18 +261,18 @@ internal fun ImportKeyDialog(text: CharArray, onDone: (String?) -> Unit) {
     }
     AlertDialog(
         onDismissRequest = { onDone(null) },
-        title = { Text("The key's passphrase") },
+        title = { Text(stringResource(R.string.key_password)) },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                PasswordField(passphrase, { passphrase = it; error = null }, "Passphrase", "import_passphrase", error = error)
+                PasswordField(passphrase, { passphrase = it; error = null }, stringResource(R.string.passphrase), "import_passphrase", error = error)
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Checkbox(save, { save = it })
-                    Text("Save the passphrase in the vault")
+                    Text(stringResource(R.string.passphrase_save))
                 }
             }
         },
-        confirmButton = { TextButton(enabled = passphrase.isNotEmpty() && !busy, onClick = ::run) { Text("Import") } },
-        dismissButton = { TextButton(onClick = { onDone(null) }) { Text("Cancel") } },
+        confirmButton = { TextButton(enabled = passphrase.isNotEmpty() && !busy, onClick = ::run) { Text(stringResource(R.string.import_key)) } },
+        dismissButton = { TextButton(onClick = { onDone(null) }) { Text(stringResource(R.string.cancel)) } },
     )
 }
 
@@ -312,33 +315,33 @@ internal fun KeyScreen(
         }
     }) {
         Column(Modifier.verticalScroll(rememberScrollState()).imePadding().padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            OutlinedTextField(label, { label = it }, label = { Text("Label") }, singleLine = true, modifier = Modifier.fillMaxWidth().testTag("key_screen_label"))
-            Text("Type: " + algorithmName(key.optString("algorithm")))
-            Text("SHA-256 fingerprint", color = Tokens.textSecondary, style = MaterialTheme.typography.bodySmall)
+            OutlinedTextField(label, { label = it }, label = { Text(stringResource(R.string.label_field)) }, singleLine = true, modifier = Modifier.fillMaxWidth().testTag("key_screen_label"))
+            Text(stringResource(R.string.key_type_label, algorithmName(key.optString("algorithm"))))
+            Text(stringResource(R.string.fingerprint_sha), color = Tokens.textSecondary, style = MaterialTheme.typography.bodySmall)
             Text(key.optString("fingerprint"), modifier = Modifier.clickable {
                 clipboard.setText(AnnotatedString(key.optString("fingerprint")))
             })
-            Text("Public key", color = Tokens.textSecondary, style = MaterialTheme.typography.bodySmall)
+            Text(stringResource(R.string.public_key), color = Tokens.textSecondary, style = MaterialTheme.typography.bodySmall)
             Text(public ?: "…", style = MaterialTheme.typography.bodySmall, modifier = Modifier.testTag("key_public"))
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedButton(enabled = public != null, onClick = { clipboard.setText(AnnotatedString(public ?: "")) }) { Text("Copy") }
+                OutlinedButton(enabled = public != null, onClick = { clipboard.setText(AnnotatedString(public ?: "")) }) { Text(stringResource(R.string.copy)) }
                 OutlinedButton(enabled = public != null, onClick = {
                     // The public key only: the private key is never shown or shared (UI spec 7).
                     val send = Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, public)
-                    activity.startActivity(Intent.createChooser(send, "Share the public key"))
-                }, modifier = Modifier.testTag("key_share")) { Text("Share") }
+                    activity.startActivity(Intent.createChooser(send, activity.getString(R.string.share_public)))
+                }, modifier = Modifier.testTag("key_share")) { Text(stringResource(R.string.share)) }
             }
             Text(
-                if (hostNames.isEmpty()) "No host uses it." else "Used by: " + hostNames.joinToString(),
+                if (hostNames.isEmpty()) stringResource(R.string.no_host_uses) else stringResource(R.string.use_count, hostNames.joinToString()),
                 color = Tokens.textSecondary,
             )
-            TextButton(onClick = { deleting = true }, modifier = Modifier.testTag("key_delete")) { Text("Delete", color = Tokens.danger) }
+            TextButton(onClick = { deleting = true }, modifier = Modifier.testTag("key_delete")) { Text(stringResource(R.string.delete_selection), color = Tokens.danger) }
         }
     }
     if (deleting) {
         AlertDialog(
             onDismissRequest = { deleting = false },
-            title = { Text("Delete the key?") },
+            title = { Text(stringResource(R.string.delete_key)) },
             text = {
                 Text(
                     if (allUsers.isEmpty()) "“${key.optString("label")}” goes to Recently deleted."
@@ -350,9 +353,9 @@ internal fun KeyScreen(
                     deleting = false
                     val refs = JSONObject().put("vault_id", key.optString("vault_id")).put("record_ids", JSONArray().put(key.optString("record_id")))
                     onDeleted(refs, key.optString("label"))
-                }) { Text("Delete", color = Tokens.danger) }
+                }) { Text(stringResource(R.string.delete_selection), color = Tokens.danger) }
             },
-            dismissButton = { TextButton(onClick = { deleting = false }) { Text("Cancel") } },
+            dismissButton = { TextButton(onClick = { deleting = false }) { Text(stringResource(R.string.cancel)) } },
         )
     }
 }

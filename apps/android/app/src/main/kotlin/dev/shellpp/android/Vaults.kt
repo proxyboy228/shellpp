@@ -1,5 +1,7 @@
 package dev.shellpp.android
 
+import androidx.compose.ui.res.stringResource
+
 import android.content.Context
 import android.content.Intent
 import androidx.activity.compose.BackHandler
@@ -123,10 +125,10 @@ fun VaultHome(app: App, nav: Nav) {
             item {
                 Spacer(Modifier.height(8.dp))
                 GroupedList {
-                    GroupedRow("Hosts", "vault_hosts", Icons.Filled.Dns, value = counts.hosts.toString()) { nav.push(Page.Hosts(emptyList())) }
-                    GroupedRow("Keychain", "vault_keychain", Icons.Filled.Key) { nav.push(Page.Keychain) }
-                    GroupedRow("Known hosts", "vault_known_hosts", Icons.Filled.VerifiedUser, value = counts.knownHosts.toString()) { nav.push(Page.KnownHosts) }
-                    GroupedRow("Recently deleted", "vault_recently_deleted", Icons.Filled.DeleteOutline, value = counts.deleted.toString(), divider = false) {
+                    GroupedRow(stringResource(R.string.hosts), "vault_hosts", Icons.Filled.Dns, value = counts.hosts.toString()) { nav.push(Page.Hosts(emptyList())) }
+                    GroupedRow(stringResource(R.string.keychain), "vault_keychain", Icons.Filled.Key) { nav.push(Page.Keychain) }
+                    GroupedRow(stringResource(R.string.known_hosts), "vault_known_hosts", Icons.Filled.VerifiedUser, value = counts.knownHosts.toString()) { nav.push(Page.KnownHosts) }
+                    GroupedRow(stringResource(R.string.recently_deleted), "vault_recently_deleted", Icons.Filled.DeleteOutline, value = counts.deleted.toString(), divider = false) {
                         nav.push(Page.RecentlyDeleted)
                     }
                 }
@@ -140,13 +142,13 @@ fun VaultHome(app: App, nav: Nav) {
 @Composable
 private fun VaultTitle(name: String, onClick: () -> Unit) {
     Row(
-        Modifier.clip(RoundedCornerShape(20.dp)).clickable(onClickLabel = "Switch vault", onClick = onClick).heightIn(min = 48.dp).padding(horizontal = 12.dp).testTag("vault_switcher"),
+        Modifier.clip(RoundedCornerShape(20.dp)).clickable(onClickLabel = stringResource(R.string.switch_vault), onClick = onClick).heightIn(min = 48.dp).padding(horizontal = 12.dp).testTag("vault_switcher"),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Icon(Icons.Filled.Storage, contentDescription = null, tint = Tokens.accent, modifier = Modifier.size(20.dp))
         Spacer(Modifier.width(8.dp))
         Text(name, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
-        Icon(Icons.Filled.ArrowDropDown, contentDescription = "Switch vault")
+        Icon(Icons.Filled.ArrowDropDown, contentDescription = stringResource(R.string.switch_vault))
     }
 }
 
@@ -163,10 +165,10 @@ private fun VaultSwitcher(name: String, onDismiss: () -> Unit) {
                 Icon(Icons.Filled.Storage, contentDescription = null, tint = Tokens.accent)
                 Spacer(Modifier.width(16.dp))
                 Text(name, Modifier.weight(1f))
-                Icon(Icons.Filled.Check, contentDescription = "Current vault", tint = Tokens.accent)
+                Icon(Icons.Filled.Check, contentDescription = stringResource(R.string.current_vault), tint = Tokens.accent)
             }
             Text(
-                "Team vaults come in a later version.",
+                stringResource(R.string.teams_later),
                 color = Tokens.textSecondary,
                 style = MaterialTheme.typography.bodyMedium,
                 modifier = Modifier.padding(horizontal = 24.dp, vertical = 8.dp),
@@ -176,11 +178,11 @@ private fun VaultSwitcher(name: String, onDismiss: () -> Unit) {
 }
 
 /** The four orders of the sort menu (reference-1 2.2), kept on this device. */
-enum class SortOrder(val badge: String, val label: String) {
-    AZ("Az", "A–Z"),
-    ZA("Za", "Z–A"),
-    NEWEST("", "Newest to oldest"),
-    OLDEST("", "Oldest to newest");
+enum class SortOrder(val badge: String, val label: Int) {
+    AZ("Az", R.string.sort_az),
+    ZA("Za", R.string.sort_za),
+    NEWEST("", R.string.sort_newest),
+    OLDEST("", R.string.sort_oldest);
 
     fun sort(list: List<Record>): List<Record> = when (this) {
         AZ -> list.sortedBy { it.title.lowercase() }
@@ -226,8 +228,8 @@ fun SortButton(order: SortOrder, onOrder: (SortOrder) -> Unit) {
             for (choice in SortOrder.entries) {
                 if (choice == SortOrder.NEWEST) HorizontalDivider(color = Tokens.border.copy(alpha = 0.4f))
                 DropdownMenuItem(
-                    text = { Text(choice.label) },
-                    trailingIcon = { if (choice == order) Icon(Icons.Filled.Check, contentDescription = "Current", tint = Tokens.accent) },
+                    text = { Text(stringResource(choice.label)) },
+                    trailingIcon = { if (choice == order) Icon(Icons.Filled.Check, contentDescription = stringResource(R.string.current), tint = Tokens.accent) },
                     onClick = { open = false; onOrder(choice) },
                     modifier = Modifier.testTag("sort_" + choice.name.lowercase()),
                 )
@@ -246,7 +248,7 @@ fun SearchBar(query: String, onQuery: (String) -> Unit, placeholder: String, onC
             .clip(RoundedCornerShape(24.dp)).background(Tokens.bgInput),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        BarIcon(Icons.Filled.Close, "Close search", "search_close", onClick = onClose)
+        BarIcon(Icons.Filled.Close, stringResource(R.string.close_search), "search_close", onClick = onClose)
         Box(Modifier.weight(1f).padding(end = 16.dp)) {
             if (query.isEmpty()) Text(placeholder, color = Tokens.textMuted)
             BasicTextField(
@@ -285,6 +287,12 @@ fun HostsScreen(app: App, activity: MainActivity, nav: Nav, path: List<Record>) 
     val group = path.lastOrNull()
     var searching by rememberSaveable { mutableStateOf(false) }
     var query by rememberSaveable { mutableStateOf("") }
+    val prefs = remember { TerminalPrefs.of(context) }
+    // Only the filter names persist. Host names and search terms stay out of preferences.
+    var filters by remember {
+        val saved = prefs.getStringSet("host_filters", emptySet()).orEmpty()
+        mutableStateOf(HostFilter.entries.filter { it.name in saved }.toSet())
+    }
     var order by remember { mutableStateOf(SortOrder.load(context, "hosts_sort")) }
     var selected by remember { mutableStateOf(setOf<String>()) }
     var adding by remember { mutableStateOf(false) }
@@ -328,8 +336,10 @@ fun HostsScreen(app: App, activity: MainActivity, nav: Nav, path: List<Record>) 
             }.getOrDefault(emptyMap())
         }
     }
-    val groups = order.sort(listed.first)
-    val hosts = order.sort(listed.second)
+    val filtering = searching && filters.isNotEmpty()
+    val groups = if (filtering) emptyList() else order.sort(listed.first)
+    val connected = views.values.filter { it.optString("state") == "connected" }.map { it.optString("recordId") }.toSet()
+    val hosts = order.sort(if (filtering) listed.second.filter { it.matches(filters, connected) } else listed.second)
     val all = groups + hosts
     // Records a sync removed leave the selection.
     LaunchedEffect(all) {
@@ -360,12 +370,12 @@ fun HostsScreen(app: App, activity: MainActivity, nav: Nav, path: List<Record>) 
                     menu = { close ->
                         val chosen = all.filter { it.id in selected }
                         if (chosen.size == 1 && !chosen[0].isGroup) {
-                            DropdownMenuItem(text = { Text("Connect via SFTP") }, modifier = Modifier.testTag("selection_sftp"), onClick = {
+                            DropdownMenuItem(text = { Text(stringResource(R.string.connect_sftp)) }, modifier = Modifier.testTag("selection_sftp"), onClick = {
                                 close(); selected = emptySet(); connectSftp(activity, chosen[0])
                             })
                         }
                         if (chosen.all { !it.isGroup }) {
-                            DropdownMenuItem(text = { Text("Duplicate") }, modifier = Modifier.testTag("selection_duplicate"), onClick = {
+                            DropdownMenuItem(text = { Text(stringResource(R.string.duplicate)) }, modifier = Modifier.testTag("selection_duplicate"), onClick = {
                                 close()
                                 scope.launch {
                                     withContext(Dispatchers.IO) {
@@ -378,30 +388,46 @@ fun HostsScreen(app: App, activity: MainActivity, nav: Nav, path: List<Record>) 
                                 }
                             })
                         }
-                        DropdownMenuItem(text = { Text("Move to group") }, modifier = Modifier.testTag("selection_move"), onClick = { close(); moving = chosen })
+                        DropdownMenuItem(text = { Text(stringResource(R.string.move_group)) }, modifier = Modifier.testTag("selection_move"), onClick = { close(); moving = chosen })
                         HorizontalDivider(color = Tokens.border.copy(alpha = 0.4f))
                         DropdownMenuItem(
-                            text = { Text("Delete", color = Tokens.danger) },
+                            text = { Text(stringResource(R.string.delete_selection), color = Tokens.danger) },
                             modifier = Modifier.testTag("selection_delete"),
                             onClick = { close(); deleting = chosen },
                         )
                     },
                 )
-                searching -> SearchBar(query, { query = it }, "Search hosts and groups", onClose = { searching = false; query = "" })
+                searching -> Column {
+                    SearchBar(query, { query = it }, stringResource(R.string.search_hosts), onClose = { searching = false; query = "" })
+                    androidx.compose.foundation.lazy.LazyRow(Modifier.fillMaxWidth().padding(horizontal = 12.dp)) {
+                        items(HostFilter.entries.size) { index ->
+                            val filter = HostFilter.entries[index]
+                            androidx.compose.material3.FilterChip(
+                                selected = filter in filters,
+                                onClick = {
+                                    filters = if (filter in filters) filters - filter else filters + filter
+                                    prefs.edit().putStringSet("host_filters", filters.map { it.name }.toSet()).apply()
+                                },
+                                label = { Text(stringResource(filter.title)) },
+                                modifier = Modifier.padding(end = 6.dp).testTag("filter_" + filter.name),
+                            )
+                        }
+                    }
+                }
                 group == null -> TopBar(
-                    "Hosts",
+                    stringResource(R.string.hosts),
                     left = { BackButton({ nav.pop() }, label = vaultNameCached(changes)) },
                     actions = {
-                        BarIcon(Icons.Filled.Search, "Search", "search_open") { searching = true }
+                        BarIcon(Icons.Filled.Search, stringResource(R.string.search), "search_open") { searching = true }
                         SortButton(order) { order = it; SortOrder.save(context, "hosts_sort", it) }
                     },
                 )
                 else -> TopBar(
                     group.title,
-                    left = { BarIcon(Icons.AutoMirrored.Filled.ArrowBack, "Back", "up") { nav.pop() } },
+                    left = { BarIcon(Icons.AutoMirrored.Filled.ArrowBack, stringResource(R.string.back), "up") { nav.pop() } },
                     titleContent = { GroupTitle(group, path, nav) },
                     actions = {
-                        BarIcon(Icons.Filled.Search, "Search", "search_open") { searching = true }
+                        BarIcon(Icons.Filled.Search, stringResource(R.string.search), "search_open") { searching = true }
                         SortButton(order) { order = it; SortOrder.save(context, "hosts_sort", it) }
                     },
                 )
@@ -420,7 +446,7 @@ fun HostsScreen(app: App, activity: MainActivity, nav: Nav, path: List<Record>) 
                         contentColor = Tokens.onAccent,
                         shape = RoundedCornerShape(16.dp),
                         modifier = Modifier.testTag("connect_selected"),
-                    ) { Text("Connect") }
+                    ) { Text(stringResource(R.string.connect)) }
                 }
             } else {
                 FloatingActionButton(
@@ -429,7 +455,7 @@ fun HostsScreen(app: App, activity: MainActivity, nav: Nav, path: List<Record>) 
                     contentColor = Tokens.onAccent,
                     shape = RoundedCornerShape(16.dp),
                     modifier = Modifier.testTag("add"),
-                ) { Icon(Icons.Filled.Add, contentDescription = "New") }
+                ) { Icon(Icons.Filled.Add, contentDescription = stringResource(R.string.new_action)) }
             }
         },
         snackbarHost = { SnackbarHost(snackbar) },
@@ -452,7 +478,7 @@ fun HostsScreen(app: App, activity: MainActivity, nav: Nav, path: List<Record>) 
                                 if (Core.obj("sync_status").optBoolean("bound")) Core.call("sync_now")
                                 null
                             } catch (error: CoreException) {
-                                syncErrorText(error)
+                                syncErrorText(app, error)
                             } catch (error: Exception) {
                                 error.message ?: "No sync."
                             }
@@ -466,7 +492,7 @@ fun HostsScreen(app: App, activity: MainActivity, nav: Nav, path: List<Record>) 
             ) {
                 LazyColumn(Modifier.fillMaxSize(), state = listState) {
                     if (groups.isNotEmpty()) {
-                        item(key = "groups") { SectionHeader("Groups") }
+                        item(key = "groups") { SectionHeader(stringResource(R.string.groups)) }
                         items(groups, key = { it.id }) { row ->
                             ListCard(
                                 title = highlighted(row.title, if (searching) query else ""),
@@ -495,12 +521,12 @@ fun HostsScreen(app: App, activity: MainActivity, nav: Nav, path: List<Record>) 
                         }
                     }
                     if (hosts.isNotEmpty()) {
-                        item(key = "hosts") { SectionHeader("Hosts") }
+                        item(key = "hosts") { SectionHeader(stringResource(R.string.hosts)) }
                         items(hosts, key = { it.id }) { row ->
                             val open = sessionsOf(views, row.id)
                             ListCard(
-                                title = highlighted(row.title, if (searching) query else ""),
-                                subtitle = if (open.isNotEmpty()) "Active" else row.subtitle(identityUsers),
+                                title = highlighted((if (row.favorite) "★ " else "") + row.title, if (searching) query else ""),
+                                subtitle = if (open.isNotEmpty()) stringResource(R.string.active) + " · " + row.subtitle(identityUsers) else row.subtitle(identityUsers),
                                 tag = "host_" + row.title,
                                 tile = { if (row.id in selected) CheckTile() else OsTile(OsMark.of(row.os), active = open.isNotEmpty()) },
                                 selected = row.id in selected,
@@ -587,11 +613,9 @@ private fun pathTo(group: Record, current: List<Record>): List<Record> {
     return list + group
 }
 
-fun hostCount(count: Int): String = when (count) {
-    0 -> "No hosts"
-    1 -> "1 host"
-    else -> "$count hosts"
-}
+@Composable
+fun hostCount(count: Int): String = if (count == 0) stringResource(R.string.host_count_none)
+else androidx.compose.ui.res.pluralStringResource(R.plurals.host_count, count, count)
 
 /** A group's header: its icon, name and a drop-down to jump up the tree. */
 @Composable
@@ -599,16 +623,16 @@ private fun GroupTitle(group: Record, path: List<Record>, nav: Nav) {
     var open by remember { mutableStateOf(false) }
     Box {
         Row(
-            Modifier.clip(RoundedCornerShape(20.dp)).clickable(onClickLabel = "Go up the groups") { open = true }.heightIn(min = 48.dp).padding(horizontal = 8.dp).testTag("group_title"),
+            Modifier.clip(RoundedCornerShape(20.dp)).clickable(onClickLabel = stringResource(R.string.go_up_groups)) { open = true }.heightIn(min = 48.dp).padding(horizontal = 8.dp).testTag("group_title"),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Icon(Icons.Filled.Folder, contentDescription = null, tint = Tokens.accent, modifier = Modifier.size(20.dp))
             Spacer(Modifier.width(6.dp))
             Text(group.title, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            Icon(Icons.Filled.ArrowDropDown, contentDescription = "Go up")
+            Icon(Icons.Filled.ArrowDropDown, contentDescription = stringResource(R.string.go_up))
         }
         DropdownMenu(expanded = open, onDismissRequest = { open = false }, containerColor = Tokens.bgRaised) {
-            DropdownMenuItem(text = { Text("All hosts") }, onClick = {
+            DropdownMenuItem(text = { Text(stringResource(R.string.all_hosts)) }, onClick = {
                 open = false
                 nav.popTo { it is Page.Hosts && it.path.isEmpty() }
             })
@@ -639,13 +663,13 @@ fun SelectionBar(
 ) {
     var open by remember { mutableStateOf(false) }
     TopBar(
-        "$count selected",
-        left = { BarIcon(Icons.Filled.Close, "Leave selection", "selection_close", onClick = onClose) },
-        titleContent = { Text("$count selected", style = MaterialTheme.typography.titleMedium, modifier = Modifier.testTag("selection_count")) },
+        stringResource(R.string.selected_count, count),
+        left = { BarIcon(Icons.Filled.Close, stringResource(R.string.leave_selection), "selection_close", onClick = onClose) },
+        titleContent = { Text(stringResource(R.string.selected_count, count), style = MaterialTheme.typography.titleMedium, modifier = Modifier.testTag("selection_count")) },
         actions = {
-            if (onEdit != null) BarIcon(Icons.Filled.Edit, "Edit", "selection_edit", enabled = canEdit, onClick = onEdit)
+            if (onEdit != null) BarIcon(Icons.Filled.Edit, stringResource(R.string.edit), "selection_edit", enabled = canEdit, onClick = onEdit)
             Box {
-                BarIcon(Icons.Filled.MoreVert, "More", "selection_more") { open = true }
+                BarIcon(Icons.Filled.MoreVert, stringResource(R.string.more), "selection_more") { open = true }
                 DropdownMenu(expanded = open, onDismissRequest = { open = false }, containerColor = Tokens.bgRaised) {
                     menu { open = false }
                 }
@@ -669,11 +693,11 @@ private fun SessionCounter(app: App, activity: MainActivity, nav: Nav, host: Rec
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Text(open.size.toString(), fontWeight = FontWeight.Bold)
-            Icon(Icons.Filled.ArrowDropDown, contentDescription = "Sessions")
+            Icon(Icons.Filled.ArrowDropDown, contentDescription = stringResource(R.string.sessions))
         }
         DropdownMenu(expanded = shown, onDismissRequest = { shown = false }, containerColor = Tokens.bgRaised) {
-            DropdownMenuItem(text = { Text("Connect") }, onClick = { shown = false; connect(activity, host) }, modifier = Modifier.testTag("counter_connect"))
-            DropdownMenuItem(text = { Text("Connect via SFTP") }, onClick = { shown = false; connectSftp(activity, host) }, modifier = Modifier.testTag("counter_sftp"))
+            DropdownMenuItem(text = { Text(stringResource(R.string.connect)) }, onClick = { shown = false; connect(activity, host) }, modifier = Modifier.testTag("counter_connect"))
+            DropdownMenuItem(text = { Text(stringResource(R.string.connect_sftp)) }, onClick = { shown = false; connectSftp(activity, host) }, modifier = Modifier.testTag("counter_sftp"))
             HorizontalDivider(color = Tokens.border.copy(alpha = 0.4f))
             for (view in open) {
                 val id = view.optLong("id")
@@ -684,7 +708,7 @@ private fun SessionCounter(app: App, activity: MainActivity, nav: Nav, host: Rec
                 )
             }
             HorizontalDivider(color = Tokens.border.copy(alpha = 0.4f))
-            DropdownMenuItem(text = { Text("Close") }, onClick = { shown = false }, modifier = Modifier.testTag("counter_close"))
+            DropdownMenuItem(text = { Text(stringResource(R.string.close)) }, onClick = { shown = false }, modifier = Modifier.testTag("counter_close"))
         }
     }
 }
@@ -695,8 +719,8 @@ private fun SessionCounter(app: App, activity: MainActivity, nav: Nav, host: Rec
 private fun NewSheet(onDismiss: () -> Unit, onHost: () -> Unit, onGroup: () -> Unit) {
     ModalBottomSheet(onDismissRequest = onDismiss, containerColor = Tokens.bgRaised) {
         Column(Modifier.padding(bottom = 32.dp)) {
-            SheetRow(Icons.Filled.Dns, "New host", "new_host", onHost)
-            SheetRow(Icons.Filled.CreateNewFolder, "New group", "new_group", onGroup)
+            SheetRow(Icons.Filled.Dns, stringResource(R.string.new_host), "new_host", onHost)
+            SheetRow(Icons.Filled.CreateNewFolder, stringResource(R.string.new_group), "new_group", onGroup)
         }
     }
 }
@@ -717,7 +741,7 @@ fun SheetRow(icon: androidx.compose.ui.graphics.vector.ImageVector, label: Strin
 @Composable
 private fun EmptyHosts(app: App, nav: Nav, group: Record?, searching: Boolean) {
     if (searching) {
-        EmptyState(Icons.Filled.Search, "Nothing found", "No host or group matches the search.")
+        EmptyState(Icons.Filled.Search, stringResource(R.string.nothing_found), stringResource(R.string.no_match))
         return
     }
     val bound by produceState<Boolean?>(null) {
@@ -725,13 +749,13 @@ private fun EmptyHosts(app: App, nav: Nav, group: Record?, searching: Boolean) {
     }
     EmptyState(
         Icons.Filled.Dns,
-        if (group == null) "No hosts yet" else "This group is empty",
-        "Add the servers you connect to; a tap on a host connects.",
+        if (group == null) stringResource(R.string.no_hosts) else stringResource(R.string.empty_group),
+        stringResource(R.string.no_hosts_subtitle),
     ) {
-        TextButton(onClick = { nav.push(Page.EditHost(null, group?.id)) }, modifier = Modifier.testTag("empty_new_host")) { Text("New host") }
+        TextButton(onClick = { nav.push(Page.EditHost(null, group?.id)) }, modifier = Modifier.testTag("empty_new_host")) { Text(stringResource(R.string.new_host)) }
         // With no account yet, the hosts may be on the server (UI spec 6.1).
         if (group == null && bound == false) {
-            TextButton(onClick = { nav.open(Tab.Settings, Page.Account) }, modifier = Modifier.testTag("empty_restore")) { Text("Restore from sync") }
+            TextButton(onClick = { nav.open(Tab.Settings, Page.Account) }, modifier = Modifier.testTag("empty_restore")) { Text(stringResource(R.string.restore_sync)) }
         }
     }
 }
@@ -744,23 +768,23 @@ private fun DeleteDialog(chosen: List<Record>, onDismiss: () -> Unit, onConfirm:
         title = {
             Text(
                 when {
-                    one == null -> "Delete ${chosen.size} items?"
-                    one.isGroup -> "Delete group?"
-                    else -> "Delete host?"
+                    one == null -> stringResource(R.string.delete_count, chosen.size)
+                    one.isGroup -> stringResource(R.string.delete_group)
+                    else -> stringResource(R.string.delete_host)
                 },
             )
         },
         text = {
             Text(
                 when {
-                    one == null -> "They go to Recently deleted; the hosts and groups of a deleted group move one level up."
-                    one.isGroup -> "“${one.title}” goes to Recently deleted; its hosts and groups move one level up."
-                    else -> "“${one.title}” goes to Recently deleted."
+                    one == null -> stringResource(R.string.delete_many_info)
+                    one.isGroup -> stringResource(R.string.delete_group_info, one.title)
+                    else -> stringResource(R.string.delete_host_info, one.title)
                 },
             )
         },
-        confirmButton = { TextButton(onClick = onConfirm, modifier = Modifier.testTag("confirm_delete")) { Text("Delete", color = Tokens.danger) } },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
+        confirmButton = { TextButton(onClick = onConfirm, modifier = Modifier.testTag("confirm_delete")) { Text(stringResource(R.string.delete_selection), color = Tokens.danger) } },
+        dismissButton = { TextButton(onClick = onDismiss) { Text(stringResource(R.string.cancel)) } },
     )
 }
 

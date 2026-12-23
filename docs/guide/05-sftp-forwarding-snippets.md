@@ -27,10 +27,27 @@ the panel's **…** menu disconnects it.
   Backspace in the list) to go up. The arrows above the list go back and
   forward through the folders you opened, and every part of the path is
   clickable; on Windows the first part lists the drives.
-- **Filter** narrows the list by name. Click a column header to sort.
+- **Filter** (Ctrl+F in the list) narrows the list by name. Click a column header to sort.
 - Ctrl+click and Shift+click select several items; Ctrl+A selects all.
 - **Show Hidden Files** in the **…** menu, or for every panel in Settings >
   **SFTP**.
+
+Press **Ctrl+L** in the list to type an absolute path. Suggestions come
+from visible child folders, bookmarks and recent folders. **Alt+Home**
+opens the home folder, **Alt+Up** goes up, **Alt+Left** and **Alt+Right**
+go back and forward. **F5** refreshes the list.
+
+The star saves the first bookmark. Click it elsewhere to return, or at
+the bookmark to remove it. In **… > Folders and bookmarks**, name and
+manage up to 24 bookmarks per host or local computer. Sort order and
+bookmarks stay on this device in the encrypted personal vault. **Remember
+recent folders** is off by default. Turn it on to keep the last 12 folders
+for this source. You can then enable **Reopen last folder**. Turning
+history off clears recent folders and disables restoration.
+
+Open a folder on each side and choose **Link folder navigation**. Enter a
+real subfolder or go up one level to make the other panel follow. Links,
+manual jumps, missing folders and connection changes stop linked browsing.
 
 ### Copying files
 
@@ -45,11 +62,33 @@ can be copied in this version.
 
 ![The transfer queue](images/sftp-queue.png)
 
-Transfers appear in the queue under the panels with their speed and time
-left. Each can be paused, resumed, retried or cancelled; **Clear finished**
-tidies the list. A single file between this computer and a server continues
-where it stopped; a folder, or a copy between two hosts, starts over. Three run at a time by
-default (Settings > **SFTP** > **Transfers at the same time**).
+The queue shows files copied and total bytes, progress, speed, average
+speed (Ø) for this attempt and estimated time left (ETA) when available.
+Hover over a failed item for its reason. The up arrow moves a waiting item
+to the front. Pause, resume, cancel, **Retry failed** and **Clear finished**
+are available in the queue. Check unfinished transfers before closing the
+tab or quitting.
+
+The queue keeps recovery entries on this device for up to seven days for
+eligible files and folders transferred between the computer and one SFTP
+server. Closing the tab stops its transfers. After an interruption or app
+restart, unlock Shell++ and reconnect to the same saved host with the same
+SSH username and server key. In the queue, select **Resume…**, check the
+source and destination, then confirm **Continue**. You can also choose
+**Start over** or **New name**.
+
+Continuing a file transfer checks that the source is unchanged and that
+the partial copy matches its beginning. To continue a folder transfer into
+an existing folder, confirm **Merge**. Identical files are skipped, and a
+file that differs stops the transfer. Local copies and server-to-server
+copies start over. Interrupted or cancelled transfers can leave hidden
+`.shellpp-*.part` files in the destination folder. Removing a queue entry
+or starting over leaves its partial files on disk.
+
+Three transfers run at once by default (Settings > **SFTP** >
+**Transfers at the same time**). The **3×** button in the queue sets a
+temporary limit for the tab, from 1 to 10 parallel jobs, and a speed cap
+for each transfer. Lowering the parallel limit lets active transfers finish.
 
 When a file with the same name exists, Shell++ asks: **Skip**, **Keep both**
 (the copy becomes `name (2).ext`) or **Replace**; tick **Apply to all** for
@@ -60,7 +99,44 @@ inside that have the same names are replaced without asking. While
 Shell++ is locked, transfers go on, and such a question waits until you
 unlock.
 
+### Editing a remote file
+
+Select a regular file and press **F4** or choose **Edit as text…**.
+The editor keeps its draft in memory. It recognizes UTF-8 with or without
+a BOM, and UTF-16 LE or BE with a BOM. It preserves the encoding and LF or
+CRLF endings. Mixed endings are read-only. Files over 1 MiB show only the
+first 64 KiB. Binary files are rejected. Shell scripts and common
+configuration files use basic syntax coloring. **Ctrl+F** finds text and
+**Ctrl+H** replaces it.
+
+Press **Ctrl+S** to review differences by line number and **Save** to
+confirm. The preview shows excerpts from up to 80 differing lines.
+Closing a changed draft asks before discarding it. **Save before locking
+or quitting.** A lock closes dialogs and discards unsaved drafts.
+
+If the original changed on the server, copy your edits before reopening.
+Saving needs write access to the file and its folder. Shell++ checks
+the original bytes, ownership and mode, stages the new version alongside
+it, and preserves owner, group and Unix mode. It refuses privileged modes.
+SFTP v3 cannot guarantee atomic replacement against concurrent writers or
+preserve extended attributes, ACLs and hard links. Avoid this editor when
+these matter. On an interrupted save, check the original and the hidden
+`.shellpp-*.old` and `.shellpp-*.new` files before retrying.
+
 ### Other file actions
+
+**… > Select area** lets you drag a rectangle over rows. **Esc** exits.
+With 2–500 regular files selected, **Batch rename…** previews a pattern.
+Use `{n}` for the position in list order and `{name}` for the original
+name, including extension. Duplicate or occupied targets are refused.
+An error stops the batch and leaves completed changes in place.
+
+**Copy path** copies full paths or names relative to the current folder.
+**New file…** creates an empty file without replacing an existing one.
+**Calculate folder size** counts regular files recursively, skipping links
+and special files, up to 250,000 entries. The permissions dialog offers
+600, 644, 700 and 755 presets.
+
 
 The right-click menu has **Open**, **Open with…**, **Rename…**,
 **Delete…**, **New Folder…** and **Edit Permissions…** (read, write and
@@ -205,6 +281,13 @@ Runs on several hosts connect without a tab, like port forwarding rules,
 with the same conditions (host keys saved with **Accept and save**, saved
 credentials, the agent or key files). Up to 8 hosts run at a time, each for
 at most a minute.
+
+Filter the results to see failures and use **Copy output** for one host.
+**Retry failed** uses the current snippet and only failed hosts still in
+its target list. Confirm the hosts and enter variables again. Stopping a
+batch cancels queued work. Submitted commands can keep running remotely.
+Check the server before running them again. Rows marked **Stopped** are
+excluded from the retry.
 
 ### Shell history
 

@@ -166,7 +166,7 @@ fn app_name(cx: &App) -> impl IntoElement {
         .text_size(metrics::FONT_SIZE_TITLE)
         .font_weight(FontWeight::SEMIBOLD)
         .text_color(cx.theme().foreground)
-        .child(strings::APP_NAME)
+        .child(crate::language::label(strings::APP_NAME))
 }
 
 fn subtitle_line(subtitle: &'static str, cx: &App) -> impl IntoElement {

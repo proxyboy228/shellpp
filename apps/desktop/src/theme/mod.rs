@@ -225,6 +225,32 @@ impl Appearance {
 #[derive(Clone, Copy, Debug, Default)]
 struct AppearanceSetting(Appearance);
 
+#[derive(Default)]
+struct CompactHosts(bool);
+impl Global for CompactHosts {}
+struct Comfortable(bool);
+impl Global for Comfortable {}
+pub fn list_height(base: gpui::Rems, cx: &gpui::App) -> gpui::Rems {
+    base * if comfortable(cx) {
+        1.15
+    } else if compact_hosts(cx) {
+        0.9
+    } else {
+        1.0
+    }
+}
+
+pub fn comfortable(cx: &App) -> bool {
+    cx.try_global::<Comfortable>().is_some_and(|v| v.0)
+}
+pub fn compact_hosts(cx: &App) -> bool {
+    cx.try_global::<CompactHosts>().is_some_and(|v| v.0)
+}
+pub fn set_compact_hosts(compact: bool, cx: &mut App) {
+    cx.set_global(CompactHosts(compact));
+    cx.refresh_windows();
+}
+
 impl Global for AppearanceSetting {}
 
 /// Registers both Graphite themes, the interface font, the motion durations,

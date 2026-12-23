@@ -134,12 +134,12 @@ pub fn parse_port(text: &str) -> Option<u16> {
 /// The text under a field the core refused.
 fn reason_text(field: &str, reason: ValidationReason) -> &'static str {
     match (field, reason) {
-        ("host_id", _) => strings::ERROR_HOST,
-        ("bind_port" | "dest_port", _) => strings::ERROR_PORT,
-        ("bind_address", _) => strings::ERROR_ADDRESS,
-        ("dest_address", ValidationReason::Required) => strings::ERROR_DEST,
-        (_, ValidationReason::TooLong) => strings::ERROR_TOO_LONG,
-        _ => strings::ERROR_INVALID,
+        ("host_id", _) => crate::language::label(strings::ERROR_HOST),
+        ("bind_port" | "dest_port", _) => crate::language::label(strings::ERROR_PORT),
+        ("bind_address", _) => crate::language::label(strings::ERROR_ADDRESS),
+        ("dest_address", ValidationReason::Required) => crate::language::label(strings::ERROR_DEST),
+        (_, ValidationReason::TooLong) => crate::language::label(strings::ERROR_TOO_LONG),
+        _ => crate::language::label(strings::ERROR_INVALID),
     }
 }
 
@@ -268,7 +268,11 @@ impl RuleForm {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        let label = format!("{} {}", card_title(rule), strings::COPY_SUFFIX);
+        let label = format!(
+            "{} {}",
+            card_title(rule),
+            crate::language::label(strings::COPY_SUFFIX)
+        );
         let start = Start::of(rule, FormMode::New, label);
         Self::build(start, state, window, cx)
     }
@@ -305,7 +309,11 @@ impl RuleForm {
             ));
             input
         };
-        let label = input(start.label, strings::LABEL_PLACEHOLDER, "label");
+        let label = input(
+            start.label,
+            crate::language::label(strings::LABEL_PLACEHOLDER),
+            "label",
+        );
         let bind_address = input(start.bind_address, "127.0.0.1", "bind_address");
         let bind_port = input(start.bind_port, "8080", "bind_port");
         let dest_address = input(start.dest_address, "db.internal", "dest_address");
@@ -488,7 +496,7 @@ impl RuleForm {
                 data.insert("host_id".into(), json!(host));
             }
             None => {
-                errors.insert("host_id", strings::ERROR_HOST);
+                errors.insert("host_id", crate::language::label(strings::ERROR_HOST));
             }
         }
         let label = text(&self.label);
@@ -502,13 +510,13 @@ impl RuleForm {
                 data.insert("bind_port".into(), json!(port));
             }
             None => {
-                errors.insert("bind_port", strings::ERROR_PORT);
+                errors.insert("bind_port", crate::language::label(strings::ERROR_PORT));
             }
         }
         if self.kind != ForwardType::Dynamic {
             let dest = text(&self.dest_address);
             if dest.is_empty() {
-                errors.insert("dest_address", strings::ERROR_DEST);
+                errors.insert("dest_address", crate::language::label(strings::ERROR_DEST));
             } else {
                 data.insert("dest_address".into(), json!(dest));
             }
@@ -517,7 +525,7 @@ impl RuleForm {
                     data.insert("dest_port".into(), json!(port));
                 }
                 None => {
-                    errors.insert("dest_port", strings::ERROR_PORT);
+                    errors.insert("dest_port", crate::language::label(strings::ERROR_PORT));
                 }
             }
         }
@@ -616,30 +624,30 @@ impl RuleForm {
                     .into_any_element()
             };
         let explain = match self.kind {
-            ForwardType::Local => strings::EXPLAIN_LOCAL,
-            ForwardType::Remote => strings::EXPLAIN_REMOTE,
-            ForwardType::Dynamic => strings::EXPLAIN_DYNAMIC,
+            ForwardType::Local => crate::language::label(strings::EXPLAIN_LOCAL),
+            ForwardType::Remote => crate::language::label(strings::EXPLAIN_REMOTE),
+            ForwardType::Dynamic => crate::language::label(strings::EXPLAIN_DYNAMIC),
         };
         let diagram = with_diagram.then(|| super::diagram::diagram(self.kind, cx));
         widgets::block("fwd-form-type", None, cx)
             .child(widgets::field(
-                strings::TYPE,
+                crate::language::label(strings::TYPE),
                 widgets::segments([
                     segment(
                         "fwd-type-local",
-                        strings::TYPE_LOCAL,
+                        crate::language::label(strings::TYPE_LOCAL),
                         ForwardType::Local,
                         cx,
                     ),
                     segment(
                         "fwd-type-remote",
-                        strings::TYPE_REMOTE,
+                        crate::language::label(strings::TYPE_REMOTE),
                         ForwardType::Remote,
                         cx,
                     ),
                     segment(
                         "fwd-type-dynamic",
-                        strings::TYPE_DYNAMIC,
+                        crate::language::label(strings::TYPE_DYNAMIC),
                         ForwardType::Dynamic,
                         cx,
                     ),
@@ -663,7 +671,7 @@ impl RuleForm {
 
     fn label_field(&self, window: &Window, cx: &mut Context<Self>) -> AnyElement {
         widgets::field(
-            strings::LABEL,
+            crate::language::label(strings::LABEL),
             widgets::text_input(
                 &self.label,
                 "fwd-label",
@@ -683,7 +691,7 @@ impl RuleForm {
             .host_id
             .and_then(|id| hosts.iter().find(|host| host.record_id == id));
         let control = if hosts.is_empty() {
-            widgets::caption(strings::NO_HOSTS, cx)
+            widgets::caption(crate::language::label(strings::NO_HOSTS), cx)
                 .id("fwd-no-hosts")
                 .test_support()
                 .into_any_element()
@@ -691,9 +699,10 @@ impl RuleForm {
             let trigger = widgets::select_trigger(
                 "fwd-host",
                 None,
-                chosen.map_or(strings::HOST_NONE.to_owned(), |host| {
-                    host.title().to_owned()
-                }),
+                chosen.map_or(
+                    crate::language::label(strings::HOST_NONE).to_owned(),
+                    |host| host.title().to_owned(),
+                ),
                 self.host_open,
                 cx,
             )
@@ -731,7 +740,7 @@ impl RuleForm {
                 .into_any_element()
         };
         widgets::field(
-            strings::HOST,
+            crate::language::label(strings::HOST),
             control,
             self.errors.get("host_id").copied(),
             cx,
@@ -757,7 +766,7 @@ impl RuleForm {
             .items_start()
             .gap(metrics::SPACE_2)
             .child(div().flex_1().min_w_0().child(widgets::field(
-                strings::ADDRESS,
+                crate::language::label(strings::ADDRESS),
                 widgets::text_input(
                     address,
                     address_id,
@@ -769,7 +778,7 @@ impl RuleForm {
                 cx,
             )))
             .child(div().flex_none().w(PORT_WIDTH).child(widgets::field(
-                strings::PORT,
+                crate::language::label(strings::PORT),
                 widgets::text_input(
                     port,
                     port_id,
@@ -785,9 +794,15 @@ impl RuleForm {
     /// Where it listens and where it leads (the headings of the type).
     fn headings(&self) -> (&'static str, Option<&'static str>) {
         match self.kind {
-            ForwardType::Local => (strings::LISTEN_HERE, Some(strings::DEST_THERE)),
-            ForwardType::Remote => (strings::LISTEN_THERE, Some(strings::DEST_HERE)),
-            ForwardType::Dynamic => (strings::SOCKS_HERE, None),
+            ForwardType::Local => (
+                crate::language::label(strings::LISTEN_HERE),
+                Some(crate::language::label(strings::DEST_THERE)),
+            ),
+            ForwardType::Remote => (
+                crate::language::label(strings::LISTEN_THERE),
+                Some(crate::language::label(strings::DEST_HERE)),
+            ),
+            ForwardType::Dynamic => (crate::language::label(strings::SOCKS_HERE), None),
         }
     }
 
@@ -800,9 +815,9 @@ impl RuleForm {
                 .text_size(metrics::FONT_SIZE_CAPTION)
                 .text_color(cx.theme().warning)
                 .child(if self.kind == ForwardType::Remote {
-                    strings::WIDE_REMOTE
+                    crate::language::label(strings::WIDE_REMOTE)
                 } else {
-                    strings::WIDE_LOCAL
+                    crate::language::label(strings::WIDE_LOCAL)
                 })
         });
         v_flex()
@@ -857,21 +872,30 @@ impl RuleForm {
         let (number, total) = self.step_number().unwrap_or((1, 1));
         let (listen, dest) = self.headings();
         let question = match (step, self.kind) {
-            (Step::Type, _) => strings::ASK_TYPE,
-            (Step::Host, _) => strings::ASK_HOST,
-            (Step::Listen, ForwardType::Local) => strings::ASK_LISTEN_LOCAL,
-            (Step::Listen, ForwardType::Remote) => strings::ASK_LISTEN_REMOTE,
-            (Step::Listen, ForwardType::Dynamic) => strings::ASK_LISTEN_DYNAMIC,
-            (Step::Destination, ForwardType::Remote) => strings::ASK_DEST_REMOTE,
-            (Step::Destination, _) => strings::ASK_DEST_LOCAL,
-            (Step::Summary, _) => strings::ASK_SUMMARY,
+            (Step::Type, _) => crate::language::label(strings::ASK_TYPE),
+            (Step::Host, _) => crate::language::label(strings::ASK_HOST),
+            (Step::Listen, ForwardType::Local) => crate::language::label(strings::ASK_LISTEN_LOCAL),
+            (Step::Listen, ForwardType::Remote) => {
+                crate::language::label(strings::ASK_LISTEN_REMOTE)
+            }
+            (Step::Listen, ForwardType::Dynamic) => {
+                crate::language::label(strings::ASK_LISTEN_DYNAMIC)
+            }
+            (Step::Destination, ForwardType::Remote) => {
+                crate::language::label(strings::ASK_DEST_REMOTE)
+            }
+            (Step::Destination, _) => crate::language::label(strings::ASK_DEST_LOCAL),
+            (Step::Summary, _) => crate::language::label(strings::ASK_SUMMARY),
         };
         let content = match step {
             Step::Type => v_flex()
                 .w_full()
                 .gap(metrics::SPACE_3)
                 .child(self.render_type(true, cx))
-                .child(widgets::caption(strings::VAULT_NOTE, cx))
+                .child(widgets::caption(
+                    crate::language::label(strings::VAULT_NOTE),
+                    cx,
+                ))
                 .into_any_element(),
             Step::Host => widgets::block("fwd-form-host", None, cx)
                 .child(self.host_field(cx))
@@ -890,13 +914,16 @@ impl RuleForm {
                         v_flex()
                             .w_full()
                             .gap(metrics::SPACE_1)
-                            .child(widgets::caption(strings::SUMMARY, cx))
+                            .child(widgets::caption(
+                                crate::language::label(strings::SUMMARY),
+                                cx,
+                            ))
                             .child(
                                 div()
                                     .id("fwd-wizard-line")
                                     .test_support()
                                     .w_full()
-                                    .truncate()
+                                    .whitespace_normal()
                                     .font_family(crate::terminal::fonts::JETBRAINS_MONO)
                                     .text_size(metrics::FONT_SIZE_DENSE)
                                     .child(line),
@@ -936,12 +963,27 @@ impl RuleForm {
             .on_click(cx.listener(|form, checked: &bool, _, cx| {
                 form.set_autostart(form.on_connect, *checked, cx)
             }));
-        widgets::block("fwd-form-autostart", Some(strings::AUTOSTART), cx)
-            .child(widgets::inline_row(strings::ON_CONNECT, on_connect, cx))
-            .child(widgets::inline_row(strings::ON_LAUNCH, on_launch, cx))
-            .when(self.on_launch, |this| {
-                this.child(widgets::caption(strings::ON_LAUNCH_NOTE, cx))
-            })
+        widgets::block(
+            "fwd-form-autostart",
+            Some(crate::language::label(strings::AUTOSTART)),
+            cx,
+        )
+        .child(widgets::inline_row(
+            crate::language::label(strings::ON_CONNECT),
+            on_connect,
+            cx,
+        ))
+        .child(widgets::inline_row(
+            crate::language::label(strings::ON_LAUNCH),
+            on_launch,
+            cx,
+        ))
+        .when(self.on_launch, |this| {
+            this.child(widgets::caption(
+                crate::language::label(strings::ON_LAUNCH_NOTE),
+                cx,
+            ))
+        })
     }
 }
 

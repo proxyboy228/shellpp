@@ -26,7 +26,9 @@
 //!
 //! Nothing here logs terminal data, titles or sizes.
 
-use std::sync::atomic::{AtomicUsize, Ordering};
+mod commands;
+
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::mpsc;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError, RwLock};
 use std::thread;
@@ -38,7 +40,9 @@ use alacritty_terminal::grid::{Dimensions, Scroll};
 use alacritty_terminal::index::Column;
 use alacritty_terminal::sync::FairMutex;
 use alacritty_terminal::term::{Config, Osc52, TermMode};
-use alacritty_terminal::vte::ansi::{CursorShape, CursorStyle, Processor, Rgb, StdSyncHandler};
+use alacritty_terminal::vte::ansi::{
+    ClearMode, CursorShape, CursorStyle, Handler, Processor, Rgb, StdSyncHandler,
+};
 
 use super::colors::Palette;
 use super::journal::{
@@ -56,9 +60,6 @@ pub const BATCH_BYTES: usize = 1024 * 1024;
 pub const LOCKED_BYTES: usize = 64 * 1024;
 /// Longest window or tab title kept (docs/security.md, section 12).
 pub const TITLE_MAX_CHARS: usize = 256;
-/// While a synchronized update (mode 2026) is open, the parser checks the
-/// queue at this interval until the update's deadline.
-const SYNC_POLL: Duration = Duration::from_millis(4);
 
 /// The size of the terminal grid, as sent to the remote side.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -233,12 +234,18 @@ pub struct PendingEvents {
     /// `Some(None)` resets the title.
     pub title: Option<Option<String>>,
     pub bell: bool,
+    /// Elapsed time and exit status from explicit OSC 133 shell markers.
+    pub command: Option<(Duration, u8)>,
 }
 
 type ColorFormatter = Arc<dyn Fn(Rgb) -> String + Sync + Send + 'static>;
 
 /// State shared by the handle, the parser thread, the listener and the view.
 pub struct Outbox {
+    #[cfg(feature = "bench")]
+    batch_bytes: AtomicUsize,
+    #[cfg(feature = "bench")]
+    observer: std::sync::OnceLock<Arc<dyn ParserObserver>>,
     sink: RwLock<Option<Arc<dyn TerminalSink>>>,
     pending: Mutex<PendingEvents>,
     color_requests: Mutex<Vec<(usize, ColorFormatter)>>,
@@ -259,6 +266,10 @@ pub struct Outbox {
     /// A compaction ended the emulator's selection (its rows moved into the
     /// journal): the view keeps its own.
     selection_moved: std::sync::atomic::AtomicBool,
+    output_sequence: AtomicUsize,
+    command_events: AtomicBool,
+    received: AtomicU64,
+    sent: AtomicU64,
     /// Command history capture (docs/security.md, section 10.1).
     pub capture: super::history_capture::Capture,
     /// Autocomplete's history source and list (D142).
@@ -284,6 +295,7 @@ impl Outbox {
         }
         let sink = self.sink.read().ok().and_then(|sink| sink.clone());
         if let Some(sink) = sink {
+            self.sent.fetch_add(bytes.len() as u64, Ordering::Relaxed);
             sink.send(bytes);
         }
     }
@@ -313,6 +325,11 @@ impl Outbox {
     /// Wakes the UI pump; a wake that is already pending covers this one.
     pub fn wake(&self) {
         let _ = self.wake.try_send(());
+    }
+
+    /// Advances only for parsed output, never for a resize or a UI wake.
+    pub fn output_sequence(&self) -> usize {
+        self.output_sequence.load(Ordering::Relaxed)
     }
 
     pub fn take_events(&self) -> PendingEvents {
@@ -402,8 +419,23 @@ fn is_bidi_control(ch: char) -> bool {
 
 pub type SharedTerm = Arc<FairMutex<Term<Listener>>>;
 
+/// Desktop developer tools only. No observer is installed for user sessions.
+#[cfg(feature = "bench")]
+pub trait ParserObserver: Send + Sync {
+    fn dequeued(&self, queued: Instant, depth: usize, bytes: &[u8]);
+    fn parsed(&self, wait: Duration, elapsed: Duration);
+}
+
+struct Chunk {
+    bytes: Vec<u8>,
+    #[cfg(feature = "bench")]
+    queued: Option<Instant>,
+}
+
 enum Message {
-    Bytes(Vec<u8>),
+    Bytes(Chunk),
+    /// Local action, ordered between output chunks. Never sent to the peer.
+    Clear(ClearMode),
     /// Answered once everything queued before it is parsed.
     Flush(mpsc::Sender<()>),
 }
@@ -438,6 +470,9 @@ pub struct ModelOptions {
 pub struct TerminalHandle {
     term: SharedTerm,
     queue: async_channel::Sender<Message>,
+    /// Each queued output chunk occupies one slot. Local controls share
+    /// its FIFO but need no slot, so a full queue cannot block the UI.
+    occupied: async_channel::Sender<()>,
     outbox: Arc<Outbox>,
     /// The scrollback limit (lines, the journal's included).
     scrollback: usize,
@@ -454,6 +489,10 @@ impl TerminalHandle {
     /// a value (coalesced) whenever the screen or the pending events changed.
     pub fn spawn(options: ModelOptions, palette: Palette, wake: async_channel::Sender<()>) -> Self {
         let outbox = Arc::new(Outbox {
+            #[cfg(feature = "bench")]
+            batch_bytes: AtomicUsize::new(BATCH_BYTES),
+            #[cfg(feature = "bench")]
+            observer: Default::default(),
             sink: RwLock::new(None),
             pending: Mutex::new(PendingEvents::default()),
             color_requests: Mutex::new(Vec::new()),
@@ -464,6 +503,10 @@ impl TerminalHandle {
             evicted: AtomicUsize::new(0),
             journal: Arc::new(Mutex::new(Journal::default())),
             selection_moved: Default::default(),
+            output_sequence: Default::default(),
+            command_events: Default::default(),
+            received: Default::default(),
+            sent: Default::default(),
             capture: Default::default(),
             autocomplete: Default::default(),
         });
@@ -474,19 +517,21 @@ impl TerminalHandle {
             &dims,
             Listener(outbox.clone()),
         )));
-        let (queue, receiver) = async_channel::bounded(QUEUE_CHUNKS);
+        let (occupied, slots) = async_channel::bounded(QUEUE_CHUNKS);
+        let (queue, receiver) = async_channel::unbounded();
         let thread_term = term.clone();
         let thread_outbox = outbox.clone();
         let scrollback = options.scrollback;
         let spawned = thread::Builder::new()
             .name("shellpp-term-parse".into())
-            .spawn(move || parse_loop(thread_term, receiver, thread_outbox, scrollback));
+            .spawn(move || parse_loop(thread_term, receiver, slots, thread_outbox, scrollback));
         if spawned.is_err() {
             tracing::error!("the terminal parser thread did not start");
         }
         Self {
             term,
             queue,
+            occupied,
             outbox,
             scrollback,
         }
@@ -500,25 +545,68 @@ impl TerminalHandle {
         &self.outbox
     }
 
+    /// Also used by untimed background and flood terminals, which should
+    /// not pay for per-chunk timestamps or an observer.
+    #[cfg(feature = "bench")]
+    pub fn set_benchmark_batch_bytes(&self, bytes: usize) {
+        self.outbox
+            .batch_bytes
+            .store(bytes.clamp(CHUNK_BYTES, BATCH_BYTES), Ordering::Relaxed);
+    }
+
+    #[cfg(feature = "bench")]
+    pub fn observe_parser(&self, observer: Arc<dyn ParserObserver>) {
+        let _ = self.outbox.observer.set(observer);
+    }
+
+    /// Called immediately after reserving a slot, without another await
+    /// point where cancelling a feed could leave the slot occupied.
+    fn enqueue_chunk(&self, bytes: Vec<u8>) -> Result<(), FeedError> {
+        self.queue
+            .try_send(Message::Bytes(Chunk {
+                bytes,
+                #[cfg(feature = "bench")]
+                queued: self.outbox.observer.get().map(|_| Instant::now()),
+            }))
+            .map_err(|_| FeedError::Closed)
+    }
+
     /// Feeds output of the remote side (UTF-8). Waits while the queue is
     /// full (flow control); works on any async runtime.
     pub async fn feed(&self, bytes: &[u8]) -> Result<(), FeedError> {
         for chunk in bytes.chunks(CHUNK_BYTES) {
-            self.queue
-                .send(Message::Bytes(chunk.to_vec()))
+            self.occupied
+                .send(())
                 .await
                 .map_err(|_| FeedError::Closed)?;
+            self.enqueue_chunk(chunk.to_vec())?;
         }
         Ok(())
+    }
+
+    /// Keeps the bounded queue and avoids copying a transport-sized buffer.
+    pub async fn feed_owned(&self, bytes: Vec<u8>) -> Result<(), FeedError> {
+        if bytes.is_empty() {
+            return Ok(());
+        }
+        if bytes.capacity() > CHUNK_BYTES {
+            return self.feed(&bytes).await;
+        }
+        self.occupied
+            .send(())
+            .await
+            .map_err(|_| FeedError::Closed)?;
+        self.enqueue_chunk(bytes)
     }
 
     /// [`Self::feed`] for a plain thread (for example a PTY reader): blocks
     /// while the queue is full. Never call it on the UI thread.
     pub fn feed_blocking(&self, bytes: &[u8]) -> Result<(), FeedError> {
         for chunk in bytes.chunks(CHUNK_BYTES) {
-            self.queue
-                .send_blocking(Message::Bytes(chunk.to_vec()))
+            self.occupied
+                .send_blocking(())
                 .map_err(|_| FeedError::Closed)?;
+            self.enqueue_chunk(chunk.to_vec())?;
         }
         Ok(())
     }
@@ -527,18 +615,17 @@ impl TerminalHandle {
     /// Bytes larger than one chunk are refused as a whole unless they fit.
     pub fn try_feed(&self, bytes: &[u8]) -> Result<(), FeedError> {
         if bytes.len() > CHUNK_BYTES {
-            let free = QUEUE_CHUNKS.saturating_sub(self.queue.len());
+            let free = QUEUE_CHUNKS.saturating_sub(self.occupied.len());
             if bytes.len().div_ceil(CHUNK_BYTES) > free {
                 return Err(FeedError::Full);
             }
         }
         for chunk in bytes.chunks(CHUNK_BYTES) {
-            self.queue
-                .try_send(Message::Bytes(chunk.to_vec()))
-                .map_err(|error| match error {
-                    async_channel::TrySendError::Full(_) => FeedError::Full,
-                    async_channel::TrySendError::Closed(_) => FeedError::Closed,
-                })?;
+            self.occupied.try_send(()).map_err(|error| match error {
+                async_channel::TrySendError::Full(_) => FeedError::Full,
+                async_channel::TrySendError::Closed(_) => FeedError::Closed,
+            })?;
+            self.enqueue_chunk(chunk.to_vec())?;
         }
         Ok(())
     }
@@ -559,6 +646,7 @@ impl TerminalHandle {
         self.set_sink(None);
         self.outbox.capture.set_sink(None);
         self.queue.close();
+        self.occupied.close();
     }
 
     /// Whether [`Self::close`] was called.
@@ -617,6 +705,31 @@ impl TerminalHandle {
         }
     }
 
+    /// Count parsed output and non-secret input handed to the sink.
+    /// These are terminal bytes, not encrypted transport traffic.
+    pub fn traffic(&self) -> (u64, u64) {
+        (
+            self.outbox.received.load(Ordering::Relaxed),
+            self.outbox.sent.load(Ordering::Relaxed),
+        )
+    }
+
+    /// Opt in to explicit shell markers. No command text is collected.
+    pub fn command_notifications(&self, on: bool) {
+        self.outbox.command_events.store(on, Ordering::Relaxed);
+    }
+
+    /// Queue a local display or history clear between output chunks.
+    /// No input goes to the peer. A subsequent flush waits for the clear.
+    pub fn clear_local(&self, history: bool) {
+        let mode = if history {
+            ClearMode::Saved
+        } else {
+            ClearMode::All
+        };
+        let _ = self.queue.try_send(Message::Clear(mode));
+    }
+
     /// The visible screen as text, one string per row with trailing blanks
     /// trimmed (tests and diagnostics; never logged).
     pub fn screen_text(&self) -> Vec<String> {
@@ -672,13 +785,15 @@ impl TerminalHandle {
     }
 
     /// Back to the bottom of the scrollback (typed input, a paste).
-    pub fn scroll_to_bottom(&self) {
+    pub fn scroll_to_bottom(&self) -> bool {
         let mut term = self.term.lock();
         let mut journal = self.outbox.journal();
         let alt = term.mode().contains(TermMode::ALT_SCREEN);
         if term.grid().display_offset() != 0 || (!alt && journal.view() != 0) {
             journal::scroll(&mut term, &mut journal, Scroll::Bottom);
+            return true;
         }
+        false
     }
 
     /// Whether the view is scrolled up from the bottom (into the
@@ -720,30 +835,41 @@ impl TerminalHandle {
     }
 }
 
+/// A synchronized update or pending journal compaction sets a deadline.
+/// Do not sleep in polling intervals: every key echo would wait for the
+/// next timer tick even though the channel is ready.
+struct ParserWake(thread::Thread);
+
+impl std::task::Wake for ParserWake {
+    fn wake(self: Arc<Self>) {
+        self.0.unpark();
+    }
+}
+
 /// Waits for the next message; `None` when `deadline` passed first.
 fn receive_until(
     receiver: &async_channel::Receiver<Message>,
     deadline: Instant,
+    waker: &std::task::Waker,
 ) -> Option<Result<Message, async_channel::RecvError>> {
+    let mut message = std::pin::pin!(receiver.recv());
+    let mut cx = std::task::Context::from_waker(waker);
     loop {
-        match receiver.try_recv() {
-            Ok(message) => return Some(Ok(message)),
-            Err(async_channel::TryRecvError::Closed) => {
-                return Some(Err(async_channel::RecvError));
-            }
-            Err(async_channel::TryRecvError::Empty) => {}
+        if let std::task::Poll::Ready(result) = message.as_mut().poll(&mut cx) {
+            return Some(result);
         }
         let now = Instant::now();
         if now >= deadline {
             return None;
         }
-        thread::sleep(SYNC_POLL.min(deadline - now));
+        thread::park_timeout(deadline - now);
     }
 }
 
 fn parse_loop(
     term: SharedTerm,
     receiver: async_channel::Receiver<Message>,
+    slots: async_channel::Receiver<()>,
     outbox: Arc<Outbox>,
     scrollback: usize,
 ) {
@@ -767,10 +893,43 @@ fn parse_loop(
     let publish = |outbox: &Outbox| {
         outbox.evicted.store(limits::evictions(), Ordering::Release);
     };
+    // Finish a synchronized update on timeout or before a local clear,
+    // so buffered output cannot reappear after the clear.
+    let finish_sync = |processor: &mut Processor<StdSyncHandler>, clear: Option<ClearMode>| {
+        let mut locked = term.lock();
+        limits::set_forced_columns(outbox.forced_columns());
+        if processor.sync_timeout().sync_timeout().is_some() {
+            processor.stop_sync(&mut Capped(&mut *locked));
+            answer_color_requests(&locked, &outbox);
+        }
+        if let Some(mode) = clear
+            && (!matches!(mode, ClearMode::Saved) || !locked.mode().contains(TermMode::ALT_SCREEN))
+        {
+            Capped(&mut *locked).clear_screen(mode);
+        }
+        let columns = limits::take_column_change();
+        publish(&outbox);
+        drop(locked);
+        if let Some(forced) = columns {
+            columns_changed(&term, &outbox, scrollback, forced);
+        }
+        outbox.wake();
+    };
     let mut processor: Processor<StdSyncHandler> = Processor::new();
     let mut osc = OscLimiter::default();
-    let mut batch: Vec<u8> = Vec::with_capacity(CHUNK_BYTES);
-    let mut flushes: Vec<mpsc::Sender<()>> = Vec::new();
+    let mut markers = commands::Commands::default();
+    let mut batch = Vec::new();
+    let waker = std::task::Waker::from(Arc::new(ParserWake(thread::current())));
+    let dequeue = |chunk: Chunk| {
+        #[cfg(feature = "bench")]
+        if let Some(queued) = chunk.queued
+            && let Some(observer) = outbox.observer.get()
+        {
+            observer.dequeued(queued, slots.len(), &chunk.bytes);
+        }
+        let _ = slots.try_recv();
+        chunk.bytes
+    };
     loop {
         let sync = processor.sync_timeout().sync_timeout();
         let deadline = match (sync, compact_at) {
@@ -779,28 +938,20 @@ fn parse_loop(
         };
         let first = match deadline {
             None => receiver.recv_blocking(),
-            Some(deadline) => match receive_until(&receiver, deadline) {
+            Some(deadline) => match receive_until(&receiver, deadline, &waker) {
                 Some(message) => message,
                 None => {
                     let now = Instant::now();
                     if sync.is_some_and(|sync| now >= sync) {
-                        // The synchronized update timed out: show what it
-                        // has.
-                        let mut locked = term.lock();
-                        limits::set_forced_columns(outbox.forced_columns());
-                        processor.stop_sync(&mut Capped(&mut *locked));
-                        let columns = limits::take_column_change();
-                        publish(&outbox);
-                        drop(locked);
-                        if let Some(forced) = columns {
-                            columns_changed(&term, &outbox, scrollback, forced);
-                        }
-                        outbox.wake();
+                        finish_sync(&mut processor, None);
                     }
                     if compact_at.is_some_and(|at| now >= at) {
                         compact_at = None;
                         compact(&outbox);
                         compacted = now;
+                        // Drop the burst's scratch allocation once output
+                        // has settled. Isolated echoes use their own buffer.
+                        batch = Vec::new();
                     }
                     continue;
                 }
@@ -810,20 +961,61 @@ fn parse_loop(
             break;
         };
         batch.clear();
-        let mut take = |message: Message, batch: &mut Vec<u8>| match message {
-            Message::Bytes(bytes) => batch.extend_from_slice(&bytes),
-            Message::Flush(done) => flushes.push(done),
-        };
-        take(first, &mut batch);
-        while batch.len() < BATCH_BYTES {
-            match receiver.try_recv() {
-                Ok(message) => take(message, &mut batch),
-                Err(_) => break,
+        // A control ends the batch. Never parse later output before a
+        // clear, even when both were already queued at the start.
+        let mut clear = None;
+        let mut flush = None;
+        #[cfg(not(feature = "bench"))]
+        let batch_bytes = BATCH_BYTES;
+        #[cfg(feature = "bench")]
+        let batch_bytes = outbox.batch_bytes.load(Ordering::Relaxed);
+        let single;
+        let pending = match first {
+            Message::Bytes(chunk) if receiver.is_empty() => {
+                single = dequeue(chunk);
+                &single
             }
-        }
-        for slice in batch.chunks(LOCKED_BYTES) {
+            first => {
+                let mut next = Some(first);
+                while let Some(message) = next {
+                    match message {
+                        Message::Bytes(chunk) => {
+                            batch.extend_from_slice(&dequeue(chunk));
+                        }
+                        Message::Clear(mode) => {
+                            clear = Some(mode);
+                            break;
+                        }
+                        Message::Flush(done) => {
+                            flush = Some(done);
+                            break;
+                        }
+                    }
+                    if batch.len() >= batch_bytes {
+                        break;
+                    }
+                    next = receiver.try_recv().ok();
+                }
+                &batch
+            }
+        };
+        for slice in pending.chunks(LOCKED_BYTES) {
+            let received = slice.len() as u64;
+            if outbox.command_events.load(Ordering::Relaxed) {
+                if let Some(report) = markers.feed(slice, Instant::now())
+                    && let Ok(mut pending) = outbox.pending.lock()
+                {
+                    pending.command = Some(report);
+                }
+            } else {
+                markers = commands::Commands::default();
+            }
             let slice = osc.filter(slice);
+            #[cfg(feature = "bench")]
+            let timing = outbox.observer.get().map(|probe| (probe, Instant::now()));
             let mut locked = term.lock();
+            #[cfg(feature = "bench")]
+            let timing = timing.map(|(probe, start)| (probe, start.elapsed(), Instant::now()));
             limits::set_forced_columns(outbox.forced_columns());
             if outbox.capture.watching() {
                 // A command line waits for its end (history capture).
@@ -839,19 +1031,28 @@ fn parse_loop(
             answer_color_requests(&locked, &outbox);
             // The screen now shows what was typed before (its echo).
             outbox.autocomplete.output();
+            outbox.received.fetch_add(received, Ordering::Relaxed);
+            outbox.output_sequence.fetch_add(1, Ordering::Relaxed);
             let columns = limits::take_column_change();
             publish(&outbox);
             drop(locked);
+            #[cfg(feature = "bench")]
+            if let Some((probe, wait, start)) = timing {
+                probe.parsed(wait, start.elapsed());
+            }
             if let Some(forced) = columns {
                 columns_changed(&term, &outbox, scrollback, forced);
             }
             outbox.wake();
         }
+        if clear.is_some() {
+            finish_sync(&mut processor, clear);
+        }
         let history = term.lock().grid().history_size();
         if history > LIVE_HISTORY {
             let long_run =
                 history > LIVE_HISTORY + COMPACT_BATCH && compacted.elapsed() >= COMPACT_INTERVAL;
-            if long_run || !flushes.is_empty() {
+            if long_run || flush.is_some() {
                 compact(&outbox);
                 compacted = Instant::now();
                 compact_at = None;
@@ -859,15 +1060,12 @@ fn parse_loop(
                 compact_at = Some(Instant::now() + COMPACT_QUIET);
             }
         }
-        if batch.capacity() > BATCH_BYTES * 2 {
-            batch = Vec::with_capacity(CHUNK_BYTES);
+        if batch.capacity() > BATCH_BYTES * 2 || flush.is_some() {
+            batch = Vec::new();
         }
-        for done in flushes.drain(..) {
+        if let Some(done) = flush {
             let _ = done.send(());
         }
-    }
-    for done in flushes.drain(..) {
-        let _ = done.send(());
     }
 }
 
@@ -933,6 +1131,176 @@ mod tests {
         handle.set_sink(Some(sink.clone()));
         assert!(!handle.inject_secret(zeroize::Zeroizing::new(b"hunter2".to_vec())));
         assert!(sink.sent.lock().unwrap().is_empty());
+    }
+
+    #[test]
+    fn local_erase_and_command_notifications_leave_peer_input_untouched() {
+        let (handle, _woken) = handle(20, 4, 100);
+        let sink = Arc::new(RecordingSink::default());
+        handle.set_sink(Some(sink.clone()));
+        let report = b"\x1b]133;C\x07\x1b]133;D;9\x07";
+        handle.feed_blocking(report).unwrap();
+        handle.flush_blocking();
+        assert!(handle.outbox().take_events().command.is_none());
+        handle.command_notifications(true);
+        handle.feed_blocking(report).unwrap();
+        handle.flush_blocking();
+        assert_eq!(handle.outbox().take_events().command.unwrap().1, 9);
+        assert_eq!(handle.traffic(), (2 * report.len() as u64, 0));
+        handle.feed_blocking(b"1\r\n2\r\n3\r\n4\r\n5").unwrap();
+        handle.flush_blocking();
+        let screen = handle.screen_text();
+        assert!(handle.history_size() > 0);
+        handle.clear_local(true);
+        handle.flush_blocking();
+        assert_eq!(handle.history_size(), 0);
+        assert_eq!(handle.screen_text(), screen);
+        handle.clear_local(false);
+        handle.flush_blocking();
+        assert!(handle.screen_text().iter().all(String::is_empty));
+        assert!(sink.sent.lock().unwrap().is_empty());
+        handle.send_input(b"test".to_vec());
+        assert_eq!(handle.traffic().1, 4);
+    }
+
+    #[test]
+    fn local_history_clear_counts_the_journal_once_and_restores_the_limit() {
+        let limit = LIVE_HISTORY + 40;
+        let (handle, _woken) = handle(20, 4, limit);
+        handle.feed_blocking(&b"a\r\n".repeat(limit + 10)).unwrap();
+        handle.flush_blocking();
+        assert_eq!(handle.history_size(), limit);
+        assert_eq!(handle.term().lock().grid().history_size(), LIVE_HISTORY);
+        let before = handle.evicted_lines();
+        assert!(before > 0);
+        handle.clear_local(true);
+        handle.flush_blocking();
+        let cleared = handle.evicted_lines();
+        assert_eq!(cleared, before + limit);
+        assert_eq!(handle.history_size(), 0);
+        handle.feed_blocking(b"x").unwrap();
+        handle.flush_blocking();
+        assert_eq!(handle.evicted_lines(), cleared);
+        handle.feed_blocking(&b"\r\n".repeat(limit)).unwrap();
+        handle.flush_blocking();
+        assert_eq!(handle.history_size(), limit);
+        assert_eq!(handle.evicted_lines(), cleared);
+        handle.feed_blocking(b"\r\n").unwrap();
+        handle.flush_blocking();
+        assert_eq!(handle.evicted_lines(), cleared + 1);
+    }
+
+    #[test]
+    fn local_clear_removes_journal_even_when_the_grid_history_fits_on_screen() {
+        let (handle, _woken) = handle(20, 4, LIVE_HISTORY + 40);
+        handle
+            .feed_blocking(&b"a\r\n".repeat(LIVE_HISTORY + 10))
+            .unwrap();
+        handle.flush_blocking();
+        handle.resize(TerminalSize::cells(20, (LIVE_HISTORY + 4) as u16));
+        assert_eq!(handle.term().lock().grid().history_size(), 0);
+        let saved = handle.history_size();
+        assert!(saved > 0);
+        handle.clear_local(true);
+        handle.flush_blocking();
+        assert_eq!(handle.history_size(), 0);
+        assert_eq!(handle.evicted_lines(), saved);
+    }
+
+    #[test]
+    fn local_clear_preserves_fifo_when_the_output_queue_is_full() {
+        let (handle, _woken) = handle(20, 4, 100);
+        // Keep the parser from finishing its first batch. The UI can
+        // enqueue a clear even with no free output slot or terminal lock.
+        let locked = handle.term().lock();
+        while handle.try_feed(b"old\r\n").is_ok() {}
+        handle.clear_local(false);
+        drop(locked);
+        handle.feed_blocking(b"new").unwrap();
+        handle.flush_blocking();
+        assert_eq!(handle.screen_text(), ["", "", "", "new"]);
+    }
+
+    #[test]
+    fn local_history_clear_respects_the_alternate_screen_and_synchronized_output() {
+        let (handle, _woken) = handle(20, 4, 100);
+        handle
+            .feed_blocking(b"1\r\n2\r\n3\r\n4\r\n5\x1b[?1049h")
+            .unwrap();
+        handle.clear_local(true);
+        handle.feed_blocking(b"\x1b[?1049l").unwrap();
+        handle.flush_blocking();
+        assert_eq!(handle.history_size(), 1);
+        handle.feed_blocking(b"\x1b[?2026h\r\n6").unwrap();
+        handle.clear_local(true);
+        handle.feed_blocking(b"\r\n7\x1b[?2026l").unwrap();
+        handle.flush_blocking();
+        assert_eq!(handle.evicted_lines(), 2);
+        assert_eq!(handle.history_size(), 1);
+        assert_eq!(handle.screen_text(), ["4", "5", "6", "7"]);
+    }
+
+    #[test]
+    #[cfg(feature = "bench")]
+    fn benchmark_batch_target_applies_without_timing_hooks() {
+        let (handle, _woken) = handle(20, 4, 100);
+        let target = || handle.outbox.batch_bytes.load(Ordering::Relaxed);
+        assert_eq!(target(), BATCH_BYTES);
+        handle.set_benchmark_batch_bytes(2 * CHUNK_BYTES);
+        assert_eq!(target(), 2 * CHUNK_BYTES);
+        handle.set_benchmark_batch_bytes(1);
+        assert_eq!(target(), CHUNK_BYTES);
+        handle.set_benchmark_batch_bytes(usize::MAX);
+        assert_eq!(target(), BATCH_BYTES);
+        assert!(handle.outbox.observer.get().is_none());
+    }
+
+    #[test]
+    fn waiting_for_the_grid_does_not_count_as_parser_progress() {
+        let (handle, _woken) = handle(20, 4, 100);
+        let locked = handle.term().lock();
+        handle.feed_blocking(b"abc").unwrap();
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while !handle.occupied.is_empty() {
+            assert!(Instant::now() < deadline, "parser did not dequeue input");
+            thread::yield_now();
+        }
+        assert_eq!(handle.outbox().output_sequence(), 0);
+        assert_eq!(handle.traffic().0, 0);
+        drop(locked);
+        handle.flush_blocking();
+        assert_eq!(handle.outbox().output_sequence(), 1);
+        assert_eq!(handle.traffic().0, 3);
+    }
+
+    #[test]
+    fn timed_receive_preserves_controls_and_notices_close() {
+        let (sender, receiver) = async_channel::unbounded();
+        let waker = std::task::Waker::from(Arc::new(ParserWake(thread::current())));
+        assert!(receive_until(&receiver, Instant::now(), &waker).is_none());
+        sender.try_send(Message::Clear(ClearMode::Saved)).unwrap();
+        sender.close();
+        let deadline = Instant::now() + Duration::from_secs(2);
+        assert!(matches!(
+            receive_until(&receiver, deadline, &waker),
+            Some(Ok(Message::Clear(ClearMode::Saved)))
+        ));
+        assert!(matches!(
+            receive_until(&receiver, deadline, &waker),
+            Some(Err(_))
+        ));
+    }
+
+    #[test]
+    fn scroll_to_bottom_reports_only_local_screen_changes() {
+        let (handle, _woken) = handle(20, 4, 100);
+        handle.feed_blocking(b"1\r\n2\r\n3\r\n4\r\n5").unwrap();
+        handle.flush_blocking();
+        assert!(!handle.scroll_to_bottom());
+        handle.scroll(Scroll::Top);
+        assert!(handle.scroll_to_bottom());
+        assert!(!handle.scroll_to_bottom());
+        assert_eq!(handle.screen_text(), ["2", "3", "4", "5"]);
     }
 
     #[test]

@@ -30,6 +30,9 @@ pub const CLOSE_WINDOW_OK: &str = "Close Window";
 
 /// "1 session in this window is open. It will be closed."
 pub fn close_window_body(sessions: usize) -> String {
+    if crate::language::russian_ui() {
+        return format!("Все открытые сеансы в этом окне ({sessions}) будут закрыты.");
+    }
     if sessions == 1 {
         "1 session in this window is open. It will be closed.".to_owned()
     } else {

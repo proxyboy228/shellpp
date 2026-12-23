@@ -21,7 +21,9 @@
 //! mouse except the wheel (`.block_mouse_except_scroll()`), so the wheel
 //! over a tab scrolls the strip.
 
+use crate::language::tr;
 use gpui::prelude::*;
+use gpui::{Animation, AnimationExt as _};
 use gpui::{
     AnyElement, App, ElementId, FocusHandle, IntoElement, ParentElement, SharedString,
     StatefulInteractiveElement, div,
@@ -137,9 +139,13 @@ pub fn top_tab<I: Into<ElementId>, L: Into<SharedString>>(
     active: bool,
     cx: &App,
 ) -> impl StatefulInteractiveElement + ParentElement + Styled + IntoElement + use<I, L> {
+    let label = label.into();
     tab_base(id, focus, active, cx)
+        .role(gpui::Role::Tab)
+        .aria_label(label.clone())
+        .aria_selected(active)
         .child(Icon::new(icon).size(ICON_SIZE))
-        .child(label.into())
+        .child(label)
 }
 
 /// The Vaults tab's click zone (icon and label): the left part of the
@@ -154,12 +160,16 @@ pub fn vaults_tab<I: Into<ElementId>, L: Into<SharedString>>(
     active: bool,
     cx: &App,
 ) -> impl StatefulInteractiveElement + ParentElement + Styled + IntoElement + use<I, L> {
+    let label = label.into();
     tab_zone(id, focus, active, cx)
+        .role(gpui::Role::Tab)
+        .aria_label(label.clone())
+        .aria_selected(active)
         .rounded(metrics::RADIUS_CONTROL)
         // The arrow sits right after the label: less padding between them.
         .pr(metrics::SPACE_1)
         .child(Icon::new(icon).size(ICON_SIZE))
-        .child(label.into())
+        .child(label)
 }
 
 /// The Vaults pill (UI 1.1, design-system 6 [decision]): the tab zone and
@@ -199,7 +209,12 @@ pub fn vaults_pill(
 /// (D86).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct TabMarks {
+    pub unread: bool,
+    pub pinned: bool,
+    pub marked: Option<shellpp_core::service::dto::TagColor>,
     pub state: Option<PaneStatus>,
+    pub command_result: Option<u8>,
+    pub countdown: Option<u64>,
     pub asks_signature: bool,
     pub broadcasting: bool,
 }
@@ -214,6 +229,11 @@ pub fn session_tab<C: IntoElement>(
     cx: &App,
 ) -> impl StatefulInteractiveElement + ParentElement + Styled + IntoElement + use<C> {
     let TabMarks {
+        unread,
+        pinned,
+        marked,
+        command_result,
+        countdown,
         state,
         asks_signature,
         broadcasting,
@@ -250,14 +270,64 @@ pub fn session_tab<C: IntoElement>(
             .into_any_element(),
     };
     tab_base(tab.element_id(), focus, active, cx)
+        .role(gpui::Role::Tab)
+        .aria_label(tab.title().clone())
+        .aria_selected(active)
         // Inside the occluding strip: the wheel reaches the strip's scroll.
         .block_mouse_except_scroll()
         .group(group)
         .flex_shrink(1.)
         .min_w(SESSION_TAB_MIN_WIDTH)
         .max_w(SESSION_TAB_MAX_WIDTH)
+        .when(unread, |container| {
+            container.child(
+                div()
+                    .id(SharedString::from(format!("{}-unread", tab.element_id())))
+                    .test_support()
+                    .flex_none()
+                    .text_color(theme.primary)
+                    .child(Icon::new(Lucide::MessageSquare).size(metrics::rpx(12.)))
+                    .tooltip(|window, cx| {
+                        Tooltip::new(tr("New terminal output", "Новый вывод в терминале"))
+                            .build(window, cx)
+                    }),
+            )
+        })
+        .when_some(marked, |tab, color| {
+            tab.border_b_2()
+                .border_color(crate::theme::palette::tag_color(color).hsla())
+        })
+        .when(pinned, |tab| {
+            tab.child(Icon::new(Lucide::Pin).size(metrics::rpx(12.)))
+        })
         .child(icon_slot)
         .child(title)
+        .when_some(command_result, |row, code| {
+            row.child(
+                div()
+                    .id(SharedString::from(format!("{}-result", tab.element_id())))
+                    .flex_none()
+                    .text_color(if code == 0 {
+                        theme.success
+                    } else {
+                        theme.danger
+                    })
+                    .child(if code == 0 { "✓" } else { "!" })
+                    .tooltip(move |window, cx| {
+                        Tooltip::new(format!("{} {code}", tr("Exit code", "Код возврата")))
+                            .build(window, cx)
+                    }),
+            )
+        })
+        .when_some(countdown, |row, seconds| {
+            row.child(
+                div()
+                    .flex_none()
+                    .text_size(metrics::FONT_SIZE_CAPTION)
+                    .text_color(theme.warning)
+                    .child(format!("↻ {seconds}")),
+            )
+        })
         .children(state.map(|state| state_dot(tab, state, cx)))
         .when(asks_signature, |this| {
             this.child(
@@ -271,7 +341,10 @@ pub fn session_tab<C: IntoElement>(
                     .text_color(theme.warning)
                     .child(Icon::new(Lucide::KeyRound).size(metrics::rpx(14.)))
                     .tooltip(|window, cx| {
-                        Tooltip::new(crate::session_ui::strings::SIGN_WAITING).build(window, cx)
+                        Tooltip::new(crate::language::label(
+                            crate::session_ui::strings::SIGN_WAITING,
+                        ))
+                        .build(window, cx)
                     }),
             )
         })
@@ -287,7 +360,8 @@ pub fn session_tab<C: IntoElement>(
                     .text_color(theme.warning)
                     .child(Icon::new(Lucide::RadioTower).size(metrics::rpx(14.)))
                     .tooltip(|window, cx| {
-                        Tooltip::new(super::strings::BROADCAST_TITLE).build(window, cx)
+                        Tooltip::new(crate::language::label(super::strings::BROADCAST_TITLE))
+                            .build(window, cx)
                     }),
             )
         })
@@ -313,14 +387,41 @@ fn state_dot(tab: &SessionTab, state: PaneStatus, cx: &App) -> AnyElement {
         // Inactive (UI 1.1): `--text-muted`.
         PaneStatus::Ended => crate::theme::tokens(cx).text_muted.hsla(),
     };
-    div()
+    let text = match state {
+        PaneStatus::Connected => tr("Connected", "Подключено"),
+        PaneStatus::Connecting => tr("Connecting", "Подключение"),
+        PaneStatus::Dropped => tr("Connection lost", "Соединение потеряно"),
+        PaneStatus::Ended => tr("Session ended", "Сессия завершена"),
+    };
+    let dot = div()
         .id(tab.dot_element_id())
         .test_support()
         .flex_none()
         .size(metrics::SIZE_STATUS_DOT)
-        .rounded_full()
-        .bg(color)
+        .tooltip(move |window, cx| Tooltip::new(text).build(window, cx))
+        .when(
+            matches!(state, PaneStatus::Connected | PaneStatus::Connecting),
+            |dot| dot.rounded_full(),
+        )
+        .when(
+            matches!(state, PaneStatus::Connecting | PaneStatus::Ended),
+            |dot| dot.border_2().border_color(color),
+        )
+        .when(
+            matches!(state, PaneStatus::Connected | PaneStatus::Dropped),
+            |dot| dot.bg(color),
+        );
+    let duration = crate::theme::motion::normal(cx);
+    if state == PaneStatus::Connecting && !duration.is_zero() {
+        dot.with_animation(
+            SharedString::from(format!("{}-pulse", tab.element_id())),
+            Animation::new(duration * 8).repeat(),
+            |dot, t| dot.opacity(0.55 + 0.45 * (t * std::f32::consts::PI).sin()),
+        )
         .into_any_element()
+    } else {
+        dot.into_any_element()
+    }
 }
 
 /// The close button of a session tab (16 px, inside the icon slot).
@@ -332,6 +433,12 @@ pub fn session_tab_close(
     let hover = theme.secondary_active;
     div()
         .id(tab.close_element_id())
+        .role(gpui::Role::Button)
+        .aria_label(format!(
+            "{} {}",
+            crate::language::tr("Close", "Закрыть"),
+            tab.title()
+        ))
         .test_support()
         .size(ICON_SIZE)
         .flex()
@@ -378,7 +485,8 @@ pub fn vault_switcher_button(cx: &App) -> Button {
         .w(SWITCHER_WIDTH)
         .h(TAB_HEIGHT)
         .rounded(metrics::to_px(metrics::RADIUS_CONTROL, cx))
-        .tooltip(i18n::top_bar::SWITCH_VAULT)
+        .accessibility_label(crate::language::label(i18n::top_bar::SWITCH_VAULT))
+        .tooltip(crate::language::label(i18n::top_bar::SWITCH_VAULT))
         .focus_ring(false)
         .focus_ring_visible(theme.title_bar, cx)
 }

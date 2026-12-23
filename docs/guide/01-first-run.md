@@ -37,6 +37,24 @@ you wait, 5 seconds at first and up to 5 minutes, also after a restart.
 
 ![Unlocking](images/unlock.png)
 
+## Appearance and session restore
+
+In **Settings > Appearance**, choose a theme, interface size and **List
+density**. **Standard** is the default, **Compact** fits more items and
+**Comfortable** gives items more space.
+
+Press Ctrl+Shift+P (Cmd+Shift+P on macOS) to open the command palette.
+Search for a setting such as **List density**, **Language** or **Font size
+and line height**, then press Enter to open that control.
+
+**Offer restore** leaves the choice to you on the New tab page.
+**Reconnect automatically** opens the saved sessions after the first unlock
+of a launch. This can start local shells and initiate network connections.
+**Layout only** restores the tabs and splits after the first unlock. Use
+**Start session** when you want to connect or start a shell.
+**Do not save** clears the previous session and stops saving layouts.
+The restore preference applies to this device.
+
 ## Locking
 
 - Lock by hand: app menu > **Lock**, or Ctrl+Shift+L.

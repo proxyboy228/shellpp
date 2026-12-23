@@ -435,6 +435,32 @@ fn mouse_reports_in_sgr_mode(cx: &mut TestAppContext) {
     assert!(sent.starts_with("\x1b[<64;"), "{sent:?}");
 }
 
+#[gpui_kit::test]
+fn hidden_output_updates_the_grid_and_signals_once_per_visit(cx: &mut TestAppContext) {
+    let fixture = Fixture::open(cx);
+    let layout = cx.update(|cx| fixture.terminal.read(cx).layout_state());
+    assert!(layout.borrow().cached_rows() > 0);
+    cx.update(|cx| fixture.terminal.read(cx).watch_output(true, false));
+    for data in [b"one".as_slice(), b"\r\ntwo"] {
+        fixture.handle.feed_blocking(data).unwrap();
+        fixture.handle.flush_blocking();
+        cx.run_until_parked();
+    }
+    let signals = fixture
+        .events(cx)
+        .iter()
+        .filter(|event| matches!(event, TerminalEvent::BackgroundOutput))
+        .count();
+    assert_eq!(signals, 1);
+    assert_eq!(layout.borrow().cached_rows(), 0);
+    cx.update(|cx| fixture.terminal.read(cx).watch_output(false, true));
+    fixture.with_window(cx, |_, window, cx| window.render_frame(cx));
+    assert!(layout.borrow().cached_rows() > 0);
+    assert_eq!(fixture.handle.screen_text()[..2], ["one", "two"]);
+    fixture.with_window(cx, |_, window, cx| window.input("x", cx));
+    assert_eq!(fixture.sink.take(), b"x");
+}
+
 /// The wheel and Shift+PgUp scroll the scrollback; typing returns to the
 /// bottom; in the alternate screen the wheel sends arrow keys.
 #[gpui_kit::test]
@@ -1690,4 +1716,92 @@ fn autocomplete_stays_out_of_full_screen_programs_and_password_prompts(cx: &mut 
     fixture.handle.set_history_sink(None);
     fixture.type_echoed(cx, "vi");
     assert_eq!(fixture.suggestion(cx), None);
+}
+
+#[gpui_kit::test]
+fn link_detection_uses_actual_osc_target_and_preserves_selection_behaviour(
+    cx: &mut TestAppContext,
+) {
+    let fixture = Fixture::open(cx);
+    fixture.feed(cx,b"read https://example.org/a.\r\n\x1b]8;;https://example.org/actual\x1b\\https://example.org/displayed\x1b]8;;\x1b\\\r\n\x1b]8;;file:///tmp/no\x07https://example.org/fake\x1b]8;;\x07");
+    fixture.with_window(cx, |terminal, _, cx| {
+        let view = terminal.read(cx);
+        assert_eq!(
+            view.link_target(0, 8).as_deref(),
+            Some("https://example.org/a")
+        );
+        assert_eq!(
+            view.link_target(1, 8).as_deref(),
+            Some("https://example.org/actual")
+        );
+        assert!(view.link_target(2, 8).is_none());
+        assert!(view.link_target(0, 1).is_none());
+    });
+    fixture.click(cx, (0, 1), MouseButton::Left, 2, Modifiers::default());
+    assert_eq!(fixture.selected(cx).as_deref(), Some("read"));
+    assert!(fixture.sink.take().is_empty());
+}
+
+#[gpui_kit::test]
+fn ctrl_right_click_copies_the_actual_link_without_pasting(cx: &mut TestAppContext) {
+    check_copy_link(cx, true);
+}
+
+#[gpui_kit::test]
+fn locking_after_opening_the_menu_blocks_copy_link(cx: &mut TestAppContext) {
+    check_copy_link(cx, false);
+}
+
+fn check_copy_link(cx: &mut TestAppContext, unlocked: bool) {
+    cx.update(|cx| cx.set_global(crate::shell::TestTerminalAccess(true)));
+    let fixture = Fixture::open(cx);
+    let modifiers = Modifiers {
+        control: true,
+        ..Default::default()
+    };
+    fixture.feed(
+        cx,
+        b"\x1b]8;;https://example.org/actual\x07read this\x1b]8;;\x07",
+    );
+    cx.update(|cx| cx.write_to_clipboard(ClipboardItem::new_string("not input".to_owned())));
+    fixture.click(cx, (0, 1), MouseButton::Right, 1, modifiers);
+    cx.run_until_parked();
+    fixture.with_window(cx, |_, window, cx| {
+        window.render_frame(cx);
+        cx.set_global(crate::shell::TestTerminalAccess(unlocked));
+        window.click("terminal-copy-link", cx);
+    });
+    cx.run_until_parked();
+    assert_eq!(
+        fixture.clipboard(cx).as_deref(),
+        Some(if unlocked {
+            "https://example.org/actual"
+        } else {
+            "not input"
+        })
+    );
+    assert!(fixture.sink.take().is_empty());
+}
+
+#[gpui_kit::test]
+fn ctrl_click_requires_confirmation_before_opening_a_browser(cx: &mut TestAppContext) {
+    let fixture = Fixture::open(cx);
+    fixture.feed(cx, b"https://example.org/actual");
+    fixture.click(
+        cx,
+        (0, 1),
+        MouseButton::Left,
+        1,
+        Modifiers {
+            control: true,
+            ..Default::default()
+        },
+    );
+    cx.run_until_parked();
+    fixture.with_window(cx, |_, window, cx| {
+        window.render_frame(cx);
+        assert!(window.try_find("terminal-url").is_some());
+        window.press("escape", cx);
+    });
+    assert!(fixture.sink.take().is_empty());
 }

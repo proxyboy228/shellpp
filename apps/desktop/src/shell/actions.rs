@@ -32,6 +32,11 @@ gpui_kit::actions!(
         /// Ctrl+K (outside a terminal) and Ctrl+Shift+K: the search over
         /// open tabs and hosts as an overlay (UI 6).
         OpenSearch,
+        CommandPalette,
+        ReopenTab,
+        RecentTab,
+        MoveTabLeft,
+        MoveTabRight,
         ZoomIn,
         ZoomOut,
         ActualSize,
@@ -88,6 +93,11 @@ pub fn bind_keys(cx: &mut App) {
         // work everywhere (UI 12.5).
         KeyBinding::new("secondary-t", NewTab, context),
         KeyBinding::new("secondary-shift-t", NewTab, context),
+        KeyBinding::new("secondary-shift-p", CommandPalette, context),
+        KeyBinding::new("secondary-alt-t", ReopenTab, context),
+        KeyBinding::new("secondary-alt-r", RecentTab, context),
+        KeyBinding::new("secondary-shift-pageup", MoveTabLeft, context),
+        KeyBinding::new("secondary-shift-pagedown", MoveTabRight, context),
         KeyBinding::new("secondary-k", OpenSearch, context),
         KeyBinding::new("secondary-shift-k", OpenSearch, context),
         KeyBinding::new("alt-right", NextTab, context),

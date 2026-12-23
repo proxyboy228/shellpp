@@ -54,6 +54,17 @@ pub fn frame(
     content: impl IntoElement,
     cx: &App,
 ) -> Stateful<Div> {
+    frame_with_footer(id, focus, content, None, cx)
+}
+
+pub fn frame_with_footer(
+    id: impl Into<ElementId>,
+    focus: &FocusHandle,
+    content: impl IntoElement,
+    footer: Option<Div>,
+    cx: &App,
+) -> Stateful<Div> {
+    let pinned = footer.is_some();
     let theme = cx.theme();
     let scrim = theme::tokens(cx).scrim.hsla();
     div()
@@ -67,7 +78,11 @@ pub fn frame(
         .flex()
         .items_center()
         .justify_center()
-        .p(metrics::SPACE_4)
+        .p(if pinned {
+            metrics::SPACE_1
+        } else {
+            metrics::SPACE_4
+        })
         .key_context(KEY_CONTEXT)
         .track_focus(focus)
         .child(
@@ -77,16 +92,25 @@ pub fn frame(
                 .w(CARD_WIDTH)
                 .max_w_full()
                 .max_h_full()
-                .overflow_y_scroll()
-                .p(metrics::SPACE_5)
-                .gap(metrics::SPACE_4)
+                .when(!pinned, |card| card.overflow_y_scroll())
+                .p(if pinned {
+                    metrics::SPACE_3
+                } else {
+                    metrics::SPACE_5
+                })
+                .gap(if pinned {
+                    metrics::SPACE_1
+                } else {
+                    metrics::SPACE_4
+                })
                 .rounded(metrics::RADIUS_OVERLAY)
                 .bg(theme.popover)
                 .border_1()
                 .border_color(theme.border)
                 .shadow(theme::shadow_modal(cx))
                 .text_color(theme.popover_foreground)
-                .child(content),
+                .child(content)
+                .children(footer),
         )
 }
 

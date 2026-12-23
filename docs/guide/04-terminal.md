@@ -31,8 +31,10 @@ them, and you can change any of them there.
 
 ![The New tab page](images/new-tab.png)
 
-**Restore** on the New tab page reopens the windows, tabs and splits of the
-previous launch (once per launch).
+With **Offer restore** selected, **Restore** on the New tab page reopens
+the windows, tabs and splits of the previous launch once per launch.
+See [Appearance and session restore](01-first-run.md#appearance-and-session-restore)
+for the other restore modes.
 
 ### Local terminal, Telnet and serial
 
@@ -104,6 +106,13 @@ Right-click a tab for its menu:
 - **Broadcast Input** (below).
 - **Close** closes the tab with all its panes.
 
+A message icon indicates new output in a background tab. Select the tab
+to clear it. **Pin tab** moves a tab to the front and protects it from
+bulk closing. **Mark in amber** adds a colored line. **Reopen closed tab**
+opens fresh sessions using the most recently closed layout. Each window
+keeps up to ten layouts while it is open. Running processes and scrollback
+cannot be recovered this way.
+
 ## Splits
 
 Split a tab into panes to see several sessions at once:
@@ -123,6 +132,11 @@ connects, Esc closes the new pane again.
 - Drag the line between two panes to resize them.
 - Ctrl+Shift+W closes the active pane; the tab closes with its last pane.
 - A tab holds up to 16 panes.
+
+Right-click the tab and choose **Maximize active pane** to focus on one
+pane. **Show all panes** restores the layout. **Swap with next pane** moves
+the active session without reconnecting. **Equalize panes** centers each
+divider. Starting broadcast shows all panes.
 
 ## Workspaces
 
@@ -188,11 +202,17 @@ panel next to the terminal with four pages:
 
 ![The Snippets page of the terminal sidebar](images/sidebar-snippets.png)
 
+In Ctrl+Shift+F, try `case:Error` for exact case, `word:failed` for a whole
+word or `re:HTTP [45][0-9]{2}` for a regular expression. These modes skip
+logical lines over about 64 KiB. Use `literal:re:test` to find the text
+`re:test`. Before confirming a multiline paste, check the destination
+names. If the broadcast group changes, paste again after checking the group.
+
 ## Copy, paste and the mouse
 
 - Ctrl+Shift+C copies, Ctrl+Shift+V pastes, Ctrl+Shift+A selects all.
 - Drag to select; double-click selects a word, triple-click a line.
-- **Right-click pastes.** With **Copy on select** on (Settings >
+- **Right-click pastes by default.** With **Copy on select** on (Settings >
   **Terminal**), a selection is copied as soon as you release the mouse.
 - Pasting text with a line break asks first ("Paste several lines?", or
   "Paste and run?" for one line that ends with a line break) and shows
@@ -201,6 +221,40 @@ panel next to the terminal with four pages:
   Shift to select or paste.
 - The scrollback keeps 10,000 lines. Shift+PageUp and Shift+PageDown scroll
   a page; Shift+Home and Shift+End jump to the top and bottom.
+
+### Links, actions and session information
+
+Hover over an HTTP or HTTPS link to see its destination. Ctrl+click shows
+the actual address and asks before opening it in the browser. For an OSC 8
+hyperlink this can differ from the displayed label. Use **Copy link** in
+the menu to copy the destination. Other schemes, embedded credentials and
+ambiguous addresses are rejected.
+
+Ctrl+right-click opens the terminal menu. Enable **Right-click opens menu**
+there to replace the default paste action. Hold Shift as well when a
+full-screen program captures the mouse. The menu includes search, copy,
+paste, select all, clear screen and clear scrollback. Clearing changes
+only the local display. **Save output** exports the current buffer in
+plain text to a new file, which can include passwords or other sensitive
+output. Choose the destination carefully.
+
+The menu can also duplicate or split the active session, reconnect after a
+drop, open SFTP for a saved SSH host and open terminal settings.
+**Session information** shows a snapshot of the connection and the totals
+for terminal data in both directions. These counters exclude secret input
+and transport overhead. The app does not probe saved hosts.
+
+After interruption, open **Show session recovery…** from the command
+palette or use the recovery button in the window bar. Select a row to go
+to an SSH session that reconnected or still needs input, or to open an
+SFTP transfer queue.
+
+**Command alerts (OSC 133)** is off by default. On shells that already
+emit OSC 133 start (`C`) and completion (`D;number`) markers, the option
+shows an in-app alert for commands lasting at least ten seconds. It gives
+the duration and exit code without the command text. A pause in output
+never triggers an alert. The markers come from terminal output and a
+remote program can imitate them.
 
 ## Settings > Terminal
 

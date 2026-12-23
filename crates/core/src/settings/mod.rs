@@ -104,6 +104,20 @@ fn definitions(os: OsKind) -> BTreeMap<String, Def> {
         Kind::Enum(&["auto", "light", "dark"]),
         json!("auto"),
     );
+    add(
+        "workspace.restore",
+        Kind::Enum(&["never", "offer", "auto", "layout"]),
+        json!("offer"),
+    );
+    add(
+        "appearance.language",
+        Kind::Enum(&["system", "en", "ru"]),
+        json!("en"),
+    );
+    add("workspace.geometry", Kind::NullableText(256), Value::Null);
+    add("appearance.reduce_motion", Kind::Bool, json!(false));
+    add("appearance.comfortable", Kind::Bool, json!(false));
+    add("appearance.compact_hosts", Kind::Bool, json!(false));
     // The interface zoom (D96): 80 % to 200 %, by the steps of UI 1.4.
     add("appearance.ui_zoom", Kind::Number(0.8, 2.0), json!(1.0));
     // Never by default (decision D29).

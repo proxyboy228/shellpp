@@ -912,9 +912,15 @@ impl TerminalHandle {
     /// sent like typed input, and the line that holds it is never recorded
     /// (docs/security.md, section 10.1).
     pub fn inject_input(&self, bytes: Vec<u8>) {
+        self.inject_input_with(bytes, |bytes| self.send_input(bytes));
+    }
+
+    /// Keep the same history suppression when the caller needs to send
+    /// through a specific login's input queue.
+    pub fn inject_input_with(&self, bytes: Vec<u8>, send: impl FnOnce(Vec<u8>)) {
         self.outbox().autocomplete.typed();
         self.watch_input(&bytes, InputOrigin::Injected);
-        self.send_input(bytes);
+        send(bytes);
     }
 
     /// A secret the app sends on its own (the phone's password key, D220,

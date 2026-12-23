@@ -86,90 +86,158 @@ impl MenuEntry {
 pub fn entries() -> Vec<MenuEntry> {
     use MenuEntry::{Separator, Submenu};
     vec![
-        MenuEntry::item("menu-vaults", text::VAULTS, || Box::new(ShowVaults)),
-        MenuEntry::item("menu-sftp", text::SFTP, || Box::new(ShowSftp)),
-        MenuEntry::item("menu-settings", text::SETTINGS, || Box::new(OpenSettings)),
+        MenuEntry::item("menu-vaults", crate::language::label(text::VAULTS), || {
+            Box::new(ShowVaults)
+        }),
+        MenuEntry::item("menu-sftp", crate::language::label(text::SFTP), || {
+            Box::new(ShowSftp)
+        }),
+        MenuEntry::item(
+            "menu-settings",
+            crate::language::label(text::SETTINGS),
+            || Box::new(OpenSettings),
+        ),
         Separator,
-        MenuEntry::item("menu-new-local-terminal", text::NEW_LOCAL_TERMINAL, || {
-            Box::new(NewLocalTerminal)
-        }),
-        MenuEntry::item("menu-new-serial", text::NEW_SERIAL_CONNECTION, || {
-            Box::new(NewSerialConnection)
-        }),
+        MenuEntry::item(
+            "menu-new-local-terminal",
+            crate::language::label(text::NEW_LOCAL_TERMINAL),
+            || Box::new(NewLocalTerminal),
+        ),
+        MenuEntry::item(
+            "menu-new-serial",
+            crate::language::label(text::NEW_SERIAL_CONNECTION),
+            || Box::new(NewSerialConnection),
+        ),
         Separator,
-        MenuEntry::item("menu-import-data", text::IMPORT_DATA, || {
-            Box::new(ImportData)
-        }),
-        MenuEntry::item("menu-export-data", text::EXPORT_DATA, || {
-            Box::new(ExportData)
-        }),
+        MenuEntry::item(
+            "menu-import-data",
+            crate::language::label(text::IMPORT_DATA),
+            || Box::new(ImportData),
+        ),
+        MenuEntry::item(
+            "menu-export-data",
+            crate::language::label(text::EXPORT_DATA),
+            || Box::new(ExportData),
+        ),
         Separator,
         Submenu {
             id: "menu-edit",
-            label: text::EDIT,
+            label: crate::language::label(text::EDIT),
             items: vec![
-                MenuEntry::edit("menu-undo", text::UNDO, || Box::new(input::Undo)),
-                MenuEntry::edit("menu-redo", text::REDO, || Box::new(input::Redo)),
-                Separator,
-                MenuEntry::edit("menu-cut", text::CUT, || Box::new(input::Cut)),
-                MenuEntry::edit("menu-copy", text::COPY, || Box::new(input::Copy)),
-                MenuEntry::edit("menu-paste", text::PASTE, || Box::new(input::Paste)),
-                MenuEntry::edit("menu-select-all", text::SELECT_ALL, || {
-                    Box::new(input::SelectAll)
+                MenuEntry::edit("menu-undo", crate::language::label(text::UNDO), || {
+                    Box::new(input::Undo)
                 }),
+                MenuEntry::edit("menu-redo", crate::language::label(text::REDO), || {
+                    Box::new(input::Redo)
+                }),
+                Separator,
+                MenuEntry::edit("menu-cut", crate::language::label(text::CUT), || {
+                    Box::new(input::Cut)
+                }),
+                MenuEntry::edit("menu-copy", crate::language::label(text::COPY), || {
+                    Box::new(input::Copy)
+                }),
+                MenuEntry::edit("menu-paste", crate::language::label(text::PASTE), || {
+                    Box::new(input::Paste)
+                }),
+                MenuEntry::edit(
+                    "menu-select-all",
+                    crate::language::label(text::SELECT_ALL),
+                    || Box::new(input::SelectAll),
+                ),
             ],
         },
         Submenu {
             id: "menu-view",
-            label: text::VIEW,
+            label: crate::language::label(text::VIEW),
             items: vec![
-                MenuEntry::item("menu-zoom-in", text::ZOOM_IN, || Box::new(ZoomIn)),
-                MenuEntry::item("menu-zoom-out", text::ZOOM_OUT, || Box::new(ZoomOut)),
-                MenuEntry::item("menu-actual-size", text::ACTUAL_SIZE, || {
-                    Box::new(ActualSize)
-                }),
+                MenuEntry::item(
+                    "menu-zoom-in",
+                    crate::language::label(text::ZOOM_IN),
+                    || Box::new(ZoomIn),
+                ),
+                MenuEntry::item(
+                    "menu-zoom-out",
+                    crate::language::label(text::ZOOM_OUT),
+                    || Box::new(ZoomOut),
+                ),
+                MenuEntry::item(
+                    "menu-actual-size",
+                    crate::language::label(text::ACTUAL_SIZE),
+                    || Box::new(ActualSize),
+                ),
                 Separator,
-                MenuEntry::item("menu-full-screen", text::FULL_SCREEN, || {
-                    Box::new(ToggleFullScreen)
-                }),
-                MenuEntry::item("menu-toggle-sidebar", text::TOGGLE_SIDEBAR, || {
-                    Box::new(ToggleSidebar)
-                }),
+                MenuEntry::item(
+                    "menu-full-screen",
+                    crate::language::label(text::FULL_SCREEN),
+                    || Box::new(ToggleFullScreen),
+                ),
+                MenuEntry::item(
+                    "menu-toggle-sidebar",
+                    crate::language::label(text::TOGGLE_SIDEBAR),
+                    || Box::new(ToggleSidebar),
+                ),
             ],
         },
         Submenu {
             id: "menu-window",
-            label: text::WINDOW,
+            label: crate::language::label(text::WINDOW),
             items: vec![
-                MenuEntry::item("menu-new-window", text::NEW_WINDOW, || Box::new(NewWindow)),
+                MenuEntry::item(
+                    "menu-new-window",
+                    crate::language::label(text::NEW_WINDOW),
+                    || Box::new(NewWindow),
+                ),
                 Separator,
-                MenuEntry::item("menu-next-tab", text::NEXT_TAB, || Box::new(NextTab)),
-                MenuEntry::item("menu-previous-tab", text::PREVIOUS_TAB, || {
-                    Box::new(PreviousTab)
-                }),
-                MenuEntry::item("menu-close-tab", text::CLOSE_TAB, || Box::new(CloseTab)),
+                MenuEntry::item(
+                    "menu-next-tab",
+                    crate::language::label(text::NEXT_TAB),
+                    || Box::new(NextTab),
+                ),
+                MenuEntry::item(
+                    "menu-previous-tab",
+                    crate::language::label(text::PREVIOUS_TAB),
+                    || Box::new(PreviousTab),
+                ),
+                MenuEntry::item(
+                    "menu-close-tab",
+                    crate::language::label(text::CLOSE_TAB),
+                    || Box::new(CloseTab),
+                ),
             ],
         },
         Submenu {
             id: "menu-help",
-            label: text::HELP,
+            label: crate::language::label(text::HELP),
             items: vec![
-                MenuEntry::item("menu-documentation", text::DOCUMENTATION, || {
-                    Box::new(OpenDocumentation)
-                }),
-                MenuEntry::item("menu-report-issue", text::REPORT_ISSUE, || {
-                    Box::new(ReportIssue)
-                }),
-                MenuEntry::item("menu-check-updates", text::CHECK_FOR_UPDATES, || {
-                    Box::new(CheckForUpdates)
-                }),
+                MenuEntry::item(
+                    "menu-documentation",
+                    crate::language::label(text::DOCUMENTATION),
+                    || Box::new(OpenDocumentation),
+                ),
+                MenuEntry::item(
+                    "menu-report-issue",
+                    crate::language::label(text::REPORT_ISSUE),
+                    || Box::new(ReportIssue),
+                ),
+                MenuEntry::item(
+                    "menu-check-updates",
+                    crate::language::label(text::CHECK_FOR_UPDATES),
+                    || Box::new(CheckForUpdates),
+                ),
                 Separator,
-                MenuEntry::item("menu-about", text::ABOUT, || Box::new(About)),
+                MenuEntry::item("menu-about", crate::language::label(text::ABOUT), || {
+                    Box::new(About)
+                }),
             ],
         },
-        MenuEntry::item("menu-lock", text::LOCK, || Box::new(LockApp)),
+        MenuEntry::item("menu-lock", crate::language::label(text::LOCK), || {
+            Box::new(LockApp)
+        }),
         Separator,
-        MenuEntry::item("menu-exit", text::EXIT, || Box::new(Exit)),
+        MenuEntry::item("menu-exit", crate::language::label(text::EXIT), || {
+            Box::new(Exit)
+        }),
     ]
 }
 

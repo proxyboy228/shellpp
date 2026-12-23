@@ -82,6 +82,37 @@ pub fn set(zoom: f32, cx: &mut App) {
 /// The zoom of the settings: the last launch's, applied before the first
 /// window opens, and again when the setting changes (an import, a reset).
 pub fn apply_stored(core: &shellpp_core::Core, cx: &mut App) {
+    if let Ok(values) = core.settings_get() {
+        super::super::language::apply(
+            values
+                .get("appearance.language")
+                .and_then(serde_json::Value::as_str)
+                .unwrap_or("en"),
+            cx,
+        );
+        super::motion::set_disabled(
+            values
+                .get("appearance.reduce_motion")
+                .and_then(serde_json::Value::as_bool)
+                .unwrap_or_default(),
+            cx,
+        );
+        let comfortable = values
+            .get("appearance.comfortable")
+            .and_then(serde_json::Value::as_bool)
+            .unwrap_or_default();
+        if super::comfortable(cx) != comfortable {
+            cx.set_global(super::Comfortable(comfortable));
+            cx.refresh_windows();
+        }
+        let compact = values
+            .get("appearance.compact_hosts")
+            .and_then(serde_json::Value::as_bool)
+            .unwrap_or(false);
+        if super::compact_hosts(cx) != compact {
+            super::set_compact_hosts(compact, cx);
+        }
+    }
     let stored = core
         .settings_get()
         .ok()

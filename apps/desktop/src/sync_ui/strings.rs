@@ -142,6 +142,12 @@ pub const HINT_REVIEW: &str = "Review";
 
 /// A record type as a list names it: `known_host` is "Known host".
 pub fn type_label(type_name: &str) -> String {
+    if crate::language::russian_ui() {
+        let label = super::compare::type_label(type_name);
+        if label != type_name {
+            return label.to_owned();
+        }
+    }
     let text = type_name.replace('_', " ");
     let mut chars = text.chars();
     chars.next().map_or_else(String::new, |first| {
@@ -153,6 +159,13 @@ pub fn type_label(type_name: &str) -> String {
 /// "2 hosts and 2 groups may be duplicates", from the records in pairs
 /// per type.
 pub fn may_be_duplicates(counts: &[(&str, usize)]) -> String {
+    if crate::language::russian_ui() {
+        let parts: Vec<String> = counts
+            .iter()
+            .map(|(name, n)| format!("{} — {n}", type_label(name)))
+            .collect();
+        return format!("Возможные дубликаты: {}", parts.join(", "));
+    }
     let parts: Vec<String> = counts
         .iter()
         .map(|(type_name, count)| {
@@ -198,6 +211,16 @@ pub const DELETE_CONFIRM_RUN: &str = "Delete and sign out";
 /// What only this device holds and the deletion loses for good (D197;
 /// cross review of run 10); `None` when there is nothing.
 pub fn delete_local_only(records: usize, recordings: usize, size: &str) -> Option<String> {
+    if crate::language::russian_ui() {
+        let mut parts = Vec::new();
+        if records > 0 {
+            parts.push(format!("записи, которые не отправляются на сервер (история, журнал подключений и данные с отключённой синхронизацией) — {records}"));
+        }
+        if recordings > 0 {
+            parts.push(format!("записи сеансов — {recordings} ({size})"));
+        }
+        return (!parts.is_empty()).then(||format!("Только на этом устройстве хранятся {}. Они будут безвозвратно удалены. Чтобы сохранить их, сначала экспортируйте данные.",parts.join(", ")));
+    }
     let records = match records {
         0 => None,
         1 => Some("1 item that never goes to the server (history, the connection log, or what sync is turned off for)".to_owned()),
@@ -219,6 +242,17 @@ pub fn delete_local_only(records: usize, recordings: usize, size: &str) -> Optio
 
 /// A line of the confirmation's list (D197): a set-aside copy or a backup.
 pub fn local_file_line(name: &str, set_aside: bool, when: Option<&str>, size: &str) -> String {
+    if crate::language::russian_ui() {
+        let what = if set_aside {
+            "отложенная копия"
+        } else {
+            "резервная копия"
+        };
+        return match when {
+            Some(when) => format!("{name}: {what}, {when}, {size}"),
+            None => format!("{name}: {what}, {size}"),
+        };
+    }
     let what = if set_aside {
         "a copy set aside"
     } else {
@@ -233,6 +267,18 @@ pub fn local_file_line(name: &str, set_aside: bool, when: Option<&str>, size: &s
 /// The warning of the sign-out dialog when not everything is on the server
 /// (D190, D197); `None` when everything is.
 pub fn delete_local_unsynced(changes: usize, conflicts: usize) -> Option<String> {
+    if crate::language::russian_ui() {
+        let mut parts = Vec::new();
+        if changes > 0 {
+            parts.push(format!(
+                "изменения, ещё не отправленные на сервер ({changes})"
+            ));
+        }
+        if conflicts > 0 {
+            parts.push(format!("локальные конфликты ({conflicts})"));
+        }
+        return (!parts.is_empty()).then(||format!("Вместе с локальной копией будут удалены {}. Чтобы сохранить их в аккаунте, сначала выполните синхронизацию.",parts.join(" и ")));
+    }
     let changes = match changes {
         0 => None,
         1 => Some("1 change is not on the server yet".to_owned()),

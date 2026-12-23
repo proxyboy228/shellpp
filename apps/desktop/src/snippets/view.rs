@@ -58,26 +58,90 @@ fn menu_item(id: &'static str, label: &'static str, danger: bool, cx: &App) -> A
 /// The snippet menu: Run, Edit, Remove.
 fn snippet_menu(menu: PopupMenu, screen: gpui::WeakEntity<SnippetsScreen>, id: Uuid) -> PopupMenu {
     let run = screen.clone();
+    let duplicate = screen.clone();
+    let favorite = screen.clone();
     let edit = screen.clone();
     menu.min_w(px(200.))
         .item(
-            PopupMenuItem::element(|_, cx| menu_item("snippet-menu-run", strings::RUN, false, cx))
-                .on_click(move |_, window, cx| {
-                    let _ = run.update(cx, |screen, cx| screen.run_from_menu(id, window, cx));
-                }),
+            PopupMenuItem::element(|_, cx| {
+                menu_item(
+                    "snippet-menu-run",
+                    crate::language::label(strings::RUN),
+                    false,
+                    cx,
+                )
+            })
+            .on_click(move |_, window, cx| {
+                let _ = run.update(cx, |screen, cx| screen.run_from_menu(id, window, cx));
+            }),
         )
         .item(
             PopupMenuItem::element(|_, cx| {
-                menu_item("snippet-menu-edit", strings::EDIT, false, cx)
+                menu_item(
+                    "snippet-menu-edit",
+                    crate::language::label(strings::EDIT),
+                    false,
+                    cx,
+                )
             })
             .on_click(move |_, window, cx| {
                 let _ = edit.update(cx, |screen, cx| screen.select(Some(id), window, cx));
             }),
         )
+        .item(
+            PopupMenuItem::element(|_, cx| {
+                menu_item("snippet-menu-duplicate", "Duplicate", false, cx)
+            })
+            .on_click(move |_, window, cx| {
+                let _ = duplicate.update(cx, |screen, cx| {
+                    screen.leave_then(window, cx, move |screen, window, cx| {
+                        let Some(copy) = screen.snippet(id).cloned() else {
+                            return;
+                        };
+                        let state = screen.state.clone();
+                        screen.selected = None;
+                        screen.form = Some(cx.new(|cx| {
+                            super::form::SnippetForm::duplicate(&copy, state, window, cx)
+                        }));
+                        cx.notify();
+                    })
+                });
+            }),
+        )
+        .item(
+            PopupMenuItem::element(|_, cx| {
+                menu_item("snippet-menu-favorite", "Toggle favorite tag...", false, cx)
+            })
+            .on_click(move |_, window, cx| {
+                let _ = favorite.update(cx, |screen, cx| {
+                    screen.leave_then(window, cx, move |screen, window, cx| {
+                        screen.open_snippet(Some(id), window, cx);
+                        if let Some(form) = &screen.form {
+                            form.update(cx, |form, cx| {
+                                if let Some(index) = form
+                                    .tags()
+                                    .iter()
+                                    .position(|t| t.eq_ignore_ascii_case("Favorite"))
+                                {
+                                    form.remove_tag(index, cx);
+                                } else {
+                                    form.add_tags("Favorite", window, cx);
+                                }
+                            });
+                        }
+                    })
+                });
+            }),
+        )
         .separator()
         .item(
             PopupMenuItem::element(|_, cx| {
-                menu_item("snippet-menu-remove", strings::REMOVE, true, cx)
+                menu_item(
+                    "snippet-menu-remove",
+                    crate::language::label(strings::REMOVE),
+                    true,
+                    cx,
+                )
             })
             .on_click(move |_, window, cx| {
                 let _ = screen.update(cx, |screen, cx| screen.confirm_remove(id, window, cx));
@@ -92,7 +156,12 @@ fn package_menu(menu: PopupMenu, screen: gpui::WeakEntity<SnippetsScreen>, id: U
     menu.min_w(px(200.))
         .item(
             PopupMenuItem::element(|_, cx| {
-                menu_item("package-menu-open", strings::OPEN, false, cx)
+                menu_item(
+                    "package-menu-open",
+                    crate::language::label(strings::OPEN),
+                    false,
+                    cx,
+                )
             })
             .on_click(move |_, _, cx| {
                 let _ = open.update(cx, |screen, cx| screen.enter_package(Some(id), cx));
@@ -100,7 +169,12 @@ fn package_menu(menu: PopupMenu, screen: gpui::WeakEntity<SnippetsScreen>, id: U
         )
         .item(
             PopupMenuItem::element(|_, cx| {
-                menu_item("package-menu-rename", strings::RENAME, false, cx)
+                menu_item(
+                    "package-menu-rename",
+                    crate::language::label(strings::RENAME),
+                    false,
+                    cx,
+                )
             })
             .on_click(move |_, window, cx| {
                 let _ = rename.update(cx, |screen, cx| screen.edit_package(Some(id), window, cx));
@@ -109,7 +183,12 @@ fn package_menu(menu: PopupMenu, screen: gpui::WeakEntity<SnippetsScreen>, id: U
         .separator()
         .item(
             PopupMenuItem::element(|_, cx| {
-                menu_item("package-menu-remove", strings::REMOVE, true, cx)
+                menu_item(
+                    "package-menu-remove",
+                    crate::language::label(strings::REMOVE),
+                    true,
+                    cx,
+                )
             })
             .on_click(move |_, window, cx| {
                 let _ = screen.update(cx, |screen, cx| {
@@ -167,7 +246,7 @@ pub(crate) fn open_confirmation(
                             SharedString::from(format!("{id}-cancel")),
                             ControlKind::Neutral,
                         )
-                        .label(strings::CANCEL)
+                        .label(crate::language::label(strings::CANCEL))
                         .on_click(|_, window, cx| window.close_dialog(cx)),
                     )
                     .child(
@@ -175,7 +254,7 @@ pub(crate) fn open_confirmation(
                             SharedString::from(format!("{id}-confirm")),
                             ControlKind::Danger,
                         )
-                        .label(strings::REMOVE)
+                        .label(crate::language::label(strings::REMOVE))
                         .on_click(move |_, window, cx| {
                             window.close_dialog(cx);
                             confirm(window, cx);
@@ -242,7 +321,7 @@ pub(super) fn open_leave_dialog(
                     .test_support()
                     .text_size(metrics::FONT_SIZE_BODY)
                     .text_color(cx.theme().muted_foreground)
-                    .child(strings::LEAVE_BODY),
+                    .child(crate::language::label(strings::LEAVE_BODY)),
             )
             .on_ok(move |_, window, cx| {
                 on_ok(window, cx);
@@ -254,18 +333,18 @@ pub(super) fn open_leave_dialog(
                     .gap(metrics::SPACE_2)
                     .child(
                         ControlButton::new("snippet-leave-discard", ControlKind::Danger)
-                            .label(strings::DISCARD_CHANGES)
+                            .label(crate::language::label(strings::DISCARD_CHANGES))
                             .on_click(move |_, window, cx| discard(window, cx)),
                     )
                     .child(div().flex_1())
                     .child(
                         ControlButton::new("snippet-leave-stay", ControlKind::Neutral)
-                            .label(strings::STAY)
+                            .label(crate::language::label(strings::STAY))
                             .on_click(|_, window, cx| window.close_dialog(cx)),
                     )
                     .child(
                         ControlButton::new("snippet-leave-save", ControlKind::Accent)
-                            .label(strings::SAVE)
+                            .label(crate::language::label(strings::SAVE))
                             .on_click(move |_, window, cx| save(window, cx)),
                     ),
             )
@@ -297,7 +376,7 @@ pub(super) fn open_save_and_run(
                     .test_support()
                     .text_size(metrics::FONT_SIZE_BODY)
                     .text_color(cx.theme().muted_foreground)
-                    .child(strings::SAVE_RUN_BODY),
+                    .child(crate::language::label(strings::SAVE_RUN_BODY)),
             )
             // Closed before the run opens its own dialogs.
             .on_ok(move |_, window, cx| {
@@ -312,13 +391,13 @@ pub(super) fn open_save_and_run(
                     .gap(metrics::SPACE_2)
                     .child(
                         ControlButton::new("snippet-save-run-cancel", ControlKind::Neutral)
-                            .label(strings::CANCEL)
+                            .label(crate::language::label(strings::CANCEL))
                             .on_click(|_, window, cx| window.close_dialog(cx)),
                     )
                     .child(
                         ControlButton::new("snippet-save-run-confirm", ControlKind::Accent)
                             .icon(Lucide::Play)
-                            .label(strings::SAVE_AND_RUN)
+                            .label(crate::language::label(strings::SAVE_AND_RUN))
                             .on_click(move |_, window, cx| {
                                 window.close_dialog(cx);
                                 confirm(window, cx);
@@ -340,13 +419,19 @@ pub(super) fn open_package_dialog(
     let input: Entity<InputState> = cx.new(|cx| {
         InputState::new(window, cx)
             .default_value(name)
-            .placeholder(strings::PACKAGE_NAME_PLACEHOLDER)
+            .placeholder(crate::language::label(strings::PACKAGE_NAME_PLACEHOLDER))
     });
     input.update(cx, |input, cx| input.focus(window, cx));
     let save = Rc::new(save);
     let (title, button) = match id {
-        None => (strings::PACKAGE_TITLE_NEW, strings::CREATE),
-        Some(_) => (strings::PACKAGE_TITLE_RENAME, strings::SAVE),
+        None => (
+            crate::language::label(strings::PACKAGE_TITLE_NEW),
+            crate::language::label(strings::CREATE),
+        ),
+        Some(_) => (
+            crate::language::label(strings::PACKAGE_TITLE_RENAME),
+            crate::language::label(strings::SAVE),
+        ),
     };
     window.open_dialog(cx, move |dialog, window, cx| {
         let submit = {
@@ -377,7 +462,7 @@ pub(super) fn open_package_dialog(
                     .id("package-dialog")
                     .test_support()
                     .child(widgets::field(
-                        strings::PACKAGE_NAME,
+                        crate::language::label(strings::PACKAGE_NAME),
                         widgets::text_input(&input, "package-name", false, window, cx),
                         None,
                         cx,
@@ -394,7 +479,7 @@ pub(super) fn open_package_dialog(
                     .gap(metrics::SPACE_2)
                     .child(
                         ControlButton::new("package-cancel", ControlKind::Neutral)
-                            .label(strings::CANCEL)
+                            .label(crate::language::label(strings::CANCEL))
                             .on_click(|_, window, cx| window.close_dialog(cx)),
                     )
                     .child(
@@ -465,18 +550,23 @@ impl SnippetsScreen {
         let screen = cx.entity().downgrade();
         let new_snippet = ControlButton::new("snippet-new", ControlKind::Neutral)
             .icon(Lucide::Plus)
-            .label(strings::NEW_SNIPPET)
+            .label(crate::language::label(strings::NEW_SNIPPET))
             .rounded_sides(true, false)
             .on_click(cx.listener(|this, _: &ClickEvent, window, cx| this.new_snippet(window, cx)));
         let new_menu = ControlButton::new("snippet-new-menu", ControlKind::Neutral)
             .icon(IconName::ChevronDown)
-            .tooltip(strings::NEW_MENU)
+            .tooltip(crate::language::label(strings::NEW_MENU))
             .rounded_sides(false, true)
             .dropdown_menu(move |menu, _, cx| {
                 let screen = screen.clone();
                 menu.min_w(metrics::scaled(220., cx)).item(
                     PopupMenuItem::element(|_, cx| {
-                        menu_item("snippet-new-package", strings::NEW_PACKAGE, false, cx)
+                        menu_item(
+                            "snippet-new-package",
+                            crate::language::label(strings::NEW_PACKAGE),
+                            false,
+                            cx,
+                        )
                     })
                     .on_click(move |_, window, cx| {
                         let _ =
@@ -487,7 +577,7 @@ impl SnippetsScreen {
         let showing_history = self.history.is_some();
         let history = ControlButton::new("snippet-shell-history", ControlKind::Neutral)
             .icon(Lucide::RotateCcwClock)
-            .label(strings::SHELL_HISTORY)
+            .label(crate::language::label(strings::SHELL_HISTORY))
             .selected(showing_history)
             .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
                 this.show_history(!showing_history, window, cx)
@@ -527,7 +617,7 @@ impl SnippetsScreen {
     /// The way back from a package or Shell History: "Snippets › Deploy".
     fn render_breadcrumb(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let name = if self.history.is_some() {
-            strings::SHELL_HISTORY.to_owned()
+            crate::language::label(strings::SHELL_HISTORY).to_owned()
         } else {
             self.package
                 .and_then(|id| self.package_view(id))?
@@ -545,12 +635,18 @@ impl SnippetsScreen {
                 .items_center()
                 .text_size(metrics::FONT_SIZE_BODY)
                 .child(
-                    widgets::text_button("snippet-back", strings::ALL_SNIPPETS, true, cx).on_click(
-                        cx.listener(|this, _: &ClickEvent, window, cx| {
+                    widgets::text_button(
+                        "snippet-back",
+                        crate::language::label(strings::ALL_SNIPPETS),
+                        true,
+                        cx,
+                    )
+                    .on_click(cx.listener(
+                        |this, _: &ClickEvent, window, cx| {
                             this.show_history(false, window, cx);
                             this.enter_package(None, cx)
-                        }),
-                    ),
+                        },
+                    )),
                 )
                 .child(
                     Icon::new(IconName::ChevronRight)
@@ -589,7 +685,7 @@ impl SnippetsScreen {
             .relative()
             .flex_none()
             .w(metrics::rpx(width))
-            .h(metrics::HEIGHT_HOST_CARD)
+            .h(crate::theme::list_height(metrics::HEIGHT_HOST_CARD, cx))
             .flex()
             .items_center()
             .gap(metrics::SPACE_3)
@@ -767,18 +863,22 @@ impl SnippetsScreen {
         let theme = cx.theme();
         let searching = !self.search.read(cx).value().trim().is_empty();
         let (id, title, body) = if searching {
-            ("snippet-no-matches", strings::NO_MATCHES, None)
+            (
+                "snippet-no-matches",
+                crate::language::label(strings::NO_MATCHES),
+                None,
+            )
         } else if self.package.is_some() {
             (
                 "snippet-empty-package",
-                strings::EMPTY_TITLE,
-                Some(strings::EMPTY_PACKAGE),
+                crate::language::label(strings::EMPTY_TITLE),
+                Some(crate::language::label(strings::EMPTY_PACKAGE)),
             )
         } else {
             (
                 "snippet-empty",
-                strings::EMPTY_TITLE,
-                Some(strings::EMPTY_BODY),
+                crate::language::label(strings::EMPTY_TITLE),
+                Some(crate::language::label(strings::EMPTY_BODY)),
             )
         };
         v_flex()
@@ -811,7 +911,7 @@ impl SnippetsScreen {
                     h_flex().pt(metrics::SPACE_2).child(
                         ControlButton::new("snippet-empty-new", ControlKind::Accent)
                             .icon(Lucide::Plus)
-                            .label(strings::NEW_SNIPPET)
+                            .label(crate::language::label(strings::NEW_SNIPPET))
                             .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
                                 this.new_snippet(window, cx)
                             })),
@@ -867,7 +967,10 @@ impl SnippetsScreen {
                 .test_support()
                 .w_full()
                 .pb(metrics::SPACE_4)
-                .child(Self::section_title(strings::PACKAGES, cx))
+                .child(Self::section_title(
+                    crate::language::label(strings::PACKAGES),
+                    cx,
+                ))
                 .child(
                     wrap().children(
                         packages
@@ -881,7 +984,10 @@ impl SnippetsScreen {
                 .id("snippet-list")
                 .test_support()
                 .w_full()
-                .child(Self::section_title(strings::SNIPPETS, cx))
+                .child(Self::section_title(
+                    crate::language::label(strings::SNIPPETS),
+                    cx,
+                ))
                 .child(
                     wrap().children(
                         snippets
@@ -923,8 +1029,8 @@ impl SnippetsScreen {
             FormMode::New => None,
         };
         let title = match mode {
-            FormMode::New => strings::PANEL_NEW,
-            FormMode::Edit(_) => strings::PANEL_EDIT,
+            FormMode::New => crate::language::label(strings::PANEL_NEW),
+            FormMode::Edit(_) => crate::language::label(strings::PANEL_EDIT),
         };
         let mut header = DetailsHeader::new(title).on_collapse({
             let screen = screen.clone();
@@ -933,7 +1039,7 @@ impl SnippetsScreen {
             }
         });
         if form.read(cx).is_dirty(cx) {
-            header = header.note(strings::NOT_SAVED);
+            header = header.note(crate::language::label(strings::NOT_SAVED));
         }
         if let Some(id) = edited {
             let screen = screen.clone();
@@ -964,7 +1070,7 @@ impl SnippetsScreen {
                 .cursor_default()
                 .hover(move |style| style.bg(hover).text_color(danger_hover))
                 .active(move |style| style.bg(pressed).text_color(danger_hover))
-                .child(strings::REMOVE)
+                .child(crate::language::label(strings::REMOVE))
                 .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
                     this.confirm_remove(id, window, cx)
                 }))
@@ -978,9 +1084,9 @@ impl SnippetsScreen {
             ControlKind::Neutral,
         )
         .label(if edited.is_some() {
-            strings::SAVE
+            crate::language::label(strings::SAVE)
         } else {
-            strings::CREATE
+            crate::language::label(strings::CREATE)
         })
         .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
             this.save(false, window, cx);
@@ -989,7 +1095,7 @@ impl SnippetsScreen {
         // script or a target; D68).
         let run = ControlButton::new("snippet-run", ControlKind::Accent)
             .icon(Lucide::Play)
-            .label(strings::RUN)
+            .label(crate::language::label(strings::RUN))
             .disabled(!can_run)
             .on_click(
                 cx.listener(|this, _: &ClickEvent, window, cx| this.run_from_panel(window, cx)),

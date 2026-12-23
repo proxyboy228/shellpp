@@ -118,8 +118,10 @@ impl std::fmt::Debug for TrashScreen {
 
 impl TrashScreen {
     pub fn new(state: Entity<AppState>, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let search =
-            cx.new(|cx| InputState::new(window, cx).placeholder(strings::SEARCH_PLACEHOLDER));
+        let search = cx.new(|cx| {
+            InputState::new(window, cx)
+                .placeholder(crate::language::label(strings::SEARCH_PLACEHOLDER))
+        });
         let search_subscription = cx.subscribe_in(
             &search,
             window,
@@ -242,11 +244,11 @@ impl TrashScreen {
     /// The empty state's title while no row is shown.
     pub fn empty_title(&self) -> &'static str {
         if self.failed {
-            strings::LOAD_FAILED
+            crate::language::label(strings::LOAD_FAILED)
         } else if self.items.is_empty() {
-            strings::EMPTY
+            crate::language::label(strings::EMPTY)
         } else {
-            strings::NO_MATCH
+            crate::language::label(strings::NO_MATCH)
         }
     }
 
@@ -260,9 +262,9 @@ impl TrashScreen {
 
     fn vault_label(&self, item: &DeletedItem, cx: &App) -> &'static str {
         if self.state.read(cx).vault_id() == Some(item.vault_id) {
-            crate::i18n::top_bar::PERSONAL_VAULT
+            crate::language::label(crate::i18n::top_bar::PERSONAL_VAULT)
         } else {
-            strings::OTHER_VAULT
+            crate::language::label(strings::OTHER_VAULT)
         }
     }
 
@@ -373,7 +375,11 @@ impl TrashScreen {
             }
             Err(error) => {
                 tracing::warn!(code = error.code(), "recently deleted not restored");
-                crate::shell::show_toast(strings::ACTION_FAILED, window, cx);
+                crate::shell::show_toast(
+                    crate::language::label(strings::ACTION_FAILED),
+                    window,
+                    cx,
+                );
             }
         }
         self.after_change(cx);
@@ -397,9 +403,9 @@ impl TrashScreen {
         let count = ids.len();
         open_confirmation(
             "trash-delete",
-            strings::DELETE_TITLE,
+            crate::language::label(strings::DELETE_TITLE),
             strings::delete_body(count),
-            strings::DELETE_FOREVER,
+            crate::language::label(strings::DELETE_FOREVER),
             window,
             cx,
             move |window, cx| {
@@ -418,7 +424,11 @@ impl TrashScreen {
             Ok(()) => crate::shell::show_toast(strings::deleted_forever(ids.len()), window, cx),
             Err(error) => {
                 tracing::warn!(code = error.code(), "recently deleted entries not removed");
-                crate::shell::show_toast(strings::ACTION_FAILED, window, cx);
+                crate::shell::show_toast(
+                    crate::language::label(strings::ACTION_FAILED),
+                    window,
+                    cx,
+                );
             }
         }
         self.after_change(cx);
@@ -435,9 +445,9 @@ impl TrashScreen {
         let screen = cx.entity().downgrade();
         open_confirmation(
             "trash-empty",
-            strings::EMPTY_TITLE,
+            crate::language::label(strings::EMPTY_TITLE),
             strings::empty_body(ids.len()),
-            strings::EMPTY_TRASH,
+            crate::language::label(strings::EMPTY_TRASH),
             window,
             cx,
             move |window, cx| {
@@ -457,7 +467,11 @@ impl TrashScreen {
             Ok(()) => crate::shell::show_toast(strings::deleted_forever(ids.len()), window, cx),
             Err(error) => {
                 tracing::warn!(code = error.code(), "recently deleted not emptied");
-                crate::shell::show_toast(strings::ACTION_FAILED, window, cx);
+                crate::shell::show_toast(
+                    crate::language::label(strings::ACTION_FAILED),
+                    window,
+                    cx,
+                );
             }
         }
         self.after_change(cx);
@@ -533,13 +547,14 @@ impl TrashScreen {
         let screen = cx.entity().downgrade();
         let current = self.type_filter.clone();
         let types = self.types();
-        let label = current
-            .as_deref()
-            .map_or_else(|| strings::ALL_TYPES.to_owned(), strings::type_label);
+        let label = current.as_deref().map_or_else(
+            || crate::language::label(strings::ALL_TYPES).to_owned(),
+            strings::type_label,
+        );
         ControlButton::new("trash-type-filter", ControlKind::Neutral)
             .label(label)
             .trailing_icon(Lucide::ChevronDown)
-            .tooltip(strings::TYPE_FILTER)
+            .tooltip(crate::language::label(strings::TYPE_FILTER))
             .disabled(self.items.is_empty())
             .dropdown_menu(move |mut menu, _, cx| {
                 menu = menu.min_w(metrics::scaled(200., cx));
@@ -548,7 +563,7 @@ impl TrashScreen {
                     PopupMenuItem::element(|_, cx| {
                         menu_item(
                             "trash-type-all".into(),
-                            strings::ALL_TYPES.into(),
+                            crate::language::label(strings::ALL_TYPES).into(),
                             false,
                             cx,
                         )
@@ -585,7 +600,7 @@ impl TrashScreen {
         let none = self.selection.is_empty();
         let restore = ControlButton::new("trash-restore", ControlKind::Neutral)
             .icon(Lucide::RotateCcw)
-            .label(strings::RESTORE)
+            .label(crate::language::label(strings::RESTORE))
             .disabled(none)
             .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
                 let ids = this.targets(None);
@@ -593,7 +608,7 @@ impl TrashScreen {
             }));
         let export = ControlButton::new("trash-export", ControlKind::Neutral)
             .icon(Lucide::Upload)
-            .label(strings::EXPORT)
+            .label(crate::language::label(strings::EXPORT))
             .disabled(none)
             .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
                 let ids = this.targets(None);
@@ -601,7 +616,7 @@ impl TrashScreen {
             }));
         let delete = ControlButton::new("trash-delete", ControlKind::Neutral)
             .icon(Lucide::Trash)
-            .label(strings::DELETE_FOREVER)
+            .label(crate::language::label(strings::DELETE_FOREVER))
             .disabled(none)
             .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
                 let ids = this.targets(None);
@@ -609,7 +624,7 @@ impl TrashScreen {
             }));
         let empty = ControlButton::new("trash-empty", ControlKind::Danger)
             .icon(Lucide::BrushCleaning)
-            .label(strings::EMPTY_TRASH)
+            .label(crate::language::label(strings::EMPTY_TRASH))
             .disabled(self.items.is_empty())
             .on_click(
                 cx.listener(|this, _: &ClickEvent, window, cx| this.confirm_empty(window, cx)),
@@ -665,11 +680,31 @@ impl TrashScreen {
             .items_center()
             .border_b_1()
             .border_color(theme.border)
-            .child(cell(strings::NAME).flex_1().min_w_0())
-            .child(cell(strings::TYPE).flex_none().w(TYPE_COLUMN))
-            .child(cell(strings::VAULT).flex_none().w(VAULT_COLUMN))
-            .child(cell(strings::DELETED).flex_none().w(DELETED_COLUMN))
-            .child(cell(strings::WHERE).flex_none().w(WHERE_COLUMN))
+            .child(
+                cell(crate::language::label(strings::NAME))
+                    .flex_1()
+                    .min_w_0(),
+            )
+            .child(
+                cell(crate::language::label(strings::TYPE))
+                    .flex_none()
+                    .w(TYPE_COLUMN),
+            )
+            .child(
+                cell(crate::language::label(strings::VAULT))
+                    .flex_none()
+                    .w(VAULT_COLUMN),
+            )
+            .child(
+                cell(crate::language::label(strings::DELETED))
+                    .flex_none()
+                    .w(DELETED_COLUMN),
+            )
+            .child(
+                cell(crate::language::label(strings::WHERE))
+                    .flex_none()
+                    .w(WHERE_COLUMN),
+            )
     }
 
     fn render_row(&self, item: &DeletedItem, cx: &mut Context<Self>) -> AnyElement {
@@ -771,9 +806,11 @@ impl TrashScreen {
         let item = self.single()?.clone();
         let theme = cx.theme();
         let screen = cx.entity().downgrade();
-        let header = DetailsHeader::new(strings::PANEL_TITLE).on_collapse(move |_, _, cx| {
-            let _ = screen.update(cx, |screen, cx| screen.clear_selection(cx));
-        });
+        let header = DetailsHeader::new(crate::language::label(strings::PANEL_TITLE)).on_collapse(
+            move |_, _, cx| {
+                let _ = screen.update(cx, |screen, cx| screen.clear_selection(cx));
+            },
+        );
         let row = |id: SharedString, label: SharedString, value: String| {
             v_flex()
                 .id(id)
@@ -785,32 +822,36 @@ impl TrashScreen {
         let summary = widgets::block("trash-panel-block", None, cx)
             .child(row(
                 "trash-panel-name".into(),
-                strings::NAME.into(),
+                crate::language::label(strings::NAME).into(),
                 item.title.clone(),
             ))
             .child(row(
                 "trash-panel-type".into(),
-                strings::TYPE.into(),
+                crate::language::label(strings::TYPE).into(),
                 strings::type_label(&item.type_name),
             ))
             .child(row(
                 "trash-panel-vault".into(),
-                strings::VAULT.into(),
+                crate::language::label(strings::VAULT).into(),
                 self.vault_label(&item, cx).to_owned(),
             ))
             .child(row(
                 "trash-panel-deleted".into(),
-                strings::DELETED.into(),
+                crate::language::label(strings::DELETED).into(),
                 crate::dates::timestamp_text(&item.deleted_at),
             ))
             .child(row(
                 "trash-panel-where".into(),
-                strings::WHERE.into(),
+                crate::language::label(strings::WHERE).into(),
                 where_label(&item).to_owned(),
             ));
         let listed = self.panel_fields();
         let data = (!listed.is_empty()).then(|| {
-            let mut block = widgets::block("trash-panel-fields", Some(strings::FIELDS), cx);
+            let mut block = widgets::block(
+                "trash-panel-fields",
+                Some(crate::language::label(strings::FIELDS)),
+                cx,
+            );
             for (path, value) in listed {
                 block = block.child(row(
                     format!("trash-field-{path}").into(),
@@ -847,7 +888,10 @@ impl TrashScreen {
                             .px(metrics::SPACE_4)
                             .pb(metrics::SPACE_4)
                             .gap(metrics::SPACE_3)
-                            .child(widgets::caption(strings::PANEL_READ_ONLY, cx))
+                            .child(widgets::caption(
+                                crate::language::label(strings::PANEL_READ_ONLY),
+                                cx,
+                            ))
                             .child(summary)
                             .children(data),
                     ),
@@ -859,9 +903,9 @@ impl TrashScreen {
 
 fn where_label(item: &DeletedItem) -> &'static str {
     if item.from_sync {
-        strings::OTHER_DEVICE
+        crate::language::label(strings::OTHER_DEVICE)
     } else {
-        strings::THIS_DEVICE
+        crate::language::label(strings::THIS_DEVICE)
     }
 }
 
@@ -900,7 +944,7 @@ fn row_menu(menu: PopupMenu, screen: gpui::WeakEntity<TrashScreen>, ids: Vec<Uui
             PopupMenuItem::element(|_, cx| {
                 menu_item(
                     "trash-menu-restore".into(),
-                    strings::RESTORE.into(),
+                    crate::language::label(strings::RESTORE).into(),
                     false,
                     cx,
                 )
@@ -914,7 +958,7 @@ fn row_menu(menu: PopupMenu, screen: gpui::WeakEntity<TrashScreen>, ids: Vec<Uui
             PopupMenuItem::element(|_, cx| {
                 menu_item(
                     "trash-menu-export".into(),
-                    strings::EXPORT.into(),
+                    crate::language::label(strings::EXPORT).into(),
                     false,
                     cx,
                 )
@@ -929,7 +973,7 @@ fn row_menu(menu: PopupMenu, screen: gpui::WeakEntity<TrashScreen>, ids: Vec<Uui
             PopupMenuItem::element(|_, cx| {
                 menu_item(
                     "trash-menu-delete".into(),
-                    strings::DELETE_FOREVER.into(),
+                    crate::language::label(strings::DELETE_FOREVER).into(),
                     true,
                     cx,
                 )
@@ -990,7 +1034,7 @@ fn open_confirmation(
                             SharedString::from(format!("{id}-cancel")),
                             ControlKind::Neutral,
                         )
-                        .label(strings::CANCEL)
+                        .label(crate::language::label(strings::CANCEL))
                         .on_click(|_, window, cx| window.close_dialog(cx)),
                     )
                     .child(
@@ -1025,7 +1069,7 @@ impl Render for TrashScreen {
                 div()
                     .id("trash-hint")
                     .test_support()
-                    .child(widgets::caption(strings::HINT, cx)),
+                    .child(widgets::caption(crate::language::label(strings::HINT), cx)),
             )
             .child(self.render_action_bar(window, cx))
             .child(

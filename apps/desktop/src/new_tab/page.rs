@@ -205,7 +205,7 @@ impl NewTabPage {
                         .text_size(metrics::FONT_SIZE_HEADING)
                         .font_weight(metrics::FONT_WEIGHT_SEMIBOLD)
                         .text_color(theme.foreground)
-                        .child(strings::WORKSPACES),
+                        .child(crate::language::label(strings::WORKSPACES)),
                 )
                 .child(h_flex().flex_wrap().gap(metrics::SPACE_2).children(items)),
         )
@@ -242,16 +242,22 @@ impl NewTabPage {
         let theme = cx.theme();
         let available = self.restore_available;
         // One group: both as wide as the wider (design-system 6).
-        let width = controls::group_width(window, &[strings::CREATE_WORKSPACE, strings::RESTORE]);
+        let width = controls::group_width(
+            window,
+            &[
+                crate::language::label(strings::CREATE_WORKSPACE),
+                crate::language::label(strings::RESTORE),
+            ],
+        );
         let can_create = self.can_create_workspace;
         let workspace = ControlButton::new("new-tab-workspace", ControlKind::Ghost)
             .icon(IconName::Plus)
-            .label(strings::CREATE_WORKSPACE)
+            .label(crate::language::label(strings::CREATE_WORKSPACE))
             .min_w(width)
             .tooltip(if can_create {
-                strings::CREATE_WORKSPACE_HINT
+                crate::language::label(strings::CREATE_WORKSPACE_HINT)
             } else {
-                strings::CREATE_WORKSPACE_NOTHING
+                crate::language::label(strings::CREATE_WORKSPACE_NOTHING)
             })
             .disabled(!can_create)
             .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
@@ -261,12 +267,12 @@ impl NewTabPage {
             }));
         let restore = ControlButton::new("new-tab-restore", ControlKind::Ghost)
             .icon(IconName::RotateCcwClock)
-            .label(strings::RESTORE)
+            .label(crate::language::label(strings::RESTORE))
             .min_w(width)
             .tooltip(if available {
-                strings::RESTORE_HINT
+                crate::language::label(strings::RESTORE_HINT)
             } else {
-                strings::RESTORE_NOTHING
+                crate::language::label(strings::RESTORE_NOTHING)
             })
             .disabled(!available)
             .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
@@ -290,7 +296,7 @@ impl NewTabPage {
                     .text_size(metrics::FONT_SIZE_HEADING)
                     .font_weight(metrics::FONT_WEIGHT_SEMIBOLD)
                     .text_color(theme.foreground)
-                    .child(strings::RECENT_CONNECTIONS),
+                    .child(crate::language::label(strings::RECENT_CONNECTIONS)),
             )
             .child(
                 h_flex()

@@ -76,9 +76,9 @@ struct Values {
 
 fn reason_text(reason: ValidationReason) -> &'static str {
     match reason {
-        ValidationReason::Required => strings::ERROR_SCRIPT,
-        ValidationReason::TooLong => strings::ERROR_TOO_LONG,
-        _ => strings::ERROR_INVALID,
+        ValidationReason::Required => crate::language::label(strings::ERROR_SCRIPT),
+        ValidationReason::TooLong => crate::language::label(strings::ERROR_TOO_LONG),
+        _ => crate::language::label(strings::ERROR_INVALID),
     }
 }
 
@@ -159,6 +159,26 @@ impl SnippetForm {
         form
     }
 
+    /// Duplicates are drafts until explicitly saved. The user can check
+    /// the package and targets before the new snippet exists.
+    pub fn duplicate(
+        snippet: &SnippetView,
+        state: Entity<AppState>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        let mut copy = snippet.clone();
+        copy.label = Some(
+            copy.label
+                .as_deref()
+                .map_or_else(|| "Copy".to_owned(), |name| format!("{name} Copy")),
+        );
+        let mut form = Self::edit(&copy, state, window, cx);
+        form.mode = FormMode::New;
+        form.saved = Values::default();
+        form
+    }
+
     /// A saved snippet. Targets and a package removed since are left out:
     /// the core refuses references to removed records.
     pub fn edit(
@@ -220,10 +240,12 @@ impl SnippetForm {
         let label = cx.new(|cx| {
             InputState::new(window, cx)
                 .default_value(label)
-                .placeholder(strings::LABEL_PLACEHOLDER)
+                .placeholder(crate::language::label(strings::LABEL_PLACEHOLDER))
         });
-        let tag_input =
-            cx.new(|cx| InputState::new(window, cx).placeholder(strings::TAGS_PLACEHOLDER));
+        let tag_input = cx.new(|cx| {
+            InputState::new(window, cx)
+                .placeholder(crate::language::label(strings::TAGS_PLACEHOLDER))
+        });
         let script = cx.new(|cx| {
             EditorState::new(window, cx)
                 .language(shell_highlight::LANGUAGE)
@@ -285,8 +307,10 @@ impl SnippetForm {
             .core()
             .and_then(|core| core.settings_get().ok())
             .and_then(|values| super::generate::provider(&values, cx));
-        let describe =
-            cx.new(|cx| InputState::new(window, cx).placeholder(strings::GENERATE_PLACEHOLDER));
+        let describe = cx.new(|cx| {
+            InputState::new(window, cx)
+                .placeholder(crate::language::label(strings::GENERATE_PLACEHOLDER))
+        });
         let mut form = Self {
             mode,
             label,
@@ -424,7 +448,7 @@ impl SnippetForm {
         }
         let description = self.describe.read(cx).value().trim().to_owned();
         if description.is_empty() {
-            self.generate_error = Some(strings::GENERATE_EMPTY);
+            self.generate_error = Some(crate::language::label(strings::GENERATE_EMPTY));
             cx.notify();
             return;
         }
@@ -448,9 +472,15 @@ impl SnippetForm {
                     Err(error) => {
                         tracing::info!(%error, "no script generated");
                         form.generate_error = Some(match error {
-                            GenerateError::Address => strings::GENERATE_ADDRESS,
-                            GenerateError::Unreachable => strings::GENERATE_UNREACHABLE,
-                            GenerateError::Empty => strings::GENERATE_NOTHING,
+                            GenerateError::Address => {
+                                crate::language::label(strings::GENERATE_ADDRESS)
+                            }
+                            GenerateError::Unreachable => {
+                                crate::language::label(strings::GENERATE_UNREACHABLE)
+                            }
+                            GenerateError::Empty => {
+                                crate::language::label(strings::GENERATE_NOTHING)
+                            }
                         });
                     }
                 }
@@ -470,9 +500,9 @@ impl SnippetForm {
             crate::hosts::controls::ControlKind::Neutral,
         )
         .label(if generating {
-            strings::GENERATING
+            crate::language::label(strings::GENERATING)
         } else {
-            strings::GENERATE
+            crate::language::label(strings::GENERATE)
         })
         .disabled(generating)
         .on_click(cx.listener(|form, _: &ClickEvent, window, cx| form.generate(window, cx)));
@@ -483,7 +513,7 @@ impl SnippetForm {
                 .w_full()
                 .child(
                     widgets::field(
-                        strings::GENERATE_LABEL,
+                        crate::language::label(strings::GENERATE_LABEL),
                         gpui_kit::component::h_flex()
                             .w_full()
                             .gap(metrics::SPACE_2)
@@ -524,7 +554,10 @@ impl SnippetForm {
     ) -> Result<Map<String, Value>, BTreeMap<&'static str, &'static str>> {
         let script = self.script_text(cx);
         if script.trim().is_empty() {
-            return Err(BTreeMap::from([("script", strings::ERROR_SCRIPT)]));
+            return Err(BTreeMap::from([(
+                "script",
+                crate::language::label(strings::ERROR_SCRIPT),
+            )]));
         }
         let mut data = Map::new();
         data.insert("script".into(), json!(script));
@@ -660,14 +693,15 @@ impl SnippetForm {
                     .iter()
                     .find(|package| package.record.record_id == id)
             })
-            .map_or(strings::NO_PACKAGE.to_owned(), |package| {
-                package.name.clone()
-            });
+            .map_or(
+                crate::language::label(strings::NO_PACKAGE).to_owned(),
+                |package| package.name.clone(),
+            );
         let package_list = self.package_open.then(|| {
             let none = widgets::dropdown_item(
                 "snippet-package-none",
                 None,
-                strings::NO_PACKAGE,
+                crate::language::label(strings::NO_PACKAGE),
                 None,
                 self.package.is_none(),
                 cx,
@@ -715,7 +749,7 @@ impl SnippetForm {
         let tags = self.render_tags(window, cx);
         widgets::block("snippet-form-main", None, cx)
             .child(widgets::field(
-                strings::LABEL,
+                crate::language::label(strings::LABEL),
                 widgets::text_input(
                     &self.label,
                     "snippet-label",
@@ -727,18 +761,26 @@ impl SnippetForm {
                 cx,
             ))
             .child(widgets::field(
-                strings::PACKAGE,
+                crate::language::label(strings::PACKAGE),
                 package,
                 self.errors.get("package_id").copied(),
                 cx,
             ))
             .child(
-                widgets::field(strings::TAGS, tags, self.errors.get("tags").copied(), cx)
-                    .child(widgets::caption(strings::TAGS_NOTE, cx)),
+                widgets::field(
+                    crate::language::label(strings::TAGS),
+                    tags,
+                    self.errors.get("tags").copied(),
+                    cx,
+                )
+                .child(widgets::caption(
+                    crate::language::label(strings::TAGS_NOTE),
+                    cx,
+                )),
             )
             .child(
                 widgets::field(
-                    strings::SCRIPT,
+                    crate::language::label(strings::SCRIPT),
                     div().id("snippet-script").test_support().child(script),
                     self.errors.get("script").copied(),
                     cx,
@@ -746,7 +788,7 @@ impl SnippetForm {
                 .child(
                     widgets::caption(
                         if variables.is_empty() {
-                            strings::SCRIPT_NOTE.to_owned()
+                            crate::language::label(strings::SCRIPT_NOTE).to_owned()
                         } else {
                             strings::variables(&variables)
                         },
@@ -855,10 +897,13 @@ impl SnippetForm {
         let rows = self.targets.iter().map(|id| {
             let id = *id;
             let host = hosts.iter().find(|host| host.record_id == id);
-            let (title, address) = host
-                .map_or((strings::MISSING_HOST.to_owned(), String::new()), |host| {
-                    (host.title().to_owned(), host.address.clone())
-                });
+            let (title, address) = host.map_or(
+                (
+                    crate::language::label(strings::MISSING_HOST).to_owned(),
+                    String::new(),
+                ),
+                |host| (host.title().to_owned(), host.address.clone()),
+            );
             h_flex()
                 .id(gpui::SharedString::from(target_id(id)))
                 .test_support()
@@ -922,9 +967,9 @@ impl SnippetForm {
         let toggle = widgets::text_button(
             "snippet-add-targets",
             if self.picker_open {
-                strings::DONE
+                crate::language::label(strings::DONE)
             } else {
-                strings::ADD_TARGETS
+                crate::language::label(strings::ADD_TARGETS)
             },
             true,
             cx,
@@ -933,15 +978,22 @@ impl SnippetForm {
             let open = !form.picker_open;
             form.set_picker_open(open, cx)
         }));
-        widgets::block("snippet-form-targets", Some(strings::TARGETS), cx)
-            .child(widgets::caption(strings::TARGETS_NOTE, cx))
-            .children(rows)
-            .child(h_flex().child(toggle))
-            .children(picker)
-            .when_some(
-                self.errors.get("target_host_ids").copied(),
-                |this, error| this.child(widgets::error_text(error, cx)),
-            )
+        widgets::block(
+            "snippet-form-targets",
+            Some(crate::language::label(strings::TARGETS)),
+            cx,
+        )
+        .child(widgets::caption(
+            crate::language::label(strings::TARGETS_NOTE),
+            cx,
+        ))
+        .children(rows)
+        .child(h_flex().child(toggle))
+        .children(picker)
+        .when_some(
+            self.errors.get("target_host_ids").copied(),
+            |this, error| this.child(widgets::error_text(error, cx)),
+        )
     }
 }
 

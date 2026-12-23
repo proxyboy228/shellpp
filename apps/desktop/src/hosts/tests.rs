@@ -438,6 +438,16 @@ fn the_selection_acts_on_cards_on_screen_in_screen_order(cx: &mut TestAppContext
     let [a, b, c, lab] = ids[..] else {
         unreachable!()
     };
+    ui.frame(cx, |window, _| {
+        let card = window.try_find(host_card_id(a)).unwrap();
+        assert_eq!(card.role(), Some(gpui::Role::Button));
+        assert_eq!(card.label(), Some("db-a.example.com"));
+        assert_eq!(card.selected(), Some(false));
+        assert_eq!(
+            window.try_find(group_card_id(lab)).unwrap().label(),
+            Some("Lab")
+        );
+    });
     // Ctrl+clicks in the order C, A, B: the targets are in screen order.
     ui.frame(cx, |window, cx| window.click(host_card_id(c), cx));
     for id in [a, b] {
@@ -507,6 +517,129 @@ fn keys_connect_edit_and_move_the_selection(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn smart_filters_follow_live_sessions_and_never_quick_connect(cx: &mut TestAppContext) {
+    let (ui, ids) = Screen::open(
+        cx,
+        1280.,
+        &[
+            json!({"address":"web.example.org","tags":["Favorite"]}),
+            json!({"address":"db.example.org"}),
+        ],
+    );
+    let visible = |cx: &mut TestAppContext| {
+        ui.screen
+            .read_with(cx, |screen, _| screen.visible_host_ids())
+    };
+    ui.type_search(cx, "is:favorite is:connected");
+    assert!(visible(cx).is_empty());
+    ui.screen.update(cx, |screen, cx| {
+        screen.set_live_hosts([(ids[0], 2), (ids[1], 1)].into(), cx)
+    });
+    assert_eq!(visible(cx), vec![ids[0]]);
+    ui.screen.update(cx, |screen, cx| {
+        screen.set_live_hosts(Default::default(), cx)
+    });
+    assert!(visible(cx).is_empty());
+    for text in [
+        "address:web.example.org",
+        "-tag:archive",
+        "port:22,2222",
+        "protocol:ssh",
+        "is:all",
+        "before:2025-01-01",
+    ] {
+        ui.type_search(cx, text);
+        assert!(
+            ui.screen.read_with(cx, |screen, _| matches!(
+                screen.search_target(),
+                SearchTarget::None
+            )),
+            "{text}"
+        );
+    }
+    ui.finish(cx);
+}
+
+#[gpui_kit::test]
+fn recent_filters_and_current_folder_survive_a_restart(cx: &mut TestAppContext) {
+    setup(cx);
+    let mut profile = TestProfile::new();
+    let (ui, ids) = Screen::open_on(
+        cx,
+        1280.,
+        profile.open_unlocked(),
+        &[json!({"name":"Databases"})],
+    );
+    let history = |ui: &Screen, cx: &mut TestAppContext| {
+        ui.state.read_with(cx, |state, _| {
+            state
+                .core()
+                .unwrap()
+                .device_preference("host_history")
+                .unwrap()
+        })
+    };
+    ui.type_search(cx, "ssh root@web.example.org -p 2222");
+    ui.screen.update(cx, |screen, cx| screen.record_filter(cx));
+    assert_eq!(history(&ui, cx), None);
+    ui.type_search(cx, "tag:web -tag:archive");
+    ui.screen.update(cx, |screen, cx| screen.record_filter(cx));
+    ui.screen.update(cx, |screen, cx| screen.record_filter(cx));
+    ui.state
+        .update(cx, |state, cx| state.set_location(Some(ids[0]), cx));
+    cx.run_until_parked();
+    ui.finish(cx);
+    let (ui, _) = Screen::open_on(cx, 1280., profile.open_unlocked(), &[]);
+    assert_eq!(
+        history(&ui, cx),
+        Some(json!([{"name":"","text":"tag:web -tag:archive","tags":[]}]))
+    );
+    assert_eq!(
+        ui.state.read_with(cx, |state, _| state.location()),
+        Some(ids[0])
+    );
+    ui.finish(cx);
+}
+
+#[gpui_kit::test]
+fn keyboard_actions_open_files_and_new_windows_without_extra_sessions(cx: &mut TestAppContext) {
+    let (ui, ids) = Screen::open(cx, 1280., &[json!({"address":"web.example.org"})]);
+    ui.frame(cx, |window, cx| window.click(host_card_id(ids[0]), cx));
+    ui.frame(cx, |window, cx| window.press("s", cx));
+    ui.frame(cx, |window, cx| window.press("n", cx));
+    let requests = ui.sessions();
+    assert_eq!(requests.len(), 2);
+    assert_eq!(requests[0].kind, SessionKind::Sftp);
+    assert_eq!(requests[0].host, Some(ids[0]));
+    assert_eq!(requests[1].kind, SessionKind::Ssh);
+    assert!(requests[1].new_window);
+    ui.finish(cx);
+}
+
+#[gpui_kit::test]
+fn edit_one_property_at_a_time(cx: &mut TestAppContext) {
+    use super::{batch, menu::HostField};
+    let (ui, ids) = Screen::open(cx, 1280., &hosts_with_group());
+    let host = ui
+        .state
+        .read_with(cx, |state, _| state.host(ids[1]).unwrap().clone());
+    let changed = batch::edit(&host, HostField::Port, "2222", None).unwrap();
+    assert_eq!(changed["ssh"]["username"], "root");
+    assert_eq!(changed["ssh"]["port"], 2222);
+    assert_eq!(changed["address"], host.address);
+    assert!(batch::edit(&host, HostField::Port, "0", None).is_none());
+    assert!(batch::edit(&host, HostField::Key, "missing", None).is_none());
+    let tagged = batch::edit(&host, HostField::Favorite, "Favorite", None).unwrap();
+    assert_eq!(tagged["tags"][0], "Favorite");
+    ui.type_search(cx, "port:22");
+    assert!(ui.screen.read_with(cx, |screen, _| matches!(
+        screen.search_target(),
+        SearchTarget::None
+    )));
+    ui.finish(cx);
+}
+
+#[gpui_kit::test]
 fn context_menu_runs_the_card_actions(cx: &mut TestAppContext) {
     let (ui, ids) = Screen::open(cx, 1280., &hosts_with_group());
     let [web, ip, _, databases] = ids[..] else {
@@ -523,11 +656,13 @@ fn context_menu_runs_the_card_actions(cx: &mut TestAppContext) {
             "menu-connect",
             "menu-add-to-workspace",
             "menu-edit-host",
+            "menu-patch",
             "menu-collaborate",
             "menu-move-to",
             "menu-copy-to",
             "menu-duplicate",
             "menu-copy-link",
+            "menu-copy-address",
             "menu-remove",
         ]
     );
@@ -1353,6 +1488,7 @@ fn min_window_at_200_percent_keeps_the_bars_whole(cx: &mut TestAppContext) {
         assert!(!open, "{zoom}: Esc closes the panel");
     }
     // At 150 % the panel still fits beside the main area.
+    assert!(!crate::shell::details::overlays(px(641.)));
     assert!(!crate::shell::details::overlays(px(640.)));
     assert!(crate::shell::details::overlays(px(639.)));
     assert!(crate::shell::details::overlays(px(548.)));
@@ -2154,6 +2290,12 @@ fn a_narrow_main_area_collapses_the_sidebar(cx: &mut TestAppContext) {
         "{items:?}"
     );
     assert_eq!(active, Some(accent), "the active section keeps its state");
+    cx.update_window(handle, |_, window, _| {
+        let item = window.try_find("nav-keychain").unwrap();
+        assert_eq!(item.label(), Some(Section::Keychain.label()));
+        assert_eq!(item.role(), Some(gpui::Role::Button));
+    })
+    .unwrap();
     // The name of an item shows as its tooltip.
     cx.update_window(handle, |_, window, cx| window.hover("nav-keychain", cx))
         .unwrap();

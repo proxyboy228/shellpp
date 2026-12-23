@@ -631,3 +631,57 @@ fn the_restore_button_is_on_the_title_line_at_the_smallest_window(cx: &mut TestA
     .unwrap();
     ui.finish(cx);
 }
+
+#[gpui::test]
+fn locking_cancels_the_drag_above_the_window(cx: &mut TestAppContext) {
+    use gpui::{InputEvent as _, MouseButton, MouseDownEvent, MouseMoveEvent};
+    cx.executor().allow_parking();
+    let mut profile = TestProfile::new();
+    let ui = Ui::open(cx, profile.open_unlocked());
+    let shell = cx.update(|cx| ui.root.read(cx).shell().cloned().unwrap());
+    let id = shell.update(cx, |v, cx| {
+        v.open_session(SessionRequest::new(SessionKind::Local), cx)
+    });
+    ui.settle(cx);
+    cx.update_window(ui.handle, |_, window, cx| {
+        window.render_frame(cx);
+        let position = window.find(format!("session-tab-{id}")).bounds().center();
+        let button = MouseButton::Left;
+        window.dispatch_event(
+            MouseMoveEvent {
+                position,
+                pressed_button: None,
+                modifiers: Default::default(),
+            }
+            .to_platform_input(),
+            cx,
+        );
+        window.dispatch_event(
+            MouseDownEvent {
+                button,
+                position,
+                modifiers: Default::default(),
+                click_count: 1,
+                first_mouse: false,
+            }
+            .to_platform_input(),
+            cx,
+        );
+        window.dispatch_event(
+            MouseMoveEvent {
+                position: position + point(px(44.), px(0.)),
+                pressed_button: Some(button),
+                modifiers: Default::default(),
+            }
+            .to_platform_input(),
+            cx,
+        );
+        assert!(cx.has_active_drag());
+    })
+    .unwrap();
+    cx.update(|cx| crate::shell::lock_all(&ui.state, cx));
+    ui.settle(cx);
+    assert_eq!(ui.screen(cx), Screen::Unlock);
+    cx.update(|cx| assert!(!cx.has_active_drag()));
+    ui.finish(cx);
+}

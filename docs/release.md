@@ -230,15 +230,15 @@ run 17 checked it (nothing private to remove, no rewrite).
 
 ## From a release candidate to 1.0.0
 
-Release 1.0.0 follows 1.0.0-rc.1 once the owner has checked it on the
+Release 1.0.0 follows the latest verified candidate after testing on the
 owner's own installation (D225, item 15; ROADMAP 2.3, "Not obtained"):
 
-1. Install the server of 1.0.0-rc.1 at home as `server/README.md` says
+1. Install the server of the verified candidate at home as `server/README.md` says
    (your own domain behind Caddy with Let's Encrypt, D204) and connect two
    devices: register on one, sign in on the other, edit on both, look at a
    conflict copy, show the recovery key, back the server up and restore it.
 2. What the check finds goes into a fix and, if needed, another release
-   candidate (`1.0.0-rc.2`, the same steps).
+   candidate with a new tag.
 3. Then version `1.0.0` in a commit of its own ("Making a release", steps
    1 to 5), with its section `## [1.0.0]` in `CHANGELOG.md`. It is not a
    pre-release, so it becomes GitHub's "latest", and the builds of the
@@ -257,3 +257,20 @@ in `target\package`. It installs for the current user, adds a Start menu
 shortcut and appears in Windows Settings under Installed apps. Uninstalling
 keeps the vault and other application data. Public releases follow the signing
 decision in D83.
+
+## Public download check
+
+Publish the draft produced by the tag workflow. Creating a second release
+for the same tag can leave the downloadable files in the original draft.
+The build checks all seven files and their signatures before creating the
+draft. After publication, **Public release files** checks the release
+anonymously, downloads all fourteen assets and verifies signatures, checksums
+and the version. Once the workflow is on the default branch, run it manually
+with the tag to recheck an existing release.
+
+If an empty release already exists, first compare its tag and commit with
+the draft. Download the draft by its release ID and verify every signature,
+checksum and the manifest version. With owner approval, attach the verified
+files to the existing public release by its ID. Recheck anonymous downloads
+before retiring any draft. Keep the tag and installed clients' update URLs
+unchanged.

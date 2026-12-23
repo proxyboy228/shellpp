@@ -112,6 +112,7 @@ pub(super) fn deletable(kind: RecordKind) -> bool {
             | RecordKind::ForwardingRule
             | RecordKind::HighlightRule
             | RecordKind::Workspace
+            | RecordKind::HostFilter
     )
 }
 
@@ -551,12 +552,28 @@ impl Core {
     pub(super) fn record_save_impl(
         &self,
         input: RecordSaveInput,
+        require_current: bool,
     ) -> Result<(RecordView, bool), CoreError> {
         let now = self.now();
         let mut guard = self.inner();
         let mut parts = parts(&mut guard)?;
         check_vault(parts.session, Some(input.vault_id))?;
         let kind = RecordKind::from_record_type(input.record_type);
+        // Check under the same core lock as the write. A prior record_get
+        // in a batch worker would leave a race with other windows or sync.
+        if require_current {
+            let (Some(id), Some(base)) = (input.record_id, input.base.as_ref()) else {
+                return Err(CoreError::NotFound);
+            };
+            let record = parts
+                .session
+                .index
+                .get_kind(&id, kind)
+                .ok_or(CoreError::NotFound)?;
+            if record.revision != base.revision || public_data(kind, record.data()) != base.data {
+                return Err(CoreError::NotFound);
+            }
+        }
         let tree = parts.session.index.tree();
         // The versions a partial save overwrites in members it changed too,
         // each kept as a conflict copy (D221).
@@ -735,9 +752,26 @@ impl Core {
             .ok_or(CoreError::Internal("saved record missing"))
     }
 
+    /// Recheck what was displayed under the same lock as the tombstone.
+    pub fn host_filter_delete_if_unchanged(
+        &self,
+        vault_id: Uuid,
+        record_id: Uuid,
+        expected: &super::snippets::HostFilter,
+    ) -> Result<RecordDeleteResult, CoreError> {
+        self.record_delete_impl(
+            RecordsRef {
+                vault_id,
+                record_ids: vec![record_id],
+            },
+            Some(expected),
+        )
+    }
+
     pub(super) fn record_delete_impl(
         &self,
         input: RecordsRef,
+        expected: Option<&super::snippets::HostFilter>,
     ) -> Result<RecordDeleteResult, CoreError> {
         let now = self.now();
         let mut guard = self.inner();
@@ -745,6 +779,19 @@ impl Core {
         check_vault(parts.session, Some(input.vault_id))?;
         let ids = distinct(&input.record_ids);
         let kinds = kinds_of(parts.session, &ids)?;
+        if let Some(expected) = expected {
+            let [id] = ids.as_slice() else {
+                return Err(CoreError::NotFound);
+            };
+            let current = parts
+                .session
+                .index
+                .get_kind(id, RecordKind::HostFilter)
+                .and_then(|r| super::snippets::checked_filter(r.data()));
+            if current.as_ref() != Some(expected) {
+                return Err(CoreError::NotFound);
+            }
+        }
         let tree = parts.session.index.tree();
         let removed: HashSet<Uuid> = ids.iter().copied().collect();
 

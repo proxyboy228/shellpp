@@ -98,7 +98,7 @@ pub fn confirm_run(
                 gpui::div()
                     .text_size(metrics::FONT_SIZE_TITLE)
                     .font_weight(gpui::FontWeight::SEMIBOLD)
-                    .child(strings::RUN_TITLE),
+                    .child(crate::language::label(strings::RUN_TITLE)),
             )
             .child(
                 gpui::div()
@@ -114,12 +114,12 @@ pub fn confirm_run(
                     .gap(metrics::SPACE_2)
                     .child(
                         ControlButton::new("sftp-run-cancel", ControlKind::Neutral)
-                            .label(strings::CANCEL)
+                            .label(crate::language::label(strings::CANCEL))
                             .on_click(|_, window, cx| window.close_dialog(cx)),
                     )
                     .child(
                         ControlButton::new("sftp-run-open", ControlKind::Danger)
-                            .label(strings::RUN_OPEN)
+                            .label(crate::language::label(strings::RUN_OPEN))
                             .on_click(move |_, window, cx| {
                                 window.close_dialog(cx);
                                 on_open(window, cx);
@@ -146,7 +146,7 @@ pub fn launch(path: &Path, program: Option<&Path>, window: &mut Window, cx: &mut
         Some(program) => {
             if let Err(error) = start_program(program, path) {
                 tracing::warn!(kind = %error.kind(), "open program not started");
-                crate::shell::show_toast(strings::OPEN_FAILED, window, cx);
+                crate::shell::show_toast(crate::language::label(strings::OPEN_FAILED), window, cx);
             }
         }
         None => cx.open_with_system(path),
@@ -204,7 +204,7 @@ pub async fn download(
             .map_err(|error| error.to_string())
     });
     work.await
-        .unwrap_or_else(|_| Err(strings::OPEN_FAILED.to_owned()))
+        .unwrap_or_else(|_| Err(crate::language::label(strings::OPEN_FAILED).to_owned()))
 }
 
 /// "The file changed on the server": Overwrite uploads the copy over it;
@@ -233,7 +233,7 @@ fn ask_overwrite(open: Opened, window: &mut Window, cx: &mut App) {
                 gpui::div()
                     .text_size(metrics::FONT_SIZE_TITLE)
                     .font_weight(gpui::FontWeight::SEMIBOLD)
-                    .child(strings::CHANGED_ON_SERVER_TITLE),
+                    .child(crate::language::label(strings::CHANGED_ON_SERVER_TITLE)),
             )
             .child(
                 gpui::div()
@@ -249,7 +249,7 @@ fn ask_overwrite(open: Opened, window: &mut Window, cx: &mut App) {
                     .gap(metrics::SPACE_2)
                     .child(
                         ControlButton::new("sftp-open-keep", ControlKind::Neutral)
-                            .label(strings::KEEP_SERVER_FILE)
+                            .label(crate::language::label(strings::KEEP_SERVER_FILE))
                             .on_click({
                                 let name = name.clone();
                                 move |_, window, cx| {
@@ -269,7 +269,7 @@ fn ask_overwrite(open: Opened, window: &mut Window, cx: &mut App) {
                     )
                     .child(
                         ControlButton::new("sftp-open-overwrite", ControlKind::Danger)
-                            .label(strings::OVERWRITE)
+                            .label(crate::language::label(strings::OVERWRITE))
                             .on_click(move |_, window, cx| {
                                 window.close_dialog(cx);
                                 let open = open.clone();
@@ -289,7 +289,9 @@ fn ask_overwrite(open: Opened, window: &mut Window, cx: &mut App) {
                                             ),
                                             Err(reason) => crate::shell::show_toast(
                                                 strings::failed(
-                                                    strings::UPLOAD_BACK_FAILED,
+                                                    crate::language::label(
+                                                        strings::UPLOAD_BACK_FAILED,
+                                                    ),
                                                     &reason,
                                                 ),
                                                 window,
@@ -370,7 +372,7 @@ impl Opened {
                 .map_err(|error| error.to_string())
         });
         work.await
-            .unwrap_or_else(|_| Err(strings::UPLOAD_BACK_FAILED.to_owned()))
+            .unwrap_or_else(|_| Err(crate::language::label(strings::UPLOAD_BACK_FAILED).to_owned()))
     }
 }
 
@@ -440,7 +442,10 @@ pub fn watch<T: 'static>(
                         }
                         Err(reason) => {
                             crate::shell::show_toast(
-                                strings::failed(strings::UPLOAD_BACK_FAILED, reason),
+                                strings::failed(
+                                    crate::language::label(strings::UPLOAD_BACK_FAILED),
+                                    reason,
+                                ),
                                 window,
                                 cx,
                             );
@@ -480,7 +485,7 @@ mod tests {
         // Programs that take a file name and exit at once.
         let program = if cfg!(windows) {
             let root = std::env::var_os("SystemRoot").unwrap_or_else(|| r"C:\Windows".into());
-            PathBuf::from(root).join("System32").join("where.exe")
+            PathBuf::from(root).join("System32").join("attrib.exe")
         } else {
             PathBuf::from("/bin/cat")
         };

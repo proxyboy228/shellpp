@@ -91,9 +91,18 @@ pub enum StatusTone {
 /// The tone and the words of a rule's status (`None`: not started).
 pub fn status_text(status: Option<&RuleStatus>) -> (StatusTone, String) {
     match status {
-        None => (StatusTone::Stopped, strings::STOPPED.to_owned()),
-        Some(RuleStatus::Starting) => (StatusTone::Busy, strings::STARTING.to_owned()),
-        Some(RuleStatus::Running(_)) => (StatusTone::Running, strings::RUNNING.to_owned()),
+        None => (
+            StatusTone::Stopped,
+            crate::language::label(strings::STOPPED).to_owned(),
+        ),
+        Some(RuleStatus::Starting) => (
+            StatusTone::Busy,
+            crate::language::label(strings::STARTING).to_owned(),
+        ),
+        Some(RuleStatus::Running(_)) => (
+            StatusTone::Running,
+            crate::language::label(strings::RUNNING).to_owned(),
+        ),
         Some(RuleStatus::Reconnecting { attempt }) => {
             (StatusTone::Busy, strings::reconnecting(*attempt))
         }
@@ -113,10 +122,12 @@ pub fn forward_error_text(error: ForwardError) -> String {
     match error {
         ForwardError::PortBusy(port) => strings::port_busy(port),
         ForwardError::PortDenied(port) => strings::port_denied(port),
-        ForwardError::AddressUnavailable => strings::ADDRESS_UNAVAILABLE.to_owned(),
-        ForwardError::Refused => strings::REFUSED.to_owned(),
-        ForwardError::Disconnected => strings::DISCONNECTED.to_owned(),
-        ForwardError::Timeout => strings::TIMEOUT.to_owned(),
+        ForwardError::AddressUnavailable => {
+            crate::language::label(strings::ADDRESS_UNAVAILABLE).to_owned()
+        }
+        ForwardError::Refused => crate::language::label(strings::REFUSED).to_owned(),
+        ForwardError::Disconnected => crate::language::label(strings::DISCONNECTED).to_owned(),
+        ForwardError::Timeout => crate::language::label(strings::TIMEOUT).to_owned(),
     }
 }
 
@@ -201,8 +212,10 @@ impl Focusable for ForwardingScreen {
 
 impl ForwardingScreen {
     pub fn new(state: Entity<AppState>, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let search =
-            cx.new(|cx| InputState::new(window, cx).placeholder(strings::SEARCH_PLACEHOLDER));
+        let search = cx.new(|cx| {
+            InputState::new(window, cx)
+                .placeholder(crate::language::label(strings::SEARCH_PLACEHOLDER))
+        });
         let search_subscription = cx.subscribe_in(
             &search,
             window,
@@ -592,7 +605,7 @@ impl ForwardingScreen {
             .update(cx, |state, cx| state.delete_records(vec![id], cx));
         if let Err(error) = removed {
             tracing::warn!(code = error.code(), "forwarding rule not removed");
-            crate::shell::show_toast(strings::REMOVE_FAILED, window, cx);
+            crate::shell::show_toast(crate::language::label(strings::REMOVE_FAILED), window, cx);
             return;
         }
         if self.selected == Some(id) {
@@ -615,9 +628,9 @@ impl ForwardingScreen {
         self.reload(cx);
         let screen = cx.entity().downgrade();
         crate::shell::show_toast(
-            Toast::new(strings::REMOVED).action_with_id(
+            Toast::new(crate::language::label(strings::REMOVED)).action_with_id(
                 "toast-undo",
-                crate::i18n::notifications::UNDO,
+                crate::language::label(crate::i18n::notifications::UNDO),
                 move |window, cx| {
                     let _ = screen.update(cx, |screen, cx| screen.undo_remove(window, cx));
                 },
@@ -630,7 +643,7 @@ impl ForwardingScreen {
     /// Undo of the last removal: the rule comes back (stopped).
     pub fn undo_remove(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(undo) = self.undo.take() else {
-            crate::shell::show_toast(strings::UNDO_FAILED, window, cx);
+            crate::shell::show_toast(crate::language::label(strings::UNDO_FAILED), window, cx);
             return;
         };
         let restored = self
@@ -638,7 +651,7 @@ impl ForwardingScreen {
             .update(cx, |state, cx| state.restore_records(vec![undo.id], cx));
         if let Err(error) = restored {
             tracing::warn!(code = error.code(), "undo of rule removal failed");
-            crate::shell::show_toast(strings::UNDO_FAILED, window, cx);
+            crate::shell::show_toast(crate::language::label(strings::UNDO_FAILED), window, cx);
         }
         self.reload(cx);
     }
@@ -698,7 +711,7 @@ impl ForwardingScreen {
             }
             Err(error) => {
                 tracing::warn!(code = error.code(), "forwarding rule not saved");
-                crate::shell::show_toast(strings::SAVE_FAILED, window, cx);
+                crate::shell::show_toast(crate::language::label(strings::SAVE_FAILED), window, cx);
             }
         }
     }

@@ -148,9 +148,9 @@ impl SettingsView {
             let recording = self.recording == Some(id);
             let conflict = conflicts.contains(&id);
             let text: SharedString = if recording {
-                strings::PRESS_KEYS.into()
+                crate::language::label(strings::PRESS_KEYS).into()
             } else if keys.is_empty() {
-                strings::UNASSIGNED.into()
+                crate::language::label(strings::UNASSIGNED).into()
             } else {
                 keys.iter()
                     .map(|keys| shortcuts::display(keys))
@@ -214,7 +214,7 @@ impl SettingsView {
                                 div()
                                     .text_size(metrics::FONT_SIZE_CAPTION)
                                     .text_color(theme.danger)
-                                    .child(strings::CONFLICT),
+                                    .child(crate::language::label(strings::CONFLICT)),
                             )
                         }),
                 )
@@ -222,7 +222,7 @@ impl SettingsView {
                 .child(
                     ControlButton::new(unassign_id(id), ControlKind::Ghost)
                         .icon(gpui_kit::component::IconName::Close)
-                        .tooltip(strings::UNASSIGN)
+                        .tooltip(crate::language::label(strings::UNASSIGN))
                         .height(metrics::rpx(32.))
                         .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
                             this.set_shortcut(id, None, cx)
@@ -231,7 +231,7 @@ impl SettingsView {
                 .child(div().w(metrics::rpx(32.)).children(changed.then(|| {
                     ControlButton::new(reset_id(id), ControlKind::Ghost)
                         .icon(gpui_kit::assets::IconName::RotateCcw)
-                        .tooltip(strings::RESET_SHORTCUT)
+                        .tooltip(crate::language::label(strings::RESET_SHORTCUT))
                         .height(metrics::rpx(32.))
                         .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
                             this.reset_shortcut(id, cx)
@@ -267,11 +267,25 @@ impl SettingsView {
                 .into_any_element()
         };
         let presets = widgets::segments([
-            segment("shortcuts-preset-pc", strings::PRESET_PC, Preset::Pc, cx),
-            segment("shortcuts-preset-mac", strings::PRESET_MAC, Preset::Mac, cx),
+            segment(
+                "shortcuts-preset-pc",
+                crate::language::label(strings::PRESET_PC),
+                Preset::Pc,
+                cx,
+            ),
+            segment(
+                "shortcuts-preset-mac",
+                crate::language::label(strings::PRESET_MAC),
+                Preset::Mac,
+                cx,
+            ),
         ]);
-        let app_rows = group(Group::App, strings::GROUP_APP, cx);
-        let terminal_rows = group(Group::Terminal, strings::GROUP_TERMINAL, cx);
+        let app_rows = group(Group::App, crate::language::label(strings::GROUP_APP), cx);
+        let terminal_rows = group(
+            Group::Terminal,
+            crate::language::label(strings::GROUP_TERMINAL),
+            cx,
+        );
         v_flex()
             .id("settings-shortcuts")
             .test_support()
@@ -300,19 +314,22 @@ impl SettingsView {
                             .text_size(metrics::FONT_SIZE_HEADING)
                             .font_weight(metrics::FONT_WEIGHT_SEMIBOLD)
                             .text_color(foreground)
-                            .child(strings::SHORTCUTS),
+                            .child(crate::language::label(strings::SHORTCUTS)),
                     )
                     .when(!overrides.is_empty(), |this| {
                         this.child(
                             ControlButton::new("shortcuts-reset-all", ControlKind::Neutral)
-                                .label(strings::RESET_ALL)
+                                .label(crate::language::label(strings::RESET_ALL))
                                 .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
                                     this.reset_all_shortcuts(cx)
                                 })),
                         )
                     }),
             )
-            .child(widgets::caption(strings::SHORTCUTS_HINT, cx))
+            .child(widgets::caption(
+                crate::language::label(strings::SHORTCUTS_HINT),
+                cx,
+            ))
             .child(
                 v_flex()
                     .id("shortcuts-preset")
@@ -322,10 +339,13 @@ impl SettingsView {
                         div()
                             .text_size(metrics::FONT_SIZE_BODY)
                             .text_color(foreground)
-                            .child(strings::PRESET),
+                            .child(crate::language::label(strings::PRESET)),
                     )
                     .child(presets)
-                    .child(widgets::caption(strings::PRESET_HINT, cx)),
+                    .child(widgets::caption(
+                        crate::language::label(strings::PRESET_HINT),
+                        cx,
+                    )),
             )
             .child(app_rows)
             .child(terminal_rows)

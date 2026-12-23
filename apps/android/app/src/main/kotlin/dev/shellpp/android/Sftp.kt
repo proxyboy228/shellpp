@@ -1,5 +1,7 @@
 package dev.shellpp.android
 
+import androidx.compose.ui.res.stringResource
+
 import android.net.Uri
 import android.provider.OpenableColumns
 import androidx.activity.compose.BackHandler
@@ -275,7 +277,7 @@ fun SftpScreen(
                 } catch (error: CoreException) {
                     null to (error.message ?: error.code)
                 } catch (error: Exception) {
-                    null to "The folder could not be read."
+                    null to app.getString(R.string.folder_read_error)
                 }
             }
             loading = false
@@ -358,7 +360,7 @@ fun SftpScreen(
                 }.getOrNull()
             }
             if (target == null) {
-                listError = "The download folder cannot be written; choose it again in ⋮."
+                listError = app.getString(R.string.download_write_error)
                 return@launch
             }
             val cache = File(File(activity.cacheDir, "transfers").apply { mkdirs() }, UUID.randomUUID().toString())
@@ -391,24 +393,24 @@ fun SftpScreen(
                 val chosen = entries.filter { it.optString("name") in selected }
                 val one = chosen.singleOrNull()
                 if (one != null && !one.optBoolean("dir")) {
-                    DropdownMenuItem(text = { Text("Download") }, modifier = Modifier.testTag("sftp_download"), onClick = {
+                    DropdownMenuItem(text = { Text(stringResource(R.string.download)) }, modifier = Modifier.testTag("sftp_download"), onClick = {
                         close(); selected = emptySet(); download(one, path)
                     })
                 }
                 if (one != null) {
-                    DropdownMenuItem(text = { Text("Rename") }, modifier = Modifier.testTag("sftp_rename"), onClick = {
+                    DropdownMenuItem(text = { Text(stringResource(R.string.rename)) }, modifier = Modifier.testTag("sftp_rename"), onClick = {
                         close(); selected = emptySet(); naming = InFolder(path, "rename" to one)
                     })
-                    DropdownMenuItem(text = { Text("Copy path") }, modifier = Modifier.testTag("sftp_copy_path"), onClick = {
+                    DropdownMenuItem(text = { Text(stringResource(R.string.copy_path)) }, modifier = Modifier.testTag("sftp_copy_path"), onClick = {
                         close(); selected = emptySet(); clipboard.setText(AnnotatedString(remoteJoin(path, one.optString("name"))))
                     })
                 }
                 HorizontalDivider(color = Tokens.border.copy(alpha = 0.4f))
-                DropdownMenuItem(text = { Text("Delete", color = Tokens.danger) }, modifier = Modifier.testTag("sftp_delete"), onClick = {
+                DropdownMenuItem(text = { Text(stringResource(R.string.delete_selection), color = Tokens.danger) }, modifier = Modifier.testTag("sftp_delete"), onClick = {
                     close(); deleting = InFolder(path, chosen)
                 })
             }
-            searching -> SearchBar(query, { query = it }, "Search this folder", onClose = { searching = false; query = "" })
+            searching -> SearchBar(query, { query = it }, stringResource(R.string.search_folder), onClose = { searching = false; query = "" })
             else -> Row(Modifier.fillMaxWidth().height(64.dp).padding(start = 12.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
                 // The path as a breadcrumb: parents muted, the folder shown emphasised.
                 val parts = path.split('/').filter { it.isNotEmpty() }
@@ -435,16 +437,16 @@ fun SftpScreen(
                     ) {
                         Icon(Icons.Filled.Upload, contentDescription = null, modifier = Modifier.size(18.dp))
                         Spacer(Modifier.width(6.dp))
-                        Text("Upload")
+                        Text(stringResource(R.string.upload))
                     }
                     Box {
-                        BarIcon(Icons.Filled.MoreVert, "More", "sftp_more") { menu = true }
+                        BarIcon(Icons.Filled.MoreVert, stringResource(R.string.more), "sftp_more") { menu = true }
                         DropdownMenu(expanded = menu, onDismissRequest = { menu = false }, containerColor = Tokens.bgRaised) {
-                            DropdownMenuItem(text = { Text("New folder") }, leadingIcon = { Icon(Icons.Filled.CreateNewFolder, null) }, modifier = Modifier.testTag("sftp_mkdir"), onClick = {
+                            DropdownMenuItem(text = { Text(stringResource(R.string.new_folder)) }, leadingIcon = { Icon(Icons.Filled.CreateNewFolder, null) }, modifier = Modifier.testTag("sftp_mkdir"), onClick = {
                                 menu = false; naming = InFolder(path, "mkdir" to null)
                             })
                             HorizontalDivider(color = Tokens.border.copy(alpha = 0.4f))
-                            for ((key, label) in listOf("name" to "Sort by name", "date" to "Sort by date", "size" to "Sort by size", "kind" to "Sort by kind")) {
+                            for ((key, label) in listOf("name" to stringResource(R.string.sort_name), "date" to stringResource(R.string.sort_date), "size" to stringResource(R.string.sort_size), "kind" to stringResource(R.string.sort_kind))) {
                                 DropdownMenuItem(
                                     text = { Text(label) },
                                     trailingIcon = { if (sortBy == key) Text(if (ascending) "↑" else "↓", color = Tokens.accent) },
@@ -457,23 +459,23 @@ fun SftpScreen(
                             }
                             HorizontalDivider(color = Tokens.border.copy(alpha = 0.4f))
                             DropdownMenuItem(
-                                text = { Text(if (downloadFolder == null) "Download folder: ask each time" else "Download folder: ${downloadFolderName ?: "chosen"}") },
+                                text = { Text(if (downloadFolder == null) stringResource(R.string.ask_folder) else stringResource(R.string.saved_folder, downloadFolderName ?: stringResource(R.string.saved_folder_default))) },
                                 leadingIcon = { Icon(Icons.Filled.Download, null) },
                                 modifier = Modifier.testTag("sftp_download_folder"),
                                 onClick = { menu = false; pickFolder.launch(null) },
                             )
                             if (downloadFolder != null) {
-                                DropdownMenuItem(text = { Text("Ask where to save each time") }, onClick = {
+                                DropdownMenuItem(text = { Text(stringResource(R.string.ask_download_path)) }, onClick = {
                                     menu = false
                                     prefs.edit().remove(PREF_DOWNLOAD_TREE).apply()
                                     downloadFolder = null
                                 })
                             }
-                            DropdownMenuItem(text = { Text("Copy path") }, leadingIcon = { Icon(Icons.Filled.ContentCopy, null) }, modifier = Modifier.testTag("sftp_copy_folder"), onClick = {
+                            DropdownMenuItem(text = { Text(stringResource(R.string.copy_path)) }, leadingIcon = { Icon(Icons.Filled.ContentCopy, null) }, modifier = Modifier.testTag("sftp_copy_folder"), onClick = {
                                 menu = false; clipboard.setText(AnnotatedString(path))
                             })
                             DropdownMenuItem(
-                                text = { Text(if (showHidden) "Hide hidden files" else "Show hidden files") },
+                                text = { Text(if (showHidden) stringResource(R.string.hide_hidden) else stringResource(R.string.show_hidden)) },
                                 leadingIcon = { Icon(if (showHidden) Icons.Filled.VisibilityOff else Icons.Filled.Visibility, null) },
                                 modifier = Modifier.testTag("sftp_hidden"),
                                 onClick = {
@@ -485,21 +487,21 @@ fun SftpScreen(
                             val running = transfers.values.count { it.optLong("session") == session && it.optString("state") in setOf("queued", "running", "failed") }
                             if (transfers.values.any { it.optLong("session") == session }) {
                                 HorizontalDivider(color = Tokens.border.copy(alpha = 0.4f))
-                                DropdownMenuItem(text = { Text(if (running > 0) "Transfers ($running)" else "Transfers") }, modifier = Modifier.testTag("sftp_queue"), onClick = {
+                                DropdownMenuItem(text = { Text(if (running > 0) stringResource(R.string.transfer_total, running) else stringResource(R.string.transfers)) }, modifier = Modifier.testTag("sftp_queue"), onClick = {
                                     menu = false; queueShown = true
                                 })
                             }
                         }
                     }
-                    BarIcon(Icons.Filled.Search, "Search", "sftp_search") { searching = true }
+                    BarIcon(Icons.Filled.Search, stringResource(R.string.search), "sftp_search") { searching = true }
                 }
             }
         }
         if (state != "connected") {
             Text(
                 when (state) {
-                    "connecting" -> "Connecting…"
-                    "failed", "dropped", "ended" -> view?.optString("error")?.takeIf { it.isNotBlank() && it != "null" } ?: "Not connected"
+                    "connecting" -> stringResource(R.string.connecting)
+                    "failed", "dropped", "ended" -> view?.optString("error")?.takeIf { it.isNotBlank() && it != "null" } ?: stringResource(R.string.not_connected)
                     else -> state
                 },
                 Modifier.padding(16.dp).testTag("sftp_state"),
@@ -588,15 +590,15 @@ fun SftpScreen(
             Column(Modifier.padding(bottom = 24.dp)) {
                 Text(entry.optString("name"), style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(16.dp))
                 val actions = listOf(
-                    "Download" to { download(entry, from) },
-                    "Rename" to { naming = InFolder(from, "rename" to entry) },
-                    "Delete" to { deleting = InFolder(from, listOf(entry)) },
-                    "Copy path" to { clipboard.setText(AnnotatedString(remoteJoin(from, entry.optString("name")))) },
+                    stringResource(R.string.download) to { download(entry, from) },
+                    stringResource(R.string.rename) to { naming = InFolder(from, "rename" to entry) },
+                    stringResource(R.string.delete_selection) to { deleting = InFolder(from, listOf(entry)) },
+                    stringResource(R.string.copy_path) to { clipboard.setText(AnnotatedString(remoteJoin(from, entry.optString("name")))) },
                 )
                 for ((label, run) in actions) {
                     Text(
                         label,
-                        color = if (label == "Delete") Tokens.danger else Tokens.text,
+                        color = if (label == stringResource(R.string.delete_selection)) Tokens.danger else Tokens.text,
                         modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).clickable { fileSheet = null; run() }
                             .padding(horizontal = 16.dp, vertical = 14.dp),
                     )
@@ -613,12 +615,12 @@ fun SftpScreen(
         val taken = folder == path && wanted != entry?.optString("name") && entries.any { it.optString("name") == wanted }
         AlertDialog(
             onDismissRequest = { naming = null },
-            title = { Text(if (what == "mkdir") "New folder" else "Rename") },
+            title = { Text(if (what == "mkdir") stringResource(R.string.new_folder) else stringResource(R.string.rename)) },
             text = {
                 OutlinedTextField(
-                    name, { name = it }, singleLine = true, label = { Text("Name") },
+                    name, { name = it }, singleLine = true, label = { Text(stringResource(R.string.name)) },
                     isError = taken,
-                    supportingText = if (taken) ({ Text("This folder already has “$wanted”.") }) else null,
+                    supportingText = if (taken) ({ Text(stringResource(R.string.folder_taken, wanted)) }) else null,
                 )
             },
             confirmButton = {
@@ -643,7 +645,7 @@ fun SftpScreen(
                                     emptyList()
                                 }
                                 if (exists == null || listed == null) {
-                                    "The name could not be checked; nothing was changed."
+                                    app.getString(R.string.cannot_check_name)
                                 } else if (what == "rename" && entry != null && renameCheck(old, wanted, listed, exists) == RenameCheck.SAME_FILE) {
                                     renameCase(sessionCalls(session), folder, old, wanted)
                                 } else if (exists) {
@@ -659,23 +661,23 @@ fun SftpScreen(
                             } catch (error: CoreException) {
                                 error.message
                             } catch (error: Exception) {
-                                "Not done."
+                                app.getString(R.string.not_done)
                             }
                         }
                         listError = failure
                         if (folder == path) load(path)
                     }
-                }) { Text("OK") }
+                }) { Text(stringResource(R.string.ok)) }
             },
-            dismissButton = { TextButton(onClick = { naming = null }) { Text("Cancel") } },
+            dismissButton = { TextButton(onClick = { naming = null }) { Text(stringResource(R.string.cancel)) } },
         )
     }
 
     deleting?.let { (folder, chosen) ->
         AlertDialog(
             onDismissRequest = { deleting = null },
-            title = { Text(if (chosen.size == 1) "Delete “${chosen[0].optString("name")}”?" else "Delete ${chosen.size} items?") },
-            text = { Text("They are deleted on the server; there is no undo.") },
+            title = { Text(if (chosen.size == 1) stringResource(R.string.remote_delete, chosen[0].optString("name")) else androidx.compose.ui.res.pluralStringResource(R.plurals.remote_delete_many, chosen.size, chosen.size)) },
+            text = { Text(stringResource(R.string.cannot_undo)) },
             confirmButton = {
                 TextButton(onClick = {
                     deleting = null
@@ -689,35 +691,35 @@ fun SftpScreen(
                                 } catch (error: CoreException) {
                                     failure = error.message
                                 } catch (error: Exception) {
-                                    failure = "Not deleted."
+                                    failure = app.getString(R.string.not_deleted)
                                 }
                             }
                             failure
                         }
                         if (folder == path) load(path)
                     }
-                }, modifier = Modifier.testTag("sftp_delete_confirm")) { Text("Delete", color = Tokens.danger) }
+                }, modifier = Modifier.testTag("sftp_delete_confirm")) { Text(stringResource(R.string.delete_selection), color = Tokens.danger) }
             },
-            dismissButton = { TextButton(onClick = { deleting = null }) { Text("Cancel") } },
+            dismissButton = { TextButton(onClick = { deleting = null }) { Text(stringResource(R.string.cancel)) } },
         )
     }
 
     conflicts.firstOrNull { it.session == session }?.let { conflict ->
         AlertDialog(
             onDismissRequest = {},
-            title = { Text("“${conflict.name}” exists") },
-            text = { Text("A file of this name is already in this folder on the server.") },
+            title = { Text(stringResource(R.string.remote_exists, conflict.name)) },
+            text = { Text(stringResource(R.string.already_exists)) },
             confirmButton = {
                 TextButton(onClick = {
                     app.conflicts.value = app.conflicts.value - conflict
                     app.queueTransfer(conflict.remote, TransferTarget(conflict.cache, null, download = false, session = session))
-                }) { Text("Replace", color = Tokens.danger) }
+                }) { Text(stringResource(R.string.replace), color = Tokens.danger) }
             },
             dismissButton = {
                 TextButton(onClick = {
                     app.conflicts.value = app.conflicts.value - conflict
                     conflict.cache.delete()
-                }) { Text("Skip") }
+                }) { Text(stringResource(R.string.skip)) }
             },
         )
     }
@@ -725,9 +727,9 @@ fun SftpScreen(
     if (queueShown) {
         ModalBottomSheet(onDismissRequest = { queueShown = false }, containerColor = Tokens.bgRaised) {
             Column(Modifier.padding(16.dp).semantics { testTagsAsResourceId = true }, verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                Text("Transfers", style = MaterialTheme.typography.titleMedium)
+                Text(stringResource(R.string.transfers), style = MaterialTheme.typography.titleMedium)
                 val mine = transfers.values.filter { it.optLong("session") == session }.sortedBy { it.optLong("id") }
-                if (mine.isEmpty()) Text("No transfers", color = Tokens.textSecondary)
+                if (mine.isEmpty()) Text(stringResource(R.string.no_transfers), color = Tokens.textSecondary)
                 for (transfer in mine) {
                     val id = transfer.optLong("id")
                     val transferState = transfer.optString("state")
@@ -740,11 +742,11 @@ fun SftpScreen(
                             when (transferState) {
                                 "queued", "running" -> TextButton(onClick = {
                                     scope.launch(Dispatchers.IO) { runCatching { Native.transferCancel(id) } }
-                                }) { Text("Cancel") }
+                                }) { Text(stringResource(R.string.cancel)) }
                                 "failed" -> TextButton(onClick = {
                                     // Retry: queued again from the start.
                                     app.retryTransfer(id, transfer.optString("path"))
-                                }) { Text("Retry") }
+                                }) { Text(stringResource(R.string.retry)) }
                             }
                         }
                         when (transferState) {
@@ -752,10 +754,10 @@ fun SftpScreen(
                                 Text(humanSize(transfer.optLong("done")), color = Tokens.textSecondary, style = MaterialTheme.typography.bodySmall)
                                 LinearProgressIndicator(Modifier.fillMaxWidth())
                             }
-                            "queued" -> Text("Waiting", color = Tokens.textSecondary, style = MaterialTheme.typography.bodySmall)
-                            "done" -> Text("Done", color = Tokens.textSecondary, style = MaterialTheme.typography.bodySmall)
-                            "cancelled" -> Text("Cancelled", color = Tokens.textSecondary, style = MaterialTheme.typography.bodySmall)
-                            "failed" -> Text("Failed: " + transfer.optString("error"), color = Tokens.danger, style = MaterialTheme.typography.bodySmall)
+                            "queued" -> Text(stringResource(R.string.waiting), color = Tokens.textSecondary, style = MaterialTheme.typography.bodySmall)
+                            "done" -> Text(stringResource(R.string.done), color = Tokens.textSecondary, style = MaterialTheme.typography.bodySmall)
+                            "cancelled" -> Text(stringResource(R.string.cancelled), color = Tokens.textSecondary, style = MaterialTheme.typography.bodySmall)
+                            "failed" -> Text(stringResource(R.string.transfer_failed, transfer.optString("error")), color = Tokens.danger, style = MaterialTheme.typography.bodySmall)
                         }
                     }
                 }
@@ -781,13 +783,13 @@ fun SessionPrompt(prompt: JSONObject, host: String, onReply: (String, ByteArray?
     when (val kind = prompt.optString("kind")) {
         "host_key_unknown" -> AlertDialog(
             onDismissRequest = {},
-            title = { Text("First connection to this host") },
+            title = { Text(stringResource(R.string.host_key_unknown)) },
             text = { Text("$host\n${prompt.optString("keyType")}\n${prompt.optString("fingerprint")}") },
-            confirmButton = { TextButton(onClick = { onReply("accept", null) }) { Text("Accept and save") } },
+            confirmButton = { TextButton(onClick = { onReply("accept", null) }) { Text(stringResource(R.string.accept_and_save)) } },
             dismissButton = {
                 Row {
-                    TextButton(onClick = { onReply("cancel", null) }) { Text("Cancel") }
-                    TextButton(onClick = { onReply("once", null) }) { Text("Connect once") }
+                    TextButton(onClick = { onReply("cancel", null) }) { Text(stringResource(R.string.cancel)) }
+                    TextButton(onClick = { onReply("once", null) }) { Text(stringResource(R.string.connect_once)) }
                 }
             },
         )
@@ -795,22 +797,25 @@ fun SessionPrompt(prompt: JSONObject, host: String, onReply: (String, ByteArray?
             var confirm by remember { mutableStateOf(false) }
             AlertDialog(
                 onDismissRequest = {},
-                title = { Text(if (confirm) "Replace the saved key?" else "The host key changed") },
+                title = { Text(if (confirm) stringResource(R.string.replace_key_confirm) else stringResource(R.string.host_key_changed)) },
                 text = {
                     Text(
                         if (confirm) {
-                            "Only if you know why the key of $host changed. Otherwise someone may be between you and the server."
+                            stringResource(R.string.replace_key_confirm_text, host)
                         } else {
-                            "The key of $host is not the one saved for it.\n\nSaved key\n${prompt.optString("oldKeyType")}\n${prompt.optString("oldFingerprint")}" +
-                                "\n\nKey the server shows now\n${prompt.optString("keyType")}\n${prompt.optString("fingerprint")}"
+                            listOf(
+                                stringResource(R.string.host_key_changed_warning, host),
+                                stringResource(R.string.host_key_old) + "\n" + prompt.optString("oldKeyType") + "\n" + prompt.optString("oldFingerprint"),
+                                stringResource(R.string.host_key_new) + "\n" + prompt.optString("keyType") + "\n" + prompt.optString("fingerprint"),
+                            ).joinToString("\n\n")
                         },
                         color = if (confirm) Tokens.text else Tokens.danger,
                     )
                 },
-                confirmButton = { TextButton(onClick = { onReply("cancel", null) }) { Text("Cancel") } },
+                confirmButton = { TextButton(onClick = { onReply("cancel", null) }) { Text(stringResource(R.string.cancel)) } },
                 dismissButton = {
                     TextButton(onClick = { if (confirm) onReply("replace", null) else confirm = true }) {
-                        Text(if (confirm) "Replace the key" else "Replace the key…", color = Tokens.danger)
+                        Text(if (confirm) stringResource(R.string.replace_key) else stringResource(R.string.replace_key_ellipsis), color = Tokens.danger)
                     }
                 },
             )
@@ -818,9 +823,9 @@ fun SessionPrompt(prompt: JSONObject, host: String, onReply: (String, ByteArray?
         "password", "passphrase", "keyboard_interactive", "username" -> {
             var text by remember(prompt.optLong("id")) { mutableStateOf("") }
             val label = when (kind) {
-                "password" -> "Password for ${prompt.optString("username")}"
-                "passphrase" -> "Passphrase of ${prompt.optString("keyLabel")}"
-                "username" -> "Username"
+                "password" -> stringResource(R.string.password_for, prompt.optString("username"))
+                "passphrase" -> stringResource(R.string.passphrase_for, prompt.optString("keyLabel"))
+                "username" -> stringResource(R.string.username)
                 else -> prompt.optString("prompt")
             }
             val masked = kind == "password" || kind == "passphrase" || (kind == "keyboard_interactive" && !prompt.optBoolean("echo"))
@@ -829,7 +834,7 @@ fun SessionPrompt(prompt: JSONObject, host: String, onReply: (String, ByteArray?
                 title = { Text(label) },
                 text = {
                     Column {
-                        if (prompt.optBoolean("error")) Text("Wrong, try again.", color = Tokens.danger)
+                        if (prompt.optBoolean("error")) Text(stringResource(R.string.try_again), color = Tokens.danger)
                         if (masked) {
                             PasswordField(text, { text = it }, label, "prompt_text", imeAction = androidx.compose.ui.text.input.ImeAction.Done)
                         } else {
@@ -846,9 +851,9 @@ fun SessionPrompt(prompt: JSONObject, host: String, onReply: (String, ByteArray?
                         chars.fill('\u0000')
                         if (encoded.hasArray()) encoded.array().fill(0)
                         onReply("text", bytes)
-                    }) { Text("OK") }
+                    }) { Text(stringResource(R.string.ok)) }
                 },
-                dismissButton = { TextButton(onClick = { onReply("cancel", null) }) { Text("Cancel") } },
+                dismissButton = { TextButton(onClick = { onReply("cancel", null) }) { Text(stringResource(R.string.cancel)) } },
             )
         }
         else -> LaunchedEffect(prompt.optLong("id")) { onReply("cancel", null) }

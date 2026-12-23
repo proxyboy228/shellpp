@@ -25,8 +25,10 @@
 //!      that only counts the bytes and looks for the end, no terminal
 //!      emulator and no window: the baseline of the PTY (and the shell).
 //! - `--bench-latency`: 200 keystrokes each into a local terminal and an SSH
-//!   session; for each, the time from the key event to the first presented
+//!   session; for each, the time from the key event to the first painted
 //!   frame that shows the echoed glyph; prints p50/p95 and quits.
+//!   `--background-output` adds a hidden SSH terminal running repeated
+//!   `seq` commands and labels the measurements separately.
 //! - `--bench-splits` (owner's stage 2b, step 4): [`SPLIT_TABS`] session tabs
 //!   in the main window, each split into [`SPLIT_PANES`] panes (2 x 2: the
 //!   tab's pane, then a pane to its right, one below it and one below the
@@ -107,6 +109,7 @@ pub enum BenchMode {
     },
     Latency {
         keys: usize,
+        background_output: bool,
     },
     /// `--soak <minutes>`: the app under load (`super::soak`).
     Soak {
@@ -141,7 +144,7 @@ pub const USAGE: &str = "Benchmarks (dev-tools builds; scripts/measure-terminal.
   shellpp --bench-splits [--test-server <server.json>] [--theme <mode>]
   shellpp --bench-flood [--flood-seconds <N>] [--sample-seconds <N>] [--test-server <server.json>] [--theme <mode>]
   shellpp --bench-output [--seq-lines <N>] [--test-server <server.json>] [--theme <mode>]
-  shellpp --bench-latency [--keys <N>] [--test-server <server.json>] [--theme <mode>]
+  shellpp --bench-latency [--keys <N>] [--background-output] [--test-server <server.json>] [--theme <mode>]
 Without --test-server the russh test server runs as a child process
 (shellpp-test-sshd next to this binary, or SHELLPP_TEST_SSHD_EXE).
 --seq-lines (default 3000000), --keys (default 200) and --flood-seconds
@@ -177,6 +180,7 @@ fn parse_bench(args: &[String]) -> Result<BenchArgs, String> {
     let mut appearance = Appearance::Dark;
     let mut seq_lines = None;
     let mut keys = None;
+    let mut background_output = false;
     let mut flood_seconds = None;
     let mut sample_seconds = None;
     let mut iter = args.iter();
@@ -224,7 +228,14 @@ fn parse_bench(args: &[String]) -> Result<BenchArgs, String> {
                 sample_seconds = Some(number(arg, iter.next(), 1..=MAX_FLOOD_SECONDS)?);
             }
             "--bench-output" => set(&mut mode, BenchMode::Output { lines: SEQ_LINES })?,
-            "--bench-latency" => set(&mut mode, BenchMode::Latency { keys: LATENCY_KEYS })?,
+            "--bench-latency" => set(
+                &mut mode,
+                BenchMode::Latency {
+                    keys: LATENCY_KEYS,
+                    background_output: false,
+                },
+            )?,
+            "--background-output" => background_output = true,
             "--test-server" => {
                 let value = iter
                     .next()
@@ -264,7 +275,11 @@ fn parse_bench(args: &[String]) -> Result<BenchArgs, String> {
                 *lines = value;
             }
         }
-        BenchMode::Latency { keys: count } => {
+        BenchMode::Latency {
+            keys: count,
+            background_output: enabled,
+        } => {
+            *enabled = std::mem::take(&mut background_output);
             if let Some(value) = keys.take() {
                 *count = value;
             }
@@ -287,6 +302,9 @@ fn parse_bench(args: &[String]) -> Result<BenchArgs, String> {
     }
     if keys.is_some() {
         return Err("--keys goes with --bench-latency".into());
+    }
+    if background_output {
+        return Err("--background-output goes with --bench-latency".into());
     }
     if flood_seconds.is_some() || sample_seconds.is_some() {
         return Err("--flood-seconds and --sample-seconds go with --bench-flood".into());
@@ -313,7 +331,108 @@ pub fn millis(duration: Duration) -> String {
     format!("{:.2}", duration.as_secs_f64() * 1000.0)
 }
 
-/// The five runs of `--bench-output`, in order.
+/// Streaming verification for both the bare reader and parser queue.
+/// Keep only counters, even for millions of lines. Ignore console styling,
+/// cursor reports and titles, including escape sequences split across reads.
+#[derive(Clone, Copy, Debug, Default)]
+pub(super) struct Sequence {
+    state: Escape,
+    number: Option<u64>,
+    padding: bool,
+    other: bool,
+    count: u64,
+    last: u64,
+    missing: u64,
+    reordered: u64,
+}
+
+#[derive(Clone, Copy, Debug, Default)]
+enum Escape {
+    #[default]
+    Text,
+    Introducer,
+    Csi,
+    Title,
+    TitleEnd,
+}
+
+impl Sequence {
+    pub fn feed(&mut self, bytes: &[u8]) {
+        for &byte in bytes {
+            self.state = match (self.state, byte) {
+                (Escape::Title, 7) | (Escape::TitleEnd, b'\\') => Escape::Text,
+                (Escape::Title, 27) => Escape::TitleEnd,
+                (Escape::Title | Escape::TitleEnd, _) => Escape::Title,
+                (_, 27) => Escape::Introducer,
+                (Escape::Introducer, b'[') => Escape::Csi,
+                (Escape::Introducer, b']') => Escape::Title,
+                (Escape::Introducer, _) => Escape::Text,
+                (Escape::Csi, b'@'..=b'~') => Escape::Text,
+                (Escape::Csi, _) => Escape::Csi,
+                (Escape::Text, byte) => {
+                    match byte {
+                        b'0'..=b'9' => {
+                            self.other |= self.padding;
+                            let number = self.number.unwrap_or(0);
+                            self.number = Some(
+                                number
+                                    .saturating_mul(10)
+                                    .saturating_add(u64::from(byte - b'0')),
+                            );
+                        }
+                        b'\n' => {
+                            if let Some(number) = self.number.take()
+                                && !self.other
+                            {
+                                self.count += 1;
+                                if number <= self.last {
+                                    self.reordered += 1;
+                                } else {
+                                    self.missing =
+                                        self.missing.saturating_add(number - self.last - 1);
+                                    self.last = number;
+                                }
+                            }
+                            self.other = false;
+                            self.padding = false;
+                        }
+                        // ConPTY can pad short rows to the width of the
+                        // next ones. A space between digits is still invalid.
+                        b' ' if self.number.is_some() => self.padding = true,
+                        b'\r' => {}
+                        _ => self.other = true,
+                    }
+                    Escape::Text
+                }
+            };
+        }
+    }
+
+    /// ConPTY may deliver the final digits before the terminating CRLF.
+    /// Never credit a partial row as a verified line.
+    pub fn pending_last_line(&self, expected: u64) -> bool {
+        self.number == Some(expected) && !self.other && self.last < expected
+    }
+
+    pub fn note(&self, expected: u64) -> String {
+        let missing = self
+            .missing
+            .saturating_add(expected.saturating_sub(self.last));
+        let valid =
+            self.count == expected && self.last == expected && missing == 0 && self.reordered == 0;
+        let invalid = if valid {
+            ""
+        } else {
+            " (invalid: incomplete or unordered sequence)"
+        };
+        format!(
+            " (lines={}, last={}, missing={missing}, reordered={}){invalid}",
+            self.count, self.last, self.reordered
+        )
+    }
+}
+
+/// The five runs of `--bench-output`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum OutputKind {
     /// Typed into an SSH session (our terminal).
@@ -675,7 +794,10 @@ mod tests {
         assert!(matches!(
             parse(&args(&["--bench-latency"])),
             Some(Ok(BenchArgs {
-                mode: BenchMode::Latency { keys: LATENCY_KEYS },
+                mode: BenchMode::Latency {
+                    keys: LATENCY_KEYS,
+                    background_output: false
+                },
                 ..
             }))
         ));
@@ -690,7 +812,25 @@ mod tests {
         assert!(matches!(
             parse(&args(&["--keys", "20", "--bench-latency"])),
             Some(Ok(BenchArgs {
-                mode: BenchMode::Latency { keys: 20 },
+                mode: BenchMode::Latency {
+                    keys: 20,
+                    background_output: false
+                },
+                ..
+            }))
+        ));
+        assert!(matches!(
+            parse(&args(&[
+                "--background-output",
+                "--bench-latency",
+                "--keys",
+                "5"
+            ])),
+            Some(Ok(BenchArgs {
+                mode: BenchMode::Latency {
+                    keys: 5,
+                    background_output: true
+                },
                 ..
             }))
         ));
@@ -705,6 +845,7 @@ mod tests {
             &["--bench-output", "--seq-lines", "0"],
             &["--bench-output", "--seq-lines", "x"],
             &["--bench-output", "--keys", "10"],
+            &["--bench-output", "--background-output"],
             &["--bench-latency", "--seq-lines", "10"],
             &["--bench-latency", "--keys", "0"],
             &["--bench-sessions", "2", "--keys", "10"],
@@ -824,6 +965,28 @@ mod tests {
             Some(Duration::from_millis(7))
         );
         assert_eq!(millis(Duration::from_micros(12_345)), "12.35");
+    }
+
+    #[test]
+    fn sequence_checks_the_entire_stream_across_split_vt_controls() {
+        let mut sequence = Sequence::default();
+        for byte in b"cmd 123\r\n\x1b]0;123\x07\x1b[?25l1\r\n\x1b[32m2\x1b[m\r\n3\r\n" {
+            sequence.feed(&[*byte]);
+        }
+        assert!(!sequence.note(3).contains("invalid"));
+        sequence.feed(b"5\r\n5\r\n");
+        let note = sequence.note(5);
+        assert!(note.contains("invalid"));
+        assert!(note.contains("missing=1, reordered=1"));
+    }
+
+    #[test]
+    fn conpty_padding_does_not_hide_gaps_or_join_numbers() {
+        let mut sequence = Sequence::default();
+        sequence.feed(b"1 \r\n2  \r\n3\r\n");
+        assert!(!sequence.note(3).contains("invalid"));
+        sequence.feed(b"4 5\r\n");
+        assert!(sequence.note(45).contains("lines=3, last=3"));
     }
 
     #[test]

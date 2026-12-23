@@ -183,7 +183,10 @@ fn the_full_set_covers_every_state_in_both_themes() {
         "known-hosts",
         "logs",
         "settings-shortcuts",
+        "settings-appearance",
         "new-tab",
+        "terminal-tofu",
+        "terminal-host-key-changed",
     ] {
         for theme in ["dark", "light"] {
             let name = format!("960x600-{theme}-{state}.png");
@@ -206,8 +209,11 @@ fn the_full_set_covers_every_state_in_both_themes() {
             assert!(files.contains(&name), "{name}");
         }
     }
-    assert_eq!(ShotState::ALL.len(), 120);
-    assert_eq!(files.len(), 6 + 2 * ShotState::ALL.len() + 22);
+    assert_eq!(ShotState::ALL.len(), 122);
+    assert_eq!(
+        files.len(),
+        2 * (ShotState::BASE.len() + ShotState::ALL.len() + ShotState::MINIMUM.len())
+    );
     for state in ShotState::STAGE_2B {
         assert!(ShotState::ALL.contains(&state), "{state:?}");
     }

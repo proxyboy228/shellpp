@@ -36,6 +36,6 @@ pub fn placeholder(
             div()
                 .text_size(metrics::FONT_SIZE_BODY)
                 .text_color(theme.muted_foreground)
-                .child(i18n::placeholder::TITLE),
+                .child(crate::language::label(i18n::placeholder::TITLE)),
         )
 }

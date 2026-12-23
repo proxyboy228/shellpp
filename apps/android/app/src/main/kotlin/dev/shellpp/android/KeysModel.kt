@@ -19,6 +19,8 @@ sealed class XKey(val id: String, val label: String) {
 
     /** Sticky Ctrl and Alt (UI spec 9.2). */
     data object Ctrl : XKey("ctrl", "ctrl")
+    data object Latest : XKey("latest", "↓ end")
+    data object Shift : XKey("shift", "shift")
     data object Alt : XKey("alt", "alt")
 
     /** A key the core maps ([Native] key codes), repeating while held when [repeats]. */
@@ -61,6 +63,7 @@ sealed class XKey(val id: String, val label: String) {
             add(tmux("tmux_split_v", "\""))
             add(tmux("tmux_next", "o"))
             add(tmux("tmux_close", "x"))
+            add(Shift)
             add(Alt)
             add(Code("tab", "tab", Native.KEY_TAB))
             add(Code("ins", "ins", Native.KEY_INSERT))
@@ -74,7 +77,10 @@ sealed class XKey(val id: String, val label: String) {
             }
             for (n in 1..12) add(Code("f$n", "F$n", Native.KEY_F1 + n - 1))
             add(Text("^_", "^_", "_", ctrl = true))
-            for (letter in "wrclszxgnp") add(ctrl(letter))
+            for (letter in 'a'..'z') add(ctrl(letter))
+            add(Code("enter", "enter", Native.KEY_ENTER))
+            add(Code("backspace", "⌫", Native.KEY_BACKSPACE, repeats = true))
+            add(Latest)
             add(Text("^X^X", "^X^X", "x", ctrl = true, times = 2))
         }.associateBy { it.id }
 
@@ -103,6 +109,13 @@ sealed class XKey(val id: String, val label: String) {
             listOf("^C", "^L", "^S", "^Z"),
             listOf("^X", "^G", "^N", "^P"),
         )
+
+        /** Never split a key group. Keep the compact strip on short displays. */
+        fun rows(groups: List<List<XKey>>, double: Boolean, heightDp: Int): List<List<List<XKey>>> {
+            if (!double || heightDp < 540 || groups.size < 2) return listOf(groups)
+            val split = (groups.size + 1) / 2
+            return listOf(groups.take(split), groups.drop(split))
+        }
 
         /** The groups of this device (Customize keyboard; a device setting, D220 [decision]). */
         fun groups(context: Context): List<List<XKey>> {

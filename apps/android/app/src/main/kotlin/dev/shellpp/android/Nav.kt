@@ -31,10 +31,10 @@ import kotlinx.coroutines.withContext
 import org.json.JSONObject
 
 /** The three tabs of the bottom bar (reference-1 1). */
-enum class Tab(val label: String, val tag: String) {
-    Vaults("Vaults", "tab_vaults"),
-    Connections("Connections", "tab_connections"),
-    Settings("Settings", "tab_settings"),
+enum class Tab(val label: Int, val tag: String) {
+    Vaults(R.string.vaults, "tab_vaults"),
+    Connections(R.string.connections, "tab_connections"),
+    Settings(R.string.settings, "tab_settings"),
 }
 
 /** A screen of a tab's back stack. */
@@ -143,7 +143,10 @@ fun MainScreen(app: App, activity: MainActivity) {
                 PageContent(app, activity, nav, top)
             }
         }
-        if (top.withBar) BottomBar(app, nav)
+        if (top.withBar) {
+            RecoveryBar(app, activity)
+            BottomBar(app, nav)
+        }
     }
 }
 
@@ -200,7 +203,7 @@ private fun BottomBar(app: App, nav: Nav) {
                         Tab.Settings -> Icon(Icons.Filled.Settings, contentDescription = null)
                     }
                 },
-                label = { Text(tab.label, fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal) },
+                label = { Text(androidx.compose.ui.res.stringResource(tab.label), fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal) },
                 colors = NavigationBarItemDefaults.colors(indicatorColor = Tokens.accentSubtle),
                 modifier = Modifier.testTag(tab.tag),
             )

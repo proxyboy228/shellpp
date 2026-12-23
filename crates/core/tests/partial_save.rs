@@ -89,6 +89,60 @@ fn web(app: &Unlocked) -> HostView {
 }
 
 #[test]
+fn guarded_batch_writes_and_undo_require_the_version_previewed() {
+    let app = first_run();
+    let host = web(&app);
+    let id = host.record_id;
+    let base = base_of(&get(&app, id));
+    let apply = |base: &RecordBase, data: Value| {
+        app.core.record_save_if_current(RecordSaveInput {
+            vault_id: app.vault_id,
+            record_id: Some(id),
+            record_type: RecordType::Host,
+            base: Some(base.clone()),
+            data: map(data),
+            secrets: BTreeMap::new(),
+        })
+    };
+    let edited = with(&base, json!({"ssh":{"port":2222}}));
+    let mut invalid = base.clone();
+    invalid.data.insert("notes".into(), json!("other base"));
+    assert!(matches!(
+        apply(&invalid, edited.clone()),
+        Err(CoreError::NotFound)
+    ));
+    let (saved, written) = apply(&base, edited.clone()).unwrap();
+    assert!(written);
+    let inverse = base_of(&saved);
+    assert!(matches!(apply(&base, edited), Err(CoreError::NotFound)));
+    let (restored, written) = apply(&inverse, host.data.clone()).unwrap();
+    assert!(written);
+    assert_eq!(as_host(restored).data, host.data);
+    let current = base_of(&get(&app, id));
+    write_whole(
+        &app,
+        id,
+        RecordType::Host,
+        with(&current, json!({"notes":"changed"})),
+    );
+    assert!(matches!(
+        apply(&current, host.data.clone()),
+        Err(CoreError::NotFound)
+    ));
+    let current = base_of(&get(&app, id));
+    app.core
+        .record_delete(shellpp_core::service::dto::RecordsRef {
+            vault_id: app.vault_id,
+            record_ids: vec![id],
+        })
+        .unwrap();
+    assert!(matches!(
+        apply(&current, host.data),
+        Err(CoreError::NotFound)
+    ));
+}
+
+#[test]
 fn members_the_edit_left_alone_keep_the_newer_version() {
     let app = first_run();
     let host = web(&app);

@@ -82,15 +82,75 @@ Tags label hosts across groups, for example `prod` or `db`.
 
 ![Quick connect from the search bar](images/search-address.png)
 
+### Filters and cards
+
+Open the bookmark beside the search bar for smart folders, operator help,
+saved filters and card fields. Smart folders show the whole vault without
+creating copies. **Browse folders** returns to the top level. Opening a
+group in **Groups** enters that folder. Shell++ remembers the last folder
+on this device and skips it if it no longer exists.
+
+| Query | Matches |
+| --- | --- |
+| `group:prod user:deploy port:22 tag:web` | All four conditions, including subgroups |
+| `os:ubuntu -tag:archive` | Ubuntu hosts without the archive tag |
+| `tag:prod,web port:22,2222` | Either tag and either port |
+| `is:favorite is:connected` | Hosts tagged **Favorite** with a live session |
+| `since:2026-01-01 before:2026-02-01` | Last logged connection in January 2026, UTC |
+| `is:recent` / `is:new` | Connected in the past 30 days / added in the past 7 days |
+| `is:ungrouped` / `is:unconfigured` | Outside a group / SSH without a stored password or key or identity binding |
+| `address:example.org protocol:ssh note:db` | Address, primary protocol and notes |
+
+Dates use the local connection log. If logging is off, the last connection
+may be missing or out of date. The credential filter checks saved settings.
+A system agent or a password entered when connecting can still work.
+
+Set the query and select any tag chips, then use an option in the bookmark
+menu to save the filter.
+
+- **Save filter…** saves the filter on this device under a unique name.
+  Open **Saved filters** to apply it or **Delete filter** to remove it.
+  The device stores up to 24 of these filters.
+- **Save in personal vault…** saves the name, query and selected tags in
+  your personal vault. Confirm the preview before saving. Use **Vault
+  filters** to apply it and **Delete vault filter…** to remove it. Vault
+  exports include these filters, and they sync when **Hosts and groups**
+  is enabled.
+
+The last eight structured searches and card settings are encrypted on this
+device. **Recent filters → Clear history** removes the history. Quick Connect
+commands stay out of automatic history.
+
+In **Tile fields**, choose the address, user, port, OS icon, color, favorite
+mark, tags, session count, connection status and last connection time.
+Hover over a card for quick actions or right-click it. With the cards
+focused, use Enter to connect, S for SFTP, N for a new window, F to toggle
+the Favorite tag, C to copy one address and E to edit one host.
+
+### Review changes and duplicates
+
+Select hosts, right-click and choose **Edit properties → Multiple
+properties**. Blank fields stay unchanged. Provide a unique key label
+when changing an SSH key. Hosts using an identity or certificate cannot
+take the key change. Review the old and new values and untick any hosts
+you want to exclude. The result counts updates, skips, conflicts and
+errors. **Undo** applies only to versions that are still current.
+
+**Compare duplicates** in the bookmark menu groups records by address,
+primary protocol, port, username and credential bindings. Choose two
+records in order. The first is kept. Review the differences and masked
+secrets before confirming. Links move to the first record and the second
+record is removed along with its settings and secrets. Cancel to keep both.
+
 ## Working with several hosts
 
 - Ctrl+click and Shift+click select several cards; Enter connects all of
   them, one tab each.
 - **Tiles** / **List** switches the layout; **Sort** orders by name, date
   or by hand (drag the cards while sorting by hand).
-- The right-click menu of a host: **Quick Connect**, **Connect** (via SSH or
-  Telnet; hold Alt to open in a new window), **Add to Workspace**, **Edit
-  Host Details**, **Move to**, **Copy to**, **Duplicate**, **Copy Link**
+- The right-click menu of a host: **Quick Connect**, **Connect** (via SSH, SFTP or
+  Telnet, hold Alt to open in a new window), **Add to Workspace**, **Edit
+  Host Details**, **Move to**, **Copy to**, **Duplicate**, **Copy Link**, **Copy address**
   and **Remove**.
 
 ![The host menu](images/context-menu.png)

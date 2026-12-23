@@ -1,6 +1,7 @@
 package dev.shellpp.android
 
 import android.content.Intent
+import androidx.compose.ui.res.stringResource
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
@@ -216,7 +217,7 @@ fun GroupPicker(title: String, exclude: String?, onDismiss: () -> Unit, onPick: 
             }
         },
         confirmButton = {},
-        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
+        dismissButton = { TextButton(onClick = onDismiss) { Text(stringResource(R.string.cancel)) } },
     )
 }
 

@@ -189,6 +189,8 @@ impl RootView {
     /// Closes kit dialogs and sheets: nothing stays over the lock screens.
     /// Only after the window exists (the kit's root is created after this view).
     fn close_overlays(window: &mut Window, cx: &mut App) {
+        // A tab or card drag can display a private title above the lock screen.
+        cx.stop_active_drag(window);
         if window.has_active_dialog(cx) {
             window.close_all_dialogs(cx);
         }

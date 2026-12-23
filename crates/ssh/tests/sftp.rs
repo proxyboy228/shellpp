@@ -293,6 +293,12 @@ async fn a_recursive_delete_leaves_link_targets_alone(
         .await
         .expect("exec");
     assert_eq!(output.exit_status, Some(0));
+    // A symlink selected directly must not grant access to its target.
+    assert!(matches!(
+        sftp.set_permissions_tree(&format!("{doomed}/link/"), 0o750)
+            .await,
+        Err(SftpError::NotAFile)
+    ));
     // Permissions applied recursively leave the link and its target alone.
     let changed = sftp
         .set_permissions_tree(&doomed, 0o750)
@@ -446,6 +452,210 @@ async fn trees_and_remote_to_remote(
         .await
         .unwrap();
     assert_eq!(std::fs::read_to_string(&check).unwrap(), "file 0");
+}
+
+async fn queued_publication(sftp: &Sftp, dir: &str, local: &Path) {
+    use shellpp_ssh::sftp::options::CopyOptions;
+    let remote = shellpp_ssh::sftp::join(dir, "queued.bin");
+    let source = local.join("queued.bin");
+    let output = local.join("received.bin");
+    let payload = vec![b'a'; shellpp_ssh::sftp::editor::EDIT_LIMIT + 1];
+    std::fs::write(&source, &payload).unwrap();
+    let options = CopyOptions::queued(std::sync::Arc::default());
+    sftp.create_empty(&remote).await.unwrap();
+    // A competing file appeared while the user was not asked to replace it.
+    assert!(
+        sftp.upload_with(&source, &remote, false, &options, &mut |_| {})
+            .await
+            .is_err()
+    );
+    assert_eq!(sftp.stat(&remote).await.unwrap().size, 0);
+    sftp.remove_file(&remote).await.unwrap();
+    let mut changed = payload.clone();
+    changed[0] ^= 1;
+    std::fs::write(&source, &changed).unwrap();
+    assert_eq!(
+        sftp.upload_with(&source, &remote, true, &options, &mut |_| {})
+            .await,
+        Err(SftpError::Changed)
+    );
+    assert!(matches!(sftp.stat(&remote).await, Err(SftpError::NotFound)));
+    std::fs::write(&source, &payload).unwrap();
+    let mut resumed = None;
+    sftp.upload_with(&source, &remote, true, &options, &mut |n| {
+        resumed.get_or_insert(n);
+    })
+    .await
+    .unwrap();
+    assert_eq!(resumed, Some(payload.len() as u64));
+    let preview = sftp.read_document(&remote).await.unwrap();
+    assert!(preview.truncated() && !preview.writable());
+    assert_eq!(preview.bytes().len(), 64 * 1024);
+    let download = options.child();
+    let mut damaged = payload[..100_000].to_vec();
+    damaged[0] ^= 1;
+    let part = download.local_part(&output);
+    std::fs::write(&part, &damaged).unwrap();
+    let download = CopyOptions::recover(std::sync::Arc::default(), download.scratch_id().unwrap());
+    assert_eq!(
+        sftp.download_with(&remote, &output, true, &download, &mut |_| {})
+            .await,
+        Err(SftpError::Changed)
+    );
+    assert_eq!(std::fs::read(&part).unwrap(), damaged);
+    assert!(!output.exists());
+    // Alter a verified prefix after the comparison and before publication.
+    // The source stream and its SHA-256 are both still entirely correct.
+    let download = download.source_identity(Sha256::digest(&payload).into());
+    std::fs::write(&part, &payload[..100_000]).unwrap();
+    let mut changed_after_check = false;
+    let result = sftp
+        .download_with(&remote, &output, true, &download, &mut |n| {
+            use std::io::Write as _;
+            if n == 100_000 {
+                std::fs::OpenOptions::new()
+                    .write(true)
+                    .open(&part)
+                    .unwrap()
+                    .write_all(b"!")
+                    .unwrap();
+                changed_after_check = true;
+            }
+        })
+        .await;
+    assert!(changed_after_check);
+    assert_eq!(result, Err(SftpError::Changed));
+    assert!(!output.exists());
+    std::fs::write(&part, &payload[..100_000]).unwrap();
+    let mut first = None;
+    sftp.download_with(&remote, &output, true, &download, &mut |n| {
+        first.get_or_insert(n);
+    })
+    .await
+    .unwrap();
+    assert_eq!(first, Some(100_000));
+    assert_eq!(std::fs::read(&output).unwrap(), payload);
+    sftp.remove_file(&remote).await.unwrap();
+}
+
+async fn simultaneous_replacements(sftp: &Sftp, dir: &str, local: &Path) {
+    use shellpp_ssh::sftp::options::CopyOptions;
+    let remote = shellpp_ssh::sftp::join(dir, "replacement-race");
+    sftp.create_empty(&remote).await.unwrap();
+    let original = sftp.stat(&remote).await.unwrap();
+    let options = || {
+        CopyOptions::queued(std::sync::Arc::default())
+            .replace(true)
+            .expected((original.size, original.modified))
+    };
+    let (a, b) = (options(), options());
+    let (one, two) = (local.join("one.bin"), local.join("two.bin"));
+    std::fs::write(&one, b"one").unwrap();
+    std::fs::write(&two, b"two").unwrap();
+    let (mut first, mut second) = (|_| {}, |_| {});
+    let result = tokio::join!(
+        sftp.upload_with(&one, &remote, false, &a, &mut first),
+        sftp.upload_with(&two, &remote, false, &b, &mut second),
+    );
+    let (winner, retained, loser) = match result {
+        (Ok(3), Err(SftpError::Changed)) => (b"one", b"two", b),
+        (Err(SftpError::Changed), Ok(3)) => (b"two", b"one", a),
+        other => panic!("expected exactly one confirmed replacement, got {other:?}"),
+    };
+    assert_eq!(sftp.read_document(&remote).await.unwrap().bytes(), winner);
+    // The losing upload keeps its own recoverable part. Check it before
+    // cleaning up so the editor's orphan check sees only its own files.
+    let id = loser.scratch_id().unwrap();
+    let part = shellpp_ssh::sftp::join(dir, &format!(".shellpp-{id:032x}.part"));
+    assert_eq!(sftp.read_document(&part).await.unwrap().bytes(), retained);
+    sftp.remove_file(&part).await.unwrap();
+}
+
+async fn recover_tree(sftp: &Sftp, dir: &str, local: &Path) {
+    use shellpp_ssh::sftp::options::CopyOptions;
+    use shellpp_ssh::transfer::{download_tree_with, upload_tree_with};
+    let source = local.join("directory");
+    let target = local.join("received-tree");
+    std::fs::create_dir(&source).unwrap();
+    std::fs::write(source.join("ready.txt"), b"complete").unwrap();
+    let remote = shellpp_ssh::sftp::join(dir, "resume-tree");
+    let options = CopyOptions::queued(std::sync::Arc::default());
+    upload_tree_with(sftp, &source, &remote, &options, &mut |_| {})
+        .await
+        .unwrap();
+    let resumed = CopyOptions::recover(std::sync::Arc::default(), options.scratch_id().unwrap())
+        .resume_tree();
+    std::fs::write(source.join("next.txt"), b"next").unwrap();
+    upload_tree_with(sftp, &source, &remote, &resumed, &mut |_| {})
+        .await
+        .unwrap();
+    std::fs::create_dir(&target).unwrap();
+    std::fs::write(target.join("ready.txt"), b"complete").unwrap();
+    download_tree_with(sftp, &remote, &target, &resumed, &mut |_| {})
+        .await
+        .unwrap();
+    assert_eq!(std::fs::read(target.join("next.txt")).unwrap(), b"next");
+    std::fs::write(target.join("ready.txt"), b"replaced").unwrap();
+    assert_eq!(
+        download_tree_with(sftp, &remote, &target, &resumed, &mut |_| {}).await,
+        Err(SftpError::Changed)
+    );
+    assert_eq!(
+        std::fs::read(target.join("ready.txt")).unwrap(),
+        b"replaced"
+    );
+    std::fs::write(source.join("ready.txt"), b"replaced").unwrap();
+    assert_eq!(
+        upload_tree_with(sftp, &source, &remote, &resumed, &mut |_| {}).await,
+        Err(SftpError::Changed)
+    );
+}
+
+async fn in_memory_edits(sftp: &Sftp, dir: &str) {
+    use shellpp_ssh::sftp::editor::{EDIT_LIMIT, EditError};
+    let path = shellpp_ssh::sftp::join(dir, "inline editor.ini");
+    sftp.create_empty(&path).await.unwrap();
+    let original = sftp.read_document(&path).await.unwrap();
+    assert!(original.bytes().is_empty());
+    assert!(original.writable());
+    let first = sftp
+        .save_document(&path, &original, b"a=1\r\n")
+        .await
+        .unwrap();
+    assert!(sftp.create_empty(&path).await.is_err());
+    let (second, backup) = sftp
+        .save_document_with_backup(&path, &first, b"a=2\r\n", true)
+        .await
+        .unwrap();
+    let previous = shellpp_ssh::sftp::join(dir, &backup.unwrap());
+    assert_eq!(sftp.read_document(&previous).await.unwrap(), first);
+    sftp.remove_file(&previous).await.unwrap();
+    assert!(matches!(
+        sftp.save_document(&path, &first, b"lost").await,
+        Err(EditError::Conflict)
+    ));
+    assert!(matches!(
+        sftp.save_document(&path, &second, &vec![0; EDIT_LIMIT + 1])
+            .await,
+        Err(EditError::TooLarge)
+    ));
+    assert_eq!(sftp.read_document(&path).await.unwrap().bytes(), b"a=2\r\n");
+    sftp.set_permissions(&path, 0o400).await.unwrap();
+    assert!(!sftp.read_document(&path).await.unwrap().writable());
+    assert!(matches!(
+        sftp.save_document(&path, &second, b"overwrite").await,
+        Err(EditError::Conflict)
+    ));
+    assert_eq!(sftp.read_document(&path).await.unwrap().bytes(), b"a=2\r\n");
+    sftp.remove_file(&path).await.unwrap();
+    assert!(
+        !sftp
+            .list(dir)
+            .await
+            .unwrap()
+            .iter()
+            .any(|e| e.name.starts_with(".shellpp-"))
+    );
 }
 
 /// Open / Open with (D49): a copy in a folder of its own, saved changes
@@ -631,6 +841,10 @@ async fn sftp_against_openssh() {
     let other = second.open_sftp().await.expect("second sftp");
     trees_and_remote_to_remote(&connection, &sftp, &other, &dir, local.path()).await;
     open_with_round_trip(&sftp, &dir, local.path()).await;
+    queued_publication(&sftp, &dir, local.path()).await;
+    simultaneous_replacements(&sftp, &dir, local.path()).await;
+    recover_tree(&sftp, &dir, local.path()).await;
+    in_memory_edits(&sftp, &dir).await;
     other.close().await;
     second.disconnect().await;
     sftp.close().await;
@@ -722,4 +936,182 @@ async fn sftp_speed() {
     eprintln!("bench: sftp upload {up:.1} MB/s, download {down:.1} MB/s ({mb:.0} MB)");
     sftp.remove_tree(&dir).await.unwrap();
     connection.disconnect().await;
+}
+
+/// Explicit stress run on the disposable OpenSSH fixture only.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "requires a disposable OpenSSH container and 3 GiB of scratch space"]
+#[allow(clippy::print_stderr)]
+async fn sftp_scale() {
+    use futures::StreamExt as _;
+    use std::io::{Read as _, Write as _};
+    use std::time::Instant;
+    assert!(provider() == Provider::OpenSsh);
+    let server = OpenSshServer::start().expect("OpenSSH fixture");
+    let connection = key_connection(&server).await;
+    let sftp = connection.open_sftp().await.unwrap();
+    let dir = scratch(&sftp).await;
+    let local = tempfile::tempdir().unwrap();
+    let source = local.path().join("source");
+    let back = local.path().join("back");
+    let block = random_bytes(1024 * 1024);
+    for mb in [100, 1024] {
+        let remote = shellpp_ssh::sftp::join(&dir, &format!("{mb}.bin"));
+        let mut file = std::fs::File::create(&source).unwrap();
+        for _ in 0..mb {
+            file.write_all(&block).unwrap();
+        }
+        drop(file);
+        let start = Instant::now();
+        sftp.upload(&source, &remote, false, &mut |_| {})
+            .await
+            .unwrap();
+        let up = start.elapsed();
+        let start = Instant::now();
+        sftp.download(&remote, &back, false, &mut |_| {})
+            .await
+            .unwrap();
+        eprintln!(
+            "scale {mb} MiB upload {up:?} download {:?}",
+            start.elapsed()
+        );
+        let mut file = std::fs::File::open(&back).unwrap();
+        assert_eq!(file.metadata().unwrap().len(), mb * 1024 * 1024);
+        let mut buf = vec![0; block.len()];
+        for _ in 0..mb {
+            file.read_exact(&mut buf).unwrap();
+            assert!(block == buf);
+        }
+        drop(file);
+        std::fs::remove_file(&back).unwrap();
+    }
+    std::fs::write(&source, b"small").unwrap();
+    let tree = shellpp_ssh::sftp::join(&dir, "small");
+    sftp.create_dir(&tree).await.unwrap();
+    for (range, parallel) in [(0..10000, 4), (10000..50000, 8)] {
+        let count = range.end;
+        let start = Instant::now();
+        futures::stream::iter(range)
+            .for_each_concurrent(parallel, |index| {
+                let remote = shellpp_ssh::sftp::join(&tree, &format!("file-{index}"));
+                let source = &source;
+                let sftp = &sftp;
+                async move {
+                    sftp.upload(source, &remote, false, &mut |_| {})
+                        .await
+                        .unwrap();
+                }
+            })
+            .await;
+        eprintln!(
+            "scale total={count} parallel={parallel} upload {:?}",
+            start.elapsed()
+        );
+        let start = Instant::now();
+        assert_eq!(sftp.list(&tree).await.unwrap().len(), count);
+        eprintln!("scale list {count} {:?}", start.elapsed());
+    }
+    sftp.remove_tree(&dir).await.unwrap();
+    connection.disconnect().await;
+}
+
+/// Force a fresh client and a fresh CopyOptions at every cut. This exercises
+/// the transport and persisted identifiers independently of the desktop UI.
+#[tokio::test(flavor = "multi_thread", worker_threads = 3)]
+#[ignore = "isolated OpenSSH, disconnects every session, requires 3 GiB scratch"]
+#[allow(clippy::print_stderr)]
+async fn resume_gib_at_three_checkpoints() {
+    use shellpp_ssh::sftp::options::CopyOptions;
+    use std::{
+        io::Write as _,
+        sync::{
+            Arc,
+            atomic::{AtomicBool, Ordering},
+        },
+    };
+    assert!(provider() == Provider::OpenSsh);
+    let server = OpenSshServer::start().expect("disposable fixture");
+    let connection = key_connection(&server).await;
+    let sftp = connection.open_sftp().await.unwrap();
+    let dir = scratch(&sftp).await;
+    let remote = shellpp_ssh::sftp::join(&dir, "checkpoints.bin");
+    let local = tempfile::tempdir().unwrap();
+    let source = local.path().join("input.bin");
+    let target = local.path().join("output.bin");
+    let mut file = std::fs::File::create(&source).unwrap();
+    let mut block = random_bytes(1024 * 1024);
+    for index in 0u64..1024 {
+        block[..8].copy_from_slice(&index.to_le_bytes());
+        file.write_all(&block).unwrap();
+    }
+    drop(file);
+    let identity: [u8; 32] = sha256_file(&source).try_into().unwrap();
+    let expected_key = sftp.server_fingerprint().expect("verified fixture");
+    connection.disconnect().await;
+    for upload in [true, false] {
+        let id = CopyOptions::queued(Arc::default()).scratch_id().unwrap();
+        let mut last_cut = 0;
+        for percent in [10u64, 50, 95, 100] {
+            let client = key_connection(&server).await;
+            let channel = client.open_sftp().await.unwrap();
+            assert_eq!(channel.server_fingerprint().as_ref(), Some(&expected_key));
+            let options = CopyOptions::recover(Arc::default(), id).source_identity(identity);
+            let stop = (1u64 << 30) * percent / 100;
+            let (tx, rx) = tokio::sync::oneshot::channel::<()>();
+            let done = Arc::new(AtomicBool::new(false));
+            let signal = done.clone();
+            let drop_now = server.connection_dropper();
+            let dropper = tokio::spawn(async move {
+                if rx.await.is_ok() {
+                    tokio::task::spawn_blocking(drop_now).await.unwrap();
+                    signal.store(true, Ordering::SeqCst);
+                }
+            });
+            let mut first = None;
+            let result = {
+                let mut tx = Some(tx);
+                let mut progress = |n| {
+                    first.get_or_insert(n);
+                    if percent < 100
+                        && n >= stop
+                        && let Some(tx) = tx.take()
+                    {
+                        tx.send(()).unwrap();
+                        let start = std::time::Instant::now();
+                        while !done.load(Ordering::SeqCst) && start.elapsed().as_secs() < 30 {
+                            std::thread::sleep(std::time::Duration::from_millis(10));
+                        }
+                    }
+                };
+                if upload {
+                    channel
+                        .upload_with(&source, &remote, true, &options, &mut progress)
+                        .await
+                } else {
+                    channel
+                        .download_with(&remote, &target, true, &options, &mut progress)
+                        .await
+                }
+            };
+            dropper.await.unwrap();
+            eprintln!("upload={upload} checkpoint={percent}% resumed at {first:?}");
+            assert!(first.unwrap() >= last_cut);
+            if percent == 100 {
+                result.unwrap();
+            } else {
+                assert!(done.load(Ordering::SeqCst) && result.is_err());
+                last_cut = stop;
+            }
+        }
+    }
+    assert_eq!(sha256_file(&target), identity);
+    let client = key_connection(&server).await;
+    client
+        .open_sftp()
+        .await
+        .unwrap()
+        .remove_tree(&dir)
+        .await
+        .unwrap();
+    client.disconnect().await;
 }

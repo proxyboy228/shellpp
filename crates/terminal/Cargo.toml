@@ -14,9 +14,14 @@ publish.workspace = true
 # scripts\verify.ps1). Drawing and input stay with each client
 # (apps/desktop/src/terminal: render, view, input, mouse); the colors of a
 # theme come in as plain RGB (`colors::PaletteColors`).
+[features]
+# Optional parser timing for the desktop's developer tools.
+bench = []
+
 [dependencies]
 shellpp-core.workspace = true
 alacritty_terminal.workspace = true
+regex.workspace = true
 unicode-width.workspace = true
 async-channel.workspace = true
 zeroize.workspace = true

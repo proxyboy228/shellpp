@@ -341,6 +341,29 @@ fn a_run_asks_values_confirms_and_shows_results(cx: &mut TestAppContext) {
     });
     ui.click(cx, format!("snippet-result-{web}"));
     assert!(ui.visible(cx, format!("snippet-output-{web}")));
+    ui.click(cx, "snippet-failed-only");
+    assert!(!ui.visible(cx, format!("snippet-result-{web}")));
+    assert!(ui.visible(cx, format!("snippet-result-{db}")));
+    ui.click(cx, "snippet-retry");
+    assert!(ui.visible(cx, "snippet-confirm"));
+    ui.click(cx, "snippet-confirm-run");
+    assert!(ui.visible(cx, "snippet-variables-form"));
+    ui.type_into(cx, "snippet-variable-path", "/tmp");
+    ui.click(cx, "snippet-variables-run");
+    let retry = ui
+        .screen
+        .read_with(cx, |screen, _| screen.results().cloned())
+        .unwrap();
+    retry.read_with(cx, |results, _| {
+        assert_eq!(results.rows().len(), 1);
+        assert_eq!(results.rows()[0].title, "DB");
+    });
+    retry.update(cx, |results, cx| {
+        results.show_row(0, RunState::Stopped, false, cx)
+    });
+    ui.frame(cx, |_, _| {});
+    assert!(retry.read_with(cx, |results, _| results.finished()));
+    assert!(!ui.visible(cx, "snippet-retry"));
     ui.click(cx, "snippet-results-close");
     assert!(!ui.visible(cx, "snippet-results"));
     ui.finish(cx);

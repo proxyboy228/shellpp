@@ -63,18 +63,21 @@ pub fn date_lines(entry: &ConnectionLogView) -> (String, String) {
     };
     let begun = crate::dates::time(start);
     let times = match &entry.ended_at {
-        _ if entry.is_active() => format!("{begun} – {}", strings::NOW),
+        _ if entry.is_active() => format!("{begun} – {}", crate::language::label(strings::NOW)),
         Some(ended) => match crate::dates::parse(ended) {
             Some(end) => {
                 let finished = crate::dates::time(end);
                 match crate::dates::days_apart(start, end) {
                     0 => format!("{begun} – {finished}"),
-                    days => format!("{begun} – {finished} (+{days}d)"),
+                    days => format!(
+                        "{begun} – {finished} (+{days}{})",
+                        crate::language::tr("d", " дн.")
+                    ),
                 }
             }
-            None => format!("{begun} – {}", strings::UNKNOWN_END),
+            None => format!("{begun} – {}", crate::language::label(strings::UNKNOWN_END)),
         },
-        None => format!("{begun} – {}", strings::UNKNOWN_END),
+        None => format!("{begun} – {}", crate::language::label(strings::UNKNOWN_END)),
     };
     (crate::dates::date(start), times)
 }
@@ -97,11 +100,11 @@ pub fn date_tooltip(entry: &ConnectionLogView) -> Option<String> {
 /// How the session ended, in words.
 pub fn end_text(entry: &ConnectionLogView) -> String {
     match entry.end_reason.as_deref() {
-        _ if entry.is_active() => strings::ACTIVE.to_owned(),
-        Some("closed") => strings::END_CLOSED.to_owned(),
+        _ if entry.is_active() => crate::language::label(strings::ACTIVE).to_owned(),
+        Some("closed") => crate::language::label(strings::END_CLOSED).to_owned(),
         Some("exit_status") => strings::end_exit(entry.exit_status),
-        Some("dropped") => strings::END_DROPPED.to_owned(),
-        _ => strings::END_UNKNOWN.to_owned(),
+        Some("dropped") => crate::language::label(strings::END_DROPPED).to_owned(),
+        _ => crate::language::label(strings::END_UNKNOWN).to_owned(),
     }
 }
 
@@ -297,13 +300,23 @@ impl LogsScreen {
                     screen.viewer = Some(viewer.downgrade());
                     recording::open(viewer, window, cx);
                 }
-                Ok(None) => crate::shell::show_toast(strings::NOT_RECORDED, window, cx),
-                Err(shellpp_core::error::CoreError::NotFound) => {
-                    crate::shell::show_toast(strings::RECORDING_ELSEWHERE, window, cx)
-                }
+                Ok(None) => crate::shell::show_toast(
+                    crate::language::label(strings::NOT_RECORDED),
+                    window,
+                    cx,
+                ),
+                Err(shellpp_core::error::CoreError::NotFound) => crate::shell::show_toast(
+                    crate::language::label(strings::RECORDING_ELSEWHERE),
+                    window,
+                    cx,
+                ),
                 Err(error) => {
                     tracing::warn!(code = error.code(), "recording not opened");
-                    crate::shell::show_toast(strings::RECORDING_FAILED, window, cx);
+                    crate::shell::show_toast(
+                        crate::language::label(strings::RECORDING_FAILED),
+                        window,
+                        cx,
+                    );
                 }
             });
         })
@@ -330,7 +343,7 @@ impl LogsScreen {
             }
             Err(error) => {
                 tracing::warn!(code = error.code(), "log entry bookmark not saved");
-                crate::shell::show_toast(strings::SAVE_FAILED, window, cx);
+                crate::shell::show_toast(crate::language::label(strings::SAVE_FAILED), window, cx);
             }
         }
     }
@@ -347,16 +360,16 @@ impl LogsScreen {
                 .child(text)
         };
         let sort = ControlButton::new("log-sort", ControlKind::Ghost)
-            .label(strings::DATE)
+            .label(crate::language::label(strings::DATE))
             .trailing_icon(if self.newest_first {
                 Lucide::ArrowDown
             } else {
                 Lucide::ArrowUp
             })
             .tooltip(if self.newest_first {
-                strings::SORT_NEWEST
+                crate::language::label(strings::SORT_NEWEST)
             } else {
-                strings::SORT_OLDEST
+                crate::language::label(strings::SORT_OLDEST)
             })
             .height(metrics::rpx(28.))
             .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.toggle_sort(cx)));
@@ -367,9 +380,9 @@ impl LogsScreen {
                 Lucide::Bookmark
             })
             .tooltip(if self.saved_only {
-                strings::SAVED_ALL
+                crate::language::label(strings::SAVED_ALL)
             } else {
-                strings::SAVED_ONLY
+                crate::language::label(strings::SAVED_ONLY)
             })
             .height(metrics::rpx(28.))
             .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.toggle_saved_only(cx)));
@@ -377,7 +390,7 @@ impl LogsScreen {
             .id("log-header")
             .test_support()
             .w_full()
-            .h(metrics::HEIGHT_ROW)
+            .h(crate::theme::list_height(metrics::HEIGHT_ROW, cx))
             .px(metrics::SPACE_2)
             .gap(metrics::SPACE_3)
             .items_center()
@@ -390,8 +403,16 @@ impl LogsScreen {
                     .w(DATE_COLUMN)
                     .child(div().ml(-metrics::SPACE_3).child(sort)),
             )
-            .child(cell(strings::USER).flex_none().w(USER_COLUMN))
-            .child(cell(strings::HOST).flex_1().min_w_0())
+            .child(
+                cell(crate::language::label(strings::USER))
+                    .flex_none()
+                    .w(USER_COLUMN),
+            )
+            .child(
+                cell(crate::language::label(strings::HOST))
+                    .flex_1()
+                    .min_w_0(),
+            )
             .child(
                 h_flex()
                     .flex_none()
@@ -461,9 +482,9 @@ impl LogsScreen {
                 v_flex().flex_none().w(USER_COLUMN).child(
                     div().truncate().text_size(metrics::FONT_SIZE_BODY).child(
                         if entry.this_device {
-                            strings::THIS_DEVICE
+                            crate::language::label(strings::THIS_DEVICE)
                         } else {
-                            strings::OTHER_DEVICE
+                            crate::language::label(strings::OTHER_DEVICE)
                         },
                     ),
                 ),
@@ -501,9 +522,9 @@ impl LogsScreen {
                         })
                         .selected(entry.saved)
                         .tooltip(if entry.saved {
-                            strings::UNSAVE
+                            crate::language::label(strings::UNSAVE)
                         } else {
-                            strings::SAVE
+                            crate::language::label(strings::SAVE)
                         })
                         .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
                             cx.stop_propagation();
@@ -522,9 +543,11 @@ impl LogsScreen {
         let entry = self.selected_entry()?.clone();
         let theme = cx.theme();
         let screen = cx.entity().downgrade();
-        let header = DetailsHeader::new(strings::PANEL_TITLE).on_collapse(move |_, _, cx| {
-            let _ = screen.update(cx, |screen, cx| screen.select(None, cx));
-        });
+        let header = DetailsHeader::new(crate::language::label(strings::PANEL_TITLE)).on_collapse(
+            move |_, _, cx| {
+                let _ = screen.update(cx, |screen, cx| screen.select(None, cx));
+            },
+        );
         let row = |id: &'static str, label: &'static str, value: String| {
             v_flex()
                 .id(id)
@@ -537,9 +560,9 @@ impl LogsScreen {
         let ended = entry.ended_at.as_deref().map_or_else(
             || {
                 if entry.is_active() {
-                    strings::NOW.to_owned()
+                    crate::language::label(strings::NOW).to_owned()
                 } else {
-                    strings::UNKNOWN_END.to_owned()
+                    crate::language::label(strings::UNKNOWN_END).to_owned()
                 }
             },
             crate::dates::timestamp_text,
@@ -547,30 +570,44 @@ impl LogsScreen {
         let block = widgets::block("log-panel-block", None, cx)
             .child(row(
                 "log-panel-host",
-                strings::FIELD_HOST,
+                crate::language::label(strings::FIELD_HOST),
                 entry.title.clone(),
             ))
             .child(row(
                 "log-panel-address",
-                strings::FIELD_ADDRESS,
+                crate::language::label(strings::FIELD_ADDRESS),
                 format!("{}:{}", entry.address, entry.port),
             ))
             .when_some(entry.username.clone(), |this, user| {
-                this.child(row("log-panel-user", strings::FIELD_USER, user))
+                this.child(row(
+                    "log-panel-user",
+                    crate::language::label(strings::FIELD_USER),
+                    user,
+                ))
             })
             .child(row(
                 "log-panel-protocol",
-                strings::FIELD_PROTOCOL,
+                crate::language::label(strings::FIELD_PROTOCOL),
                 entry.protocol.to_uppercase(),
             ))
             .child(
-                row("log-panel-started", strings::FIELD_STARTED, started).when_some(
+                row(
+                    "log-panel-started",
+                    crate::language::label(strings::FIELD_STARTED),
+                    started,
+                )
+                .when_some(
                     crate::dates::timestamp_tooltip(&entry.started_at),
                     |this, utc| this.tooltip(crate::dates::utc_tooltip(utc)),
                 ),
             )
             .child(
-                row("log-panel-ended", strings::FIELD_ENDED, ended).when_some(
+                row(
+                    "log-panel-ended",
+                    crate::language::label(strings::FIELD_ENDED),
+                    ended,
+                )
+                .when_some(
                     entry
                         .ended_at
                         .as_deref()
@@ -578,14 +615,18 @@ impl LogsScreen {
                     |this, utc| this.tooltip(crate::dates::utc_tooltip(utc)),
                 ),
             )
-            .child(row("log-panel-end", strings::FIELD_END, end_text(&entry)))
+            .child(row(
+                "log-panel-end",
+                crate::language::label(strings::FIELD_END),
+                end_text(&entry),
+            ))
             .child(row(
                 "log-panel-device",
-                strings::FIELD_DEVICE,
+                crate::language::label(strings::FIELD_DEVICE),
                 if entry.this_device {
-                    strings::THIS_DEVICE
+                    crate::language::label(strings::THIS_DEVICE)
                 } else {
-                    strings::OTHER_DEVICE
+                    crate::language::label(strings::OTHER_DEVICE)
                 }
                 .to_owned(),
             ));
@@ -595,14 +636,17 @@ impl LogsScreen {
                 .id("log-panel-recording")
                 .test_support()
                 .gap(metrics::SPACE_2)
-                .child(widgets::caption(strings::RECORDED, cx))
+                .child(widgets::caption(
+                    crate::language::label(strings::RECORDED),
+                    cx,
+                ))
                 .child(
                     h_flex().child(
                         crate::hosts::controls::ControlButton::new(
                             "log-open-recording",
                             crate::hosts::controls::ControlKind::Neutral,
                         )
-                        .label(strings::OPEN_RECORDING)
+                        .label(crate::language::label(strings::OPEN_RECORDING))
                         .on_click(cx.listener(
                             |this, _: &gpui::ClickEvent, window, cx| {
                                 this.open_recording(window, cx)
@@ -612,7 +656,7 @@ impl LogsScreen {
                 )
                 .into_any_element()
         } else {
-            widgets::caption(strings::NOT_RECORDED, cx).into_any_element()
+            widgets::caption(crate::language::label(strings::NOT_RECORDED), cx).into_any_element()
         };
         // Too narrow for the panel beside the log (175 and 200 %, D100): it
         // covers the log's right, with a shadow.
@@ -662,11 +706,14 @@ impl Render for LogsScreen {
         let theme = cx.theme();
         let empty = (rows.is_empty() && self.loading.is_none()).then(|| {
             let (title, body) = if self.failed {
-                (strings::LOAD_FAILED, None)
+                (crate::language::label(strings::LOAD_FAILED), None)
             } else if self.saved_only && !self.entries.is_empty() {
-                (strings::NO_SAVED, None)
+                (crate::language::label(strings::NO_SAVED), None)
             } else {
-                (strings::EMPTY_TITLE, Some(strings::EMPTY_BODY))
+                (
+                    crate::language::label(strings::EMPTY_TITLE),
+                    Some(crate::language::label(strings::EMPTY_BODY)),
+                )
             };
             v_flex()
                 .id("log-empty")

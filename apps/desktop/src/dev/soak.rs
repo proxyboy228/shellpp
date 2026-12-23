@@ -79,8 +79,13 @@ pub async fn run(
         return Err("the soak target is a saved host".to_owned());
     };
     let shell = main_shell(cx, root, host).await?;
-    let mut handles = Vec::with_capacity(TABS);
-    for _ in 0..TABS {
+    let tabs = std::env::var("SHELLPP_SOAK_TABS")
+        .ok()
+        .and_then(|n| n.parse::<usize>().ok())
+        .filter(|n| (HTOP_TABS..=50).contains(n))
+        .unwrap_or(TABS);
+    let mut handles = Vec::with_capacity(tabs);
+    for _ in 0..tabs {
         let (_, pane) = open_host_tab(cx, window, &shell, host, fingerprints).await?;
         wait_settled(cx, &pane).await?;
         let handle = cx
@@ -92,7 +97,7 @@ pub async fn run(
             .ok_or("a tab has no terminal")?;
         handles.push(handle);
     }
-    say(&format!("soak tabs {TABS}"));
+    say(&format!("soak tabs {tabs}"));
 
     let stop = Arc::new(AtomicBool::new(false));
     let counts = Arc::new(Counts::default());
@@ -131,7 +136,7 @@ pub async fn run(
             if !tabs_load {
                 break;
             }
-            if index >= TABS - HTOP_TABS {
+            if index >= tabs - HTOP_TABS {
                 type_line(handle, "htop -d 10");
             } else {
                 type_line(handle, "while :; do seq 1 20000; sleep 1; done");
@@ -377,8 +382,21 @@ fn http_thread(
                     };
                     counter.fetch_add(1, Ordering::Relaxed);
                 }
-                _ => {
-                    counts.http_failed.fetch_add(1, Ordering::Relaxed);
+                result => {
+                    let count = counts.http_failed.fetch_add(1, Ordering::Relaxed) + 1;
+                    // Bound the log for an extended outage. Never include a
+                    // response, endpoint or OS error message in diagnostics.
+                    if count <= 10 || count.is_power_of_two() {
+                        let path = match route {
+                            Route::Direct(_) => "local",
+                            Route::Socks(_) => "socks",
+                        };
+                        let reason = match result {
+                            Ok(n) => format!("short response ({n} bytes including headers)"),
+                            Err(e) => format!("{:?}", e.kind()),
+                        };
+                        say(&format!("soak HTTP failure #{count} via {path}: {reason}"));
+                    }
                     std::thread::sleep(Duration::from_secs(1));
                 }
             }

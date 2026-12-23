@@ -92,6 +92,8 @@ impl Picker {
                 NewTabEvent::Dismissed => Choice::Dismiss,
                 // The pane picker lists no open tabs and has no Restore.
                 NewTabEvent::ActivateTab { .. }
+                | NewTabEvent::RunSnippet(..)
+                | NewTabEvent::Command(_)
                 | NewTabEvent::Restore
                 | NewTabEvent::CreateWorkspace
                 | NewTabEvent::OpenWorkspace(_)

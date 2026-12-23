@@ -21,7 +21,7 @@ pub fn normal(cx: &App) -> Duration {
 }
 
 fn reduced(duration: Duration, cx: &App) -> Duration {
-    if cx.reduce_motion() {
+    if disabled(cx) || cx.reduce_motion() {
         Duration::ZERO
     } else {
         duration
@@ -35,12 +35,25 @@ pub fn ease_out(t: f32) -> f32 {
     1. - (1. - t) * (1. - t)
 }
 
+struct Disabled(bool);
+impl gpui::Global for Disabled {}
+pub(crate) fn disabled(cx: &App) -> bool {
+    cx.try_global::<Disabled>().is_some_and(|v| v.0)
+}
+pub(crate) fn set_disabled(value: bool, cx: &mut App) {
+    if value != disabled(cx) {
+        cx.set_global(Disabled(value));
+        install(cx);
+        cx.refresh_windows();
+    }
+}
 /// Sets gpui-kit's motion tokens (used by kit menus, popovers, switches) to
 /// the design-system durations.
 pub(super) fn install(cx: &mut App) {
+    let off = disabled(cx);
     gpui_kit::component::Theme::update(cx, |theme| {
-        theme.motion.duration_fast = DURATION_FAST;
-        theme.motion.duration_normal = DURATION_NORMAL;
+        theme.motion.duration_fast = if off { Duration::ZERO } else { DURATION_FAST };
+        theme.motion.duration_normal = if off { Duration::ZERO } else { DURATION_NORMAL };
     });
 }
 

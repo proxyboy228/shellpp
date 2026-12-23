@@ -31,15 +31,16 @@ pub fn open_in_new_window(
     cx: &mut App,
     then: impl FnOnce(&mut Shell, &mut Window, &mut Context<Shell>) + 'static,
 ) {
-    open_in_new_window_at(state, from, 1, cx, then);
+    open_in_new_window_at(state, from, 1, None, cx, then);
 }
 
-/// [`open_in_new_window`] placed `step` offsets away from `from` (Restore
-/// opens its windows as a cascade).
+/// Restore uses each window's saved placement when available. Older
+/// sessions fall back to a cascade.
 pub fn open_in_new_window_at(
     state: Entity<AppState>,
     from: &Window,
     step: usize,
+    saved: Option<WindowBounds>,
     cx: &mut App,
     then: impl FnOnce(&mut Shell, &mut Window, &mut Context<Shell>) + 'static,
 ) {
@@ -48,7 +49,7 @@ pub fn open_in_new_window_at(
     let bounds = Bounds::new(from.origin + point(offset, offset), from.size);
     cx.defer(move |cx| {
         let mut options = crate::app::main_window_options(cx);
-        options.window_bounds = Some(WindowBounds::Windowed(bounds));
+        options.window_bounds = Some(saved.unwrap_or(WindowBounds::Windowed(bounds)));
         let (handle, root) = match crate::app::open_window_with(state, options, cx) {
             Ok(opened) => opened,
             Err(_) => {
@@ -70,10 +71,15 @@ pub fn open_in_new_window_at(
 /// last window saves the open tabs for Restore (UI 6), then the details
 /// panel's pending edit is saved and the window's sessions end.
 pub(super) fn before_close(shell: &Entity<Shell>, cx: &mut App) {
-    if all_shells(cx).len() <= 1 {
-        let state = shell.read(cx).state.clone();
-        restore::save_last_session(&state, None, cx);
+    let state = shell.read(cx).state.clone();
+    if all_shells(cx).len() > 1 {
+        // The entity may outlive its window. Remove it before the checkpoint
+        // so neither this save nor the next timer resurrects closed tabs.
+        cx.global_mut::<super::ShellRegistry>()
+            .0
+            .retain(|(_, entry)| entry.upgrade().is_some_and(|other| other != *shell));
     }
+    restore::save_last_session(&state, None, cx);
     shell.update(cx, |shell, cx| {
         shell.flush_panel(cx);
         shell.shutdown_sessions(cx);

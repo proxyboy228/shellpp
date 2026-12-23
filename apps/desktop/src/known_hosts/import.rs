@@ -72,22 +72,24 @@ fn expand_home(text: &str) -> PathBuf {
 /// Reads a known_hosts file of at most 16 MiB.
 fn read_file(path: &Path) -> Result<Vec<u8>, &'static str> {
     let file = std::fs::File::open(path).map_err(|error| match error.kind() {
-        std::io::ErrorKind::NotFound => strings::FILE_NOT_FOUND,
-        _ => strings::FILE_UNREADABLE,
+        std::io::ErrorKind::NotFound => crate::language::label(strings::FILE_NOT_FOUND),
+        _ => crate::language::label(strings::FILE_UNREADABLE),
     })?;
-    let metadata = file.metadata().map_err(|_| strings::FILE_UNREADABLE)?;
+    let metadata = file
+        .metadata()
+        .map_err(|_| crate::language::label(strings::FILE_UNREADABLE))?;
     if !metadata.is_file() {
-        return Err(strings::FILE_UNREADABLE);
+        return Err(crate::language::label(strings::FILE_UNREADABLE));
     }
     if metadata.len() > MAX_IMPORT_BYTES as u64 {
-        return Err(strings::FILE_TOO_LARGE);
+        return Err(crate::language::label(strings::FILE_TOO_LARGE));
     }
     let mut bytes = Vec::new();
     file.take(MAX_IMPORT_BYTES as u64 + 1)
         .read_to_end(&mut bytes)
-        .map_err(|_| strings::FILE_UNREADABLE)?;
+        .map_err(|_| crate::language::label(strings::FILE_UNREADABLE))?;
     if bytes.len() > MAX_IMPORT_BYTES {
-        return Err(strings::FILE_TOO_LARGE);
+        return Err(crate::language::label(strings::FILE_TOO_LARGE));
     }
     Ok(bytes)
 }
@@ -171,7 +173,7 @@ impl ImportDialog {
         let text = self.path_text(cx).trim().to_owned();
         if text.is_empty() {
             self.step = ImportStep::File {
-                error: Some(strings::FILE_MISSING),
+                error: Some(crate::language::label(strings::FILE_MISSING)),
             };
             cx.notify();
             return;
@@ -186,10 +188,10 @@ impl ImportDialog {
             let bytes = read_file(&path)?;
             core.known_hosts_import(&bytes)
                 .map_err(|error| match error {
-                    CoreError::Validation(_) => strings::FILE_TOO_LARGE,
+                    CoreError::Validation(_) => crate::language::label(strings::FILE_TOO_LARGE),
                     other => {
                         tracing::warn!(code = other.code(), "known_hosts import failed");
-                        strings::IMPORT_FAILED
+                        crate::language::label(strings::IMPORT_FAILED)
                     }
                 })
         });
@@ -240,22 +242,22 @@ impl ImportDialog {
             .gap(metrics::SPACE_1)
             .child(row(
                 "kh-import-imported",
-                strings::SUMMARY_IMPORTED,
+                crate::language::label(strings::SUMMARY_IMPORTED),
                 summary.imported,
             ))
             .child(row(
                 "kh-import-duplicates",
-                strings::SUMMARY_DUPLICATES,
+                crate::language::label(strings::SUMMARY_DUPLICATES),
                 summary.duplicates,
             ))
             .child(row(
                 "kh-import-skipped",
-                strings::SUMMARY_SKIPPED,
+                crate::language::label(strings::SUMMARY_SKIPPED),
                 summary.skipped,
             ))
             .child(row(
                 "kh-import-invalid",
-                strings::SUMMARY_INVALID,
+                crate::language::label(strings::SUMMARY_INVALID),
                 summary.invalid,
             ))
     }
@@ -270,7 +272,7 @@ impl Render for ImportDialog {
                 .w_full()
                 .gap(metrics::SPACE_3)
                 .child(widgets::field(
-                    strings::IMPORT_FILE,
+                    crate::language::label(strings::IMPORT_FILE),
                     h_flex()
                         .w_full()
                         .gap(metrics::SPACE_2)
@@ -283,7 +285,7 @@ impl Render for ImportDialog {
                         )))
                         .child(
                             ControlButton::new("kh-import-browse", ControlKind::Neutral)
-                                .label(strings::IMPORT_BROWSE)
+                                .label(crate::language::label(strings::IMPORT_BROWSE))
                                 .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
                                     this.browse(window, cx)
                                 })),
@@ -295,7 +297,7 @@ impl Render for ImportDialog {
                     div()
                         .text_size(metrics::FONT_SIZE_CAPTION)
                         .text_color(theme.muted_foreground)
-                        .child(strings::IMPORT_HINT),
+                        .child(crate::language::label(strings::IMPORT_HINT)),
                 )
                 .into_any_element(),
             ImportStep::Running => div()
@@ -303,7 +305,7 @@ impl Render for ImportDialog {
                 .test_support()
                 .text_size(metrics::FONT_SIZE_BODY)
                 .text_color(theme.muted_foreground)
-                .child(strings::IMPORT_RUNNING)
+                .child(crate::language::label(strings::IMPORT_RUNNING))
                 .into_any_element(),
         };
         div()
@@ -322,22 +324,22 @@ fn footer(dialog: &Entity<ImportDialog>, cx: &App) -> impl IntoElement {
     match step {
         ImportStep::Summary(_) => row.child(
             ControlButton::new("kh-import-close", ControlKind::Accent)
-                .label(strings::CLOSE)
+                .label(crate::language::label(strings::CLOSE))
                 .on_click(|_, window, cx| window.close_dialog(cx)),
         ),
         ImportStep::File { .. } | ImportStep::Running => {
             let running = step == ImportStep::Running;
             row.child(
                 ControlButton::new("kh-import-cancel", ControlKind::Neutral)
-                    .label(strings::CANCEL)
+                    .label(crate::language::label(strings::CANCEL))
                     .on_click(|_, window, cx| window.close_dialog(cx)),
             )
             .child(
                 ControlButton::new("kh-import-run", ControlKind::Accent)
                     .label(if running {
-                        strings::IMPORT_RUNNING
+                        crate::language::label(strings::IMPORT_RUNNING)
                     } else {
-                        strings::IMPORT_RUN
+                        crate::language::label(strings::IMPORT_RUN)
                     })
                     .disabled(running)
                     .on_click(move |_, window, cx| {
@@ -352,8 +354,8 @@ fn footer(dialog: &Entity<ImportDialog>, cx: &App) -> impl IntoElement {
 pub(super) fn open(dialog: Entity<ImportDialog>, window: &mut Window, cx: &mut App) {
     window.open_dialog(cx, move |modal, _, cx| {
         let title = match dialog.read(cx).step {
-            ImportStep::Summary(_) => strings::SUMMARY_TITLE,
-            _ => strings::IMPORT_TITLE,
+            ImportStep::Summary(_) => crate::language::label(strings::SUMMARY_TITLE),
+            _ => crate::language::label(strings::IMPORT_TITLE),
         };
         modal
             .w(metrics::scaled(DIALOG_WIDTH, cx))

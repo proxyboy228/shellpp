@@ -123,7 +123,7 @@ impl ForgotDialog {
                 this.busy = false;
                 if let Err(error) = result {
                     tracing::warn!(code = error.code(), "new vault not started");
-                    this.error = Some(strings::FAILED.into());
+                    this.error = Some(crate::language::label(strings::FAILED).into());
                 }
                 cx.notify();
             });
@@ -155,8 +155,12 @@ impl ForgotDialog {
             .core()
             .and_then(|core| core.sync_status().ok())
             .is_some_and(|status| status.bound);
-        let sync = option_button("forgot-restore-sync", strings::RESTORE_FROM_SYNC, cx)
-            .text_color(theme.popover_foreground);
+        let sync = option_button(
+            "forgot-restore-sync",
+            crate::language::label(strings::RESTORE_FROM_SYNC),
+            cx,
+        )
+        .text_color(theme.popover_foreground);
         let sync = if bound {
             let state = self.state.clone();
             sync.cursor_pointer()
@@ -169,26 +173,30 @@ impl ForgotDialog {
             sync.opacity(metrics::OPACITY_DISABLED)
         };
         let sync_hint = if bound {
-            crate::sync_ui::strings::RESTORE_FROM_SYNC_BOUND_HINT
+            crate::language::label(crate::sync_ui::strings::RESTORE_FROM_SYNC_BOUND_HINT)
         } else {
-            strings::RESTORE_FROM_SYNC_HINT
+            crate::language::label(strings::RESTORE_FROM_SYNC_HINT)
         };
         // Leads to the confirmation; a dangerous action is shown in
         // `--danger` (hovered: `--danger-hover` on `--bg-overlay-hover`).
-        let new_vault = option_button("forgot-new-vault", strings::START_NEW_VAULT, cx)
-            .text_color(danger)
-            .cursor_pointer()
-            .hover(move |style| style.bg(overlay_hover).text_color(danger_hover))
-            .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.ask_to_confirm(cx)));
+        let new_vault = option_button(
+            "forgot-new-vault",
+            crate::language::label(strings::START_NEW_VAULT),
+            cx,
+        )
+        .text_color(danger)
+        .cursor_pointer()
+        .hover(move |style| style.bg(overlay_hover).text_color(danger_hover))
+        .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.ask_to_confirm(cx)));
         v_flex()
             .gap(metrics::SPACE_4)
-            .child(title(strings::FORGOT_TITLE, cx))
-            .child(body(strings::FORGOT_BODY, cx))
+            .child(title(crate::language::label(strings::FORGOT_TITLE), cx))
+            .child(body(crate::language::label(strings::FORGOT_BODY), cx))
             .when(remembered, |this| {
                 this.child(notice(
                     "forgot-remembered",
                     NoticeKind::Info,
-                    strings::FORGOT_REMEMBERED,
+                    crate::language::label(strings::FORGOT_REMEMBERED),
                     cx,
                 ))
             })
@@ -203,13 +211,13 @@ impl ForgotDialog {
                     .child(new_vault)
                     .child(hint_line(
                         "forgot-new-vault-hint",
-                        strings::START_NEW_VAULT_HINT,
+                        crate::language::label(strings::START_NEW_VAULT_HINT),
                         cx,
                     )),
             )
             .child(
                 h_flex().justify_end().child(
-                    Self::button("forgot-cancel", strings::CANCEL, cx)
+                    Self::button("forgot-cancel", crate::language::label(strings::CANCEL), cx)
                         .neutral_colors()
                         .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.close(cx))),
                 ),
@@ -220,8 +228,8 @@ impl ForgotDialog {
         let enabled = !self.busy;
         v_flex()
             .gap(metrics::SPACE_4)
-            .child(title(strings::CONFIRM_TITLE, cx))
-            .child(body(strings::CONFIRM_BODY, cx))
+            .child(title(crate::language::label(strings::CONFIRM_TITLE), cx))
+            .child(body(crate::language::label(strings::CONFIRM_BODY), cx))
             .children(
                 self.error
                     .clone()
@@ -232,7 +240,7 @@ impl ForgotDialog {
                     .justify_end()
                     .gap(metrics::SPACE_2)
                     .child(
-                        Self::button("forgot-cancel", strings::CANCEL, cx)
+                        Self::button("forgot-cancel", crate::language::label(strings::CANCEL), cx)
                             .neutral_colors()
                             .disabled_as_designed(self.busy, Filled::Neutral, cx)
                             .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.close(cx))),
@@ -241,9 +249,9 @@ impl ForgotDialog {
                         Self::button(
                             "forgot-start-over",
                             if self.busy {
-                                strings::WORKING
+                                crate::language::label(strings::WORKING)
                             } else {
-                                strings::CONFIRM_START
+                                crate::language::label(strings::CONFIRM_START)
                             },
                             cx,
                         )

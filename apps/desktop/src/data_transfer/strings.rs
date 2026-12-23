@@ -73,6 +73,17 @@ pub const CLOSE: &str = "Close";
 
 /// The toast after an export of OpenSSH files.
 pub fn exported_openssh(hosts: usize, keys: usize) -> String {
+    if crate::language::russian_ui() {
+        let hosts = crate::language::counted(hosts, ["хост", "хоста", "хостов"]);
+        return if keys == 0 {
+            format!("Экспортировано: {hosts}.")
+        } else {
+            format!(
+                "Экспортировано: {hosts} и {}.",
+                crate::language::counted(keys, ["ключ", "ключа", "ключей"])
+            )
+        };
+    }
     let hosts = match hosts {
         1 => "1 host".to_owned(),
         n => format!("{n} hosts"),
@@ -86,6 +97,9 @@ pub fn exported_openssh(hosts: usize, keys: usize) -> String {
 
 /// The toast after an export.
 pub fn exported(records: usize) -> String {
+    if crate::language::russian_ui() {
+        return format!("Экспортировано записей: {records}.");
+    }
     match records {
         1 => "Exported 1 record.".to_owned(),
         n => format!("Exported {n} records."),
@@ -94,6 +108,12 @@ pub fn exported(records: usize) -> String {
 
 /// The history checkbox of the Contents step.
 pub fn import_history(entries: usize) -> String {
+    if crate::language::russian_ui() {
+        return format!(
+            "Импорт истории команд ({})",
+            crate::language::counted(entries, ["команда", "команды", "команд"])
+        );
+    }
     match entries {
         1 => "Import command history (1 command)".to_owned(),
         n => format!("Import command history ({n} commands)"),
@@ -102,6 +122,12 @@ pub fn import_history(entries: usize) -> String {
 
 /// The connection log checkbox of the Contents step.
 pub fn import_connection_log(entries: usize) -> String {
+    if crate::language::russian_ui() {
+        return format!(
+            "Импорт журнала подключений ({})",
+            crate::language::counted(entries, ["подключение", "подключения", "подключений"])
+        );
+    }
     match entries {
         1 => "Import the connection log (1 connection)".to_owned(),
         n => format!("Import the connection log ({n} connections)"),

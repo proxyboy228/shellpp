@@ -31,18 +31,33 @@ pub const REASON_PROTOCOL: &str = "The server and Shell++ could not agree on the
 /// No common algorithm (D80).
 pub fn no_common_algorithm(kind: shellpp_ssh::AlgorithmKind) -> &'static str {
     use shellpp_ssh::AlgorithmKind as K;
-    match kind {
+    crate::language::label(match kind {
         K::KeyExchange => "The server and Shell++ have no key exchange algorithm in common.",
         K::HostKey => "The server and Shell++ have no host key algorithm in common.",
         K::Cipher => "The server and Shell++ have no cipher in common.",
         K::Mac => "The server and Shell++ have no MAC algorithm in common.",
         K::Compression => "The server and Shell++ have no compression method in common.",
-    }
+    })
 }
 
 /// "The server offers: a, b (and 2 others)." Only names Shell++ knows are
 /// shown, never the server's own text.
 pub fn server_offers(names: &[&str], others: usize) -> String {
+    if crate::language::russian_ui() {
+        return match (names.is_empty(), others) {
+            (true, 0) => "Сервер не предложил алгоритмов.".into(),
+            (true, n) => format!(
+                "Сервер предлагает {}. Shell++ их не поддерживает.",
+                crate::language::counted(n, ["алгоритм", "алгоритма", "алгоритмов"])
+            ),
+            (false, 0) => format!("Сервер предлагает {}.", names.join(", ")),
+            (false, n) => format!(
+                "Сервер предлагает {} и ещё {}.",
+                names.join(", "),
+                crate::language::counted(n, ["алгоритм", "алгоритма", "алгоритмов"])
+            ),
+        };
+    }
     match (names.is_empty(), others) {
         (true, 0) => "The server offers nothing.".to_owned(),
         (true, n) => format!("The server offers {n} algorithms Shell++ does not know."),
@@ -54,6 +69,9 @@ pub fn server_offers(names: &[&str], others: usize) -> String {
 
 /// "Shell++ supports: …"
 pub fn we_support(names: &[&str]) -> String {
+    if crate::language::russian_ui() {
+        return format!("Shell++ поддерживает {}.", names.join(", "));
+    }
     format!("Shell++ supports: {}.", names.join(", "))
 }
 
@@ -92,21 +110,37 @@ pub const AUTO_RECONNECT_STOPPED: &str = "Automatic reconnection is stopped.";
 
 /// "Session ended with code 2".
 pub fn ended_with_code(code: u32) -> String {
+    if crate::language::russian_ui() {
+        return format!("Сеанс завершён с кодом {code}");
+    }
     format!("Session ended with code {code}")
 }
 
 /// "Session ended with signal TERM".
 pub fn ended_with_signal(signal: &str) -> String {
+    if crate::language::russian_ui() {
+        return format!("Сеанс завершён сигналом {signal}");
+    }
     format!("Session ended with signal {signal}")
 }
 
 /// "Reconnecting in 4 s".
 pub fn reconnect_in(seconds: u64) -> String {
+    if crate::language::russian_ui() {
+        return format!("Повторное подключение через {seconds} с");
+    }
     format!("Reconnecting in {seconds} s")
 }
 
 /// "Reconnecting (attempt 3)".
 pub fn reconnecting(attempt: u32) -> String {
+    if crate::language::russian_ui() {
+        return if attempt <= 1 {
+            "Повторное подключение".into()
+        } else {
+            format!("Повторное подключение (попытка {attempt})")
+        };
+    }
     if attempt <= 1 {
         "Reconnecting".to_owned()
     } else {
@@ -134,22 +168,34 @@ pub const CONTINUE: &str = "Continue";
 
 /// "Password for alice@example.test".
 pub fn password_for(target: &str) -> String {
+    if crate::language::russian_ui() {
+        return format!("Пароль для {target}");
+    }
     format!("Password for {target}")
 }
 
 /// "Passphrase of the key id_ed25519".
 pub fn passphrase_for(key: &str) -> String {
+    if crate::language::russian_ui() {
+        return format!("Парольная фраза ключа {key}");
+    }
     format!("Passphrase of the key {key}")
 }
 
 /// "Message from db.example.test": the caption of the server's text in a
 /// keyboard-interactive dialog.
 pub fn message_from(host: &str) -> String {
+    if crate::language::russian_ui() {
+        return format!("Сообщение от {host}");
+    }
     format!("Message from {host}")
 }
 
 /// "Question 2 of 3".
 pub fn question_of(index: u32, count: u32) -> String {
+    if crate::language::russian_ui() {
+        return format!("Вопрос {} из {count}", index + 1);
+    }
     format!("Question {} of {count}", index + 1)
 }
 
@@ -167,6 +213,9 @@ pub const SIGN_NOTICE_BODY: &str =
 
 /// "web-1 asks for a signature".
 pub fn sign_notice_title(host: &str) -> String {
+    if crate::language::russian_ui() {
+        return format!("{host} запрашивает подпись");
+    }
     format!("{host} asks for a signature")
 }
 pub const SIGN_DENY: &str = "Deny";
@@ -177,6 +226,9 @@ pub const PLACE_CHAIN: &str = "A jump host of this host is missing or listed twi
 
 /// "On jump host 1 of 2: bastion".
 pub fn place_jump_host(index: usize, count: usize, title: &str) -> String {
+    if crate::language::russian_ui() {
+        return format!("Промежуточный хост {} из {count}: {title}", index + 1);
+    }
     format!("On jump host {} of {count}: {title}", index + 1)
 }
 
@@ -197,20 +249,35 @@ pub const REVOKED_HINT: &str = "There is no way to continue with this key.";
 
 /// The TOFU explanation.
 pub fn unknown_text(address: &str) -> String {
+    if crate::language::russian_ui() {
+        return format!(
+            "Нет сохранённого ключа для {address}. Сравните этот отпечаток с отпечатком, полученным у администратора сервера."
+        );
+    }
     format!(
-        "There is no saved key for {address} yet. Before you continue, compare the fingerprint with the one published by the server's administrator."
+        "No key saved for {address}. Compare this fingerprint with the one from your server administrator."
     )
 }
 
 /// The changed-key warning.
 pub fn changed_text(address: &str) -> String {
+    if crate::language::russian_ui() {
+        return format!(
+            "Подключение к {address} заблокировано. Возможен перехват. Проверьте новый отпечаток перед заменой ключа."
+        );
+    }
     format!(
-        "{address} presented a different key than the saved one. Someone may be intercepting the connection (a man-in-the-middle attack), or the server was reinstalled or got a new key. The connection is blocked."
+        "Blocked {address}. Possible interception. Verify the new fingerprint before replacing the key."
     )
 }
 
 /// The revoked-key warning.
 pub fn revoked_text(address: &str) -> String {
+    if crate::language::russian_ui() {
+        return format!(
+            "Хост {address} предъявил ключ, отмеченный как отозванный в разделе «Известные хосты». Подключение заблокировано."
+        );
+    }
     format!(
         "{address} presented a key that is marked as revoked in Known Hosts. The connection is blocked."
     )
@@ -222,6 +289,13 @@ pub const PASTE: &str = "Paste";
 
 /// The title of the confirmation for text of `count` lines.
 pub fn paste_title(count: usize) -> &'static str {
+    if crate::language::russian_ui() {
+        return if count == 1 {
+            "Вставить и выполнить?"
+        } else {
+            "Вставить несколько строк?"
+        };
+    }
     if count == 1 {
         "Paste and run?"
     } else {
@@ -232,6 +306,16 @@ pub fn paste_title(count: usize) -> &'static str {
 /// "The text has 3 lines. In a shell, each line break runs the line before
 /// it."
 pub fn paste_lines(count: usize) -> String {
+    if crate::language::russian_ui() {
+        return if count == 1 {
+            "Текст содержит одну строку. Перенос строки в оболочке запустит команду.".into()
+        } else {
+            format!(
+                "В тексте {}. Каждый перенос строки в оболочке запускает предыдущую команду.",
+                crate::language::counted(count, ["строка", "строки", "строк"])
+            )
+        };
+    }
     if count == 1 {
         "The text has 1 line. In a shell, the line break runs it.".to_owned()
     } else {
@@ -241,6 +325,9 @@ pub fn paste_lines(count: usize) -> String {
 
 /// The paste dialog while Broadcast input is on (UI 4.4).
 pub fn paste_broadcast(panes: usize) -> String {
+    if crate::language::russian_ui() {
+        return format!("Включён групповой ввод. Текст получат и другие панели ({panes}).");
+    }
     if panes == 1 {
         "Broadcast input is on: the other pane gets it too.".to_owned()
     } else {
@@ -250,6 +337,12 @@ pub fn paste_broadcast(panes: usize) -> String {
 
 /// "… and 12 more lines".
 pub fn paste_more(count: usize) -> String {
+    if crate::language::russian_ui() {
+        return format!(
+            "… и ещё {}",
+            crate::language::counted(count, ["строка", "строки", "строк"])
+        );
+    }
     if count == 1 {
         "… and 1 more line".to_owned()
     } else {

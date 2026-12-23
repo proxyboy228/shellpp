@@ -428,6 +428,7 @@ enum Open {
 
 /// The Terminal section of the Settings window.
 pub struct TerminalSection {
+    pub(super) target: Option<&'static str>,
     state: Entity<AppState>,
     prefs: TerminalPrefs,
     open: Option<Open>,
@@ -466,8 +467,10 @@ impl TerminalSection {
             .core()
             .map(|core| TerminalPrefs::load(core))
             .unwrap_or_default();
-        let font_search =
-            cx.new(|cx| InputState::new(window, cx).placeholder(strings::FONT_SEARCH_PLACEHOLDER));
+        let font_search = cx.new(|cx| {
+            InputState::new(window, cx)
+                .placeholder(crate::language::label(strings::FONT_SEARCH_PLACEHOLDER))
+        });
         let font_size_text = prefs.font_size.to_string();
         let font_size = cx.new(|cx| InputState::new(window, cx).default_value(font_size_text));
         let line_height_text = line_height_text(prefs.line_height);
@@ -539,6 +542,7 @@ impl TerminalSection {
         Self {
             state,
             prefs,
+            target: None,
             open: None,
             font_search,
             font_size,
@@ -596,7 +600,7 @@ impl TerminalSection {
                 true
             }
             Err(_) => {
-                self.error = Some(strings::FAILED.into());
+                self.error = Some(crate::language::label(strings::FAILED).into());
                 cx.notify();
                 false
             }
@@ -858,7 +862,9 @@ impl TerminalSection {
                     SharedString::from(format!("settings-term-{term}")),
                     None,
                     term,
-                    (term == DEFAULT_TERM).then(|| SharedString::from(strings::DEFAULT_CHOICE)),
+                    (term == DEFAULT_TERM).then(|| {
+                        SharedString::from(crate::language::label(strings::DEFAULT_CHOICE))
+                    }),
                     term == prefs.term,
                     cx,
                 )
@@ -870,9 +876,9 @@ impl TerminalSection {
             "settings-autocomplete",
             None,
             if prefs.autocomplete {
-                strings::AUTOCOMPLETE_HISTORY
+                crate::language::label(strings::AUTOCOMPLETE_HISTORY)
             } else {
-                strings::AUTOCOMPLETE_OFF
+                crate::language::label(strings::AUTOCOMPLETE_OFF)
             },
             autocomplete_open,
             cx,
@@ -886,12 +892,12 @@ impl TerminalSection {
                     [
                         (
                             "settings-autocomplete-off",
-                            strings::AUTOCOMPLETE_OFF,
+                            crate::language::label(strings::AUTOCOMPLETE_OFF),
                             false,
                         ),
                         (
                             "settings-autocomplete-history",
-                            strings::AUTOCOMPLETE_HISTORY,
+                            crate::language::label(strings::AUTOCOMPLETE_HISTORY),
                             true,
                         ),
                     ]
@@ -900,7 +906,9 @@ impl TerminalSection {
                             SharedString::from(id),
                             None,
                             label,
-                            (!on).then(|| SharedString::from(strings::DEFAULT_CHOICE)),
+                            (!on).then(|| {
+                                SharedString::from(crate::language::label(strings::DEFAULT_CHOICE))
+                            }),
                             on == prefs.autocomplete,
                             cx,
                         )
@@ -914,8 +922,14 @@ impl TerminalSection {
             .id("settings-autocomplete-row")
             .test_support()
             .gap(metrics::SPACE_1)
-            .child(super::label(strings::AUTOCOMPLETE, cx))
-            .child(widgets::caption(strings::AUTOCOMPLETE_HINT, cx))
+            .child(super::label(
+                crate::language::label(strings::AUTOCOMPLETE),
+                cx,
+            ))
+            .child(widgets::caption(
+                crate::language::label(strings::AUTOCOMPLETE_HINT),
+                cx,
+            ))
             .child(div().w(FIELD_WIDTH).child(autocomplete_trigger))
             .children(autocomplete_list.map(|list| div().w(FIELD_WIDTH).child(list)));
         let contrast_open = self.open == Some(Open::MinContrast);
@@ -950,74 +964,87 @@ impl TerminalSection {
             .id("settings-min-contrast-row")
             .test_support()
             .gap(metrics::SPACE_1)
-            .child(super::label(strings::MIN_CONTRAST, cx))
-            .child(widgets::caption(strings::MIN_CONTRAST_HINT, cx))
+            .child(super::label(
+                crate::language::label(strings::MIN_CONTRAST),
+                cx,
+            ))
+            .child(widgets::caption(
+                crate::language::label(strings::MIN_CONTRAST_HINT),
+                cx,
+            ))
             .child(div().w(FIELD_WIDTH).child(contrast_trigger))
             .children(contrast_list.map(|list| div().w(FIELD_WIDTH).child(list)));
-        block("settings-terminal-block", strings::TERMINAL_BLOCK, cx)
-            .child(autocomplete_row)
-            .child(toggle_row(
-                "settings-autoreconnect",
-                strings::AUTORECONNECT,
-                strings::AUTORECONNECT_HINT,
-                prefs.autoreconnect,
-                Self::set_autoreconnect,
-                cx,
-            ))
-            .child(toggle_row(
-                "settings-record-history",
-                strings::RECORD_HISTORY,
-                strings::RECORD_HISTORY_HINT,
-                prefs.record_history,
-                Self::set_record_history,
-                cx,
-            ))
-            .child(toggle_row(
-                "settings-copy-on-select",
-                strings::COPY_ON_SELECT,
-                strings::COPY_ON_SELECT_HINT,
-                prefs.copy_on_select,
-                Self::set_copy_on_select,
-                cx,
-            ))
-            .child(toggle_row(
-                "settings-bell-sound",
-                strings::BELL_SOUND,
-                strings::BELL_SOUND_HINT,
-                prefs.bell_sound,
-                Self::set_bell_sound,
-                cx,
-            ))
-            .child(toggle_row(
-                "settings-bold-bright",
-                strings::BOLD_IS_BRIGHT,
-                strings::BOLD_IS_BRIGHT_HINT,
-                prefs.bold_is_bright,
-                Self::set_bold_is_bright,
-                cx,
-            ))
-            .child(toggle_row(
-                "settings-highlighting",
-                strings::HIGHLIGHTING,
-                strings::HIGHLIGHTING_HINT,
-                prefs.highlighting,
-                Self::set_highlighting,
-                cx,
-            ))
-            .when(prefs.highlighting, |this| {
-                this.child(self.highlight_rules.clone())
-            })
-            .child(contrast_row)
-            .child(
-                v_flex()
-                    .id("settings-term-row")
-                    .test_support()
-                    .gap(metrics::SPACE_1)
-                    .child(super::label(strings::TERM, cx))
-                    .child(widgets::caption(strings::TERM_HINT, cx))
-                    .child(div().w(FIELD_WIDTH).child(term_trigger))
-                    .children(term_list.map(|list| div().w(FIELD_WIDTH).child(list))),
-            )
+        block(
+            "settings-terminal-block",
+            crate::language::label(strings::TERMINAL_BLOCK),
+            cx,
+        )
+        .child(autocomplete_row)
+        .child(toggle_row(
+            "settings-autoreconnect",
+            crate::language::label(strings::AUTORECONNECT),
+            crate::language::label(strings::AUTORECONNECT_HINT),
+            prefs.autoreconnect,
+            Self::set_autoreconnect,
+            cx,
+        ))
+        .child(toggle_row(
+            "settings-record-history",
+            crate::language::label(strings::RECORD_HISTORY),
+            crate::language::label(strings::RECORD_HISTORY_HINT),
+            prefs.record_history,
+            Self::set_record_history,
+            cx,
+        ))
+        .child(toggle_row(
+            "settings-copy-on-select",
+            crate::language::label(strings::COPY_ON_SELECT),
+            crate::language::label(strings::COPY_ON_SELECT_HINT),
+            prefs.copy_on_select,
+            Self::set_copy_on_select,
+            cx,
+        ))
+        .child(toggle_row(
+            "settings-bell-sound",
+            crate::language::label(strings::BELL_SOUND),
+            crate::language::label(strings::BELL_SOUND_HINT),
+            prefs.bell_sound,
+            Self::set_bell_sound,
+            cx,
+        ))
+        .child(toggle_row(
+            "settings-bold-bright",
+            crate::language::label(strings::BOLD_IS_BRIGHT),
+            crate::language::label(strings::BOLD_IS_BRIGHT_HINT),
+            prefs.bold_is_bright,
+            Self::set_bold_is_bright,
+            cx,
+        ))
+        .child(toggle_row(
+            "settings-highlighting",
+            crate::language::label(strings::HIGHLIGHTING),
+            crate::language::label(strings::HIGHLIGHTING_HINT),
+            prefs.highlighting,
+            Self::set_highlighting,
+            cx,
+        ))
+        .when(prefs.highlighting, |this| {
+            this.child(self.highlight_rules.clone())
+        })
+        .child(contrast_row)
+        .child(
+            v_flex()
+                .id("settings-term-row")
+                .test_support()
+                .gap(metrics::SPACE_1)
+                .child(super::label(crate::language::label(strings::TERM), cx))
+                .child(widgets::caption(
+                    crate::language::label(strings::TERM_HINT),
+                    cx,
+                ))
+                .child(div().w(FIELD_WIDTH).child(term_trigger))
+                .children(term_list.map(|list| div().w(FIELD_WIDTH).child(list))),
+        )
     }
 
     fn render_font_block(&self, window: &Window, cx: &mut Context<Self>) -> impl IntoElement {
@@ -1054,7 +1081,11 @@ impl TerminalSection {
                                 id,
                                 None,
                                 family,
-                                bundled.then(|| SharedString::from(strings::FONT_BUNDLED)),
+                                bundled.then(|| {
+                                    SharedString::from(crate::language::label(
+                                        strings::FONT_BUNDLED,
+                                    ))
+                                }),
                                 selected,
                                 cx,
                             )
@@ -1064,12 +1095,12 @@ impl TerminalSection {
                             .into_any_element()
                         }))
                         .when(loading, |list| {
-                            list.child(
-                                div()
-                                    .px(metrics::SPACE_2)
-                                    .py(metrics::SPACE_1)
-                                    .child(widgets::caption(strings::FONTS_LOADING, cx)),
-                            )
+                            list.child(div().px(metrics::SPACE_2).py(metrics::SPACE_1).child(
+                                widgets::caption(
+                                    crate::language::label(strings::FONTS_LOADING),
+                                    cx,
+                                ),
+                            ))
                         }),
                 )
         });
@@ -1141,46 +1172,53 @@ impl TerminalSection {
                 cx,
             )))
             .child(line_plus);
-        block("settings-font-block", strings::FONT_BLOCK, cx)
-            .child(
-                v_flex()
-                    .id("settings-font-row")
-                    .test_support()
-                    .gap(metrics::SPACE_1)
-                    .child(super::label(strings::FONT, cx))
-                    .child(div().w(FIELD_WIDTH).child(trigger))
-                    .children(list.map(|list| div().w(FIELD_WIDTH).child(list))),
-            )
-            .child(
-                v_flex()
-                    .id("settings-font-size-row")
-                    .test_support()
-                    .gap(metrics::SPACE_1)
-                    .child(super::label(strings::FONT_SIZE, cx))
-                    .child(size)
-                    .when(self.font_size_invalid, |this| {
-                        this.child(error_text(
-                            "settings-font-size-error",
-                            strings::font_size_range(FONT_SIZE_MIN, FONT_SIZE_MAX),
-                            cx,
-                        ))
-                    }),
-            )
-            .child(
-                v_flex()
-                    .id("settings-line-height-row")
-                    .test_support()
-                    .gap(metrics::SPACE_1)
-                    .child(super::label(strings::LINE_HEIGHT, cx))
-                    .child(line_height)
-                    .when(self.line_height_invalid, |this| {
-                        this.child(error_text(
-                            "settings-line-height-error",
-                            strings::line_height_range(LINE_HEIGHT_MIN, LINE_HEIGHT_MAX),
-                            cx,
-                        ))
-                    }),
-            )
+        block(
+            "settings-font-block",
+            crate::language::label(strings::FONT_BLOCK),
+            cx,
+        )
+        .child(
+            v_flex()
+                .id("settings-font-row")
+                .test_support()
+                .gap(metrics::SPACE_1)
+                .child(super::label(crate::language::label(strings::FONT), cx))
+                .child(div().w(FIELD_WIDTH).child(trigger))
+                .children(list.map(|list| div().w(FIELD_WIDTH).child(list))),
+        )
+        .child(
+            v_flex()
+                .id("settings-font-size-row")
+                .test_support()
+                .gap(metrics::SPACE_1)
+                .child(super::label(crate::language::label(strings::FONT_SIZE), cx))
+                .child(size)
+                .when(self.font_size_invalid, |this| {
+                    this.child(error_text(
+                        "settings-font-size-error",
+                        strings::font_size_range(FONT_SIZE_MIN, FONT_SIZE_MAX),
+                        cx,
+                    ))
+                }),
+        )
+        .child(
+            v_flex()
+                .id("settings-line-height-row")
+                .test_support()
+                .gap(metrics::SPACE_1)
+                .child(super::label(
+                    crate::language::label(strings::LINE_HEIGHT),
+                    cx,
+                ))
+                .child(line_height)
+                .when(self.line_height_invalid, |this| {
+                    this.child(error_text(
+                        "settings-line-height-error",
+                        strings::line_height_range(LINE_HEIGHT_MIN, LINE_HEIGHT_MAX),
+                        cx,
+                    ))
+                }),
+        )
     }
 
     fn render_theme_block(&self, cx: &mut Context<Self>) -> impl IntoElement {
@@ -1206,26 +1244,44 @@ impl TerminalSection {
                 .into_any_element()
             })
             .collect();
-        block("settings-theme-block", strings::THEME_BLOCK, cx)
-            .child(widgets::caption(strings::THEME_HINT, cx))
-            // Cards of one row share its height (a wrapped name).
-            .child(
-                h_flex()
-                    .flex_wrap()
-                    .items_stretch()
-                    .gap(metrics::SPACE_3)
-                    .children(cards),
-            )
+        block(
+            "settings-theme-block",
+            crate::language::label(strings::THEME_BLOCK),
+            cx,
+        )
+        .child(widgets::caption(
+            crate::language::label(strings::THEME_HINT),
+            cx,
+        ))
+        // Cards of one row share its height (a wrapped name).
+        .child(
+            h_flex()
+                .flex_wrap()
+                .items_stretch()
+                .gap(metrics::SPACE_3)
+                .children(cards),
+        )
     }
 
     fn render_keepalive_block(&self, window: &Window, cx: &mut Context<Self>) -> impl IntoElement {
-        block("settings-keepalive-block", strings::KEEPALIVE_BLOCK, cx).child(
+        block(
+            "settings-keepalive-block",
+            crate::language::label(strings::KEEPALIVE_BLOCK),
+            cx,
+        )
+        .child(
             v_flex()
                 .id("settings-keepalive-row")
                 .test_support()
                 .gap(metrics::SPACE_1)
-                .child(widgets::caption(strings::KEEPALIVE_HINT, cx))
-                .child(super::label(strings::KEEPALIVE_INTERVAL, cx))
+                .child(widgets::caption(
+                    crate::language::label(strings::KEEPALIVE_HINT),
+                    cx,
+                ))
+                .child(super::label(
+                    crate::language::label(strings::KEEPALIVE_INTERVAL),
+                    cx,
+                ))
                 .child(
                     h_flex()
                         .gap(metrics::SPACE_2)
@@ -1237,7 +1293,10 @@ impl TerminalSection {
                             window,
                             cx,
                         )))
-                        .child(widgets::caption(strings::SECONDS, cx)),
+                        .child(widgets::caption(
+                            crate::language::label(strings::SECONDS),
+                            cx,
+                        )),
                 )
                 .when(self.keepalive_invalid, |this| {
                     this.child(error_text(
@@ -1261,9 +1320,9 @@ enum Field {
 /// The name of a minimum contrast choice.
 pub fn min_contrast_label(mode: MinContrast) -> &'static str {
     match mode {
-        MinContrast::Off => strings::MIN_CONTRAST_OFF,
-        MinContrast::Palette => strings::MIN_CONTRAST_PALETTE,
-        MinContrast::Always => strings::MIN_CONTRAST_ALWAYS,
+        MinContrast::Off => crate::language::label(strings::MIN_CONTRAST_OFF),
+        MinContrast::Palette => crate::language::label(strings::MIN_CONTRAST_PALETTE),
+        MinContrast::Always => crate::language::label(strings::MIN_CONTRAST_ALWAYS),
     }
 }
 
@@ -1271,8 +1330,8 @@ pub fn min_contrast_label(mode: MinContrast) -> &'static str {
 fn min_contrast_hint(mode: MinContrast) -> Option<&'static str> {
     match mode {
         MinContrast::Off => None,
-        MinContrast::Palette => Some(strings::MIN_CONTRAST_PALETTE_HINT),
-        MinContrast::Always => Some(strings::MIN_CONTRAST_ALWAYS_HINT),
+        MinContrast::Palette => Some(crate::language::label(strings::MIN_CONTRAST_PALETTE_HINT)),
+        MinContrast::Always => Some(crate::language::label(strings::MIN_CONTRAST_ALWAYS_HINT)),
     }
 }
 
@@ -1386,7 +1445,7 @@ pub(crate) fn theme_card(
             .border_color(theme.input)
             .text_size(metrics::FONT_SIZE_CAPTION)
             .text_color(theme.muted_foreground)
-            .child(strings::THEME_NEW)
+            .child(crate::language::label(strings::THEME_NEW))
     });
     widgets::hit(id)
         .w(width)
@@ -1436,7 +1495,7 @@ impl Render for TerminalSection {
             .text_size(metrics::FONT_SIZE_HEADING)
             .font_weight(metrics::FONT_WEIGHT_SEMIBOLD)
             .text_color(theme.popover_foreground)
-            .child(strings::TERMINAL);
+            .child(crate::language::label(strings::TERMINAL));
         let error = self.error.clone().map(|error| {
             div()
                 .id("settings-error")
@@ -1452,15 +1511,28 @@ impl Render for TerminalSection {
             .pb(metrics::SPACE_4)
             .child(heading)
             .children(error)
-            .child(self.render_terminal_block(cx))
-            .child(widgets::divider(cx))
-            .child(self.render_font_block(window, cx))
-            .child(widgets::divider(cx))
-            .child(self.render_theme_block(cx))
-            .child(widgets::divider(cx))
-            .child(self.render_keepalive_block(window, cx))
-            .child(widgets::divider(cx))
-            .child(self.generation.clone())
+            .when(self.target.is_none(), |view| {
+                view.child(self.render_terminal_block(cx))
+            })
+            .when(self.target.is_none_or(|t| t == "pref-font"), |view| {
+                view.child(widgets::divider(cx))
+                    .child(self.render_font_block(window, cx))
+            })
+            .when(
+                self.target.is_none_or(|t| t == "pref-terminal-theme"),
+                |view| {
+                    view.child(widgets::divider(cx))
+                        .child(self.render_theme_block(cx))
+                },
+            )
+            .when(self.target.is_none_or(|t| t == "pref-keepalive"), |view| {
+                view.child(widgets::divider(cx))
+                    .child(self.render_keepalive_block(window, cx))
+            })
+            .when(self.target.is_none_or(|t| t == "pref-generation"), |view| {
+                view.child(widgets::divider(cx))
+                    .child(self.generation.clone())
+            })
     }
 }
 

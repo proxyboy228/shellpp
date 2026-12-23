@@ -161,10 +161,10 @@ impl PromptForm {
     /// The dialog title: always the app's own text.
     pub(super) fn title(&self) -> SharedString {
         match &self.prompt {
-            Prompt::Username => strings::USERNAME_TITLE.into(),
-            Prompt::Password { .. } => strings::PASSWORD_TITLE.into(),
-            Prompt::Passphrase { .. } => strings::PASSPHRASE_TITLE.into(),
-            Prompt::KeyboardInteractive { .. } => strings::KI_TITLE.into(),
+            Prompt::Username => crate::language::label(strings::USERNAME_TITLE).into(),
+            Prompt::Password { .. } => crate::language::label(strings::PASSWORD_TITLE).into(),
+            Prompt::Passphrase { .. } => crate::language::label(strings::PASSPHRASE_TITLE).into(),
+            Prompt::KeyboardInteractive { .. } => crate::language::label(strings::KI_TITLE).into(),
         }
     }
 
@@ -184,10 +184,10 @@ impl PromptForm {
     /// The field's label: always the app's own text.
     pub(super) fn label(&self) -> SharedString {
         match &self.prompt {
-            Prompt::Username => strings::USERNAME_LABEL.into(),
-            Prompt::Password { .. } => strings::PASSWORD_LABEL.into(),
-            Prompt::Passphrase { .. } => strings::PASSPHRASE_LABEL.into(),
-            Prompt::KeyboardInteractive { .. } => strings::KI_ANSWER.into(),
+            Prompt::Username => crate::language::label(strings::USERNAME_LABEL).into(),
+            Prompt::Password { .. } => crate::language::label(strings::PASSWORD_LABEL).into(),
+            Prompt::Passphrase { .. } => crate::language::label(strings::PASSPHRASE_LABEL).into(),
+            Prompt::KeyboardInteractive { .. } => crate::language::label(strings::KI_ANSWER).into(),
         }
     }
 
@@ -247,9 +247,9 @@ impl PromptForm {
             return None;
         }
         Some(match self.prompt {
-            Prompt::Password { .. } => strings::PASSWORD_ERROR,
-            Prompt::Passphrase { .. } => strings::PASSPHRASE_ERROR,
-            _ => strings::KI_ERROR,
+            Prompt::Password { .. } => crate::language::label(strings::PASSWORD_ERROR),
+            Prompt::Passphrase { .. } => crate::language::label(strings::PASSPHRASE_ERROR),
+            _ => crate::language::label(strings::KI_ERROR),
         })
     }
 }
@@ -291,11 +291,13 @@ impl Render for PromptForm {
         let keep = self.offers_keep().then(|| {
             let (label, hint) = match (&self.prompt, self.prompt.keep()) {
                 (_, Keep::ThisSession) => (
-                    strings::PASSPHRASE_REMEMBER,
-                    Some(strings::PASSPHRASE_REMEMBER_HINT),
+                    crate::language::label(strings::PASSPHRASE_REMEMBER),
+                    Some(crate::language::label(strings::PASSPHRASE_REMEMBER_HINT)),
                 ),
-                (Prompt::Passphrase { .. }, _) => (strings::PASSPHRASE_SAVE, None),
-                _ => (strings::PASSWORD_SAVE, None),
+                (Prompt::Passphrase { .. }, _) => {
+                    (crate::language::label(strings::PASSPHRASE_SAVE), None)
+                }
+                _ => (crate::language::label(strings::PASSWORD_SAVE), None),
             };
             v_flex()
                 .gap(metrics::SPACE_1)
@@ -313,7 +315,7 @@ impl Render for PromptForm {
         let buttons = dialog::buttons([
             dialog::button(
                 "session-prompt-cancel",
-                strings::CANCEL,
+                crate::language::label(strings::CANCEL),
                 Kind::Neutral,
                 true,
                 cx,
@@ -322,7 +324,7 @@ impl Render for PromptForm {
             .into_any_element(),
             dialog::button(
                 "session-prompt-continue",
-                strings::CONTINUE,
+                crate::language::label(strings::CONTINUE),
                 Kind::Accent,
                 enabled,
                 cx,

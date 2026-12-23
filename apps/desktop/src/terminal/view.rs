@@ -8,10 +8,13 @@ use std::cell::RefCell;
 use std::ops::Range;
 use std::rc::Rc;
 
+pub(crate) mod actions;
+mod links;
 use alacritty_terminal::grid::Scroll;
 use alacritty_terminal::index::Side;
 use alacritty_terminal::term::TermMode;
 use alacritty_terminal::vte::ansi::CursorShape;
+use gpui::StatefulInteractiveElement as _;
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
     App, Bounds, ClipboardItem, Context, DispatchPhase, ElementInputHandler, EntityInputHandler,
@@ -21,6 +24,7 @@ use gpui::{
     Task, UTF16Selection, WeakEntity, Window, canvas, div, point, px, size,
 };
 use gpui_kit::TestSupportExt as _;
+use gpui_kit::component::{ActiveTheme as _, menu::ContextMenuExt as _};
 // The app menu's Edit items (UI 1.4) dispatch these to the focused element.
 use gpui_kit::component::input as edit;
 
@@ -41,6 +45,18 @@ use crate::theme::terminal::TerminalTheme;
 
 /// Key context of the terminal.
 pub const KEY_CONTEXT: &str = "Terminal";
+
+pub(crate) fn wake_delay_ms() -> u64 {
+    #[cfg(feature = "dev-tools")]
+    if let Some(ms) = std::env::var("SHELLPP_BENCH_WAKE_MS")
+        .ok()
+        .and_then(|value| value.parse::<u64>().ok())
+        .filter(|ms| (1..=40).contains(ms))
+    {
+        return ms;
+    }
+    6
+}
 
 /// Space between the view's edges and the grid.
 const PADDING: Pixels = gpui::px(8.);
@@ -140,6 +156,8 @@ impl Default for TerminalOptions {
 /// What a terminal view reports to its owner.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum TerminalEvent {
+    BackgroundOutput,
+    CommandFinished(u8),
     /// The program set (`Some`) or reset (`None`) the title (OSC 0/2):
     /// plain text, at most 256 characters.
     TitleChanged(Option<SharedString>),
@@ -174,6 +192,7 @@ pub struct PendingPaste {
     text: Rc<str>,
     /// The other panes it also goes to (Broadcast input on); 0 when off.
     broadcast: usize,
+    recipients: Vec<(gpui::EntityId, gpui::SharedString)>,
 }
 
 impl std::fmt::Debug for PendingPaste {
@@ -202,6 +221,14 @@ impl PendingPaste {
     }
 
     /// The other panes the paste also goes to (Broadcast input, UI 4.4).
+    pub fn labels(&self) -> String {
+        self.recipients
+            .iter()
+            .map(|(_, label)| label.as_ref())
+            .collect::<Vec<&str>>()
+            .join(", ")
+    }
+
     pub fn broadcast(&self) -> usize {
         self.broadcast
     }
@@ -219,6 +246,9 @@ enum Drag {
 /// The terminal view. Create it with [`TerminalView::new`], feed it through
 /// [`TerminalView::handle`] and show it in a tab as a child element.
 pub struct TerminalView {
+    visible_tab: std::cell::Cell<bool>,
+    activated: async_channel::Sender<()>,
+    watched_sequence: std::cell::Cell<Option<usize>>,
     handle: TerminalHandle,
     focus: FocusHandle,
     scrollback: usize,
@@ -237,6 +267,7 @@ pub struct TerminalView {
     /// Broadcast input (UI 4.4, D81): the other panes' terminals that what
     /// is typed here also goes to; each encodes it with its own modes and
     /// Backspace setting.
+    pub(crate) broadcast_label: gpui::SharedString,
     broadcast: Vec<WeakEntity<TerminalView>>,
     /// Broadcast input stopped at a password prompt until Enter or Ctrl+C
     /// is typed here or the shell is back at its prompt (a prompt that
@@ -244,6 +275,11 @@ pub struct TerminalView {
     broadcast_paused: bool,
     /// The last cell reported for motion without a button (mode 1003).
     hover_cell: Option<(usize, usize)>,
+    owner_window: gpui::AnyWindowHandle,
+    connection: Option<(std::time::SystemTime, std::time::Instant)>,
+    disconnected: Option<std::time::Duration>,
+    link: Option<links::Link>,
+    link_cell: Option<(usize, usize)>,
     scroll_remainder: f32,
     marked_text: Option<String>,
     title: Option<SharedString>,
@@ -268,6 +304,7 @@ pub struct TerminalView {
     shown_suggestion: Option<String>,
     _pump: Task<()>,
     _subscriptions: Vec<Subscription>,
+    window_subscriptions: [Subscription; 2],
 }
 
 impl EventEmitter<TerminalEvent> for TerminalView {}
@@ -327,20 +364,62 @@ impl TerminalView {
             palette.clone(),
             wake,
         );
+        actions::install(window, cx);
+        handle.command_notifications(actions::prefs(cx).notifications);
+        let (activated, activation) = async_channel::bounded(1);
+        let visible_delay = wake_delay_ms();
         let pump = cx.spawn(async move |this, cx| {
             let _keep_open = keep_open;
+            // Drain isolated keystrokes immediately. Only back off after
+            // sustained output. The bounded wake channel retains the last
+            // update, while the parser and transport keep running freely.
+            use std::time::{Duration, Instant};
+            let mut last = Instant::now();
+            let mut burst = 0u8;
             while woken.recv().await.is_ok() {
-                if this.update(cx, |view, cx| view.on_wake(cx)).is_err() {
+                let Ok(visible) = this.update(cx, |view, cx| {
+                    view.on_wake(cx);
+                    view.visible_tab.get()
+                }) else {
                     break;
+                };
+                if last.elapsed() > Duration::from_millis(8) {
+                    burst = 0;
                 }
+                burst = burst.saturating_add(1);
+                if burst >= 4 {
+                    let delay = if visible { visible_delay } else { 40 };
+                    let timeout = cx.background_executor().timer(Duration::from_millis(delay));
+                    if visible {
+                        timeout.await;
+                    } else {
+                        // A hidden pane can become visible in the middle of
+                        // this wait. Its first keystroke should echo promptly.
+                        let resumed = activation.recv();
+                        futures::pin_mut!(resumed, timeout);
+                        if matches!(
+                            futures::future::select(resumed, timeout).await,
+                            futures::future::Either::Left(_)
+                        ) {
+                            burst = 0;
+                        }
+                    }
+                }
+                last = Instant::now();
             }
         });
         let focus = cx.focus_handle();
         let subscriptions = vec![
             // Settings → Terminal replaces this global after every change.
+            cx.observe_global::<actions::Preferences>(|view, cx| {
+                view.handle
+                    .command_notifications(actions::prefs(cx).notifications);
+            }),
             cx.observe_global::<TerminalPrefs>(|view, cx| {
                 view.apply_settings(super::settings::settings(cx), cx);
             }),
+        ];
+        let window_subscriptions = [
             cx.on_focus(&focus, window, |view, _, cx| view.focus_changed(true, cx)),
             cx.on_blur(&focus, window, |view, _, cx| view.focus_changed(false, cx)),
         ];
@@ -357,12 +436,21 @@ impl TerminalView {
             drag_position: None,
             autoscroll: None,
             backspace: BackspaceKey::default(),
+            broadcast_label: "Terminal".into(),
             broadcast: Vec::new(),
             broadcast_paused: false,
             hover_cell: None,
+            owner_window: window.window_handle(),
+            connection: None,
+            disconnected: None,
+            link: None,
+            link_cell: None,
             scroll_remainder: 0.,
             marked_text: None,
             title: None,
+            visible_tab: std::cell::Cell::new(true),
+            activated,
+            watched_sequence: Default::default(),
             dimmed: false,
             selection: None,
             selection_mirror: None,
@@ -373,6 +461,7 @@ impl TerminalView {
             shown_suggestion: None,
             _pump: pump,
             _subscriptions: subscriptions,
+            window_subscriptions,
         }
     }
 
@@ -458,9 +547,8 @@ impl TerminalView {
     }
 
     fn mirrored_bytes(&mut self, bytes: Vec<u8>, cx: &mut Context<Self>) {
-        self.handle.scroll_to_bottom();
+        self.prepare_input(cx);
         self.handle.inject_input(bytes);
-        cx.notify();
     }
 
     /// A dropped session: dimmed, its cursor hidden.
@@ -539,6 +627,39 @@ impl TerminalView {
 
     /// Dims the content and hides the cursor while the session is dropped
     /// (UI 1.1, 4.6); `false` restores both (on reconnect).
+    pub(crate) fn set_connected(&mut self, on: bool) {
+        if on && (self.connection.is_none() || self.disconnected.is_some()) {
+            self.connection = Some((std::time::SystemTime::now(), std::time::Instant::now()));
+            self.disconnected = None;
+        } else if !on && self.disconnected.is_none() {
+            self.disconnected = self.connection.map(|(_, start)| start.elapsed());
+        }
+    }
+
+    /// Changes even when a reconnect reuses the same terminal entity.
+    pub(crate) fn live_connection(&self) -> Option<std::time::Instant> {
+        self.connection
+            .filter(|_| self.disconnected.is_none())
+            .map(|(_, start)| start)
+    }
+
+    pub(crate) fn broadcast_ids(&self) -> Vec<gpui::EntityId> {
+        self.broadcast
+            .iter()
+            .filter_map(|target| target.upgrade().map(|view| view.entity_id()))
+            .collect()
+    }
+
+    pub(crate) fn connection_times(&self) -> (Option<std::time::SystemTime>, std::time::Duration) {
+        self.connection
+            .map_or((None, std::time::Duration::ZERO), |(time, start)| {
+                (
+                    Some(time),
+                    self.disconnected.unwrap_or_else(|| start.elapsed()),
+                )
+            })
+    }
+
     pub fn set_dimmed(&mut self, dimmed: bool, cx: &mut Context<Self>) {
         if self.dimmed != dimmed {
             self.dimmed = dimmed;
@@ -557,6 +678,14 @@ impl TerminalView {
     /// the search. The view scrolls to the current match when it is not
     /// visible.
     pub fn search(&mut self, query: &str, cx: &mut Context<Self>) -> SearchSummary {
+        self.search_scoped(query, false, cx)
+    }
+    pub(crate) fn search_scoped(
+        &mut self,
+        query: &str,
+        selected: bool,
+        cx: &mut Context<Self>,
+    ) -> SearchSummary {
         if query.is_empty() {
             self.clear_search(cx);
             return SearchSummary::default();
@@ -564,10 +693,16 @@ impl TerminalView {
         let state = {
             let term = self.handle.term().lock();
             let origin = self.handle.search_origin(&term);
-            self.handle
-                .with_lines(&term, |lines| SearchState::new(query, lines, origin))
+            self.handle.with_lines(&term, |lines| {
+                let range = if selected {
+                    Some(self.selection?.range(lines, origin.evicted)?)
+                } else {
+                    None
+                };
+                Some(SearchState::in_range(query, lines, origin, range))
+            })
         };
-        self.search = Some(state);
+        self.search = state;
         self.search_stale = false;
         self.scroll_to_current();
         cx.emit(SearchUpdated);
@@ -811,9 +946,53 @@ impl TerminalView {
         cx.notify();
     }
 
+    /// Arm once per background visit. Foreground output emits no extra events.
+    pub(crate) fn watch_output(&self, watch: bool, visible: bool) {
+        if !self.visible_tab.replace(visible) && visible {
+            let _ = self.activated.try_send(());
+        }
+        if !watch {
+            self.watched_sequence.set(None);
+        } else if self.watched_sequence.get().is_none() {
+            self.watched_sequence
+                .set(Some(self.handle.outbox().output_sequence()));
+        }
+    }
+
     fn on_wake(&mut self, cx: &mut Context<Self>) {
+        if let Some(before) = self.watched_sequence.get()
+            && before != self.handle.outbox().output_sequence()
+        {
+            self.watched_sequence.set(None);
+            cx.emit(TerminalEvent::BackgroundOutput);
+        }
         self.check_selection();
         let events = self.handle.outbox().take_events();
+        self.link = None;
+        self.link_cell = None;
+        if let Some((elapsed, status)) = events.command
+            && elapsed.as_secs() >= 10
+            && actions::prefs(cx).notifications
+        {
+            cx.emit(TerminalEvent::CommandFinished(status));
+            let handle = self.owner_window;
+            cx.defer(move |cx| {
+                let _ = handle.update(cx, |_, window, cx| {
+                    if crate::shell::Shell::terminal_unlocked(window, cx) {
+                        crate::shell::show_toast(
+                            format!(
+                                "{} · {}s · {} {status}",
+                                crate::language::tr("Command completed", "Команда завершена"),
+                                elapsed.as_secs(),
+                                crate::language::tr("Exit code", "Код возврата")
+                            ),
+                            window,
+                            cx,
+                        );
+                    }
+                });
+            });
+        }
         if let Some(title) = events.title {
             self.title = title.map(SharedString::from);
             cx.emit(TerminalEvent::TitleChanged(self.title.clone()));
@@ -825,9 +1004,30 @@ impl TerminalView {
         // after output, shortly after.
         let resized = std::mem::take(&mut self.layout.borrow_mut().resized);
         self.search_content_changed(resized, cx);
-        cx.notify();
+        if self.visible_tab.get() {
+            cx.notify();
+        } else {
+            self.layout.borrow_mut().drop_cached_rows();
+        }
     }
 
+    pub(crate) fn move_to_window(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.owner_window = window.window_handle();
+        self.window_subscriptions = [
+            cx.on_focus(&self.focus, window, |view, _, cx| {
+                view.focus_changed(true, cx)
+            }),
+            cx.on_blur(&self.focus, window, |view, _, cx| {
+                view.focus_changed(false, cx)
+            }),
+        ];
+        self.hover_cell = None;
+        self.link = None;
+        self.link_cell = None;
+        self.drag = None;
+        self.autoscroll = None;
+        cx.notify();
+    }
     fn focus_changed(&mut self, focused: bool, cx: &mut Context<Self>) {
         let reports = self
             .handle
@@ -846,12 +1046,19 @@ impl TerminalView {
         *self.handle.term().lock().mode()
     }
 
-    /// Sends typed input: back to the bottom of the scrollback first.
+    /// Do not schedule a frame with the old grid just before the echo.
+    /// Only scrolling or removing a suggestion changes what is visible
+    /// locally. Password prompts need not echo at all.
+    fn prepare_input(&mut self, cx: &mut Context<Self>) {
+        if self.handle.scroll_to_bottom() || self.settings.autocomplete {
+            cx.notify();
+        }
+    }
+
     fn send_input(&mut self, bytes: Vec<u8>, cx: &mut Context<Self>) {
-        self.handle.scroll_to_bottom();
+        self.prepare_input(cx);
         // Typed input: watched by the history capture.
         self.handle.send_typed(bytes);
-        cx.notify();
     }
 
     fn scroll(&mut self, scroll: Scroll, cx: &mut Context<Self>) {
@@ -949,12 +1156,21 @@ impl TerminalView {
         }
     }
 
+    fn recipients(&self, cx: &Context<Self>) -> Vec<(gpui::EntityId, gpui::SharedString)> {
+        let mut recipients = vec![(cx.entity_id(), self.broadcast_label.clone())];
+        for target in self.broadcast.iter().filter_map(|weak| weak.upgrade()) {
+            recipients.push((target.entity_id(), target.read(cx).broadcast_label.clone()));
+        }
+        recipients
+    }
+
     /// Asks the owner to confirm a paste (UI 4.3): the tab shows the
     /// dialog and calls [`Self::paste_confirmed`] on "Paste".
     fn confirm_paste(&mut self, cleaned: String, cx: &mut Context<Self>) {
         cx.emit(TerminalEvent::ConfirmPaste(PendingPaste {
             text: cleaned.into(),
             broadcast: self.broadcast.len(),
+            recipients: self.recipients(cx),
         }));
     }
 
@@ -968,11 +1184,24 @@ impl TerminalView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if paste.broadcast > 0 && paste.recipients != self.recipients(cx) {
+            crate::shell::show_toast(
+                "Recipients changed. Paste cancelled.".to_owned(),
+                window,
+                cx,
+            );
+            return;
+        }
         self.send_paste(&paste.text, paste.broadcast > 0, cx);
         self.focus.focus(window, cx);
     }
 
     // Mouse -------------------------------------------------------------------
+
+    #[cfg(test)]
+    pub(super) fn link_target(&self, row: usize, col: usize) -> Option<String> {
+        self.link_at(row, col).map(|link| link.url)
+    }
 
     fn cell_at(&self, position: gpui::Point<Pixels>) -> Option<(usize, usize, bool)> {
         self.layout.borrow().cell_at(position)
@@ -1013,6 +1242,13 @@ impl TerminalView {
         }
         match event.button {
             MouseButton::Left => {
+                if event.modifiers.control
+                    && let Some(link) = self.link_at(line, column)
+                {
+                    links::confirm(link.url, window, cx);
+                    cx.stop_propagation();
+                    return;
+                }
                 let point = self.buffer_point(line, column);
                 let side = if right_half { Side::Right } else { Side::Left };
                 let kind = selection::selection_type(event.click_count);
@@ -1020,6 +1256,7 @@ impl TerminalView {
                 self.drag = Some(Drag::Selecting);
                 cx.notify();
             }
+            MouseButton::Right if event.modifiers.control || actions::prefs(cx).menu => return,
             // UI 4.3: the right button pastes.
             MouseButton::Right => self.paste_clipboard(cx),
             _ => {}
@@ -1159,10 +1396,14 @@ impl TerminalView {
     }
 
     /// Motion without a pressed button (mode 1003) over the terminal.
-    fn hover(&mut self, event: &MouseMoveEvent, _window: &mut Window, _cx: &mut Context<Self>) {
+    fn hover(&mut self, event: &MouseMoveEvent, _window: &mut Window, cx: &mut Context<Self>) {
         if self.drag.is_some() || event.pressed_button.is_some() {
             return;
         }
+        let hovered = self
+            .cell_at(event.position)
+            .map(|(line, column, _)| (line, column));
+        self.link_motion(hovered, cx);
         if self.reports_mouse(event.modifiers)
             && mouse::reports_motion(self.mode(), false)
             && let Some((line, column, _)) = self.cell_at(event.position)
@@ -1290,12 +1531,30 @@ impl Render for TerminalView {
         let entity = cx.entity();
         let focus = self.focus.clone();
         let dimmed = self.dimmed;
+        let link = self.link.clone();
+        let paint_layout = layout.clone();
+        let menu_owner = entity.downgrade();
         let grid = canvas(
             move |bounds, window, _cx| {
                 render::prepaint(bounds, &handle, &mut layout.borrow_mut(), &style, window)
             },
             move |bounds, frame, window, cx| {
                 render::paint(bounds, &frame, window, cx);
+                if let Some(link) = &link {
+                    let layout = paint_layout.borrow();
+                    if let Some(m) = layout.metrics {
+                        let origin = layout.origin
+                            + point(
+                                m.cell_width * link.start as f32,
+                                m.line_height * (link.row + 1) as f32 - px(1.),
+                            );
+                        let width = m.cell_width * (link.end - link.start) as f32;
+                        window.paint_quad(gpui::fill(
+                            Bounds::new(origin, size(width, px(1.))),
+                            cx.theme().primary,
+                        ));
+                    }
+                }
                 window.handle_input(&focus, ElementInputHandler::new(bounds, entity.clone()), cx);
                 // Drags continue outside the terminal (selection, reports).
                 let view = entity.clone();
@@ -1352,8 +1611,29 @@ impl Render for TerminalView {
             .on_mouse_down(MouseButton::Middle, cx.listener(Self::mouse_down))
             .on_mouse_down(MouseButton::Right, cx.listener(Self::mouse_down))
             .on_mouse_move(cx.listener(Self::hover))
+            .on_hover(cx.listener(|view, over: &bool, _, cx| {
+                if !over {
+                    view.link_motion(None, cx)
+                }
+            }))
             .on_scroll_wheel(cx.listener(Self::scroll_wheel))
             .child(grid)
+            .relative()
+            .when_some(self.link.as_ref(), |root, link| {
+                root.child(
+                    div()
+                        .absolute()
+                        .bottom_0()
+                        .left_0()
+                        .max_w_full()
+                        .truncate()
+                        .text_size(metrics::FONT_SIZE_CAPTION)
+                        .bg(cx.theme().popover)
+                        .text_color(cx.theme().foreground)
+                        .child(link.url.clone()),
+                )
+            })
+            .context_menu(move |menu, window, cx| actions::menu(&menu_owner, menu, window, cx))
     }
 }
 
@@ -1404,11 +1684,12 @@ impl EntityInputHandler for TerminalView {
         _window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.marked_text = None;
+        if self.marked_text.take().is_some() {
+            cx.notify();
+        }
         if !text.is_empty() {
             self.type_text(text, cx);
         }
-        cx.notify();
     }
 
     fn replace_and_mark_text_in_range(

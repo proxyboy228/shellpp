@@ -109,9 +109,15 @@ fn line(
 }
 
 fn close_button(id: &'static str, cx: &mut Context<SessionPane>) -> AnyElement {
-    dialog::button(id, strings::CLOSE, Kind::Neutral, true, cx)
-        .on_click(cx.listener(|this, _: &ClickEvent, _: &mut Window, cx| this.close(cx)))
-        .into_any_element()
+    dialog::button(
+        id,
+        crate::language::label(strings::CLOSE),
+        Kind::Neutral,
+        true,
+        cx,
+    )
+    .on_click(cx.listener(|this, _: &ClickEvent, _: &mut Window, cx| this.close(cx)))
+    .into_any_element()
 }
 
 fn ended(message: String, cx: &mut Context<SessionPane>) -> AnyElement {
@@ -120,7 +126,7 @@ fn ended(message: String, cx: &mut Context<SessionPane>) -> AnyElement {
             close_button("session-ended-close", cx),
             dialog::button(
                 "session-ended-reconnect",
-                strings::RECONNECT,
+                crate::language::label(strings::RECONNECT),
                 Kind::Accent,
                 true,
                 cx,
@@ -143,7 +149,7 @@ fn dropped(
         .is_some_and(|info| info.waiting_for_unlock);
     let scheduled = countdown.is_some() || waiting;
     let detail = if waiting {
-        Some(strings::WAITING_FOR_UNLOCK.to_owned())
+        Some(crate::language::label(strings::WAITING_FOR_UNLOCK).to_owned())
     } else {
         countdown.map(strings::reconnect_in)
     };
@@ -152,7 +158,7 @@ fn dropped(
         buttons.push(
             dialog::button(
                 "session-dropped-cancel",
-                strings::CANCEL,
+                crate::language::label(strings::CANCEL),
                 Kind::Neutral,
                 true,
                 cx,
@@ -166,9 +172,9 @@ fn dropped(
         dialog::button(
             "session-dropped-reconnect",
             if scheduled {
-                strings::RECONNECT_NOW
+                crate::language::label(strings::RECONNECT_NOW)
             } else {
-                strings::RECONNECT
+                crate::language::label(strings::RECONNECT)
             },
             Kind::Accent,
             true,
@@ -180,7 +186,7 @@ fn dropped(
     card(
         "session-dropped",
         Status::Error,
-        strings::CONNECTION_LOST,
+        crate::language::label(strings::CONNECTION_LOST),
         cx,
     )
     .child(
@@ -208,7 +214,7 @@ fn reconnecting(
         .child(dialog::buttons([
             dialog::button(
                 "session-reconnecting-cancel",
-                strings::CANCEL,
+                crate::language::label(strings::CANCEL),
                 Kind::Neutral,
                 true,
                 cx,

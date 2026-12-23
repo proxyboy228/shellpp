@@ -141,12 +141,12 @@ pub fn plan_action_bar(measure: &BarMeasure, more: impl Fn(usize) -> f32) -> Bar
 /// else the short one, else "Search". `width(text)` measures a hint.
 pub fn search_placeholder(available: f32, width: impl Fn(&str) -> f32) -> &'static str {
     [
-        strings::SEARCH_PLACEHOLDER,
-        strings::SEARCH_PLACEHOLDER_SHORT,
+        crate::language::label(strings::SEARCH_PLACEHOLDER),
+        crate::language::label(strings::SEARCH_PLACEHOLDER_SHORT),
     ]
     .into_iter()
     .find(|text| width(text) <= available + 0.5)
-    .unwrap_or(strings::SEARCH_PLACEHOLDER_SHORTEST)
+    .unwrap_or(crate::language::label(strings::SEARCH_PLACEHOLDER_SHORTEST))
 }
 
 /// Case-insensitive match of the search text against the label, address,
@@ -206,9 +206,9 @@ pub fn arrow_target(
 /// host has a Telnet block), the username, then the group or, without a
 /// group, the tags; comma-separated.
 pub fn subtitle(host: &HostItem, group_name: Option<&str>) -> String {
-    let mut parts: Vec<&str> = vec![strings::PROTOCOL_SSH];
+    let mut parts: Vec<&str> = vec![crate::language::label(strings::PROTOCOL_SSH)];
     if host.has_telnet() {
-        parts.push(strings::PROTOCOL_TELNET);
+        parts.push(crate::language::label(strings::PROTOCOL_TELNET));
     }
     if let Some(user) = host.username.as_deref() {
         parts.push(user);

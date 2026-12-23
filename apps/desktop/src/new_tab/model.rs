@@ -46,6 +46,8 @@ pub enum PickerKind {
 /// What choosing a row does.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Choice {
+    Command(&'static str),
+    RunSnippet(Uuid, gpui::EntityId),
     /// Bring an open tab (and its window) to the front.
     Tab {
         window: AnyWindowHandle,
@@ -56,7 +58,9 @@ pub enum Choice {
     /// Connect to an address without saving it.
     Quick(QuickTarget),
     /// Open a local terminal (`None`: the default shell).
-    Local { shell_id: Option<String> },
+    Local {
+        shell_id: Option<String>,
+    },
     /// Open the tabs of a workspace (UI 4.5, D81).
     Workspace(Uuid),
 }
@@ -66,6 +70,8 @@ impl Choice {
     /// a new window (UI 2.4). An open tab is only brought to the front.
     pub fn event(&self, new_window: bool) -> NewTabEvent {
         match self {
+            Choice::RunSnippet(id, source) => NewTabEvent::RunSnippet(*id, *source),
+            Choice::Command(id) => NewTabEvent::Command(id),
             Choice::Tab { window, tab } => NewTabEvent::ActivateTab {
                 window: *window,
                 tab: *tab,
@@ -183,7 +189,9 @@ fn idle_items(kind: PickerKind, sources: &Sources<'_>) -> Vec<Item> {
         items.push(Item::Row(origin));
     }
     if !recents.is_empty() && kind != PickerKind::Page {
-        items.push(Item::Heading(strings::RECENT_CONNECTIONS));
+        items.push(Item::Heading(crate::language::label(
+            strings::RECENT_CONNECTIONS,
+        )));
     }
     items.extend(recents.into_iter().map(Item::Row));
     items
@@ -199,7 +207,7 @@ fn search_items(kind: PickerKind, query: &str, sources: &Sources<'_>) -> Vec<Ite
             .map(|tab| tab_row(tab, sources.hosts))
             .collect();
         if !tabs.is_empty() {
-            items.push(Item::Heading(strings::OPEN_TABS));
+            items.push(Item::Heading(crate::language::label(strings::OPEN_TABS)));
             items.extend(tabs.into_iter().map(Item::Row));
         }
     }
@@ -221,7 +229,7 @@ fn search_items(kind: PickerKind, query: &str, sources: &Sources<'_>) -> Vec<Ite
             })
             .collect();
         if !workspaces.is_empty() {
-            items.push(Item::Heading(strings::WORKSPACES));
+            items.push(Item::Heading(crate::language::label(strings::WORKSPACES)));
             items.extend(workspaces.into_iter().map(Item::Row));
         }
     }
@@ -234,7 +242,7 @@ fn search_items(kind: PickerKind, query: &str, sources: &Sources<'_>) -> Vec<Ite
     // The exact match first, the rest in the vault's order (stable sort).
     hosts.sort_by_key(|host| Some(host.record_id) != exact);
     if !hosts.is_empty() {
-        items.push(Item::Heading(strings::HOSTS));
+        items.push(Item::Heading(crate::language::label(strings::HOSTS)));
         items.extend(
             hosts
                 .into_iter()
@@ -379,7 +387,7 @@ fn origin_row(origin: &PickerOrigin, sources: &Sources<'_>) -> Option<Row> {
             icon: IconName::Monitor,
             color: TagColor::Graphite,
             title: title.clone(),
-            detail: Some(strings::LOCAL_TERMINAL.into()),
+            detail: Some(crate::language::label(strings::LOCAL_TERMINAL).into()),
         }),
     }
 }

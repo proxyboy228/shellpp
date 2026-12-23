@@ -112,7 +112,7 @@ impl SettingsView {
             Ok(_) => None,
             Err(error) => {
                 tracing::warn!(code = error.code(), "setting not saved");
-                Some(strings::FAILED.into())
+                Some(crate::language::label(strings::FAILED).into())
             }
         };
         cx.notify();
@@ -154,7 +154,7 @@ impl SettingsView {
                     div()
                         .text_size(metrics::FONT_SIZE_TITLE)
                         .font_weight(FontWeight::SEMIBOLD)
-                        .child(strings::RECORD_TITLE),
+                        .child(crate::language::label(strings::RECORD_TITLE)),
                 )
                 .child(
                     div()
@@ -162,7 +162,7 @@ impl SettingsView {
                         .test_support()
                         .text_size(metrics::FONT_SIZE_BODY)
                         .text_color(cx.theme().muted_foreground)
-                        .child(strings::RECORD_BODY),
+                        .child(crate::language::label(strings::RECORD_BODY)),
                 )
                 .on_ok(move |_, window, cx| {
                     window.close_dialog(cx);
@@ -176,12 +176,12 @@ impl SettingsView {
                         .gap(metrics::SPACE_2)
                         .child(
                             ControlButton::new("settings-record-cancel", ControlKind::Neutral)
-                                .label(strings::CANCEL)
+                                .label(crate::language::label(strings::CANCEL))
                                 .on_click(|_, window, cx| window.close_dialog(cx)),
                         )
                         .child(
                             ControlButton::new("settings-record-confirm", ControlKind::Accent)
-                                .label(strings::RECORD_CONFIRM)
+                                .label(crate::language::label(strings::RECORD_CONFIRM))
                                 .on_click(move |_, window, cx| {
                                     window.close_dialog(cx);
                                     confirm(window, cx);
@@ -208,7 +208,7 @@ impl SettingsView {
                     div()
                         .text_size(metrics::FONT_SIZE_TITLE)
                         .font_weight(FontWeight::SEMIBOLD)
-                        .child(strings::CLEAR_LOG_TITLE),
+                        .child(crate::language::label(strings::CLEAR_LOG_TITLE)),
                 )
                 .child(
                     div()
@@ -216,7 +216,7 @@ impl SettingsView {
                         .test_support()
                         .text_size(metrics::FONT_SIZE_BODY)
                         .text_color(cx.theme().muted_foreground)
-                        .child(strings::CLEAR_LOG_BODY),
+                        .child(crate::language::label(strings::CLEAR_LOG_BODY)),
                 )
                 .on_ok(move |_, window, cx| {
                     window.close_dialog(cx);
@@ -230,12 +230,12 @@ impl SettingsView {
                         .gap(metrics::SPACE_2)
                         .child(
                             ControlButton::new("settings-clear-log-cancel", ControlKind::Neutral)
-                                .label(strings::CANCEL)
+                                .label(crate::language::label(strings::CANCEL))
                                 .on_click(|_, window, cx| window.close_dialog(cx)),
                         )
                         .child(
                             ControlButton::new("settings-clear-log-confirm", ControlKind::Danger)
-                                .label(strings::CLEAR_LOG)
+                                .label(crate::language::label(strings::CLEAR_LOG))
                                 .on_click(move |_, window, cx| {
                                     window.close_dialog(cx);
                                     confirm(window, cx);
@@ -256,7 +256,7 @@ impl SettingsView {
             }
             Err(error) => {
                 tracing::warn!(code = error.code(), "connection log not cleared");
-                self.error = Some(strings::FAILED.into());
+                self.error = Some(crate::language::label(strings::FAILED).into());
             }
         }
         // The core reports the change: the Logs screen reads the log again.
@@ -270,21 +270,24 @@ impl SettingsView {
             .id("settings-account")
             .test_support()
             .gap(metrics::SPACE_4)
-            .child(heading(strings::ACCOUNT_SYNC, cx))
+            .child(heading(crate::language::label(strings::ACCOUNT_SYNC), cx))
             // Stage 7: the connect wizard or the bound account (UI 12.2).
             .child(crate::sync_ui::account_block(&self.state, cx))
             .child(widgets::divider(cx))
             .child(
                 v_flex()
                     .gap(metrics::SPACE_2)
-                    .child(label(strings::DATA, cx))
-                    .child(widgets::caption(strings::DATA_HINT, cx))
+                    .child(label(crate::language::label(strings::DATA), cx))
+                    .child(widgets::caption(
+                        crate::language::label(strings::DATA_HINT),
+                        cx,
+                    ))
                     .child(
                         h_flex()
                             .gap(metrics::SPACE_2)
                             .child(
                                 ControlButton::new("settings-export-data", ControlKind::Neutral)
-                                    .label(strings::EXPORT_DATA)
+                                    .label(crate::language::label(strings::EXPORT_DATA))
                                     .on_click(move |_, window, cx| {
                                         window.close_dialog(cx);
                                         crate::data_transfer::open_export(
@@ -296,7 +299,7 @@ impl SettingsView {
                             )
                             .child(
                                 ControlButton::new("settings-import-data", ControlKind::Neutral)
-                                    .label(strings::IMPORT_DATA)
+                                    .label(crate::language::label(strings::IMPORT_DATA))
                                     .on_click(move |_, window, cx| {
                                         window.close_dialog(cx);
                                         crate::data_transfer::open_import(
@@ -338,7 +341,7 @@ impl SettingsView {
             let value = *value;
             widgets::segment(
                 SharedString::from(format!("settings-sftp-conflict-{value}")),
-                *text,
+                crate::language::label(text),
                 conflict == value,
                 cx,
             )
@@ -364,38 +367,41 @@ impl SettingsView {
             .id("settings-sftp")
             .test_support()
             .gap(metrics::SPACE_4)
-            .child(heading(strings::SFTP, cx))
+            .child(heading(crate::language::label(strings::SFTP), cx))
             .child(switch_row(
                 "settings-sftp-hidden-row",
-                strings::SHOW_HIDDEN,
-                strings::SHOW_HIDDEN_HINT,
+                crate::language::label(strings::SHOW_HIDDEN),
+                crate::language::label(strings::SHOW_HIDDEN_HINT),
                 hidden,
                 cx,
             ))
             .child(switch_row(
                 "settings-sftp-confirm-row",
-                strings::CONFIRM_DELETE,
-                strings::CONFIRM_DELETE_HINT,
+                crate::language::label(strings::CONFIRM_DELETE),
+                crate::language::label(strings::CONFIRM_DELETE_HINT),
                 confirm,
                 cx,
             ))
             .child(
                 v_flex()
                     .gap(metrics::SPACE_2)
-                    .child(label(strings::NAME_CONFLICT, cx))
+                    .child(label(crate::language::label(strings::NAME_CONFLICT), cx))
                     .child(conflicts),
             )
             .child(
                 v_flex()
                     .gap(metrics::SPACE_2)
-                    .child(label(strings::PARALLEL, cx))
+                    .child(label(crate::language::label(strings::PARALLEL), cx))
                     .child(parallel),
             )
             .child(
                 v_flex()
                     .gap(metrics::SPACE_2)
-                    .child(label(strings::OPEN_PROGRAM, cx))
-                    .child(widgets::caption(strings::OPEN_PROGRAM_HINT, cx))
+                    .child(label(crate::language::label(strings::OPEN_PROGRAM), cx))
+                    .child(widgets::caption(
+                        crate::language::label(strings::OPEN_PROGRAM_HINT),
+                        cx,
+                    ))
                     .child(widgets::text_input(
                         &self.open_program,
                         "settings-sftp-open-program",
@@ -458,7 +464,7 @@ impl SettingsView {
             .text_color(danger)
             .cursor_default()
             .hover(move |style| style.bg(hover))
-            .child(strings::CLEAR_LOG)
+            .child(crate::language::label(strings::CLEAR_LOG))
             .on_click(
                 cx.listener(|this, _: &ClickEvent, window, cx| this.confirm_clear_log(window, cx)),
             );
@@ -466,18 +472,39 @@ impl SettingsView {
             .id("settings-logs")
             .test_support()
             .gap(metrics::SPACE_4)
-            .child(heading(strings::LOGS, cx))
+            .child(heading(crate::language::label(strings::LOGS), cx))
+            .child(
+                ControlButton::new("copy-diagnostics", ControlKind::Neutral)
+                    .label(crate::language::label("Copy system information"))
+                    .tooltip(crate::language::label(
+                        "App version, OS, CPU architecture, theme and zoom only",
+                    ))
+                    .on_click(cx.listener(|_, _: &ClickEvent, _, cx| {
+                        let report = format!(
+                            "Shell++ {}\nOS: {} {}\nTheme: {:?}\nZoom: {:.0}%",
+                            env!("CARGO_PKG_VERSION"),
+                            std::env::consts::OS,
+                            std::env::consts::ARCH,
+                            crate::theme::appearance(cx),
+                            crate::theme::zoom::current(cx) * 100.
+                        );
+                        cx.write_to_clipboard(gpui::ClipboardItem::new_string(report));
+                    })),
+            )
             .child(
                 v_flex()
                     .gap(metrics::SPACE_2)
-                    .child(label(strings::RETENTION, cx))
-                    .child(widgets::caption(strings::RETENTION_HINT, cx))
+                    .child(label(crate::language::label(strings::RETENTION), cx))
+                    .child(widgets::caption(
+                        crate::language::label(strings::RETENTION_HINT),
+                        cx,
+                    ))
                     .child(periods),
             )
             .child(switch_row(
                 "settings-logs-record-row",
-                strings::RECORD_OUTPUT,
-                strings::RECORD_OUTPUT_HINT,
+                crate::language::label(strings::RECORD_OUTPUT),
+                crate::language::label(strings::RECORD_OUTPUT_HINT),
                 record,
                 cx,
             ))
@@ -485,8 +512,11 @@ impl SettingsView {
             .child(
                 v_flex()
                     .gap(metrics::SPACE_2)
-                    .child(label(strings::CLEAR_LOG, cx))
-                    .child(widgets::caption(strings::CLEAR_LOG_HINT, cx))
+                    .child(label(crate::language::label(strings::CLEAR_LOG), cx))
+                    .child(widgets::caption(
+                        crate::language::label(strings::CLEAR_LOG_HINT),
+                        cx,
+                    ))
                     .child(h_flex().child(clear))
                     .when_some(self.cleared, |this, count| {
                         this.child(
@@ -566,7 +596,7 @@ impl SettingsView {
         let reset = widgets::outline_button(
             "settings-updates-reset",
             None,
-            strings::UPDATE_SOURCE_RESET,
+            crate::language::label(strings::UPDATE_SOURCE_RESET),
             cx,
         )
         .on_click(
@@ -574,14 +604,14 @@ impl SettingsView {
         );
         let checking = self.update_status == Some(UpdateStatus::Checking);
         let check = ControlButton::new("settings-updates-check", ControlKind::Neutral)
-            .label(strings::UPDATE_CHECK_NOW)
+            .label(crate::language::label(strings::UPDATE_CHECK_NOW))
             .disabled(checking)
             .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.check_updates_now(cx)));
         let theme = cx.theme();
         let status = self.update_status.as_ref().map(|status| {
             let (text, color, page): (String, _, Option<String>) = match status {
                 UpdateStatus::Checking => (
-                    crate::updates::strings::CHECKING.to_owned(),
+                    crate::language::label(crate::updates::strings::CHECKING).to_owned(),
                     theme.muted_foreground,
                     None,
                 ),
@@ -614,7 +644,7 @@ impl SettingsView {
                     widgets::outline_button(
                         "settings-updates-open",
                         None,
-                        crate::updates::strings::OPEN_PAGE,
+                        crate::language::label(crate::updates::strings::OPEN_PAGE),
                         cx,
                     )
                     .on_click(move |_: &ClickEvent, _, cx| cx.open_url(&page))
@@ -624,19 +654,22 @@ impl SettingsView {
             .id("settings-updates")
             .test_support()
             .gap(metrics::SPACE_4)
-            .child(heading(strings::UPDATES, cx))
+            .child(heading(crate::language::label(strings::UPDATES), cx))
             .child(switch_row(
                 "settings-updates-auto-row",
-                strings::AUTO_UPDATE_CHECK,
-                strings::AUTO_UPDATE_CHECK_HINT,
+                crate::language::label(strings::AUTO_UPDATE_CHECK),
+                crate::language::label(strings::AUTO_UPDATE_CHECK_HINT),
                 auto,
                 cx,
             ))
             .child(
                 v_flex()
                     .gap(metrics::SPACE_2)
-                    .child(label(strings::UPDATE_SOURCE, cx))
-                    .child(widgets::caption(strings::UPDATE_SOURCE_HINT, cx))
+                    .child(label(crate::language::label(strings::UPDATE_SOURCE), cx))
+                    .child(widgets::caption(
+                        crate::language::label(strings::UPDATE_SOURCE_HINT),
+                        cx,
+                    ))
                     .child(
                         h_flex()
                             .gap(metrics::SPACE_2)
@@ -650,7 +683,10 @@ impl SettingsView {
                             .child(reset),
                     )
                     .when(self.manifest_url_invalid, |this| {
-                        this.child(widgets::error_text(strings::UPDATE_SOURCE_INVALID, cx))
+                        this.child(widgets::error_text(
+                            crate::language::label(strings::UPDATE_SOURCE_INVALID),
+                            cx,
+                        ))
                     }),
             )
             .child(

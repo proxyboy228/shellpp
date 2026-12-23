@@ -53,7 +53,9 @@ impl SftpScreen {
     pub fn new(state: Entity<AppState>, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let left = cx.new(|cx| FilePanel::new(Side::Left, state.clone(), true, window, cx));
         let right = cx.new(|cx| FilePanel::new(Side::Right, state.clone(), false, window, cx));
-        let transfers = cx.new(|cx| Transfers::new(state.clone(), cx));
+        let transfers =
+            cx.new(|cx| Transfers::new(state.clone(), [left.downgrade(), right.downgrade()], cx));
+        cx.observe(&transfers, |_, _, cx| cx.notify()).detach();
         let subscriptions = vec![
             cx.subscribe_in(&left, window, |this, _, event, window, cx| {
                 this.on_panel(Side::Left, event, window, cx)
@@ -112,6 +114,31 @@ impl SftpScreen {
             .update(cx, |panel, cx| panel.connect(host, title, window, cx));
     }
 
+    fn link(&self, enabled: bool, window: &mut Window, cx: &mut Context<Self>) {
+        let both = [&self.left, &self.right];
+        let available = enabled
+            && both.iter().all(|p| {
+                let p = p.read(cx);
+                p.is_ready() && !p.path().is_empty() && *p.load() == super::panel::Load::Idle
+            });
+        if enabled && !available {
+            crate::shell::show_toast(
+                crate::language::tr(
+                    "Open a folder in each panel first",
+                    "Сначала откройте папку в каждой панели",
+                ),
+                window,
+                cx,
+            );
+        }
+        for panel in both {
+            panel.update(cx, |p, cx| {
+                p.linked = available;
+                cx.notify();
+            });
+        }
+    }
+
     fn on_panel(
         &mut self,
         side: Side,
@@ -121,6 +148,23 @@ impl SftpScreen {
     ) {
         match event {
             PanelEvent::Changed => cx.notify(),
+            PanelEvent::Link(enabled) => self.link(*enabled, window, cx),
+            PanelEvent::Step(step) => {
+                if !self
+                    .panel(Self::other(side))
+                    .update(cx, |p, cx| p.follow(step.as_deref(), cx))
+                {
+                    self.link(false, window, cx);
+                    crate::shell::show_toast(
+                        crate::language::tr(
+                            "Folders differ. Linked browsing stopped.",
+                            "Папки различаются. Синхронная навигация отключена.",
+                        ),
+                        window,
+                        cx,
+                    );
+                }
+            }
             PanelEvent::Copy(entries) => self.copy(side, entries.clone(), window, cx),
             PanelEvent::Open(entry) => self.open(side, entry.clone(), None, window, cx),
             PanelEvent::OpenWith(entry) => {
@@ -280,7 +324,11 @@ impl SftpScreen {
                     }
                     let open = move |window: &mut Window, cx: &mut App| {
                         super::open::launch(&path, program.as_deref(), window, cx);
-                        crate::shell::show_toast(super::strings::OPEN_NOT_ENCRYPTED, window, cx);
+                        crate::shell::show_toast(
+                            crate::language::label(super::strings::OPEN_NOT_ENCRYPTED),
+                            window,
+                            cx,
+                        );
                     };
                     match runnable {
                         None => open(window, cx),
@@ -290,7 +338,10 @@ impl SftpScreen {
                     }
                 }
                 Err(reason) => crate::shell::show_toast(
-                    super::strings::failed(super::strings::OPEN_FAILED, &reason),
+                    super::strings::failed(
+                        crate::language::label(super::strings::OPEN_FAILED),
+                        &reason,
+                    ),
                     window,
                     cx,
                 ),
@@ -335,7 +386,18 @@ impl SftpScreen {
         if dragged.side == side {
             return;
         }
-        self.copy(dragged.side, dragged.entries.clone(), window, cx);
+        if self.panel(dragged.side).read(cx).generation() != dragged.generation {
+            crate::shell::show_toast(
+                crate::language::tr(
+                    "The file list changed. Drag again.",
+                    "Список файлов изменился. Повторите перетаскивание.",
+                ),
+                window,
+                cx,
+            );
+            return;
+        }
+        self.copy(dragged.side, dragged.entries.to_vec(), window, cx);
     }
 }
 

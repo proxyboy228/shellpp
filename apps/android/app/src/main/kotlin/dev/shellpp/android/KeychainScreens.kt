@@ -1,5 +1,7 @@
 package dev.shellpp.android
 
+import androidx.compose.ui.res.stringResource
+
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -101,7 +103,7 @@ private fun ListBar(title: String, nav: Nav, order: SortOrder, onOrder: (SortOrd
         title,
         left = { BackButton({ nav.pop() }, label = vault) },
         actions = {
-            BarIcon(Icons.Filled.Search, "Search", "search_open", onClick = onSearch)
+            BarIcon(Icons.Filled.Search, stringResource(R.string.search), "search_open", onClick = onSearch)
             SortButton(order, onOrder)
         },
     )
@@ -184,16 +186,16 @@ fun KeychainScreen(app: App, activity: MainActivity, nav: Nav) {
     Scaffold(
         topBar = {
             if (searching) {
-                SearchBar(query, { query = it }, "Search keys and identities", onClose = { searching = false; query = "" })
+                SearchBar(query, { query = it }, stringResource(R.string.search_keys), onClose = { searching = false; query = "" })
             } else {
-                ListBar("Keychain", nav, order, { order = it; SortOrder.save(context, "keychain_sort", it) }) { searching = true }
+                ListBar(stringResource(R.string.keychain), nav, order, { order = it; SortOrder.save(context, "keychain_sort", it) }) { searching = true }
             }
         },
         floatingActionButton = {
             FloatingActionButton(
                 onClick = { adding = true }, containerColor = Tokens.accent, contentColor = Tokens.onAccent,
                 shape = RoundedCornerShape(16.dp), modifier = Modifier.testTag("key_add"),
-            ) { Icon(Icons.Filled.Add, contentDescription = "New") }
+            ) { Icon(Icons.Filled.Add, contentDescription = stringResource(R.string.new_action)) }
         },
         snackbarHost = { SnackbarHost(snackbar) },
         containerColor = Tokens.bgBase,
@@ -203,15 +205,15 @@ fun KeychainScreen(app: App, activity: MainActivity, nav: Nav) {
             val shownIdentities = sorted(identities)
             if (shownKeys.isEmpty() && shownIdentities.isEmpty()) {
                 if (query.isBlank()) {
-                    EmptyState(Icons.Filled.Key, "No keys yet", "Keys and identities sign you in to your hosts. Make one with +, or import a key file.")
+                    EmptyState(Icons.Filled.Key, stringResource(R.string.no_keys), "Keys and identities sign you in to your hosts. Make one with +, or import a key file.")
                 } else {
-                    EmptyState(Icons.Filled.Search, "Nothing found", "No key or identity matches the search.")
+                    EmptyState(Icons.Filled.Search, stringResource(R.string.nothing_found), "No key or identity matches the search.")
                 }
                 return@Box
             }
             LazyColumn(Modifier.fillMaxSize()) {
                 if (shownKeys.isNotEmpty()) {
-                    item { SectionHeader("Keys") }
+                    item { SectionHeader(stringResource(R.string.keys)) }
                     items(shownKeys, key = { it.optString("record_id") }) { key ->
                         ListCard(
                             highlighted(key.optString("label"), query),
@@ -223,7 +225,7 @@ fun KeychainScreen(app: App, activity: MainActivity, nav: Nav) {
                     }
                 }
                 if (shownIdentities.isNotEmpty()) {
-                    item { SectionHeader("Identities") }
+                    item { SectionHeader(stringResource(R.string.identities)) }
                     items(shownIdentities, key = { it.optString("record_id") }) { identity ->
                         ListCard(
                             highlighted(identity.optString("label"), query),
@@ -242,10 +244,10 @@ fun KeychainScreen(app: App, activity: MainActivity, nav: Nav) {
     if (adding) {
         ModalBottomSheet(onDismissRequest = { adding = false }, containerColor = Tokens.bgRaised) {
             Column(Modifier.padding(bottom = 32.dp)) {
-                SheetRow(Icons.Filled.Badge, "New identity", "keychain_new_identity") { adding = false; newIdentity = true }
+                SheetRow(Icons.Filled.Badge, stringResource(R.string.new_identity), "keychain_new_identity") { adding = false; newIdentity = true }
                 HorizontalDivider(Modifier.padding(vertical = 4.dp), color = Tokens.border.copy(alpha = 0.4f))
-                SheetRow(Icons.Filled.Key, "Generate a new SSH key", "keychain_generate") { adding = false; generating = true }
-                SheetRow(Icons.Filled.FileOpen, "Import a key from a file", "keychain_import") { adding = false; pickFile.launch(arrayOf("*/*")) }
+                SheetRow(Icons.Filled.Key, stringResource(R.string.new_ssh_key), "keychain_generate") { adding = false; generating = true }
+                SheetRow(Icons.Filled.FileOpen, stringResource(R.string.import_key_file), "keychain_import") { adding = false; pickFile.launch(arrayOf("*/*")) }
             }
         }
     }
@@ -306,13 +308,13 @@ private fun IdentityEditDialog(identity: JSONObject, onDismiss: () -> Unit, onDo
     val scope = rememberCoroutineScope()
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("Identity") },
+        title = { Text(stringResource(R.string.identity)) },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedTextField(label, { label = it }, label = { Text("Label") }, singleLine = true, modifier = Modifier.fillMaxWidth().testTag("identity_label"))
-                OutlinedTextField(username, { username = it.trim() }, label = { Text("Username") }, singleLine = true, modifier = Modifier.fillMaxWidth().testTag("identity_username"))
-                PasswordField(password, { password = it; clear = false }, if (saved && !clear) "Password (saved; type to replace)" else "Password", "identity_password")
-                if (saved && !clear && password.isEmpty()) TextButton(onClick = { clear = true }) { Text("Remove the saved password") }
+                OutlinedTextField(label, { label = it }, label = { Text(stringResource(R.string.label_field)) }, singleLine = true, modifier = Modifier.fillMaxWidth().testTag("identity_label"))
+                OutlinedTextField(username, { username = it.trim() }, label = { Text(stringResource(R.string.username)) }, singleLine = true, modifier = Modifier.fillMaxWidth().testTag("identity_username"))
+                PasswordField(password, { password = it; clear = false }, if (saved && !clear) "Password (saved; type to replace)" else stringResource(R.string.password), "identity_password")
+                if (saved && !clear && password.isEmpty()) TextButton(onClick = { clear = true }) { Text(stringResource(R.string.remove_saved_password)) }
                 error?.let { Text(it, color = Tokens.danger) }
             }
         },
@@ -352,9 +354,9 @@ private fun IdentityEditDialog(identity: JSONObject, onDismiss: () -> Unit, onDo
                         error = failure
                     }
                 }
-            }, modifier = Modifier.testTag("identity_save")) { Text("Save") }
+            }, modifier = Modifier.testTag("identity_save")) { Text(stringResource(R.string.save)) }
         },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
+        dismissButton = { TextButton(onClick = onDismiss) { Text(stringResource(R.string.cancel)) } },
     )
 }
 
@@ -409,15 +411,15 @@ fun KnownHostsScreen(app: App, nav: Nav) {
         BackHandler { opened = null }
         Page(top = { TopBar(knownHostName(entry), left = { BackButton({ opened = null }) }) }) {
             Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                Text("Key type: " + entry.optString("key_type"))
-                Text("SHA-256 fingerprint", color = Tokens.textSecondary, style = MaterialTheme.typography.bodySmall)
+                Text(stringResource(R.string.entry_key_type, entry.optString("key_type")))
+                Text(stringResource(R.string.fingerprint_sha), color = Tokens.textSecondary, style = MaterialTheme.typography.bodySmall)
                 Text(entry.optString("fingerprint"), modifier = Modifier.testTag("known_fingerprint"))
-                OutlinedButton(onClick = { clipboard.setText(AnnotatedString(entry.optString("fingerprint"))) }) { Text("Copy") }
-                Text("First seen " + entry.optString("created_at").take(16).replace('T', ' '), color = Tokens.textSecondary)
+                OutlinedButton(onClick = { clipboard.setText(AnnotatedString(entry.optString("fingerprint"))) }) { Text(stringResource(R.string.copy)) }
+                Text(stringResource(R.string.entry_first_seen, entry.optString("created_at").take(16).replace('T', ' ')), color = Tokens.textSecondary)
                 val names = usersOf(entry)
-                if (names.isNotEmpty()) Text("Used by " + names.joinToString(", "), color = Tokens.textSecondary)
-                if (entry.optBoolean("revoked")) Text("Revoked: connections to this host are refused.", color = Tokens.danger)
-                TextButton(onClick = { removing = listOf(entry) }, modifier = Modifier.testTag("known_remove")) { Text("Remove", color = Tokens.danger) }
+                if (names.isNotEmpty()) Text(stringResource(R.string.entry_used, names.joinToString(", ")), color = Tokens.textSecondary)
+                if (entry.optBoolean("revoked")) Text(stringResource(R.string.entry_revoked), color = Tokens.danger)
+                TextButton(onClick = { removing = listOf(entry) }, modifier = Modifier.testTag("known_remove")) { Text(stringResource(R.string.remove), color = Tokens.danger) }
             }
         }
     }
@@ -437,13 +439,13 @@ fun KnownHostsScreen(app: App, nav: Nav) {
                 when {
                     selected.isNotEmpty() -> SelectionBar(selected.size, canEdit = false, onClose = { selected = emptySet() }, onEdit = null) { close ->
                         DropdownMenuItem(
-                            text = { Text("Remove", color = Tokens.danger) },
+                            text = { Text(stringResource(R.string.remove), color = Tokens.danger) },
                             onClick = { close(); removing = entries.filter { it.optString("record_id") in selected }.ifEmpty { null } },
                             modifier = Modifier.testTag("known_remove_selected"),
                         )
                     }
-                    searching -> SearchBar(query, { query = it }, "Search known hosts", onClose = { searching = false; query = "" })
-                    else -> ListBar("Known hosts", nav, order, { order = it; SortOrder.save(context, "known_hosts_sort", it) }) { searching = true }
+                    searching -> SearchBar(query, { query = it }, stringResource(R.string.search_known_hosts), onClose = { searching = false; query = "" })
+                    else -> ListBar(stringResource(R.string.known_hosts), nav, order, { order = it; SortOrder.save(context, "known_hosts_sort", it) }) { searching = true }
                 }
             },
             snackbarHost = { SnackbarHost(snackbar) },
@@ -451,7 +453,7 @@ fun KnownHostsScreen(app: App, nav: Nav) {
         ) { padding ->
             Box(Modifier.padding(padding).fillMaxSize()) {
                 if (shown.isEmpty()) {
-                    EmptyState(Icons.Filled.VerifiedUser, "No known hosts yet", "A server's key is kept here the first time you accept it, and checked at every connection after.")
+                    EmptyState(Icons.Filled.VerifiedUser, stringResource(R.string.no_known_hosts), "A server's key is kept here the first time you accept it, and checked at every connection after.")
                     return@Box
                 }
                 LazyColumn(Modifier.fillMaxSize()) {
@@ -476,8 +478,8 @@ fun KnownHostsScreen(app: App, nav: Nav) {
     removing?.takeIf { it.isNotEmpty() }?.let { chosen ->
         AlertDialog(
             onDismissRequest = { removing = null },
-            title = { Text(if (chosen.size == 1) "Remove this known host?" else "Remove ${chosen.size} known hosts?") },
-            text = { Text("The next connection to " + (if (chosen.size == 1) knownHostName(chosen[0]) else "them") + " asks about its key again.") },
+            title = { Text(if (chosen.size == 1) stringResource(R.string.known_remove) else androidx.compose.ui.res.pluralStringResource(R.plurals.entry_delete_many, chosen.size, chosen.size)) },
+            text = { Text(stringResource(R.string.entry_check_again, if (chosen.size == 1) knownHostName(chosen[0]) else stringResource(R.string.entry_group))) },
             confirmButton = {
                 TextButton(onClick = {
                     removing = null
@@ -498,9 +500,9 @@ fun KnownHostsScreen(app: App, nav: Nav) {
                             }
                         }
                     }
-                }, modifier = Modifier.testTag("known_remove_confirm")) { Text("Remove", color = Tokens.danger) }
+                }, modifier = Modifier.testTag("known_remove_confirm")) { Text(stringResource(R.string.remove), color = Tokens.danger) }
             },
-            dismissButton = { TextButton(onClick = { removing = null }) { Text("Cancel") } },
+            dismissButton = { TextButton(onClick = { removing = null }) { Text(stringResource(R.string.cancel)) } },
         )
     }
 }

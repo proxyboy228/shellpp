@@ -306,8 +306,16 @@ fn read_loop(mut reader: Box<dyn Read + Send>, output: mpsc::Sender<Vec<u8>>) {
         match reader.read(&mut buf) {
             Ok(0) => break,
             Ok(n) => {
-                if output.blocking_send(buf[..n].to_vec()).is_err() {
-                    break;
+                // ConPTY often returns a handful of bytes. Avoid entering
+                // the blocking executor when the bounded queue has room.
+                match output.try_send(buf[..n].to_vec()) {
+                    Ok(()) => {}
+                    Err(mpsc::error::TrySendError::Closed(_)) => break,
+                    Err(mpsc::error::TrySendError::Full(bytes)) => {
+                        if output.blocking_send(bytes).is_err() {
+                            break;
+                        }
+                    }
                 }
             }
             Err(err) if err.kind() == ErrorKind::Interrupted => {}

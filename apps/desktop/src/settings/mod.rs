@@ -11,7 +11,9 @@
 //! development" placeholder (audit decision 1). Change master password and
 //! the recovery key of 13.4 are not part of this stage.
 
+mod appearance;
 mod data;
+mod diagnostics;
 pub mod generation;
 pub mod highlight_rules;
 mod shortcuts;
@@ -23,9 +25,10 @@ mod tests;
 
 use gpui::{
     AnyElement, App, AppContext as _, ClickEvent, Context, Entity, IntoElement, ParentElement as _,
-    Render, SharedString, Styled as _, Task, Window, div, prelude::*,
+    Render, ScrollHandle, SharedString, Styled as _, Task, Window, div, prelude::*,
 };
 use gpui_kit::TestSupportExt as _;
+use gpui_kit::component::scroll::{Scrollbar, ScrollbarMode};
 use gpui_kit::component::switch::Switch;
 use gpui_kit::component::{ActiveTheme as _, Disableable as _, WindowExt as _, h_flex, v_flex};
 
@@ -51,38 +54,44 @@ pub enum Section {
     Security,
     SshId,
     Team,
+    Appearance,
     Terminal,
     Sftp,
     Logs,
     Shortcuts,
     Updates,
+    Diagnostics,
 }
 
 impl Section {
-    pub const ALL: [Section; 9] = [
+    pub const ALL: [Section; 11] = [
         Section::AccountSync,
         Section::Security,
         Section::SshId,
         Section::Team,
+        Section::Appearance,
         Section::Terminal,
         Section::Sftp,
         Section::Logs,
         Section::Shortcuts,
         Section::Updates,
+        Section::Diagnostics,
     ];
 
     pub fn label(self) -> &'static str {
-        match self {
+        crate::language::label(match self {
             Section::AccountSync => strings::ACCOUNT_SYNC,
             Section::Security => strings::SECURITY,
             Section::SshId => strings::SSH_ID,
+            Section::Appearance => "Appearance",
             Section::Team => strings::TEAM,
             Section::Terminal => strings::TERMINAL,
             Section::Sftp => strings::SFTP,
             Section::Logs => strings::LOGS,
             Section::Shortcuts => strings::SHORTCUTS,
             Section::Updates => strings::UPDATES,
-        }
+            Section::Diagnostics => crate::language::tr("Diagnostics", "Диагностика"),
+        })
     }
 
     /// Element id of its navigation item.
@@ -91,12 +100,14 @@ impl Section {
             Section::AccountSync => "settings-nav-account",
             Section::Security => "settings-nav-security",
             Section::SshId => "settings-nav-ssh-id",
+            Section::Appearance => "settings-nav-appearance",
             Section::Team => "settings-nav-team",
             Section::Terminal => "settings-nav-terminal",
             Section::Sftp => "settings-nav-sftp",
             Section::Logs => "settings-nav-logs",
             Section::Shortcuts => "settings-nav-shortcuts",
             Section::Updates => "settings-nav-updates",
+            Section::Diagnostics => "settings-nav-diagnostics",
         }
     }
 
@@ -106,12 +117,14 @@ impl Section {
         matches!(
             self,
             Section::AccountSync
+                | Section::Appearance
                 | Section::Security
                 | Section::Terminal
                 | Section::Sftp
                 | Section::Logs
                 | Section::Shortcuts
                 | Section::Updates
+                | Section::Diagnostics
         )
     }
 
@@ -125,10 +138,102 @@ impl Section {
 /// Opens the Settings window on the Security section. Only while unlocked:
 /// settings are written by the unlocked core.
 pub fn open(state: Entity<AppState>, window: &mut Window, cx: &mut App) {
+    open_section(state, Section::Security, window, cx);
+}
+pub fn open_terminal(state: Entity<AppState>, window: &mut Window, cx: &mut App) {
+    open_section(state, Section::Terminal, window, cx);
+}
+/// Palette entries have stable, non-sensitive ids. Never store the query.
+pub(crate) const TARGETS: &[(&str, Section, &str, &str)] = &[
+    (
+        "pref-theme",
+        Section::Appearance,
+        "Interface theme",
+        "Тема интерфейса",
+    ),
+    (
+        "pref-zoom",
+        Section::Appearance,
+        "Interface size and zoom",
+        "Размер и масштаб интерфейса",
+    ),
+    (
+        "pref-density",
+        Section::Appearance,
+        "List density",
+        "Плотность списков",
+    ),
+    (
+        "pref-workspace",
+        Section::Appearance,
+        "Restore sessions after unlock",
+        "Восстановление сессий после разблокировки",
+    ),
+    ("pref-language", Section::Appearance, "Language", "Язык"),
+    (
+        "pref-animation",
+        Section::Appearance,
+        "Animations",
+        "Анимации",
+    ),
+    (
+        "pref-font",
+        Section::Terminal,
+        "Font size and line height",
+        "Шрифт и межстрочный интервал",
+    ),
+    (
+        "pref-terminal-theme",
+        Section::Terminal,
+        "Change terminal theme",
+        "Сменить тему терминала",
+    ),
+    (
+        "pref-keepalive",
+        Section::Terminal,
+        "Keepalive interval",
+        "Интервал keepalive",
+    ),
+    (
+        "pref-generation",
+        Section::Terminal,
+        "Script generation",
+        "Генерация скриптов",
+    ),
+];
+
+pub(crate) fn open_section(
+    state: Entity<AppState>,
+    section: Section,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    open_target(state, section, None, window, cx);
+}
+
+pub(crate) fn open_target(
+    state: Entity<AppState>,
+    section: Section,
+    target: Option<&'static str>,
+    window: &mut Window,
+    cx: &mut App,
+) {
     if !state.read(cx).is_unlocked() {
         return;
     }
     let view = cx.new(|cx| SettingsView::new(state, window, cx));
+    if section != Section::Security {
+        view.update(cx, |v, cx| v.set_section(section, cx));
+    }
+    if let Some(target) = target {
+        view.update(cx, |v, cx| {
+            v.target = Some(target);
+            v.terminal.update(cx, |term, cx| {
+                term.target = Some(target);
+                cx.notify();
+            });
+        });
+    }
     window.open_dialog(cx, move |dialog, _, cx| {
         let theme = cx.theme();
         dialog
@@ -138,7 +243,7 @@ pub fn open(state: Entity<AppState>, window: &mut Window, cx: &mut App) {
                     .id("settings-title")
                     .text_size(metrics::FONT_SIZE_TITLE)
                     .font_weight(metrics::FONT_WEIGHT_SEMIBOLD)
-                    .child(strings::TITLE),
+                    .child(crate::language::label(strings::TITLE)),
             )
             .close_button(true)
             .keyboard(true)
@@ -151,6 +256,11 @@ pub fn open(state: Entity<AppState>, window: &mut Window, cx: &mut App) {
 
 /// The content of the Settings window.
 pub struct SettingsView {
+    target: Option<&'static str>,
+    nav_scroll: ScrollHandle,
+    section_scroll: ScrollHandle,
+    diagnosis: Option<String>,
+    diagnostic_job: Option<gpui::Task<()>>,
     state: Entity<AppState>,
     section: Section,
     auto_lock_open: bool,
@@ -205,7 +315,7 @@ impl SettingsView {
         let open_program = cx.new(|cx| {
             gpui_kit::component::input::InputState::new(window, cx)
                 .default_value(program)
-                .placeholder(strings::OPEN_PROGRAM_PLACEHOLDER)
+                .placeholder(crate::language::label(strings::OPEN_PROGRAM_PLACEHOLDER))
         });
         let subscription = cx.subscribe(
             &open_program,
@@ -242,6 +352,11 @@ impl SettingsView {
         Self {
             state,
             section: Section::Security,
+            target: None,
+            nav_scroll: ScrollHandle::new(),
+            section_scroll: ScrollHandle::new(),
+            diagnosis: None,
+            diagnostic_job: None,
             auto_lock_open: false,
             remember_busy: false,
             remember_turned_on: false,
@@ -270,7 +385,19 @@ impl SettingsView {
     }
 
     pub fn set_section(&mut self, section: Section, cx: &mut Context<Self>) {
+        if self.target.take().is_some() {
+            self.terminal.update(cx, |term, cx| {
+                term.target = None;
+                cx.notify();
+            });
+        }
+        if self.section != section {
+            self.section_scroll.set_offset(Default::default());
+        }
         self.section = section;
+        if section == Section::Diagnostics {
+            self.collect_diagnostics(cx);
+        }
         self.recording = None;
         self.auto_lock_open = false;
         cx.notify();
@@ -291,7 +418,7 @@ impl SettingsView {
             Ok(()) => None,
             Err(error) => {
                 tracing::warn!(code = error.code(), "system agent setting not saved");
-                Some(strings::FAILED.into())
+                Some(crate::language::label(strings::FAILED).into())
             }
         };
         cx.notify();
@@ -307,7 +434,7 @@ impl SettingsView {
             Ok(()) => None,
             Err(error) => {
                 tracing::warn!(code = error.code(), "auto-lock not saved");
-                Some(strings::FAILED.into())
+                Some(crate::language::label(strings::FAILED).into())
             }
         };
         cx.notify();
@@ -334,7 +461,7 @@ impl SettingsView {
                     }
                     Err(error) => {
                         tracing::warn!(code = error.code(), "remember on this device not changed");
-                        this.error = Some(strings::FAILED.into());
+                        this.error = Some(crate::language::label(strings::FAILED).into());
                     }
                 }
                 cx.notify();
@@ -388,13 +515,22 @@ impl SettingsView {
             .border_r_1()
             .border_color(theme.border)
             .child(
-                v_flex()
-                    .id("settings-nav-items")
+                div()
+                    .relative()
                     .flex_1()
                     .min_h_0()
-                    .overflow_y_scroll()
-                    .gap(metrics::SPACE_1)
-                    .children(items),
+                    .w_full()
+                    .child(
+                        v_flex()
+                            .id("settings-nav-items")
+                            .test_support()
+                            .size_full()
+                            .overflow_y_scroll()
+                            .track_scroll(&self.nav_scroll)
+                            .gap(metrics::SPACE_1)
+                            .children(items),
+                    )
+                    .child(Scrollbar::vertical(&self.nav_scroll).mode(ScrollbarMode::Always)),
             )
             .child(
                 div()
@@ -449,7 +585,10 @@ impl SettingsView {
             .test_support()
             .gap(metrics::SPACE_2)
             .child(label(strings::AUTO_LOCK, cx))
-            .child(widgets::caption(strings::AUTO_LOCK_HINT, cx))
+            .child(widgets::caption(
+                crate::language::label(strings::AUTO_LOCK_HINT),
+                cx,
+            ))
             .child(div().w(metrics::rpx(240.)).child(trigger))
             .children(list.map(|list| div().w(metrics::rpx(240.)).child(list)));
         // D194: off by default; forwarded agents sign nothing while locked.
@@ -471,7 +610,7 @@ impl SettingsView {
                     ),
             )
             .child(widgets::caption(
-                strings::SYSTEM_AGENT_WHILE_LOCKED_HINT,
+                crate::language::label(strings::SYSTEM_AGENT_WHILE_LOCKED_HINT),
                 cx,
             ));
         let remember = available.then(|| {
@@ -479,12 +618,13 @@ impl SettingsView {
                 notice(
                     "settings-remember-warning",
                     NoticeKind::Warning,
-                    strings::REMEMBER_DEVICE_HINT,
+                    crate::language::label(strings::REMEMBER_DEVICE_HINT),
                     cx,
                 )
                 .into_any_element()
             } else {
-                widgets::caption(strings::REMEMBER_DEVICE_HINT, cx).into_any_element()
+                widgets::caption(crate::language::label(strings::REMEMBER_DEVICE_HINT), cx)
+                    .into_any_element()
             };
             v_flex()
                 .id("settings-remember-row")
@@ -509,7 +649,7 @@ impl SettingsView {
                     this.child(notice(
                         "settings-remember-lost",
                         NoticeKind::Warning,
-                        strings::REMEMBER_DEVICE_LOST,
+                        crate::language::label(strings::REMEMBER_DEVICE_LOST),
                         cx,
                     ))
                 })
@@ -523,7 +663,7 @@ impl SettingsView {
                 .gap(metrics::SPACE_2)
                 .child(label(crate::sync_ui::strings::RECOVERY_KEY_SECTION, cx))
                 .child(widgets::caption(
-                    crate::sync_ui::strings::RECOVERY_KEY_HINT,
+                    crate::language::label(crate::sync_ui::strings::RECOVERY_KEY_HINT),
                     cx,
                 ))
                 .child(
@@ -534,7 +674,7 @@ impl SettingsView {
                                 "settings-recovery-show",
                                 crate::hosts::controls::ControlKind::Neutral,
                             )
-                            .label(crate::sync_ui::strings::KEY_SHOW)
+                            .label(crate::language::label(crate::sync_ui::strings::KEY_SHOW))
                             .on_click(move |_, window, cx| {
                                 window.close_dialog(cx);
                                 crate::sync_ui::open_recovery_key(
@@ -550,7 +690,7 @@ impl SettingsView {
                                 "settings-recovery-reissue",
                                 crate::hosts::controls::ControlKind::Neutral,
                             )
-                            .label(crate::sync_ui::strings::KEY_REISSUE)
+                            .label(crate::language::label(crate::sync_ui::strings::KEY_REISSUE))
                             .on_click(move |_, window, cx| {
                                 window.close_dialog(cx);
                                 crate::sync_ui::open_recovery_key(
@@ -572,7 +712,7 @@ impl SettingsView {
                     .text_size(metrics::FONT_SIZE_HEADING)
                     .font_weight(metrics::FONT_WEIGHT_SEMIBOLD)
                     .text_color(theme.popover_foreground)
-                    .child(strings::SECURITY),
+                    .child(crate::language::label(strings::SECURITY)),
             )
             .child(auto_lock)
             .child(widgets::divider(cx))
@@ -589,7 +729,9 @@ impl SettingsView {
                         "settings-change-password",
                         crate::hosts::controls::ControlKind::Neutral,
                     )
-                    .label(crate::sync_ui::strings::CHANGE_PASSWORD)
+                    .label(crate::language::label(
+                        crate::sync_ui::strings::CHANGE_PASSWORD,
+                    ))
                     .on_click({
                         let state = self.state.clone();
                         move |_, window, cx| {
@@ -619,12 +761,13 @@ fn label(text: &'static str, cx: &App) -> impl IntoElement {
         .text_size(metrics::FONT_SIZE_BODY)
         .font_weight(metrics::FONT_WEIGHT_MEDIUM)
         .text_color(cx.theme().popover_foreground)
-        .child(text)
+        .child(crate::language::label(text))
 }
 
 impl Render for SettingsView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let section = match self.section {
+            Section::Appearance => self.render_appearance(cx),
             Section::Terminal => self.terminal.clone().into_any_element(),
             Section::Security => self.render_security(cx).into_any_element(),
             Section::AccountSync => self.render_account(cx),
@@ -632,6 +775,7 @@ impl Render for SettingsView {
             Section::Logs => self.render_logs(cx),
             Section::Shortcuts => self.render_shortcuts(cx),
             Section::Updates => self.render_updates(window, cx),
+            Section::Diagnostics => self.render_diagnostics(window, cx),
             _ => placeholder::placeholder("settings-placeholder", self.section.label(), cx)
                 .into_any_element(),
         };
@@ -639,19 +783,35 @@ impl Render for SettingsView {
             .id("settings")
             .test_support()
             .w_full()
-            .h(BODY_HEIGHT)
+            .h(metrics::to_px(BODY_HEIGHT, cx).min(
+                (window.viewport_size().height - metrics::to_px(metrics::rpx(144.), cx))
+                    .max(gpui::px(100.)),
+            ))
             .items_start()
             .gap(metrics::SPACE_4)
             .child(self.render_nav(cx))
             .child(
                 div()
-                    .id("settings-section")
-                    .test_support()
+                    .relative()
                     .flex_1()
                     .min_w_0()
                     .h_full()
-                    .overflow_y_scroll()
-                    .child(section),
+                    .child(
+                        div()
+                            .id("settings-section")
+                            .test_support()
+                            .size_full()
+                            .overflow_y_scroll()
+                            .track_scroll(&self.section_scroll)
+                            .pr(metrics::SPACE_3)
+                            .when(self.target.is_some(), |this| {
+                                this.border_l_2()
+                                    .border_color(cx.theme().primary)
+                                    .pl(metrics::SPACE_2)
+                            })
+                            .child(section),
+                    )
+                    .child(Scrollbar::vertical(&self.section_scroll).mode(ScrollbarMode::Always)),
             )
     }
 }

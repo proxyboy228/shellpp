@@ -37,11 +37,11 @@ impl ConnectStep {
 
     pub fn label(self) -> &'static str {
         match self {
-            ConnectStep::Resolving => strings::STEP_RESOLVING,
-            ConnectStep::Connecting => strings::STEP_CONNECTING,
-            ConnectStep::HostKey => strings::STEP_HOST_KEY,
-            ConnectStep::Authenticating => strings::STEP_AUTHENTICATING,
-            ConnectStep::OpeningSession => strings::STEP_OPENING_SESSION,
+            ConnectStep::Resolving => crate::language::label(strings::STEP_RESOLVING),
+            ConnectStep::Connecting => crate::language::label(strings::STEP_CONNECTING),
+            ConnectStep::HostKey => crate::language::label(strings::STEP_HOST_KEY),
+            ConnectStep::Authenticating => crate::language::label(strings::STEP_AUTHENTICATING),
+            ConnectStep::OpeningSession => crate::language::label(strings::STEP_OPENING_SESSION),
         }
     }
 
@@ -121,36 +121,38 @@ impl Failure {
     /// The text shown in the tab.
     pub fn text(self) -> &'static str {
         match self {
-            Failure::NotFound => strings::REASON_NOT_FOUND,
-            Failure::Refused => strings::REASON_REFUSED,
-            Failure::Timeout => strings::REASON_TIMEOUT,
-            Failure::Network => strings::REASON_NETWORK,
-            Failure::HostKeyRejected => strings::REASON_HOST_KEY_REJECTED,
-            Failure::HostKeyRevoked => strings::REASON_HOST_KEY_REVOKED,
-            Failure::AuthFailed => strings::REASON_AUTH_FAILED,
-            Failure::Cancelled => strings::REASON_CANCELLED,
-            Failure::Protocol => strings::REASON_PROTOCOL,
+            Failure::NotFound => crate::language::label(strings::REASON_NOT_FOUND),
+            Failure::Refused => crate::language::label(strings::REASON_REFUSED),
+            Failure::Timeout => crate::language::label(strings::REASON_TIMEOUT),
+            Failure::Network => crate::language::label(strings::REASON_NETWORK),
+            Failure::HostKeyRejected => crate::language::label(strings::REASON_HOST_KEY_REJECTED),
+            Failure::HostKeyRevoked => crate::language::label(strings::REASON_HOST_KEY_REVOKED),
+            Failure::AuthFailed => crate::language::label(strings::REASON_AUTH_FAILED),
+            Failure::Cancelled => crate::language::label(strings::REASON_CANCELLED),
+            Failure::Protocol => crate::language::label(strings::REASON_PROTOCOL),
             Failure::NoCommonAlgorithm(mismatch) => strings::no_common_algorithm(mismatch.kind()),
-            Failure::ChannelFailed => strings::REASON_CHANNEL_FAILED,
-            Failure::Disconnected => strings::REASON_DISCONNECTED,
-            Failure::ConnectionLost => strings::REASON_CONNECTION_LOST,
-            Failure::KeepaliveTimeout => strings::REASON_KEEPALIVE,
-            Failure::ClosedByServer => strings::REASON_CLOSED_BY_SERVER,
-            Failure::KeyUnusable => strings::REASON_KEY_UNUSABLE,
-            Failure::ProxyFailed => strings::REASON_PROXY_FAILED,
-            Failure::ProxyAuthFailed => strings::REASON_PROXY_AUTH_FAILED,
-            Failure::ForwardingRefused => strings::REASON_FORWARDING_REFUSED,
-            Failure::Locked => strings::REASON_LOCKED,
-            Failure::HostMissing => strings::REASON_HOST_MISSING,
-            Failure::InvalidTarget => strings::REASON_INVALID_TARGET,
-            Failure::JumpHosts => strings::REASON_JUMP_HOSTS,
-            Failure::LocalShell => strings::REASON_LOCAL_SHELL,
-            Failure::SerialMissing => strings::REASON_SERIAL_MISSING,
-            Failure::SerialBusy => strings::REASON_SERIAL_BUSY,
-            Failure::SerialSettings => strings::REASON_SERIAL_SETTINGS,
-            Failure::SerialFailed => strings::REASON_SERIAL_FAILED,
-            Failure::SerialLost => strings::REASON_SERIAL_LOST,
-            Failure::Other => strings::REASON_OTHER,
+            Failure::ChannelFailed => crate::language::label(strings::REASON_CHANNEL_FAILED),
+            Failure::Disconnected => crate::language::label(strings::REASON_DISCONNECTED),
+            Failure::ConnectionLost => crate::language::label(strings::REASON_CONNECTION_LOST),
+            Failure::KeepaliveTimeout => crate::language::label(strings::REASON_KEEPALIVE),
+            Failure::ClosedByServer => crate::language::label(strings::REASON_CLOSED_BY_SERVER),
+            Failure::KeyUnusable => crate::language::label(strings::REASON_KEY_UNUSABLE),
+            Failure::ProxyFailed => crate::language::label(strings::REASON_PROXY_FAILED),
+            Failure::ProxyAuthFailed => crate::language::label(strings::REASON_PROXY_AUTH_FAILED),
+            Failure::ForwardingRefused => {
+                crate::language::label(strings::REASON_FORWARDING_REFUSED)
+            }
+            Failure::Locked => crate::language::label(strings::REASON_LOCKED),
+            Failure::HostMissing => crate::language::label(strings::REASON_HOST_MISSING),
+            Failure::InvalidTarget => crate::language::label(strings::REASON_INVALID_TARGET),
+            Failure::JumpHosts => crate::language::label(strings::REASON_JUMP_HOSTS),
+            Failure::LocalShell => crate::language::label(strings::REASON_LOCAL_SHELL),
+            Failure::SerialMissing => crate::language::label(strings::REASON_SERIAL_MISSING),
+            Failure::SerialBusy => crate::language::label(strings::REASON_SERIAL_BUSY),
+            Failure::SerialSettings => crate::language::label(strings::REASON_SERIAL_SETTINGS),
+            Failure::SerialFailed => crate::language::label(strings::REASON_SERIAL_FAILED),
+            Failure::SerialLost => crate::language::label(strings::REASON_SERIAL_LOST),
+            Failure::Other => crate::language::label(strings::REASON_OTHER),
         }
     }
 
@@ -516,6 +518,8 @@ pub enum HostKeyReply {
 /// What the tab sends to the session layer. Every method returns at once;
 /// the layer reports the outcome through the tab's setters.
 pub trait SessionControl: 'static {
+    /// Delayed snippet input belongs only to its original shell.
+    fn send_for_login(&self, login: u64, bytes: Vec<u8>);
     /// "Cancel" on the connection screen, on a reconnect attempt, or of the
     /// reconnect countdown: stops the attempt and the automatic attempts.
     fn cancel(&self, cx: &mut App);

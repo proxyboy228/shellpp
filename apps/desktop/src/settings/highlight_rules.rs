@@ -36,12 +36,12 @@ fn palette_index(color_dark: &str) -> Option<usize> {
 
 fn category_label(category: Category) -> &'static str {
     match category {
-        Category::Error => strings::HL_ERROR,
-        Category::Warning => strings::HL_WARNING,
-        Category::Ok => strings::HL_OK,
-        Category::Info => strings::HL_INFO,
-        Category::Debug => strings::HL_DEBUG,
-        Category::Address => strings::HL_ADDRESS,
+        Category::Error => crate::language::label(strings::HL_ERROR),
+        Category::Warning => crate::language::label(strings::HL_WARNING),
+        Category::Ok => crate::language::label(strings::HL_OK),
+        Category::Info => crate::language::label(strings::HL_INFO),
+        Category::Debug => crate::language::label(strings::HL_DEBUG),
+        Category::Address => crate::language::label(strings::HL_ADDRESS),
     }
 }
 
@@ -144,7 +144,7 @@ impl HighlightRulesBlock {
             (state.core().cloned(), state.vault_id())
         };
         let (Some(core), Some(vault_id)) = (core, vault_id) else {
-            return Err(strings::HL_SAVE_FAILED);
+            return Err(crate::language::label(strings::HL_SAVE_FAILED));
         };
         let data: Map<String, Value> = data.as_object().cloned().unwrap_or_default();
         let saved = core.highlight_rule_save(RecordInput {
@@ -159,19 +159,19 @@ impl HighlightRulesBlock {
                     .iter()
                     .any(|field| field.reason == shellpp_core::ValidationReason::TooMany)
                 {
-                    strings::HL_TOO_MANY
+                    crate::language::label(strings::HL_TOO_MANY)
                 } else if fields
                     .iter()
                     .any(|field| field.reason == shellpp_core::ValidationReason::TooLong)
                 {
-                    strings::HL_TOO_LONG
+                    crate::language::label(strings::HL_TOO_LONG)
                 } else {
-                    strings::HL_INVALID
+                    crate::language::label(strings::HL_INVALID)
                 },
             ),
             Err(error) => {
                 tracing::warn!(code = error.code(), "highlight rule not saved");
-                Err(strings::HL_SAVE_FAILED)
+                Err(crate::language::label(strings::HL_SAVE_FAILED))
             }
         };
         self.reload(cx);
@@ -231,7 +231,7 @@ impl HighlightRulesBlock {
     pub fn add_rule(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let pattern = self.pattern.read(cx).value().to_string();
         if pattern.trim().is_empty() {
-            self.error = Some(strings::HL_INVALID);
+            self.error = Some(crate::language::label(strings::HL_INVALID));
             cx.notify();
             return;
         }
@@ -425,7 +425,10 @@ impl HighlightRulesBlock {
                             .child(rule.pattern.clone().unwrap_or_default()),
                     )
                     .when(rule.case_insensitive, |this| {
-                        this.child(widgets::caption(strings::HL_ANY_CASE, cx))
+                        this.child(widgets::caption(
+                            crate::language::label(strings::HL_ANY_CASE),
+                            cx,
+                        ))
                     })
                     .child(swatches)
                     .child(switch)
@@ -444,7 +447,7 @@ impl HighlightRulesBlock {
         );
         let case = Checkbox::new("hl-new-case")
             .checked(self.case_insensitive)
-            .label(strings::HL_ANY_CASE)
+            .label(crate::language::label(strings::HL_ANY_CASE))
             .on_click(cx.listener(|this, checked: &bool, _, cx| {
                 this.case_insensitive = *checked;
                 cx.notify();
@@ -466,7 +469,7 @@ impl HighlightRulesBlock {
                     )))
                     .child(
                         ControlButton::new("hl-new-add", ControlKind::Neutral)
-                            .label(strings::HL_ADD)
+                            .label(crate::language::label(strings::HL_ADD))
                             .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
                                 this.add_rule(window, cx)
                             })),
@@ -501,11 +504,20 @@ impl Render for HighlightRulesBlock {
             .id("settings-highlight-rules")
             .test_support()
             .gap(metrics::SPACE_3)
-            .child(super::label(strings::HL_CATEGORIES, cx))
-            .child(widgets::caption(strings::HL_CATEGORIES_HINT, cx))
+            .child(super::label(
+                crate::language::label(strings::HL_CATEGORIES),
+                cx,
+            ))
+            .child(widgets::caption(
+                crate::language::label(strings::HL_CATEGORIES_HINT),
+                cx,
+            ))
             .child(categories)
-            .child(super::label(strings::HL_CUSTOM, cx))
-            .child(widgets::caption(strings::HL_CUSTOM_HINT, cx))
+            .child(super::label(crate::language::label(strings::HL_CUSTOM), cx))
+            .child(widgets::caption(
+                crate::language::label(strings::HL_CUSTOM_HINT),
+                cx,
+            ))
             .child(self.duplicates_hint.clone())
             .child(custom)
     }

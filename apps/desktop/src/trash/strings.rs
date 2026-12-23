@@ -38,6 +38,12 @@ pub const DELETE_TITLE: &str = "Delete forever?";
 pub const EMPTY_TITLE: &str = "Empty trash?";
 
 pub fn delete_body(count: usize) -> String {
+    if crate::language::russian_ui() {
+        return format!(
+            "С этого устройства будет удалено: {}. На других устройствах останутся свои копии. Это действие нельзя отменить.",
+            objects(count)
+        );
+    }
     format!(
         "{} will be removed from this device. Other devices keep their own copies. This cannot be undone.",
         objects(count)
@@ -45,6 +51,11 @@ pub fn delete_body(count: usize) -> String {
 }
 
 pub fn empty_body(count: usize) -> String {
+    if crate::language::russian_ui() {
+        return format!(
+            "Корзина будет очищена на этом устройстве. Объектов к удалению: {count}. На других устройствах останутся свои копии. Это действие нельзя отменить."
+        );
+    }
     format!(
         "All {} here will be removed from this device. Other devices keep their own copies. This cannot be undone.",
         objects(count)
@@ -52,15 +63,24 @@ pub fn empty_body(count: usize) -> String {
 }
 
 pub fn restored(count: usize) -> String {
+    if crate::language::russian_ui() {
+        return format!("Восстановлено объектов: {count}");
+    }
     format!("{} restored", capitalized(&objects(count)))
 }
 
 pub fn deleted_forever(count: usize) -> String {
+    if crate::language::russian_ui() {
+        return format!("Удалено навсегда: {}", objects(count));
+    }
     format!("{} deleted forever", capitalized(&objects(count)))
 }
 
 /// "1 object", "3 objects".
 pub fn objects(count: usize) -> String {
+    if crate::language::russian_ui() {
+        return crate::language::counted(count, ["объект", "объекта", "объектов"]);
+    }
     if count == 1 {
         "1 object".to_owned()
     } else {
@@ -79,7 +99,7 @@ fn capitalized(text: &str) -> String {
 /// The type column (UI 14): the words of the spec for the core's type
 /// names; an unknown one shows as it is, underscores as spaces.
 pub fn type_label(type_name: &str) -> String {
-    match type_name {
+    crate::language::label(match type_name {
         "host" => "Host",
         "group" => "Group",
         "key" => "Key",
@@ -89,11 +109,12 @@ pub fn type_label(type_name: &str) -> String {
         "forwarding_rule" => "Forwarding rule",
         "known_host" => "Known host",
         "workspace" => "Workspace",
+        "host_filter" => crate::language::tr("Host filter", "Фильтр серверов"),
         "terminal_theme" => "Terminal theme",
         "highlight_rule" => "Highlighting rule",
         "credential_binding" => "Credential binding",
         "connection_log_entry" => "Log entry",
         other => return capitalized(&other.replace('_', " ")),
-    }
+    })
     .to_owned()
 }

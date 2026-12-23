@@ -70,6 +70,15 @@ pub const APPLY: &str = "Apply";
 
 /// `Delete "report.txt"?` / `Delete 3 items?`.
 pub fn delete_title(names: &[String]) -> String {
+    if crate::language::russian_ui() {
+        return match names {
+            [one] => format!("Удалить «{one}»?"),
+            _ => format!(
+                "Удалить {}?",
+                crate::language::counted(names.len(), ["объект", "объекта", "объектов"])
+            ),
+        };
+    }
     match names {
         [one] => format!("Delete \u{201c}{one}\u{201d}?"),
         _ => format!("Delete {} items?", names.len()),
@@ -78,6 +87,13 @@ pub fn delete_title(names: &[String]) -> String {
 
 /// What a delete removes for good.
 pub fn delete_text(folders: usize) -> String {
+    if crate::language::russian_ui() {
+        return if folders == 0 {
+            "Это действие нельзя отменить.".into()
+        } else {
+            "Папки удаляются со всем содержимым. Это действие нельзя отменить.".into()
+        };
+    }
     if folders == 0 {
         "This cannot be undone.".to_owned()
     } else {
@@ -89,6 +105,9 @@ pub fn delete_text(folders: usize) -> String {
 pub fn failed(what: &str, reason: &str) -> String {
     // A reason may be the server's own text (run 8, C5): shown safely.
     let reason = super::display_name(reason);
+    if crate::language::russian_ui() {
+        return format!("{what}. Ошибка: {reason}");
+    }
     format!("{what} failed: {reason}")
 }
 
@@ -112,6 +131,11 @@ pub fn kept_server_file(name: &str) -> String {
     // A remote name: control and direction characters shown, not obeyed
     // (run 8, C5; security.md 11.4).
     let name = super::display_name(name);
+    if crate::language::russian_ui() {
+        return format!(
+            "Изменения вашей копии {name} больше не будут отправляться на сервер. Чтобы изменить серверную версию, откройте файл заново."
+        );
+    }
     format!(
         "Saves of your copy of {name} are no longer uploaded. Open the file again to edit the server's version."
     )
@@ -120,12 +144,20 @@ pub fn kept_server_file(name: &str) -> String {
 /// "Uploaded report.txt".
 pub fn uploaded_back(name: &str) -> String {
     let name = super::display_name(name);
+    if crate::language::russian_ui() {
+        return format!("Файл {name} отправлен на сервер");
+    }
     format!("Uploaded {name}")
 }
 
 /// The question when the server's file changed since the copy was made.
 pub fn changed_on_server(name: &str) -> String {
     let name = super::display_name(name);
+    if crate::language::russian_ui() {
+        return format!(
+            "Файл {name} изменился на сервере после открытия. Перезаписать его вашей копией или оставить версию сервера?"
+        );
+    }
     format!(
         "{name} changed on the server after it was opened. Overwrite it with your copy, or keep the server's file?"
     )
@@ -148,12 +180,12 @@ pub const NAME_TAKEN: &str = "An item with this name exists";
 /// Why a folder transfer left an entry out (D56).
 pub fn skip_reason(reason: shellpp_ssh::transfer::SkipReason) -> &'static str {
     use shellpp_ssh::transfer::SkipReason;
-    match reason {
+    crate::language::label(match reason {
         SkipReason::LinkToFolder => "a link to a folder",
         SkipReason::BrokenLink => "a broken link",
         SkipReason::Special => "a special file",
         SkipReason::NameNotUtf8 => "a name that is not UTF-8",
-    }
+    })
 }
 
 // Open of a file the system would run (security.md 11.4).
@@ -162,6 +194,11 @@ pub const RUN_OPEN: &str = "Open";
 
 /// "report.exe is a program file (.exe): opening it runs it."
 pub fn run_text(name: &str, extension: &str) -> String {
+    if crate::language::russian_ui() {
+        return format!(
+            "{name} — исполняемый файл (.{extension}). При открытии программа запустится на этом компьютере."
+        );
+    }
     format!("{name} is a program file (.{extension}): opening it runs it on this computer.")
 }
 pub const COPY_LOCAL: &str = "Local copy";
@@ -172,12 +209,18 @@ pub const PAUSED: &str = "Paused";
 
 /// "2 active".
 pub fn active_count(count: usize) -> String {
+    if crate::language::russian_ui() {
+        return format!("Активно: {count}");
+    }
     format!("{count} active")
 }
 
 /// "Skipped 2: a/link (a link to a folder), …" at the end of a folder
 /// transfer (D56).
 pub fn skipped(count: usize) -> String {
+    if crate::language::russian_ui() {
+        return format!("Пропущено: {count}");
+    }
     format!("{count} left out")
 }
 

@@ -124,36 +124,36 @@ pub struct Shadow {
 
 /// The dark theme (default).
 pub const DARK: InterfaceTokens = InterfaceTokens {
-    bg_base: opaque(0x121211),
-    bg_sidebar: opaque(0x171716),
-    bg_surface: opaque(0x1B1B19),
-    bg_raised: opaque(0x242422),
-    bg_raised_hover: opaque(0x2C2C29),
-    bg_pressed: opaque(0x343431),
-    bg_input: opaque(0x1E1E1C),
-    bg_overlay: opaque(0x2A2A27),
-    bg_overlay_hover: opaque(0x333330),
+    bg_base: opaque(0x111315),
+    bg_sidebar: opaque(0x17191C),
+    bg_surface: opaque(0x1C1F23),
+    bg_raised: opaque(0x22262B),
+    bg_raised_hover: opaque(0x292E34),
+    bg_pressed: opaque(0x32383F),
+    bg_input: opaque(0x191D21),
+    bg_overlay: opaque(0x24292E),
+    bg_overlay_hover: opaque(0x30363D),
     // rgba(0,0,0,0.55)
     scrim: translucent(0x000000, 0x8C),
-    border_subtle: opaque(0x2F2F2C),
-    border_strong: opaque(0x3E3E3A),
-    text_primary: opaque(0xEDEDE8),
-    text_secondary: opaque(0xA6A59E),
-    text_muted: opaque(0x76756F),
-    text_disabled: opaque(0x55554F),
-    accent: opaque(0x2EC4A6),
+    border_subtle: opaque(0x30353B),
+    border_strong: opaque(0x474F58),
+    text_primary: opaque(0xE8EAED),
+    text_secondary: opaque(0xAEB6C2),
+    text_muted: opaque(0x969FAB),
+    text_disabled: opaque(0x69717C),
+    accent: opaque(0x20B89A),
     accent_hover: opaque(0x4FD3B9),
     accent_pressed: opaque(0x23A68C),
-    // rgba(46,196,166,0.14)
-    accent_subtle: translucent(0x2EC4A6, 0x24),
+    // rgba(32,184,154,0.14)
+    accent_subtle: translucent(0x20B89A, 0x24),
     accent_text: opaque(0x5AD6BE),
     text_on_accent: opaque(0x08201B),
-    focus_ring: opaque(0x2EC4A6),
-    danger: opaque(0xF0665E),
+    focus_ring: opaque(0x20B89A),
+    danger: opaque(0xF06B72),
     danger_hover: opaque(0xF57E77),
     danger_pressed: opaque(0xED4A41),
-    // rgba(240,102,94,0.14)
-    danger_subtle: translucent(0xF0665E, 0x24),
+    // rgba(240,107,114,0.14)
+    danger_subtle: translucent(0xF06B72, 0x24),
     text_on_danger: opaque(0x08201B),
     warning: opaque(0xE3B04B),
     warning_subtle: translucent(0xE3B04B, 0x24),
@@ -172,9 +172,9 @@ pub const DARK: InterfaceTokens = InterfaceTokens {
         blur: 48,
         color: translucent(0x000000, 0x99),
     },
-    selection: translucent(0x2EC4A6, 0x4D),
-    thumb: translucent(0xA6A59E, 0x59),
-    thumb_hover: translucent(0xA6A59E, 0x8C),
+    selection: translucent(0x20B89A, 0x4D),
+    thumb: translucent(0xAEB6C2, 0x59),
+    thumb_hover: translucent(0xAEB6C2, 0x8C),
     plum_subtle: translucent(0x85549A, 0x24),
 };
 
@@ -477,8 +477,8 @@ mod tests {
 
     #[test]
     fn hex_format() {
-        assert_eq!(DARK.bg_base.hex(), "#121211");
-        assert_eq!(DARK.accent_subtle.hex(), "#2EC4A624");
+        assert_eq!(DARK.bg_base.hex(), "#111315");
+        assert_eq!(DARK.accent_subtle.hex(), "#20B89A24");
         assert_eq!(LIGHT.accent_subtle.hex(), "#13856E1A");
     }
 

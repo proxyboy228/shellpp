@@ -79,13 +79,25 @@ pub fn card_title(snippet: &SnippetView) -> String {
         .lines()
         .map(str::trim)
         .find(|line| !line.is_empty())
-        .map_or_else(|| strings::UNTITLED.to_owned(), str::to_owned)
+        .map_or_else(
+            || crate::language::label(strings::UNTITLED).to_owned(),
+            str::to_owned,
+        )
 }
 
 /// Whether a snippet matches the search text (case-insensitive substring of
 /// the label, the script or a tag).
 pub fn matches_search(snippet: &SnippetView, text: &str) -> bool {
     let text = text.trim().to_lowercase();
+    if text == "is:favorite" {
+        return snippet
+            .tags
+            .iter()
+            .any(|tag| tag.eq_ignore_ascii_case("Favorite"));
+    }
+    if let Some(tag) = text.strip_prefix("tag:") {
+        return snippet.tags.iter().any(|t| t.to_lowercase() == tag);
+    }
     text.is_empty()
         || snippet
             .label
@@ -147,8 +159,10 @@ impl Focusable for SnippetsScreen {
 
 impl SnippetsScreen {
     pub fn new(state: Entity<AppState>, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let search =
-            cx.new(|cx| InputState::new(window, cx).placeholder(strings::SEARCH_PLACEHOLDER));
+        let search = cx.new(|cx| {
+            InputState::new(window, cx)
+                .placeholder(crate::language::label(strings::SEARCH_PLACEHOLDER))
+        });
         let search_subscription = cx.subscribe_in(
             &search,
             window,
@@ -583,7 +597,7 @@ impl SnippetsScreen {
             }
             Err(error) => {
                 tracing::warn!(code = error.code(), "snippet not saved");
-                crate::shell::show_toast(strings::SAVE_FAILED, window, cx);
+                crate::shell::show_toast(crate::language::label(strings::SAVE_FAILED), window, cx);
                 false
             }
         }
@@ -630,6 +644,51 @@ impl SnippetsScreen {
                 screen.confirm_run(snippet.clone(), script, window, cx)
             });
         });
+    }
+
+    // Keep only record ids between runs. Re-read the current snippet and ask
+    // for variables again, including when a single host failed.
+    fn retry_failed(
+        &mut self,
+        id: Uuid,
+        failed: &[Uuid],
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(mut snippet) = self.snippet(id).cloned() else {
+            return;
+        };
+        snippet.target_host_ids.retain(|host| failed.contains(host));
+        let targets = self.target_titles(&snippet, cx);
+        if targets.is_empty() {
+            crate::shell::show_toast("No remaining targets".to_owned(), window, cx);
+            return;
+        }
+        let weak = cx.weak_entity();
+        run::confirm(
+            card_title(&snippet),
+            targets.clone(),
+            window,
+            cx,
+            move |window, cx| {
+                let weak = weak.clone();
+                let snippet = snippet.clone();
+                let targets = targets.clone();
+                let asked = snippet.clone();
+                let start = move |script, window: &mut Window, cx: &mut App| {
+                    let _ = weak.update(cx, |screen, cx| {
+                        screen.start_run(&snippet, script, targets.clone(), window, cx)
+                    });
+                };
+                // Values are scoped to this attempt.
+                if asked.variables.is_empty() {
+                    start(asked.script.clone(), window, cx);
+                } else {
+                    run::ask_values(&asked, window, cx, start);
+                }
+            },
+            None,
+        );
     }
 
     fn confirm_run(
@@ -697,8 +756,11 @@ impl SnippetsScreen {
         cx: &mut Context<Self>,
     ) {
         let vault_id = snippet.record.vault_id;
-        let results =
-            cx.new(|cx| RunResults::start(card_title(snippet), script, vault_id, targets, cx));
+        let weak = cx.weak_entity();
+        let results = cx.new(|cx| {
+            RunResults::start(card_title(snippet), script, vault_id, targets, cx)
+                .with_retry(weak, snippet.record.record_id)
+        });
         self.results = Some(results.clone());
         run::open_results(results, window, cx);
     }
@@ -723,7 +785,7 @@ impl SnippetsScreen {
         let screen = cx.entity().downgrade();
         view::open_confirmation(
             "snippet-remove",
-            strings::REMOVE_SNIPPET_TITLE,
+            crate::language::label(strings::REMOVE_SNIPPET_TITLE),
             body,
             window,
             cx,
@@ -739,7 +801,7 @@ impl SnippetsScreen {
             .update(cx, |state, cx| state.delete_records(vec![id], cx));
         if let Err(error) = removed {
             tracing::warn!(code = error.code(), "snippet not removed");
-            crate::shell::show_toast(strings::REMOVE_FAILED, window, cx);
+            crate::shell::show_toast(crate::language::label(strings::REMOVE_FAILED), window, cx);
             return;
         }
         if self.selected == Some(id) {
@@ -762,9 +824,9 @@ impl SnippetsScreen {
         self.reload(cx);
         let screen = cx.entity().downgrade();
         crate::shell::show_toast(
-            Toast::new(strings::REMOVED).action_with_id(
+            Toast::new(crate::language::label(strings::REMOVED)).action_with_id(
                 "toast-undo",
-                crate::i18n::notifications::UNDO,
+                crate::language::label(crate::i18n::notifications::UNDO),
                 move |window, cx| {
                     let _ = screen.update(cx, |screen, cx| screen.undo_remove(window, cx));
                 },
@@ -776,7 +838,7 @@ impl SnippetsScreen {
 
     pub fn undo_remove(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(undo) = self.undo.take() else {
-            crate::shell::show_toast(strings::UNDO_FAILED, window, cx);
+            crate::shell::show_toast(crate::language::label(strings::UNDO_FAILED), window, cx);
             return;
         };
         let restored = self
@@ -784,7 +846,7 @@ impl SnippetsScreen {
             .update(cx, |state, cx| state.restore_records(vec![undo.id], cx));
         if let Err(error) = restored {
             tracing::warn!(code = error.code(), "undo of snippet removal failed");
-            crate::shell::show_toast(strings::UNDO_FAILED, window, cx);
+            crate::shell::show_toast(crate::language::label(strings::UNDO_FAILED), window, cx);
         }
         self.reload(cx);
     }
@@ -836,7 +898,7 @@ impl SnippetsScreen {
             }
             Err(error) => {
                 tracing::warn!(code = error.code(), "snippet package not saved");
-                crate::shell::show_toast(strings::SAVE_FAILED, window, cx);
+                crate::shell::show_toast(crate::language::label(strings::SAVE_FAILED), window, cx);
                 false
             }
         }
@@ -856,7 +918,7 @@ impl SnippetsScreen {
         let screen = cx.entity().downgrade();
         view::open_confirmation(
             "package-remove",
-            strings::REMOVE_PACKAGE_TITLE,
+            crate::language::label(strings::REMOVE_PACKAGE_TITLE),
             body,
             window,
             cx,
@@ -871,11 +933,19 @@ impl SnippetsScreen {
                                 screen.package = None;
                             }
                             screen.reload(cx);
-                            crate::shell::show_toast(strings::PACKAGE_REMOVED, window, cx);
+                            crate::shell::show_toast(
+                                crate::language::label(strings::PACKAGE_REMOVED),
+                                window,
+                                cx,
+                            );
                         }
                         Err(error) => {
                             tracing::warn!(code = error.code(), "snippet package not removed");
-                            crate::shell::show_toast(strings::REMOVE_FAILED, window, cx);
+                            crate::shell::show_toast(
+                                crate::language::label(strings::REMOVE_FAILED),
+                                window,
+                                cx,
+                            );
                         }
                     }
                 });

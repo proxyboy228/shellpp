@@ -22,6 +22,7 @@ use shellpp_core::os_detect::{EXEC_TIMEOUT_SECS, MAX_OUTPUT_BYTES};
 use shellpp_core::service::dto::{HostOs, OsSource, RecordRef, SessionTarget};
 use shellpp_core::service::host_api::{
     ConnectionEndReason, ConnectionLogStart, HostKeyCheck, HostKeyStatus, SessionConfig,
+    StartupSnippet,
 };
 use shellpp_ssh::sk::Authenticator;
 use shellpp_ssh::{
@@ -29,7 +30,7 @@ use shellpp_ssh::{
     HostKeyDecision, HostKeyInfo as SshKey, Interaction, JumpHost, KeyCredential, Prompt,
     PromptAnswer, ProxyKind, ProxySpec, ShellRequest, SshError,
 };
-use tokio::sync::{mpsc, watch};
+use tokio::sync::{mpsc, oneshot, watch};
 
 use super::backend::{self, SessionSettings};
 use super::charset::{self, InputEncoder, OutputDecoder};
@@ -65,6 +66,11 @@ enum AttemptKind {
 impl AttemptKind {
     fn is_reconnect(self) -> bool {
         matches!(self, Self::Auto | Self::Manual)
+    }
+
+    /// Only user-initiated logins can run commands or ask for snippet values.
+    fn startup(self, snippet: Option<&StartupSnippet>) -> Option<&StartupSnippet> {
+        snippet.filter(|_| self != Self::Auto)
     }
 }
 
@@ -132,7 +138,7 @@ struct ConnInfo {
     encoding: &'static encoding_rs::Encoding,
     os_detection_script: Option<String>,
     /// Runs as typed input right after login (UI 3.1).
-    startup_snippet: Option<shellpp_core::service::host_api::StartupSnippet>,
+    startup_snippet: Option<StartupSnippet>,
 }
 
 /// Where prompted secrets may be saved, and the server they are kept for.
@@ -163,8 +169,6 @@ pub(crate) struct SshTask {
     settings: SessionSettings,
     backoff: Backoff,
     os_checked: bool,
-    /// Logins whose startup snippet asked for values.
-    startup_asks: u64,
     unlocked: watch::Receiver<bool>,
     /// The error of the last drop, shown while automatic attempts are stopped.
     last_drop: SessionError,
@@ -198,7 +202,6 @@ impl SshTask {
             settings,
             backoff: Backoff::new(),
             os_checked: false,
-            startup_asks: 0,
             unlocked,
             last_drop: SessionError::ClosedByServer,
             info: None,
@@ -264,7 +267,7 @@ impl SshTask {
                         ms = started.elapsed().as_millis() as u64,
                         "connected"
                     );
-                    return self.connected(established).await;
+                    return self.connected(established, kind).await;
                 }
                 Outcome::Failed {
                     error,
@@ -584,7 +587,7 @@ impl SshTask {
         Ok(config)
     }
 
-    async fn connected(&mut self, established: Established) -> Next {
+    async fn connected(&mut self, established: Established, kind: AttemptKind) -> Next {
         let Established {
             connection,
             channel,
@@ -697,18 +700,16 @@ impl SshTask {
             }
         }
 
-        // The startup snippet, after every login (UI 3.1): as injected
-        // input, so its lines are never recorded in history. One with
-        // variables asks their values through the pane first (stage 5).
-        if let Some(snippet) = &info.startup_snippet {
+        // Injected input stays out of history. A snippet with variables
+        // asks for their values through the pane first (stage 5).
+        if let Some(snippet) = kind.startup(info.startup_snippet.as_ref()) {
             if snippet.variables.is_empty() {
                 if let Some(terminal) = self.session.terminal() {
                     terminal.inject(super::strings::startup_input(&snippet.script));
                 }
             } else {
-                self.startup_asks += 1;
                 let ask = super::StartupAsk {
-                    login: self.startup_asks,
+                    login: self.session.lock().view.login,
                     script: snippet.script.clone(),
                     variables: snippet.variables.clone(),
                 };
@@ -898,7 +899,7 @@ impl SshTask {
             view.prompt = None;
             view.startup_ask = None;
         });
-        if self.autoreconnect().await {
+        if Self::autoreconnect(&self.shared).await {
             Next::Schedule
         } else {
             Next::Idle
@@ -907,13 +908,15 @@ impl SshTask {
 
     /// Whether automatic attempts run: the session layer schedules them
     /// and the `terminal.autoreconnect` setting is on.
-    async fn autoreconnect(&self) -> bool {
-        self.shared.auto_reconnect
-            && self
-                .shared
-                .blocking(|core| SessionSettings::read(core).autoreconnect)
+    async fn autoreconnect(shared: &Shared) -> bool {
+        shared.auto_reconnect
+            && shared
+                .blocking(|core| {
+                    core.settings()
+                        .is_ok_and(|values| SessionSettings::from_values(&values).autoreconnect)
+                })
                 .await
-                .unwrap_or(true)
+                .unwrap_or(false)
     }
 
     async fn failed(
@@ -964,7 +967,7 @@ impl SshTask {
         if kind == AttemptKind::Manual {
             self.backoff.reset();
         }
-        if self.autoreconnect().await {
+        if Self::autoreconnect(&self.shared).await {
             Next::Schedule
         } else {
             Next::Idle
@@ -1017,57 +1020,37 @@ impl SshTask {
     /// Waits for automatic attempt `attempt`: `delay` (countdown) while
     /// unlocked; while locked until unlock, then at once.
     async fn wait_for_attempt(&mut self, attempt: u32, delay: Option<Duration>) -> Next {
-        loop {
-            // The drop reason stays visible while waiting (an attempt that
-            // a lock aborted cleared it).
-            let reason = self.last_drop;
-            if !*self.unlocked.borrow() {
-                self.update(|st| {
-                    st.view.state = SessionState::Dropped;
-                    st.view.step = None;
-                    st.view.prompt = None;
-                    st.view.error = Some(reason);
-                    st.view.reconnect = Some(ReconnectView {
-                        attempt,
-                        next_at: None,
-                        waiting_for_unlock: true,
-                        in_progress: false,
-                    });
-                });
-                return tokio::select! {
-                    control = self.ctrl.recv() => match control {
-                        Some(Control::Cancel) => self.stop_attempts(),
-                        Some(Control::Reconnect) => Next::Attempt(AttemptKind::Manual),
-                        Some(Control::Close) | None => Next::Exit,
-                    },
-                    () = wait_unlocked(&mut self.unlocked) => Next::Attempt(AttemptKind::Auto),
-                };
-            }
-            let Some(delay) = delay else {
-                return Next::Attempt(AttemptKind::Auto);
-            };
-            let next_at = Instant::now() + delay;
+        let locked = !*self.unlocked.borrow();
+        let countdown = delay.filter(|_| !locked);
+        let (wake, expedited) = oneshot::channel();
+        if locked || countdown.is_some() {
             self.update(|st| {
+                st.expedite = countdown.map(|_| wake);
                 st.view.state = SessionState::Dropped;
                 st.view.step = None;
                 st.view.prompt = None;
-                st.view.error = Some(reason);
+                st.view.error = Some(self.last_drop);
                 st.view.reconnect = Some(ReconnectView {
                     attempt,
-                    next_at: Some(next_at),
-                    waiting_for_unlock: false,
+                    next_at: countdown.map(|delay| Instant::now() + delay),
+                    waiting_for_unlock: locked,
                     in_progress: false,
                 });
             });
-            tokio::select! {
-                () = tokio::time::sleep(delay) => return Next::Attempt(AttemptKind::Auto),
-                control = self.ctrl.recv() => match control {
-                    Some(Control::Cancel) => return self.stop_attempts(),
-                    Some(Control::Reconnect) => return Next::Attempt(AttemptKind::Manual),
-                    Some(Control::Close) | None => return Next::Exit,
-                },
-                () = wait_locked(&mut self.unlocked) => {}
-            }
+        }
+        let next = wait_for_retry(
+            &mut self.ctrl,
+            &mut self.unlocked,
+            countdown,
+            expedited,
+            Self::autoreconnect(&self.shared),
+        )
+        .await;
+        self.session.lock().expedite = None;
+        if next == Next::Idle {
+            self.stop_attempts()
+        } else {
+            next
         }
     }
 
@@ -1081,6 +1064,47 @@ impl SshTask {
             st.view.reconnect = None;
         });
         Next::Idle
+    }
+}
+
+/// A hint only shortens this countdown. User commands and locks take priority,
+/// and waking early preserves the attempt number and automatic login policy.
+async fn wait_for_retry(
+    ctrl: &mut mpsc::UnboundedReceiver<Control>,
+    unlocked: &mut watch::Receiver<bool>,
+    countdown: Option<Duration>,
+    expedited: oneshot::Receiver<()>,
+    enabled: impl Future<Output = bool>,
+) -> Next {
+    let ready = async {
+        if let Some(delay) = countdown {
+            tokio::select! {
+                biased;
+                () = wait_locked(unlocked) => return Next::Resume,
+                Ok(()) = expedited => {}
+                () = tokio::time::sleep(delay) => {}
+            }
+        } else {
+            wait_unlocked(unlocked).await;
+        }
+        // Settings can change during the countdown or before unlock.
+        // Only poll this future when the retry would actually run.
+        if !enabled.await {
+            Next::Idle
+        } else if !*unlocked.borrow() {
+            Next::Resume
+        } else {
+            Next::Attempt(AttemptKind::Auto)
+        }
+    };
+    tokio::select! {
+        biased;
+        control = ctrl.recv() => match control {
+            Some(Control::Cancel) => Next::Idle,
+            Some(Control::Reconnect) => Next::Attempt(AttemptKind::Manual),
+            Some(Control::Close) | None => Next::Exit,
+        },
+        next = ready => next,
     }
 }
 
@@ -1915,6 +1939,70 @@ impl Interaction for SessionInteraction {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn automatic_login_never_replays_startup_or_asks_for_values() {
+        for variables in [vec![], vec!["name".to_owned()]] {
+            let snippet = StartupSnippet {
+                script: "echo hello".to_owned(),
+                variables,
+            };
+            assert!(AttemptKind::Auto.startup(Some(&snippet)).is_none());
+            for kind in [AttemptKind::First, AttemptKind::Retry, AttemptKind::Manual] {
+                assert!(kind.startup(Some(&snippet)).is_some());
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn a_network_hint_only_shortens_the_current_automatic_countdown() {
+        let (control, mut ctrl) = mpsc::unbounded_channel();
+        let (lock, mut unlocked) = watch::channel(true);
+        let delay = Some(Duration::from_secs(60));
+        for (command, expected) in [
+            (None, Next::Attempt(AttemptKind::Auto)),
+            (Some(Control::Cancel), Next::Idle),
+            (Some(Control::Close), Next::Exit),
+            (Some(Control::Reconnect), Next::Attempt(AttemptKind::Manual)),
+        ] {
+            let (wake, expedited) = oneshot::channel();
+            wake.send(()).unwrap();
+            if let Some(command) = command {
+                control.send(command).unwrap();
+            }
+            let next = wait_for_retry(&mut ctrl, &mut unlocked, delay, expedited, async { true });
+            assert_eq!(next.await, expected);
+        }
+        let (wake, expedited) = oneshot::channel();
+        lock.send(false).unwrap();
+        wake.send(()).unwrap();
+        let next = wait_for_retry(&mut ctrl, &mut unlocked, delay, expedited, async { true });
+        assert_eq!(next.await, Next::Resume);
+    }
+
+    #[tokio::test]
+    async fn disabling_retries_takes_effect_during_countdown_and_before_unlock() {
+        let (_control, mut ctrl) = mpsc::unbounded_channel();
+        let (lock, mut unlocked) = watch::channel(true);
+        let enabled = AtomicBool::new(true);
+        for delay in [Some(Duration::from_secs(60)), None] {
+            enabled.store(true, Ordering::SeqCst);
+            lock.send(delay.is_some()).unwrap();
+            let (wake, expedited) = oneshot::channel();
+            let next = wait_for_retry(&mut ctrl, &mut unlocked, delay, expedited, async {
+                enabled.load(Ordering::SeqCst)
+            });
+            tokio::pin!(next);
+            assert!(futures::poll!(&mut next).is_pending());
+            enabled.store(false, Ordering::SeqCst);
+            if delay.is_some() {
+                wake.send(()).unwrap();
+            } else {
+                lock.send(true).unwrap();
+            }
+            assert_eq!(next.await, Next::Idle);
+        }
+    }
 
     #[test]
     fn prompts_map_to_ui_prompts() {

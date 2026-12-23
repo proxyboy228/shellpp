@@ -9,7 +9,7 @@ pub const APPEARANCE: &str = "Appearance";
 // Tools: search in the terminal output.
 pub const SEARCH: &str = "Search in output";
 pub const SEARCH_PLACEHOLDER: &str = "Find text";
-pub const SEARCH_HINT: &str = "Searches the output and the scrollback. Case does not matter.";
+pub const SEARCH_HINT: &str = "Search output and scrollback. Prefix with case: for exact case, word: for whole words or re: for regex.";
 pub const SEARCH_NO_SESSION: &str = "Open a session in this pane to search its output.";
 pub const NO_MATCHES: &str = "No matches";
 pub const PREVIOUS_MATCH: &str = "Previous match (Shift+Enter)";
@@ -18,6 +18,12 @@ pub const NEXT_MATCH: &str = "Next match (Enter)";
 /// "3 of 12", or "3 of 10000+" when the search stopped counting.
 pub fn match_counter(current: Option<usize>, count: usize, truncated: bool) -> String {
     let more = if truncated { "+" } else { "" };
+    if crate::language::russian_ui() {
+        return match current {
+            Some(current) => format!("{current} из {count}{more}"),
+            None => format!("Совпадений: {count}{more}"),
+        };
+    }
     match current {
         Some(current) => format!("{current} of {count}{more}"),
         None => format!("{count}{more} matches"),
@@ -55,6 +61,9 @@ pub const SETTING_NOT_SAVED: &str = crate::settings::strings::FAILED;
 
 /// "JetBrains Mono, 14 px, spacing 1.2" under the Font row.
 pub fn font_summary(family: &str, size: u32, line_height: &str) -> String {
+    if crate::language::russian_ui() {
+        return format!("{family}, {size} пкс, интервал {line_height}");
+    }
     format!("{family}, {size} px, spacing {line_height}")
 }
 

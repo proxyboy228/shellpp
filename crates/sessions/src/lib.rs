@@ -31,7 +31,7 @@
 //!   timeout or a close without exit status is `Dropped`, and with
 //!   Autoreconnect on, attempts follow after 1, 2, 4, 8, 16 and 32 seconds,
 //!   then every 60 seconds. A failed first attempt is `Failed` (no automatic
-//!   reconnection).
+//!   reconnection). Automatic attempts never run the startup snippet.
 //! - Lock (UI 13.3, [`SessionManager::set_unlocked`]): pending prompts are
 //!   cancelled, credentials kept for reconnects and remembered key file
 //!   passphrases are wiped, connection attempts in progress are aborted and
@@ -110,6 +110,10 @@ pub trait SessionTerminal: Send + Sync + 'static {
     /// Output for the terminal, in order, UTF-8. Waits while the terminal's
     /// queue is full (flow control); an error means the terminal is gone.
     fn feed<'a>(&'a self, bytes: &'a [u8]) -> BoxFuture<'a, Result<(), TerminalClosed>>;
+    /// Transfer the transport buffer when the receiver can use it directly.
+    fn feed_owned(&self, bytes: Vec<u8>) -> BoxFuture<'_, Result<(), TerminalClosed>> {
+        Box::pin(async move { self.feed(&bytes).await })
+    }
     /// Called once when the session is created, before any output: input,
     /// query replies and size changes go to `session`
     /// ([`SessionHandle::write`], [`SessionHandle::resize`]).
@@ -518,6 +522,9 @@ pub(crate) struct Session {
 pub(crate) struct SessionMut {
     pub(crate) view: SessionView,
     pub(crate) closed: bool,
+    /// Valid only for one active SSH countdown. Network notifications
+    /// must never survive cancellation or start another attempt later.
+    expedite: Option<oneshot::Sender<()>>,
     prompt: Option<PendingPrompt>,
     next_prompt_id: u64,
     pub(crate) input: Option<InputQueue>,
@@ -576,6 +583,7 @@ impl Session {
             return None;
         }
         st.closed = true;
+        st.expedite = None;
         st.prompt = None;
         st.input = None;
         st.kept = KeptCredentials::default();
@@ -738,6 +746,16 @@ impl SessionHandle {
     /// terminal queries, as UTF-8 bytes (encoded here to the host charset).
     /// Dropped while not connected.
     pub fn write(&self, data: &[u8]) -> Result<(), WriteError> {
+        self.write_input(None, data)
+    }
+
+    /// Input prepared for a particular shell (e.g. after a prompt or a
+    /// timer). Match the login and capture its queue under the same lock.
+    pub fn write_for_login(&self, login: u64, data: &[u8]) -> Result<(), WriteError> {
+        self.write_input(Some(login), data)
+    }
+
+    fn write_input(&self, login: Option<u64>, data: &[u8]) -> Result<(), WriteError> {
         if data.is_empty() {
             return Ok(());
         }
@@ -745,7 +763,7 @@ impl SessionHandle {
         let Some(queue) = st.input.clone() else {
             return Err(WriteError::NotConnected);
         };
-        if st.view.state != SessionState::Connected {
+        if st.view.state != SessionState::Connected || login.is_some_and(|id| id != st.view.login) {
             return Err(WriteError::NotConnected);
         }
         if !queue.has_room(data.len()) {
@@ -827,6 +845,20 @@ impl SessionHandle {
     /// attempt); "Cancel" of the reconnect countdown: stops automatic attempts.
     pub fn cancel(&self) {
         let _ = self.session.ctrl.send(Control::Cancel);
+    }
+
+    /// Signal a network change to the current automatic SSH countdown.
+    /// Returns true if this call woke the countdown. The task still checks
+    /// for cancellation, the lock and the user's autoreconnect setting.
+    /// Has no effect on a stopped countdown or an established session.
+    pub fn expedite_reconnect(&self) -> bool {
+        self.shared.is_unlocked()
+            && self
+                .session
+                .lock()
+                .expedite
+                .take()
+                .is_some_and(|tx| tx.send(()).is_ok())
     }
 
     /// Reconnect / Retry in the same tab (`Ended`, `Dropped`, `Failed`);
@@ -1032,6 +1064,21 @@ impl SessionManager {
         timeout: Duration,
         events: Option<mpsc::UnboundedSender<shellpp_ssh::batch::BatchEvent>>,
     ) -> impl std::future::Future<Output = Vec<shellpp_ssh::batch::TargetOutcome>> + 'static {
+        self.start_batch(script, hosts, timeout, events).1
+    }
+
+    /// The handle stops local work, including queued connections. Commands
+    /// that already reached a remote shell may still run there.
+    pub fn start_batch(
+        &self,
+        script: String,
+        hosts: Vec<RecordRef>,
+        timeout: Duration,
+        events: Option<mpsc::UnboundedSender<shellpp_ssh::batch::BatchEvent>>,
+    ) -> (
+        tokio::task::AbortHandle,
+        impl std::future::Future<Output = Vec<shellpp_ssh::batch::TargetOutcome>> + 'static,
+    ) {
         // On the session layer's runtime: the caller may be any executor.
         let shared = Arc::clone(&self.shared);
         let run = async move {
@@ -1047,7 +1094,9 @@ impl SessionManager {
             shellpp_ssh::batch::run(targets, script, timeout, SNIPPET_OUTPUT_LIMIT, events).await
         };
         let work = self.shared.rt.spawn(run);
-        async move { work.await.unwrap_or_default() }
+        (work.abort_handle(), async move {
+            work.await.unwrap_or_default()
+        })
     }
 
     /// The lock state changed (call it from the app's lock events).
@@ -1104,6 +1153,7 @@ impl SessionManager {
                 let settings = SessionSettings::read(&*self.shared.core);
                 let view = SessionView {
                     id: self.next_id(),
+                    login: 0,
                     kind: SessionKind::Local,
                     state: SessionState::Connecting,
                     step: None,
@@ -1169,6 +1219,7 @@ impl SessionManager {
         let settings = SessionSettings::read(&*self.shared.core);
         let view = SessionView {
             id: self.next_id(),
+            login: 0,
             kind: SessionKind::Serial,
             state: SessionState::Connecting,
             step: None,
@@ -1225,6 +1276,7 @@ impl SessionManager {
         let encoding = charset::encoding_for(&config.charset);
         let view = SessionView {
             id: self.next_id(),
+            login: 0,
             kind: SessionKind::Telnet,
             state: SessionState::Connecting,
             step: Some(ConnectStep::Connecting),
@@ -1283,6 +1335,7 @@ impl SessionManager {
         let settings = SessionSettings::read(&*self.shared.core);
         let view = SessionView {
             id: self.next_id(),
+            login: 0,
             kind: match purpose {
                 ssh::Purpose::Shell => SessionKind::Ssh,
                 ssh::Purpose::Sftp => SessionKind::Sftp,
@@ -1356,6 +1409,7 @@ impl SessionManager {
             st: Mutex::new(SessionMut {
                 view: view.clone(),
                 closed: false,
+                expedite: None,
                 prompt: None,
                 next_prompt_id: 1,
                 input: None,
@@ -1463,6 +1517,7 @@ pub(crate) enum PumpEnd {
 /// is never dropped. `started_with` is the size the terminal was started
 /// with: a resize that arrived while it started is sent first.
 pub(crate) fn open_input(st: &mut SessionMut, started_with: (u16, u16)) -> InputReceiver {
+    st.view.login += 1;
     let (tx, rx) = mpsc::unbounded_channel();
     let pending = Arc::new(AtomicUsize::new(0));
     let queue = InputQueue {
@@ -1542,7 +1597,7 @@ pub(crate) async fn pump(
                 // Waits while the terminal is behind (flow control); a
                 // close is still taken while waiting.
                 let fed = {
-                    let feed = terminal.feed(&data);
+                    let feed = terminal.feed_owned(data);
                     tokio::pin!(feed);
                     loop {
                         tokio::select! {

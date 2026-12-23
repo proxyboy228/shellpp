@@ -32,12 +32,18 @@ use crate::theme::metrics;
 /// reissue alone changes no password, so its texts name none.
 pub fn failure_text(failure: &KeyChangeFailure, password: bool) -> &'static str {
     match (failure, password) {
-        (KeyChangeFailure::NotAccepted(_), _) => strings::KEY_NOT_ACCEPTED,
-        (KeyChangeFailure::SignedOut(_), _) => strings::KEY_SIGNED_OUT,
-        (KeyChangeFailure::Unknown(_), true) => strings::KEY_UNKNOWN,
-        (KeyChangeFailure::Unknown(_), false) => strings::KEY_UNKNOWN_REISSUE,
-        (KeyChangeFailure::NotStoredHere(_), true) => strings::KEY_NOT_STORED,
-        (KeyChangeFailure::NotStoredHere(_), false) => strings::KEY_NOT_STORED_REISSUE,
+        (KeyChangeFailure::NotAccepted(_), _) => crate::language::label(strings::KEY_NOT_ACCEPTED),
+        (KeyChangeFailure::SignedOut(_), _) => crate::language::label(strings::KEY_SIGNED_OUT),
+        (KeyChangeFailure::Unknown(_), true) => crate::language::label(strings::KEY_UNKNOWN),
+        (KeyChangeFailure::Unknown(_), false) => {
+            crate::language::label(strings::KEY_UNKNOWN_REISSUE)
+        }
+        (KeyChangeFailure::NotStoredHere(_), true) => {
+            crate::language::label(strings::KEY_NOT_STORED)
+        }
+        (KeyChangeFailure::NotStoredHere(_), false) => {
+            crate::language::label(strings::KEY_NOT_STORED_REISSUE)
+        }
     }
 }
 
@@ -98,7 +104,7 @@ pub(super) fn key_block(
                 .gap(metrics::SPACE_2)
                 .child(
                     ControlButton::new("sync-key-copy", ControlKind::Neutral)
-                        .label(strings::COPY)
+                        .label(crate::language::label(strings::COPY))
                         .on_click(move |_, _, cx| {
                             let Some(core) = state.read(cx).core().cloned() else {
                                 return;
@@ -114,9 +120,9 @@ pub(super) fn key_block(
                 )
                 .when_some(copied, |row, copied| {
                     row.child(if copied {
-                        widgets::caption(strings::KEY_COPIED, cx)
+                        widgets::caption(crate::language::label(strings::KEY_COPIED), cx)
                     } else {
-                        widgets::error_text(strings::KEY_NOT_COPIED, cx)
+                        widgets::error_text(crate::language::label(strings::KEY_NOT_COPIED), cx)
                     })
                 }),
         )
@@ -130,7 +136,7 @@ fn saved_checkbox<V: 'static>(
     set: impl Fn(&mut V, bool) + 'static,
 ) -> Checkbox {
     Checkbox::new("sync-key-saved")
-        .label(strings::KEY_SAVED)
+        .label(crate::language::label(strings::KEY_SAVED))
         .checked(checked)
         .disabled(disabled)
         .on_click(cx.listener(move |this, checked: &bool, _, cx| {
@@ -275,13 +281,15 @@ impl Render for RecoveryKeyDialog {
                 .gap(metrics::SPACE_2)
                 .child(widgets::caption(
                     match self.mode {
-                        RecoveryKeyMode::Show => strings::KEY_SHOW_TEXT,
-                        RecoveryKeyMode::Reissue => strings::KEY_REISSUE_TEXT,
+                        RecoveryKeyMode::Show => crate::language::label(strings::KEY_SHOW_TEXT),
+                        RecoveryKeyMode::Reissue => {
+                            crate::language::label(strings::KEY_REISSUE_TEXT)
+                        }
                     },
                     cx,
                 ))
                 .child(widgets::field(
-                    strings::PASSWORD,
+                    crate::language::label(strings::PASSWORD),
                     widgets::text_input(
                         &self.password,
                         "sync-key-password",
@@ -318,8 +326,12 @@ impl Render for RecoveryKeyDialog {
                     .gap(metrics::SPACE_2)
                     .child(widgets::caption(
                         match self.mode {
-                            RecoveryKeyMode::Show => strings::KEY_SHOWN_TEXT,
-                            RecoveryKeyMode::Reissue => strings::KEY_NEW_TEXT,
+                            RecoveryKeyMode::Show => {
+                                crate::language::label(strings::KEY_SHOWN_TEXT)
+                            }
+                            RecoveryKeyMode::Reissue => {
+                                crate::language::label(strings::KEY_NEW_TEXT)
+                            }
                         },
                         cx,
                     ))
@@ -331,7 +343,10 @@ impl Render for RecoveryKeyDialog {
                     })
                     .into_any_element()
             }
-            RecoveryStep::Done => widgets::caption(strings::KEY_REISSUED, cx).into_any_element(),
+            RecoveryStep::Done => {
+                widgets::caption(crate::language::label(strings::KEY_REISSUED), cx)
+                    .into_any_element()
+            }
             RecoveryStep::Failed(text) => div()
                 .id("sync-key-failed")
                 .test_support()
@@ -405,14 +420,14 @@ pub fn open_recovery_key(
         let row = if finished {
             row.child(
                 ControlButton::new("sync-key-close", ControlKind::Accent)
-                    .label(strings::CLOSE)
+                    .label(crate::language::label(strings::CLOSE))
                     .on_click(|_, window, cx| window.close_dialog(cx)),
             )
         } else {
             let cancel = handle.clone();
             let row = row.child(
                 ControlButton::new("sync-key-cancel", ControlKind::Neutral)
-                    .label(strings::CANCEL)
+                    .label(crate::language::label(strings::CANCEL))
                     .disabled(busy)
                     .on_click(move |_, window, cx| {
                         if let Some(dialog) = cancel.upgrade() {
@@ -425,12 +440,16 @@ pub fn open_recovery_key(
                 RecoveryStep::Password => (
                     "sync-key-next",
                     match mode {
-                        RecoveryKeyMode::Show => strings::KEY_SHOW_RUN,
-                        RecoveryKeyMode::Reissue => strings::CONTINUE,
+                        RecoveryKeyMode::Show => crate::language::label(strings::KEY_SHOW_RUN),
+                        RecoveryKeyMode::Reissue => crate::language::label(strings::CONTINUE),
                     },
                     !busy,
                 ),
-                _ => ("sync-key-reissue", strings::KEY_REISSUE_RUN, !busy && saved),
+                _ => (
+                    "sync-key-reissue",
+                    crate::language::label(strings::KEY_REISSUE_RUN),
+                    !busy && saved,
+                ),
             };
             row.child(
                 ControlButton::new(id, ControlKind::Accent)
@@ -456,8 +475,8 @@ pub fn open_recovery_key(
             .keyboard(!busy)
             .overlay_closable(!busy)
             .title(title(match mode {
-                RecoveryKeyMode::Show => strings::KEY_SHOW_TITLE,
-                RecoveryKeyMode::Reissue => strings::KEY_REISSUE_TITLE,
+                RecoveryKeyMode::Show => crate::language::label(strings::KEY_SHOW_TITLE),
+                RecoveryKeyMode::Reissue => crate::language::label(strings::KEY_REISSUE_TITLE),
             }))
             .child(shown.clone())
             .footer(row)
@@ -535,12 +554,12 @@ impl PasswordChangeDialog {
         // The passwords stay in wiping buffers (D195).
         let new = zeroize::Zeroizing::new(input_text(&self.new, cx));
         if *new != *zeroize::Zeroizing::new(input_text(&self.repeat, cx)) {
-            self.error = Some(strings::PASSWORDS_DIFFER);
+            self.error = Some(crate::language::label(strings::PASSWORDS_DIFFER));
             cx.notify();
             return;
         }
         if new.chars().count() < 8 {
-            self.error = Some(strings::PASSWORD_SHORT);
+            self.error = Some(crate::language::label(strings::PASSWORD_SHORT));
             cx.notify();
             return;
         }
@@ -647,30 +666,33 @@ impl PasswordChangeDialog {
                     div()
                         .id("sync-lost-text")
                         .test_support()
-                        .child(widgets::caption(strings::LOST_TEXT, cx)),
+                        .child(widgets::caption(
+                            crate::language::label(strings::LOST_TEXT),
+                            cx,
+                        )),
                 )
             })
             .child(widgets::field(
-                strings::CURRENT_PASSWORD,
+                crate::language::label(strings::CURRENT_PASSWORD),
                 widgets::text_input(&self.current, "sync-current-password", false, window, cx),
                 None,
                 cx,
             ))
             .child(widgets::field(
-                strings::NEW_PASSWORD,
+                crate::language::label(strings::NEW_PASSWORD),
                 widgets::text_input(&self.new, "sync-new-password", false, window, cx),
                 None,
                 cx,
             ))
             .child(widgets::field(
-                strings::REPEAT_PASSWORD,
+                crate::language::label(strings::REPEAT_PASSWORD),
                 widgets::text_input(&self.repeat, "sync-repeat-password", false, window, cx),
                 None,
                 cx,
             ))
             .child(
                 Checkbox::new("sync-compromised")
-                    .label(strings::COMPROMISED)
+                    .label(crate::language::label(strings::COMPROMISED))
                     .checked(self.rotate())
                     .disabled(fixed || self.busy)
                     .on_click(cx.listener(|this, checked: &bool, _, cx| {
@@ -680,14 +702,17 @@ impl PasswordChangeDialog {
             )
             .child(widgets::caption(
                 match (self.rotate(), bound) {
-                    (true, true) => strings::COMPROMISED_HINT,
-                    (true, false) => strings::COMPROMISED_HINT_LOCAL,
-                    (false, _) => strings::COMPROMISED_OFF_HINT,
+                    (true, true) => crate::language::label(strings::COMPROMISED_HINT),
+                    (true, false) => crate::language::label(strings::COMPROMISED_HINT_LOCAL),
+                    (false, _) => crate::language::label(strings::COMPROMISED_OFF_HINT),
                 },
                 cx,
             ))
             .when(bound, |this| {
-                this.child(widgets::caption(strings::SIGNED_OUT_WARNING, cx))
+                this.child(widgets::caption(
+                    crate::language::label(strings::SIGNED_OUT_WARNING),
+                    cx,
+                ))
             })
             .into_any_element()
     }
@@ -719,7 +744,10 @@ impl Render for PasswordChangeDialog {
                 let (saved, busy) = (self.saved, self.busy);
                 v_flex()
                     .gap(metrics::SPACE_2)
-                    .child(widgets::caption(strings::KEY_NEW_WITH_PASSWORD_TEXT, cx))
+                    .child(widgets::caption(
+                        crate::language::label(strings::KEY_NEW_WITH_PASSWORD_TEXT),
+                        cx,
+                    ))
                     .child(block)
                     .child(saved_checkbox(saved, busy, cx, |dialog: &mut Self, on| {
                         dialog.saved = on
@@ -728,11 +756,11 @@ impl Render for PasswordChangeDialog {
             }
             PasswordStep::Done => widgets::caption(
                 if self.reissued {
-                    strings::PASSWORD_CHANGED_REISSUED
+                    crate::language::label(strings::PASSWORD_CHANGED_REISSUED)
                 } else if self.rotated {
-                    strings::PASSWORD_CHANGED_ROTATED
+                    crate::language::label(strings::PASSWORD_CHANGED_ROTATED)
                 } else {
-                    strings::PASSWORD_CHANGED
+                    crate::language::label(strings::PASSWORD_CHANGED)
                 },
                 cx,
             )
@@ -750,7 +778,10 @@ impl Render for PasswordChangeDialog {
                 // The device is signed out, but it still holds the old
                 // password and recovery key.
                 .when(self.fixed, |this| {
-                    this.child(widgets::caption(strings::LOST_NOT_CHANGED, cx))
+                    this.child(widgets::caption(
+                        crate::language::label(strings::LOST_NOT_CHANGED),
+                        cx,
+                    ))
                 })
                 .into_any_element(),
         };
@@ -832,7 +863,7 @@ pub fn open_password_change(
         let row = if matches!(step, PasswordStep::Done | PasswordStep::Failed(_)) {
             row.child(
                 ControlButton::new("sync-password-close", ControlKind::Accent)
-                    .label(strings::CLOSE)
+                    .label(crate::language::label(strings::CLOSE))
                     .on_click(|_, window, cx| window.close_dialog(cx)),
             )
         } else {
@@ -840,7 +871,7 @@ pub fn open_password_change(
             let enabled = !busy && (matches!(step, PasswordStep::Form) || saved);
             row.child(
                 ControlButton::new("sync-password-cancel", ControlKind::Neutral)
-                    .label(strings::CANCEL)
+                    .label(crate::language::label(strings::CANCEL))
                     .disabled(busy)
                     .on_click(move |_, window, cx| {
                         if let Some(dialog) = cancel.upgrade() {
@@ -851,7 +882,7 @@ pub fn open_password_change(
             )
             .child(
                 ControlButton::new("sync-password-run", ControlKind::Accent)
-                    .label(strings::CHANGE_PASSWORD_RUN)
+                    .label(crate::language::label(strings::CHANGE_PASSWORD_RUN))
                     .disabled(!enabled)
                     .on_click(move |_, window, cx| {
                         let _ = handle.update(cx, |dialog, cx| match dialog.step {
@@ -872,7 +903,9 @@ pub fn open_password_change(
             // Not while a request runs: its answer must reach the user.
             .keyboard(!busy)
             .overlay_closable(!busy)
-            .title(title(strings::CHANGE_PASSWORD_TITLE))
+            .title(title(crate::language::label(
+                strings::CHANGE_PASSWORD_TITLE,
+            )))
             .child(shown.clone())
             .footer(row)
     });

@@ -114,11 +114,31 @@ impl GroupPanel {
                 ..GroupDraft::default()
             },
         };
-        let name = new_input(strings::NAME_PLACEHOLDER, &draft.name, window, cx);
+        let name = new_input(
+            crate::language::label(strings::NAME_PLACEHOLDER),
+            &draft.name,
+            window,
+            cx,
+        );
         let port = new_input(strings::DEFAULT_PORT, &draft.port, window, cx);
-        let username = new_input(strings::USERNAME, &draft.username, window, cx);
-        let group_search = new_input(strings::SEARCH_GROUPS, "", window, cx);
-        let jump_search = new_input(strings::SEARCH_HOSTS, "", window, cx);
+        let username = new_input(
+            crate::language::label(strings::USERNAME),
+            &draft.username,
+            window,
+            cx,
+        );
+        let group_search = new_input(
+            crate::language::label(strings::SEARCH_GROUPS),
+            "",
+            window,
+            cx,
+        );
+        let jump_search = new_input(
+            crate::language::label(strings::SEARCH_HOSTS),
+            "",
+            window,
+            cx,
+        );
         let mut subscriptions = Vec::new();
         for input in [&name, &port, &username] {
             subscriptions.push(cx.subscribe_in(
@@ -187,9 +207,9 @@ impl GroupPanel {
 
     pub fn title(&self) -> &'static str {
         if self.record_id.is_some() {
-            strings::GROUP_DETAILS
+            crate::language::label(strings::GROUP_DETAILS)
         } else {
-            strings::NEW_GROUP
+            crate::language::label(strings::NEW_GROUP)
         }
     }
 
@@ -302,7 +322,7 @@ impl GroupPanel {
             .username
             .as_ref()
             .map(|user| strings::inherited(&user.value, &group_name(user.group_id)))
-            .unwrap_or_else(|| strings::USERNAME.to_owned());
+            .unwrap_or_else(|| crate::language::label(strings::USERNAME).to_owned());
         self.port
             .update(cx, |input, cx| input.set_placeholder(port, window, cx));
         self.username
@@ -392,7 +412,9 @@ impl GroupPanel {
     }
 
     fn placeholder(&mut self, cx: &mut Context<Self>) {
-        cx.emit(PanelEvent::Toast(strings::IN_DEVELOPMENT.into()));
+        cx.emit(PanelEvent::Toast(
+            crate::language::label(strings::IN_DEVELOPMENT).into(),
+        ));
     }
 
     /// Runs an item of the group menu (UI 3.4).
@@ -456,7 +478,9 @@ impl GroupPanel {
             }
             Err(error) => {
                 tracing::warn!(code = error.code(), "group not moved");
-                cx.emit(PanelEvent::Toast(strings::NOT_SAVED.into()));
+                cx.emit(PanelEvent::Toast(
+                    crate::language::label(strings::NOT_SAVED).into(),
+                ));
             }
         }
     }
@@ -536,7 +560,7 @@ impl GroupPanel {
         let trigger = widgets::select_trigger(
             "group-vault",
             Some(crate::app::assets::vault_icon().small().into_any_element()),
-            strings::PERSONAL_VAULT,
+            crate::language::label(strings::PERSONAL_VAULT),
             open,
             cx,
         )
@@ -551,7 +575,7 @@ impl GroupPanel {
                     PickerRow::new(
                         "personal",
                         PickValue::PersonalVault,
-                        strings::PERSONAL_VAULT,
+                        crate::language::label(strings::PERSONAL_VAULT),
                     )
                     .checked(true),
                 ],
@@ -566,7 +590,7 @@ impl GroupPanel {
             )
         });
         widgets::block("group-block-vault", None, cx).child(widgets::field(
-            strings::VAULT,
+            crate::language::label(strings::VAULT),
             v_flex()
                 .w_full()
                 .gap(metrics::SPACE_1)
@@ -583,7 +607,7 @@ impl GroupPanel {
     fn render_name(&self, window: &Window, cx: &mut Context<Self>) -> impl IntoElement {
         let error = self.error("name");
         widgets::block("group-block-name", None, cx).child(widgets::field(
-            strings::NAME,
+            crate::language::label(strings::NAME),
             h_flex()
                 .w_full()
                 .gap(metrics::SPACE_2)
@@ -613,7 +637,7 @@ impl GroupPanel {
             .parent_id
             .map(|id| state.group_path_label(id))
             .filter(|label| !label.is_empty())
-            .unwrap_or_else(|| strings::TOP_LEVEL.to_owned());
+            .unwrap_or_else(|| crate::language::label(strings::TOP_LEVEL).to_owned());
         let current_color = self
             .draft
             .parent_id
@@ -631,10 +655,14 @@ impl GroupPanel {
                 None => state.groups().iter().map(|group| group.record_id).collect(),
             };
             let mut rows = Vec::new();
-            if picker::matches(&query, strings::TOP_LEVEL) {
+            if picker::matches(&query, crate::language::label(strings::TOP_LEVEL)) {
                 rows.push(
-                    PickerRow::new("top", PickValue::TopLevel, strings::TOP_LEVEL)
-                        .checked(self.draft.parent_id.is_none()),
+                    PickerRow::new(
+                        "top",
+                        PickValue::TopLevel,
+                        crate::language::label(strings::TOP_LEVEL),
+                    )
+                    .checked(self.draft.parent_id.is_none()),
                 );
             }
             for id in targets {
@@ -680,7 +708,7 @@ impl GroupPanel {
             )
         });
         widgets::block("group-block-parent", None, cx).child(widgets::field(
-            strings::PARENT_GROUP,
+            crate::language::label(strings::PARENT_GROUP),
             v_flex()
                 .w_full()
                 .gap(metrics::SPACE_1)
@@ -710,7 +738,7 @@ impl GroupPanel {
             })
             .collect();
         widgets::block("group-block-color", None, cx).child(widgets::field(
-            strings::COLOR,
+            crate::language::label(strings::COLOR),
             h_flex()
                 .w_full()
                 .flex_wrap()
@@ -750,19 +778,26 @@ impl GroupPanel {
         let credential_text = if own_credential {
             Some(format!(
                 "{} \u{b7} {}",
-                strings::CREDENTIAL_KEY,
-                strings::LINKED
+                crate::language::label(strings::CREDENTIAL_KEY),
+                crate::language::label(strings::LINKED)
             ))
         } else {
             inherited
                 .identity_id
                 .as_ref()
-                .map(|value| (strings::CREDENTIAL_IDENTITY, value.group_id))
+                .map(|value| {
+                    (
+                        crate::language::label(strings::CREDENTIAL_IDENTITY),
+                        value.group_id,
+                    )
+                })
                 .or_else(|| {
-                    inherited
-                        .key_id
-                        .as_ref()
-                        .map(|value| (strings::CREDENTIAL_KEY, value.group_id))
+                    inherited.key_id.as_ref().map(|value| {
+                        (
+                            crate::language::label(strings::CREDENTIAL_KEY),
+                            value.group_id,
+                        )
+                    })
                 })
                 .map(|(label, group)| {
                     format!("{label} \u{b7} {}", strings::from_group(&group_name(group)))
@@ -775,7 +810,7 @@ impl GroupPanel {
             .filter(|_| self.draft.jump_chain.is_none())
             .map(|chain| {
                 let hops = if chain.value.is_empty() {
-                    strings::DIRECT.to_owned()
+                    crate::language::label(strings::DIRECT).to_owned()
                 } else {
                     chain
                         .value
@@ -850,11 +885,11 @@ impl GroupPanel {
             .focus_ring(false)
             .focus_ring_visible(surface, cx)
             .icon(IconName::Plus)
-            .tooltip(strings::ADD_CREDENTIAL)
+            .tooltip(crate::language::label(strings::ADD_CREDENTIAL))
             .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.placeholder(cx)));
         let add_jump = widgets::text_button(
             "group-jump-add",
-            strings::ADD_JUMP_HOST,
+            crate::language::label(strings::ADD_JUMP_HOST),
             chain.len() < MAX_JUMP_HOSTS,
             cx,
         )
@@ -881,9 +916,9 @@ impl GroupPanel {
                     .text_size(metrics::FONT_SIZE_BODY)
                     .font_weight(metrics::FONT_WEIGHT_SEMIBOLD)
                     .text_color(cx.theme().foreground)
-                    .child(strings::SSH),
+                    .child(crate::language::label(strings::SSH)),
             )
-            .child(widgets::caption(strings::PORT, cx))
+            .child(widgets::caption(crate::language::label(strings::PORT), cx))
             .child(
                 div()
                     .flex_1()
@@ -902,7 +937,7 @@ impl GroupPanel {
                 this.child(widgets::error_text(error, cx))
             })
             .child(widgets::field(
-                strings::USERNAME,
+                crate::language::label(strings::USERNAME),
                 widgets::text_input(
                     &self.username,
                     "group-username",
@@ -929,7 +964,7 @@ impl GroupPanel {
                     .child(add_credential),
             )
             .child(widgets::field(
-                strings::HOST_CHAINING,
+                crate::language::label(strings::HOST_CHAINING),
                 v_flex()
                     .id("group-jump-hosts")
                     .test_support()

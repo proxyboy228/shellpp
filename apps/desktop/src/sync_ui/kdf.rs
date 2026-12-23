@@ -60,21 +60,27 @@ impl Render for WeakerKdfView {
             .test_support()
             .w_full()
             .gap(metrics::SPACE_3)
-            .child(label(strings::KDF_WEAKER_HEADING, cx))
-            .child(widgets::caption(strings::KDF_WEAKER_TEXT, cx))
+            .child(label(
+                crate::language::label(strings::KDF_WEAKER_HEADING),
+                cx,
+            ))
+            .child(widgets::caption(
+                crate::language::label(strings::KDF_WEAKER_TEXT),
+                cx,
+            ))
             .child(
                 h_flex()
                     .gap(metrics::SPACE_4)
                     .items_start()
                     .child(div().flex_1().child(row(
                         "sync-kdf-local",
-                        strings::KDF_THIS_DEVICE,
+                        crate::language::label(strings::KDF_THIS_DEVICE),
                         &self.offer.local,
                         cx,
                     )))
                     .child(div().flex_1().child(row(
                         "sync-kdf-server",
-                        strings::KDF_FROM_SERVER,
+                        crate::language::label(strings::KDF_FROM_SERVER),
                         &self.offer.server,
                         cx,
                     ))),
@@ -83,7 +89,7 @@ impl Render for WeakerKdfView {
                 div()
                     .text_size(metrics::FONT_SIZE_CAPTION)
                     .text_color(cx.theme().warning)
-                    .child(strings::KDF_WEAKER_WARNING),
+                    .child(crate::language::label(strings::KDF_WEAKER_WARNING)),
             )
     }
 }
@@ -107,12 +113,12 @@ pub fn open_weaker_kdf(
             .gap(metrics::SPACE_2)
             .child(
                 ControlButton::new("sync-kdf-cancel", ControlKind::Neutral)
-                    .label(strings::CANCEL)
+                    .label(crate::language::label(strings::CANCEL))
                     .on_click(|_, window, cx| window.close_dialog(cx)),
             )
             .child(
                 ControlButton::new("sync-kdf-continue", ControlKind::Danger)
-                    .label(strings::KDF_CONTINUE)
+                    .label(crate::language::label(strings::KDF_CONTINUE))
                     .on_click(move |_, window, cx| {
                         window.close_dialog(cx);
                         let accepted = accepted.clone();
@@ -126,7 +132,7 @@ pub fn open_weaker_kdf(
             .bg(cx.theme().popover)
             .rounded(metrics::RADIUS_OVERLAY)
             .close_button(false)
-            .title(title(strings::KDF_WEAKER_TITLE))
+            .title(title(crate::language::label(strings::KDF_WEAKER_TITLE)))
             .child(shown.clone())
             .footer(footer)
     });

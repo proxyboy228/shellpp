@@ -32,6 +32,21 @@ pub enum TabCommand {
     SplitVertically,
     /// Broadcast input on or off, on a tab with splits (UI 4.4).
     BroadcastInput,
+    Pin,
+    Mark,
+    Move(isize),
+    Detach,
+    MoveWindow(gpui::AnyWindowHandle),
+    Extract,
+    Join,
+    Previous,
+    Color(shellpp_core::service::dto::TagColor),
+    Reopen,
+    CloseOthers,
+    CloseRight,
+    Equalize,
+    Zoom,
+    Swap,
     /// Closes the tab with all its panes.
     Close,
 }
@@ -72,6 +87,10 @@ impl TabMenuEntry {
 /// What the menu needs to know about its tab.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct TabFacts {
+    pub zoomed: bool,
+    pub pinned: bool,
+    pub marked: bool,
+    pub reopen: bool,
     /// The active pane has a session target (SSH, Telnet, a local terminal
     /// or a serial port): the splits work.
     pub has_target: bool,
@@ -145,7 +164,77 @@ pub fn entries(facts: TabFacts) -> Vec<TabMenuEntry> {
             true,
         ));
     }
+    if facts.has_splits {
+        entries.push(TabMenuEntry::item(
+            Zoom,
+            "tab-menu-zoom",
+            if facts.zoomed {
+                "Show all panes"
+            } else {
+                "Maximize active pane"
+            },
+            None,
+            !facts.broadcasting,
+        ));
+        entries.push(TabMenuEntry::item(
+            Swap,
+            "tab-menu-swap",
+            "Swap with next pane",
+            None,
+            true,
+        ));
+        entries.push(TabMenuEntry::item(
+            Equalize,
+            "tab-menu-equal",
+            "Equalize panes",
+            None,
+            true,
+        ));
+    }
     entries.push(TabMenuEntry::Separator);
+    entries.push(TabMenuEntry::item(
+        Pin,
+        "tab-menu-pin",
+        if facts.pinned { "Unpin tab" } else { "Pin tab" },
+        None,
+        true,
+    ));
+    entries.push(TabMenuEntry::item(
+        Mark,
+        "tab-menu-mark",
+        if facts.marked {
+            "Clear color"
+        } else {
+            "Mark in amber"
+        },
+        None,
+        true,
+    ));
+    if facts.reopen {
+        entries.push(TabMenuEntry::item(
+            Reopen,
+            "tab-menu-reopen",
+            "Reopen closed tab",
+            None,
+            true,
+        ));
+    }
+    if facts.other_tabs {
+        entries.push(TabMenuEntry::item(
+            CloseOthers,
+            "tab-menu-others",
+            "Close other terminals...",
+            None,
+            true,
+        ));
+        entries.push(TabMenuEntry::item(
+            CloseRight,
+            "tab-menu-right",
+            "Close terminals to the right...",
+            None,
+            true,
+        ));
+    }
     entries.push(TabMenuEntry::item(
         Close,
         "tab-menu-close",
@@ -164,7 +253,7 @@ pub fn build(
     menu: PopupMenu,
     entries: Vec<TabMenuEntry>,
     on_command: TabCommandHandler,
-    _window: &mut Window,
+    window: &mut Window,
     cx: &mut Context<PopupMenu>,
 ) -> PopupMenu {
     let mut menu = menu.min_w(crate::theme::metrics::scaled(240., cx));
@@ -178,6 +267,92 @@ pub fn build(
                 hint,
                 enabled,
             } => {
+                if command == TabCommand::Mark {
+                    let choose = on_command.clone();
+                    menu = menu.submenu(
+                        crate::language::tr("Tab colour", "Цвет вкладки"),
+                        window,
+                        cx,
+                        move |mut menu, _, _| {
+                            use shellpp_core::service::dto::TagColor::*;
+                            for (color, name) in [
+                                (Graphite, "Graphite"),
+                                (Jade, "Jade"),
+                                (Amber, "Amber"),
+                                (Coral, "Coral"),
+                                (Plum, "Plum"),
+                                (Moss, "Moss"),
+                                (Ocean, "Ocean"),
+                                (Rose, "Rose"),
+                            ] {
+                                let handler = choose.clone();
+                                menu = menu.item(
+                                    PopupMenuItem::new(crate::language::label(name)).on_click(
+                                        move |_, window, cx| {
+                                            handler(TabCommand::Color(color), window, cx)
+                                        },
+                                    ),
+                                );
+                            }
+                            menu
+                        },
+                    );
+                    let move_tab = on_command.clone();
+                    let destinations = super::all_windows(cx)
+                        .into_iter()
+                        .enumerate()
+                        .filter(|(_, (handle, _))| {
+                            handle.window_id() != window.window_handle().window_id()
+                        })
+                        .map(|(i, (handle, _))| (i + 1, handle))
+                        .collect::<Vec<_>>();
+                    menu = menu.submenu(
+                        crate::language::tr("Arrange tabs", "Порядок вкладок"),
+                        window,
+                        cx,
+                        move |mut menu, _, _| {
+                            for &(index, handle) in &destinations {
+                                let handler = move_tab.clone();
+                                let label =
+                                    crate::language::tr("Move to window", "Переместить в окно");
+                                menu = menu.item(
+                                    PopupMenuItem::new(format!("{label} {index}")).on_click(
+                                        move |_, window, cx| {
+                                            handler(TabCommand::MoveWindow(handle), window, cx)
+                                        },
+                                    ),
+                                );
+                            }
+                            for (cmd, name) in [
+                                (TabCommand::Move(-1), "Move left"),
+                                (TabCommand::Move(1), "Move right"),
+                                (TabCommand::Previous, "Previous tab"),
+                                (
+                                    TabCommand::Detach,
+                                    crate::language::tr("Move to new window", "В новое окно"),
+                                ),
+                                (
+                                    TabCommand::Extract,
+                                    crate::language::tr("Move pane to tab", "Панель во вкладку"),
+                                ),
+                                (
+                                    TabCommand::Join,
+                                    crate::language::tr(
+                                        "Join next terminal",
+                                        "Присоединить соседний терминал",
+                                    ),
+                                ),
+                            ] {
+                                let handler = move_tab.clone();
+                                menu = menu.item(
+                                    PopupMenuItem::new(crate::language::label(name))
+                                        .on_click(move |_, window, cx| handler(cmd, window, cx)),
+                                );
+                            }
+                            menu
+                        },
+                    );
+                }
                 let on_command = on_command.clone();
                 // Close ends every session of the tab: `--danger` (design-system 2.5).
                 let danger = command == TabCommand::Close;
@@ -235,7 +410,7 @@ fn item_label(
                 .py(metrics::SPACE_1)
                 .hover(move |hovered| hovered.text_color(danger_hover))
         })
-        .child(label)
+        .child(crate::language::label(label))
         .when_some(hint, |this, hint| {
             this.child(
                 div()
@@ -276,6 +451,7 @@ mod tests {
             has_splits: false,
             other_tabs: false,
             broadcasting: false,
+            ..Default::default()
         };
         assert_eq!(
             commands(&entries(one_pane)),
@@ -285,6 +461,8 @@ mod tests {
                 (Rename, true),
                 (SplitHorizontally, true),
                 (SplitVertically, true),
+                (Pin, true),
+                (Mark, true),
                 (Close, true),
             ]
         );
@@ -307,6 +485,11 @@ mod tests {
                 (SplitHorizontally, true),
                 (SplitVertically, true),
                 (BroadcastInput, true),
+                (Zoom, true),
+                (Swap, true),
+                (Equalize, true),
+                (Pin, true),
+                (Mark, true),
                 (Close, true),
             ]
         );
@@ -319,6 +502,8 @@ mod tests {
                 (Rename, true),
                 (SplitHorizontally, false),
                 (SplitVertically, false),
+                (Pin, true),
+                (Mark, true),
                 (Close, true),
             ]
         );

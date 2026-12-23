@@ -97,11 +97,15 @@ fn revoked_badge(id: impl Into<gpui::ElementId>, compact: bool, cx: &App) -> imp
         chip.w(compare::BADGE_SIZE)
             .justify_center()
             .tooltip(|window, cx| {
-                gpui_kit::component::tooltip::Tooltip::new(strings::REVOKED_NOTE).build(window, cx)
+                gpui_kit::component::tooltip::Tooltip::new(crate::language::label(
+                    strings::REVOKED_NOTE,
+                ))
+                .build(window, cx)
             })
             .child(Icon::new(Lucide::Ban).xsmall().text_color(danger))
     } else {
-        chip.px(metrics::SPACE_2).child(strings::REVOKED)
+        chip.px(metrics::SPACE_2)
+            .child(crate::language::label(strings::REVOKED))
     }
     .test_support()
 }
@@ -139,7 +143,7 @@ fn card_menu(menu: PopupMenu, screen: gpui::WeakEntity<KnownHostsScreen>, id: Uu
             PopupMenuItem::element(|_, cx| {
                 menu_item(
                     "kh-menu-copy-fingerprint",
-                    strings::COPY_FINGERPRINT,
+                    crate::language::label(strings::COPY_FINGERPRINT),
                     false,
                     cx,
                 )
@@ -150,10 +154,17 @@ fn card_menu(menu: PopupMenu, screen: gpui::WeakEntity<KnownHostsScreen>, id: Uu
         )
         .separator()
         .item(
-            PopupMenuItem::element(|_, cx| menu_item("kh-menu-remove", strings::REMOVE, true, cx))
-                .on_click(move |_, window, cx| {
-                    let _ = screen.update(cx, |screen, cx| screen.confirm_remove(id, window, cx));
-                }),
+            PopupMenuItem::element(|_, cx| {
+                menu_item(
+                    "kh-menu-remove",
+                    crate::language::label(strings::REMOVE),
+                    true,
+                    cx,
+                )
+            })
+            .on_click(move |_, window, cx| {
+                let _ = screen.update(cx, |screen, cx| screen.confirm_remove(id, window, cx));
+            }),
         )
 }
 
@@ -179,7 +190,7 @@ pub(super) fn open_remove_confirmation(
                 div()
                     .text_size(metrics::FONT_SIZE_TITLE)
                     .font_weight(FontWeight::SEMIBOLD)
-                    .child(strings::REMOVE_TITLE),
+                    .child(crate::language::label(strings::REMOVE_TITLE)),
             )
             .child(
                 div()
@@ -200,12 +211,12 @@ pub(super) fn open_remove_confirmation(
                     .gap(metrics::SPACE_2)
                     .child(
                         ControlButton::new("kh-remove-cancel", ControlKind::Neutral)
-                            .label(strings::CANCEL)
+                            .label(crate::language::label(strings::CANCEL))
                             .on_click(|_, window, cx| window.close_dialog(cx)),
                     )
                     .child(
                         ControlButton::new("kh-remove-confirm", ControlKind::Danger)
-                            .label(strings::REMOVE)
+                            .label(crate::language::label(strings::REMOVE))
                             .on_click(move |_, window, cx| {
                                 window.close_dialog(cx);
                                 confirm(window, cx);
@@ -231,7 +242,8 @@ impl KnownHostsScreen {
             .test_support()
             .relative()
             .flex_1()
-            .min_w(SEARCH_MIN_WIDTH)
+            .min_w_0()
+            .flex_basis(SEARCH_MIN_WIDTH)
             .max_w(SEARCH_MAX_WIDTH)
             .h(metrics::HEIGHT_CONTROL)
             .gap(metrics::SPACE_2)
@@ -285,13 +297,13 @@ impl KnownHostsScreen {
             .child(button(
                 "kh-view-tiles",
                 Lucide::LayoutGrid,
-                strings::VIEW_TILES,
+                crate::language::label(strings::VIEW_TILES),
                 KnownHostsLayout::Tiles,
             ))
             .child(button(
                 "kh-view-list",
                 Lucide::List,
-                strings::VIEW_LIST,
+                crate::language::label(strings::VIEW_LIST),
                 KnownHostsLayout::List,
             ))
     }
@@ -301,14 +313,22 @@ impl KnownHostsScreen {
         let current = self.sort;
         ControlButton::new("kh-sort", ControlKind::Ghost)
             .icon(Lucide::ArrowUpDown)
-            .tooltip(strings::SORT)
+            .tooltip(crate::language::label(strings::SORT))
             .dropdown_menu(move |mut menu, _, cx| {
                 menu = menu.min_w(metrics::scaled(200., cx));
                 for sort in KnownHostsSort::ALL {
                     let (id, label) = match sort {
-                        KnownHostsSort::Address => ("kh-sort-address", strings::SORT_ADDRESS),
-                        KnownHostsSort::Added => ("kh-sort-added", strings::SORT_ADDED),
-                        KnownHostsSort::KeyType => ("kh-sort-key-type", strings::SORT_KEY_TYPE),
+                        KnownHostsSort::Address => (
+                            "kh-sort-address",
+                            crate::language::label(strings::SORT_ADDRESS),
+                        ),
+                        KnownHostsSort::Added => {
+                            ("kh-sort-added", crate::language::label(strings::SORT_ADDED))
+                        }
+                        KnownHostsSort::KeyType => (
+                            "kh-sort-key-type",
+                            crate::language::label(strings::SORT_KEY_TYPE),
+                        ),
                     };
                     let screen = screen.clone();
                     menu = menu.item(
@@ -328,15 +348,21 @@ impl KnownHostsScreen {
     fn render_action_bar(&self, window: &Window, cx: &mut Context<Self>) -> impl IntoElement {
         let empty = self.items.is_empty();
         // One group: both as wide as the wider (design-system 6).
-        let width = controls::group_width(window, &[strings::IMPORT, strings::EXPORT]);
+        let width = controls::group_width(
+            window,
+            &[
+                crate::language::label(strings::IMPORT),
+                crate::language::label(strings::EXPORT),
+            ],
+        );
         let import = ControlButton::new("kh-import", ControlKind::Neutral)
             .icon(Lucide::Import)
-            .label(strings::IMPORT)
+            .label(crate::language::label(strings::IMPORT))
             .min_w(width)
             .on_click(cx.listener(|this, _: &ClickEvent, window, cx| this.open_import(window, cx)));
         let export = ControlButton::new("kh-export", ControlKind::Neutral)
             .icon(Lucide::Upload)
-            .label(strings::EXPORT)
+            .label(crate::language::label(strings::EXPORT))
             .min_w(width)
             .disabled(empty)
             .on_click(cx.listener(|this, _: &ClickEvent, window, cx| this.export(window, cx)));
@@ -361,8 +387,10 @@ impl KnownHostsScreen {
                 h_flex()
                     .id("kh-action-bar-right")
                     .test_support()
-                    .flex_1()
+                    .flex_grow(1.)
+                    .flex_basis(metrics::rpx(290.))
                     .min_w_0()
+                    .flex_wrap()
                     .justify_end()
                     .items_center()
                     .gap(metrics::SPACE_2)
@@ -478,7 +506,10 @@ impl KnownHostsScreen {
         let conflicted = self.state.read(cx).sync_conflicted().contains(&id);
         let mut full = Vec::new();
         if view.revoked {
-            full.push(compare::badge_width(window, strings::REVOKED));
+            full.push(compare::badge_width(
+                window,
+                crate::language::label(strings::REVOKED),
+            ));
         }
         if conflicted {
             full.push(compare::conflict_badge_width(window));
@@ -674,18 +705,22 @@ impl KnownHostsScreen {
             .text_color(theme.muted_foreground)
             .child(crate::sync_ui::compare::list_name_heading(
                 "kh-list-header-address",
-                strings::COLUMN_ADDRESS,
+                crate::language::label(strings::COLUMN_ADDRESS),
                 LIST_TILE_SIZE,
             ))
             .child(
-                cell(strings::COLUMN_KEY_TYPE)
+                cell(crate::language::label(strings::COLUMN_KEY_TYPE))
                     .id("kh-list-header-key-type")
                     .test_support()
                     .flex_none()
                     .w(KEY_TYPE_COLUMN),
             )
-            .child(cell(strings::COLUMN_FINGERPRINT).flex_1())
-            .child(cell(strings::COLUMN_ADDED).flex_none().w(ADDED_COLUMN))
+            .child(cell(crate::language::label(strings::COLUMN_FINGERPRINT)).flex_1())
+            .child(
+                cell(crate::language::label(strings::COLUMN_ADDED))
+                    .flex_none()
+                    .w(ADDED_COLUMN),
+            )
     }
 
     /// No entries at all (with Import as the screen's accent button while
@@ -694,9 +729,17 @@ impl KnownHostsScreen {
         let theme = cx.theme();
         let none = self.items.is_empty();
         let (id, title, body) = if none {
-            ("kh-empty", strings::EMPTY_TITLE, Some(strings::EMPTY_BODY))
+            (
+                "kh-empty",
+                crate::language::label(strings::EMPTY_TITLE),
+                Some(crate::language::label(strings::EMPTY_BODY)),
+            )
         } else {
-            ("kh-no-matches", strings::NO_MATCHES, None)
+            (
+                "kh-no-matches",
+                crate::language::label(strings::NO_MATCHES),
+                None,
+            )
         };
         v_flex()
             .id(id)
@@ -729,7 +772,7 @@ impl KnownHostsScreen {
                     h_flex().pt(metrics::SPACE_2).child(
                         ControlButton::new("kh-empty-import", ControlKind::Accent)
                             .icon(Lucide::Import)
-                            .label(strings::EMPTY_IMPORT)
+                            .label(crate::language::label(strings::EMPTY_IMPORT))
                             .path_tooltip(strings::KNOWN_HOSTS_PATH)
                             .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
                                 this.open_import(window, cx)
@@ -752,7 +795,7 @@ impl KnownHostsScreen {
         let theme = cx.theme();
         let id = view.record_id;
         let screen = cx.entity().downgrade();
-        let header = DetailsHeader::new(strings::PANEL_TITLE)
+        let header = DetailsHeader::new(crate::language::label(strings::PANEL_TITLE))
             .menu({
                 let screen = screen.clone();
                 move |menu, _, _| card_menu(menu, screen.clone(), id)
@@ -807,8 +850,12 @@ impl KnownHostsScreen {
                         this.child(revoked_badge("kh-panel-revoked", false, cx))
                     }),
             )
-            .when(view.hashed, |this| this.child(note(strings::HASHED_NOTE)))
-            .when(view.revoked, |this| this.child(note(strings::REVOKED_NOTE)))
+            .when(view.hashed, |this| {
+                this.child(note(crate::language::label(strings::HASHED_NOTE)))
+            })
+            .when(view.revoked, |this| {
+                this.child(note(crate::language::label(strings::REVOKED_NOTE)))
+            })
             .into_any_element();
         let fingerprint = h_flex()
             .w_full()
@@ -826,7 +873,7 @@ impl KnownHostsScreen {
             .child(
                 ControlButton::new("kh-copy-fingerprint", ControlKind::Ghost)
                     .icon(Lucide::Copy)
-                    .tooltip(strings::COPY_FINGERPRINT)
+                    .tooltip(crate::language::label(strings::COPY_FINGERPRINT))
                     .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
                         this.copy_fingerprint(id, window, cx)
                     })),
@@ -843,7 +890,7 @@ impl KnownHostsScreen {
             })
             .collect();
         let hosts = if hosts.is_empty() {
-            text(strings::NO_SAVED_HOSTS.to_owned())
+            text(crate::language::label(strings::NO_SAVED_HOSTS).to_owned())
         } else {
             v_flex()
                 .gap(metrics::SPACE_1)
@@ -878,26 +925,30 @@ impl KnownHostsScreen {
             .gap(metrics::SPACE_3)
             .rounded(metrics::RADIUS_CARD)
             .bg(theme.secondary)
-            .child(row("kh-panel-address", strings::FIELD_ADDRESS, address))
+            .child(row(
+                "kh-panel-address",
+                crate::language::label(strings::FIELD_ADDRESS),
+                address,
+            ))
             .child(row(
                 "kh-panel-port",
-                strings::FIELD_PORT,
+                crate::language::label(strings::FIELD_PORT),
                 text(port_text(view)),
             ))
             .child(row(
                 "kh-panel-key-type",
-                strings::FIELD_KEY_TYPE,
+                crate::language::label(strings::FIELD_KEY_TYPE),
                 text(view.key_type.clone()),
             ))
             .child(row(
                 "kh-panel-fingerprint",
-                strings::FIELD_FINGERPRINT,
+                crate::language::label(strings::FIELD_FINGERPRINT),
                 fingerprint,
             ))
             .child(
                 row(
                     "kh-panel-added",
-                    strings::FIELD_ADDED,
+                    crate::language::label(strings::FIELD_ADDED),
                     text(date_text(&view.created_at)),
                 )
                 .when_some(
@@ -908,11 +959,15 @@ impl KnownHostsScreen {
             .when_some(view.comment.clone(), |this, comment| {
                 this.child(row(
                     "kh-panel-comment",
-                    strings::FIELD_COMMENT,
+                    crate::language::label(strings::FIELD_COMMENT),
                     text(comment),
                 ))
             })
-            .child(row("kh-panel-hosts", strings::FIELD_HOSTS, hosts));
+            .child(row(
+                "kh-panel-hosts",
+                crate::language::label(strings::FIELD_HOSTS),
+                hosts,
+            ));
         let danger = theme.danger;
         let danger_hover = theme.danger_hover;
         let hover = theme.secondary_hover;
@@ -940,7 +995,7 @@ impl KnownHostsScreen {
             .cursor_default()
             .hover(move |style| style.bg(hover).text_color(danger_hover))
             .active(move |style| style.bg(pressed).text_color(danger_hover))
-            .child(strings::REMOVE)
+            .child(crate::language::label(strings::REMOVE))
             .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
                 this.confirm_remove(id, window, cx)
             }));

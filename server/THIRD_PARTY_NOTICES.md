@@ -69,7 +69,7 @@ table. "A OR B" means the crate is available under either license.
 | fallible-iterator | 0.3.0 | MIT OR Apache-2.0 | <https://github.com/sfackler/rust-fallible-iterator> |
 | fallible-streaming-iterator | 0.1.9 | MIT OR Apache-2.0 | <https://github.com/sfackler/fallible-streaming-iterator> |
 | foldhash | 0.2.0 | Zlib | <https://github.com/orlp/foldhash> |
-| form_urlencoded | 1.2.2 | MIT OR Apache-2.0 | <https://github.com/servo/rust-url> |
+| form_urlencoded | 1.2.3 | MIT OR Apache-2.0 | <https://github.com/servo/rust-url> |
 | futures-channel | 0.3.34 | MIT OR Apache-2.0 | <https://github.com/rust-lang/futures-rs> |
 | futures-core | 0.3.34 | MIT OR Apache-2.0 | <https://github.com/rust-lang/futures-rs> |
 | futures-sink | 0.3.34 | MIT OR Apache-2.0 | <https://github.com/rust-lang/futures-rs> |
@@ -116,7 +116,7 @@ table. "A OR B" means the crate is available under either license.
 | phc | 0.6.1 | Apache-2.0 OR MIT | <https://github.com/RustCrypto/formats> |
 | phf | 0.13.1 | MIT | <https://github.com/rust-phf/rust-phf> |
 | phf_shared | 0.13.1 | MIT | <https://github.com/rust-phf/rust-phf> |
-| pin-project-lite | 0.2.17 | Apache-2.0 OR MIT | <https://github.com/taiki-e/pin-project-lite> |
+| pin-project-lite | 0.2.19 | Apache-2.0 OR MIT | <https://github.com/taiki-e/pin-project-lite> |
 | poly1305 | 0.9.1 | Apache-2.0 OR MIT | <https://github.com/RustCrypto/universal-hashes> |
 | portable-atomic | 1.15.0 | Apache-2.0 OR MIT | <https://github.com/taiki-e/portable-atomic> |
 | postgres | 0.19.14 | MIT OR Apache-2.0 | <https://github.com/rust-postgres/rust-postgres> |
@@ -136,9 +136,9 @@ table. "A OR B" means the crate is available under either license.
 | rusqlite | 0.41.1 | MIT | <https://github.com/rusqlite/rusqlite> |
 | ryu | 1.0.23 | Apache-2.0 OR BSL-1.0 | <https://github.com/dtolnay/ryu> |
 | scopeguard | 1.2.0 | MIT OR Apache-2.0 | <https://github.com/bluss/scopeguard> |
-| serde | 1.0.229 | MIT OR Apache-2.0 | <https://github.com/serde-rs/serde> |
-| serde_core | 1.0.229 | MIT OR Apache-2.0 | <https://github.com/serde-rs/serde> |
-| serde_json | 1.0.154 | MIT OR Apache-2.0 | <https://github.com/serde-rs/json> |
+| serde | 1.0.230 | MIT OR Apache-2.0 | <https://github.com/serde-rs/serde> |
+| serde_core | 1.0.230 | MIT OR Apache-2.0 | <https://github.com/serde-rs/serde> |
+| serde_json | 1.0.157 | MIT OR Apache-2.0 | <https://github.com/serde-rs/json> |
 | serde_path_to_error | 0.1.20 | MIT OR Apache-2.0 | <https://github.com/dtolnay/path-to-error> |
 | serde_urlencoded | 0.7.1 | MIT OR Apache-2.0 | <https://github.com/nox/serde_urlencoded> |
 | sha1 | 0.11.0 | MIT OR Apache-2.0 | <https://github.com/RustCrypto/hashes> |

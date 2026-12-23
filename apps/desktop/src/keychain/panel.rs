@@ -74,7 +74,7 @@ impl KeyPanel {
     ) -> Self {
         let label = cx.new(|cx| {
             InputState::new(window, cx)
-                .placeholder(strings::FIELD_LABEL)
+                .placeholder(crate::language::label(strings::FIELD_LABEL))
                 .default_value(view.label.clone())
         });
         let subscription = cx.subscribe_in(
@@ -125,7 +125,11 @@ impl KeyPanel {
             Ok(users) => users,
             Err(error) => {
                 tracing::warn!(code = error.code(), "users of a key not read");
-                crate::shell::show_toast(strings::REMOVE_FAILED, window, cx);
+                crate::shell::show_toast(
+                    crate::language::label(strings::REMOVE_FAILED),
+                    window,
+                    cx,
+                );
                 return;
             }
         };
@@ -193,7 +197,11 @@ impl KeyPanel {
             }
             Err(error) => {
                 tracing::warn!(code = error.code(), "certificate not removed");
-                crate::shell::show_toast(strings::CERTIFICATE_REMOVE_FAILED, window, cx);
+                crate::shell::show_toast(
+                    crate::language::label(strings::CERTIFICATE_REMOVE_FAILED),
+                    window,
+                    cx,
+                );
             }
         }
         cx.notify();
@@ -229,10 +237,10 @@ impl KeyPanel {
     /// clipboard after 30 seconds.
     pub fn copy_private_key(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let message = match self.state.read(cx).copy_private_key(self.view.record_id) {
-            Ok(()) => strings::PRIVATE_KEY_COPIED,
+            Ok(()) => crate::language::label(strings::PRIVATE_KEY_COPIED),
             Err(error) => {
                 tracing::info!(code = error.code(), "private key not copied");
-                strings::PRIVATE_KEY_NOT_COPIED
+                crate::language::label(strings::PRIVATE_KEY_NOT_COPIED)
             }
         };
         crate::shell::show_toast(message, window, cx);
@@ -243,7 +251,11 @@ impl KeyPanel {
     pub fn copy_public_key(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(line) = &self.public_key {
             cx.write_to_clipboard(ClipboardItem::new_string(line.clone()));
-            crate::shell::show_toast(strings::PUBLIC_KEY_COPIED, window, cx);
+            crate::shell::show_toast(
+                crate::language::label(strings::PUBLIC_KEY_COPIED),
+                window,
+                cx,
+            );
         }
     }
 
@@ -261,7 +273,11 @@ impl KeyPanel {
         cx: &mut Context<Self>,
     ) {
         cx.write_to_clipboard(ClipboardItem::new_string(fingerprint.to_owned()));
-        crate::shell::show_toast(strings::FINGERPRINT_COPIED, window, cx);
+        crate::shell::show_toast(
+            crate::language::label(strings::FINGERPRINT_COPIED),
+            window,
+            cx,
+        );
     }
 
     /// Checks the typed label and schedules its save (UI 1.3).

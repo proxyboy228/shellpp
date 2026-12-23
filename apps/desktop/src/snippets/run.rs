@@ -119,14 +119,17 @@ pub fn ask_script_values(
                 div()
                     .text_size(metrics::FONT_SIZE_TITLE)
                     .font_weight(FontWeight::SEMIBOLD)
-                    .child(strings::VARIABLES_TITLE),
+                    .child(crate::language::label(strings::VARIABLES_TITLE)),
             )
             .child(
                 v_flex()
                     .id("snippet-variables-form")
                     .test_support()
                     .gap(metrics::SPACE_3)
-                    .child(widgets::caption(strings::VARIABLES_NOTE, cx))
+                    .child(widgets::caption(
+                        crate::language::label(strings::VARIABLES_NOTE),
+                        cx,
+                    ))
                     .children(inputs.iter().map(|(name, input)| {
                         widgets::field(
                             name.clone(),
@@ -153,12 +156,12 @@ pub fn ask_script_values(
                     .gap(metrics::SPACE_2)
                     .child(
                         ControlButton::new("snippet-variables-cancel", ControlKind::Neutral)
-                            .label(strings::CANCEL)
+                            .label(crate::language::label(strings::CANCEL))
                             .on_click(|_, window, cx| window.close_dialog(cx)),
                     )
                     .child(
                         ControlButton::new("snippet-variables-run", ControlKind::Accent)
-                            .label(strings::RUN)
+                            .label(crate::language::label(strings::RUN))
                             .on_click(move |_, window, cx| submit(window, cx)),
                     ),
             )
@@ -194,7 +197,7 @@ pub fn confirm(
                 div()
                     .text_size(metrics::FONT_SIZE_TITLE)
                     .font_weight(FontWeight::SEMIBOLD)
-                    .child(strings::CONFIRM_TITLE),
+                    .child(crate::language::label(strings::CONFIRM_TITLE)),
             )
             .child(
                 v_flex()
@@ -235,13 +238,13 @@ pub fn confirm(
                     .gap(metrics::SPACE_2)
                     .child(
                         ControlButton::new("snippet-confirm-cancel", ControlKind::Neutral)
-                            .label(strings::CANCEL)
+                            .label(crate::language::label(strings::CANCEL))
                             .on_click(|_, window, cx| window.close_dialog(cx)),
                     )
                     .children(split.clone().map(|split| {
                         ControlButton::new("snippet-confirm-split", ControlKind::Neutral)
-                            .label(strings::RUN_IN_SPLIT_TAB)
-                            .tooltip(strings::RUN_IN_SPLIT_TAB_HINT)
+                            .label(crate::language::label(strings::RUN_IN_SPLIT_TAB))
+                            .tooltip(crate::language::label(strings::RUN_IN_SPLIT_TAB_HINT))
                             .on_click(move |_, window, cx| {
                                 window.close_dialog(cx);
                                 split(window, cx);
@@ -249,7 +252,7 @@ pub fn confirm(
                     }))
                     .child(
                         ControlButton::new("snippet-confirm-run", ControlKind::Accent)
-                            .label(strings::RUN)
+                            .label(crate::language::label(strings::RUN))
                             .on_click(move |_, window, cx| {
                                 window.close_dialog(cx);
                                 run(window, cx);
@@ -267,6 +270,8 @@ pub enum RunState {
     Done(TargetOutcome),
     /// The session layer is not running (tests, a failed start).
     Unavailable,
+    /// Waiting ended without a final result. Do not retry implicitly.
+    Stopped,
 }
 
 /// One host of a run.
@@ -282,12 +287,17 @@ impl RunRow {
     /// The status words and whether they mean failure.
     pub fn status(&self) -> (String, bool) {
         match &self.state {
-            RunState::Waiting => (strings::WAITING.to_owned(), false),
-            RunState::Running => (strings::RUNNING.to_owned(), false),
-            RunState::Unavailable => (strings::FAILED.to_owned(), true),
-            RunState::Done(outcome) if outcome.succeeded() => (strings::SUCCESS.to_owned(), false),
-            RunState::Done(TargetOutcome::TimedOut(_)) => (strings::TIMED_OUT.to_owned(), true),
-            RunState::Done(_) => (strings::FAILED.to_owned(), true),
+            RunState::Waiting => (crate::language::label(strings::WAITING).to_owned(), false),
+            RunState::Running => (crate::language::label(strings::RUNNING).to_owned(), false),
+            RunState::Stopped => ("Stopped".to_owned(), false),
+            RunState::Unavailable => (crate::language::label(strings::FAILED).to_owned(), true),
+            RunState::Done(outcome) if outcome.succeeded() => {
+                (crate::language::label(strings::SUCCESS).to_owned(), false)
+            }
+            RunState::Done(TargetOutcome::TimedOut(_)) => {
+                (crate::language::label(strings::TIMED_OUT).to_owned(), true)
+            }
+            RunState::Done(_) => (crate::language::label(strings::FAILED).to_owned(), true),
         }
     }
 
@@ -305,7 +315,8 @@ impl RunRow {
                 .unwrap_or_default(),
             RunState::Done(TargetOutcome::ConnectFailed(error))
             | RunState::Done(TargetOutcome::ExecFailed(error)) => reason(error.kind),
-            RunState::Unavailable => strings::NOT_CONNECTED.to_owned(),
+            RunState::Stopped => "No result. Check the server before running again.".to_owned(),
+            RunState::Unavailable => crate::language::label(strings::NOT_CONNECTED).to_owned(),
             _ => String::new(),
         }
     }
@@ -326,6 +337,9 @@ impl RunRow {
 pub struct RunResults {
     title: String,
     rows: Vec<RunRow>,
+    failed_only: bool,
+    retry: Option<(gpui::WeakEntity<super::SnippetsScreen>, Uuid)>,
+    stop: Option<tokio::task::AbortHandle>,
     _run: Option<Task<()>>,
 }
 
@@ -355,6 +369,7 @@ impl RunResults {
                 expanded: false,
             })
             .collect();
+        let mut stop = None;
         let run = match crate::sessions::ui::manager(cx) {
             None => {
                 for row in &mut rows {
@@ -371,7 +386,8 @@ impl RunResults {
                         record_id: *host,
                     })
                     .collect();
-                let done = manager.run_on_hosts(script, hosts, RUN_TIMEOUT, Some(events));
+                let (handle, done) = manager.start_batch(script, hosts, RUN_TIMEOUT, Some(events));
+                stop = Some(handle);
                 tracing::info!(targets = targets.len(), "snippet run started");
                 Some(cx.spawn(async move |this, cx| {
                     while let Some(event) = received.recv().await {
@@ -387,6 +403,12 @@ impl RunResults {
                         for (row, outcome) in results.rows.iter_mut().zip(outcomes) {
                             row.state = RunState::Done(outcome);
                         }
+                        results.stop = None;
+                        for row in &mut results.rows {
+                            if matches!(row.state, RunState::Waiting | RunState::Running) {
+                                row.state = RunState::Stopped;
+                            }
+                        }
                         let succeeded = results.succeeded();
                         tracing::info!(succeeded, total = results.rows.len(), "snippet run ended");
                         cx.notify();
@@ -397,8 +419,20 @@ impl RunResults {
         Self {
             title,
             rows,
+            failed_only: false,
+            retry: None,
+            stop,
             _run: run,
         }
+    }
+
+    pub(super) fn with_retry(
+        mut self,
+        screen: gpui::WeakEntity<super::SnippetsScreen>,
+        id: Uuid,
+    ) -> Self {
+        self.retry = Some((screen, id));
+        self
     }
 
     /// Results shown as they are, with no run behind them (the screenshot
@@ -407,6 +441,9 @@ impl RunResults {
         Self {
             title,
             rows,
+            failed_only: false,
+            retry: None,
+            stop: None,
             _run: None,
         }
     }
@@ -433,9 +470,12 @@ impl RunResults {
 
     /// Every host is done (or cannot run).
     pub fn finished(&self) -> bool {
-        self.rows
-            .iter()
-            .all(|row| matches!(row.state, RunState::Done(_) | RunState::Unavailable))
+        self.rows.iter().all(|row| {
+            matches!(
+                row.state,
+                RunState::Done(_) | RunState::Unavailable | RunState::Stopped
+            )
+        })
     }
 
     pub fn succeeded(&self) -> usize {
@@ -476,102 +516,124 @@ impl Render for RunResults {
         let summary = if self.finished() {
             strings::summary(self.succeeded(), self.rows.len())
         } else {
-            strings::RUNNING.to_owned()
+            crate::language::label(strings::RUNNING).to_owned()
         };
-        let rows = self.rows.iter().enumerate().map(|(index, row)| {
-            let (status, failed) = row.status();
-            let color = if failed {
-                theme.danger
-            } else if status == strings::SUCCESS {
-                theme.success
-            } else {
-                theme.muted_foreground
-            };
-            let output = row.expanded.then(|| row.output()).flatten();
-            let output = output.map(|(text, cut)| {
-                v_flex()
-                    .id(SharedString::from(format!("snippet-output-{}", row.host)))
-                    .test_support()
-                    .w_full()
-                    .gap(metrics::SPACE_1)
-                    .child(
-                        div()
-                            .id(SharedString::from(format!(
-                                "snippet-output-text-{}",
-                                row.host
-                            )))
-                            .w_full()
-                            .max_h(metrics::rpx(200.))
-                            .overflow_y_scroll()
-                            .p(metrics::SPACE_2)
-                            .rounded(metrics::RADIUS_CONTROL)
-                            .bg(tokens.bg_input.hsla())
-                            .border_1()
-                            .border_color(theme.border)
-                            .font_family(crate::terminal::fonts::JETBRAINS_MONO)
-                            .text_size(metrics::FONT_SIZE_CAPTION)
-                            .whitespace_normal()
-                            .child(if text.is_empty() {
-                                strings::NO_OUTPUT.to_owned()
-                            } else {
-                                text
-                            }),
+        let failures = self.rows.iter().filter(|row| row.status().1).count();
+        let rows = self
+            .rows
+            .iter()
+            .enumerate()
+            .filter(|(_, row)| !self.failed_only || row.status().1)
+            .map(|(index, row)| {
+                let (status, failed) = row.status();
+                let color = if failed {
+                    theme.danger
+                } else if status == crate::language::label(strings::SUCCESS) {
+                    theme.success
+                } else {
+                    theme.muted_foreground
+                };
+                let output = row.expanded.then(|| row.output()).flatten();
+                let output = output.map(|(text, cut)| {
+                    let copy = ControlButton::new(
+                        SharedString::from(format!("copy-result-{}", row.host)),
+                        ControlKind::Neutral,
                     )
-                    .when(cut, |this| {
-                        this.child(widgets::caption(strings::OUTPUT_CUT, cx))
-                    })
-            });
-            v_flex()
-                .w_full()
-                .border_b_1()
-                .border_color(theme.border)
-                .child(
-                    h_flex()
-                        .id(SharedString::from(format!("snippet-result-{}", row.host)))
+                    .label(crate::language::label("Copy output"))
+                    .on_click(cx.listener(
+                        move |this, _: &ClickEvent, _, cx| {
+                            if let Some((text, _)) = this.rows.get(index).and_then(RunRow::output) {
+                                cx.write_to_clipboard(gpui::ClipboardItem::new_string(text));
+                            }
+                        },
+                    ));
+                    v_flex()
+                        .child(copy)
+                        .id(SharedString::from(format!("snippet-output-{}", row.host)))
                         .test_support()
                         .w_full()
-                        .h(metrics::HEIGHT_ROW)
-                        .px(metrics::SPACE_2)
-                        .gap(metrics::SPACE_3)
-                        .items_center()
-                        .cursor_pointer()
-                        .hover(move |style| style.bg(hover))
+                        .gap(metrics::SPACE_1)
                         .child(
                             div()
-                                .flex_none()
-                                .w(metrics::rpx(240.))
-                                .truncate()
-                                .text_size(metrics::FONT_SIZE_BODY)
-                                .child(row.title.clone()),
-                        )
-                        .child(
-                            div()
-                                .flex_none()
-                                .w(metrics::rpx(96.))
+                                .id(SharedString::from(format!(
+                                    "snippet-output-text-{}",
+                                    row.host
+                                )))
+                                .w_full()
+                                .max_h(metrics::rpx(200.))
+                                .overflow_y_scroll()
+                                .p(metrics::SPACE_2)
+                                .rounded(metrics::RADIUS_CONTROL)
+                                .bg(tokens.bg_input.hsla())
+                                .border_1()
+                                .border_color(theme.border)
+                                .font_family(crate::terminal::fonts::JETBRAINS_MONO)
                                 .text_size(metrics::FONT_SIZE_CAPTION)
-                                .text_color(color)
-                                .child(status),
+                                .whitespace_normal()
+                                .child(if text.is_empty() {
+                                    crate::language::label(strings::NO_OUTPUT).to_owned()
+                                } else {
+                                    text
+                                }),
                         )
-                        .child(
-                            div()
-                                .flex_1()
-                                .min_w_0()
-                                .truncate()
-                                .text_size(metrics::FONT_SIZE_CAPTION)
-                                .text_color(theme.muted_foreground)
-                                .child(row.detail()),
-                        )
-                        .on_click(cx.listener(move |results, _: &ClickEvent, _, cx| {
-                            results.toggle(index, cx)
-                        })),
-                )
-                .children(output.map(|output| {
-                    div()
-                        .px(metrics::SPACE_2)
-                        .pb(metrics::SPACE_2)
-                        .child(output)
-                }))
-        });
+                        .when(cut, |this| {
+                            this.child(widgets::caption(
+                                crate::language::label(strings::OUTPUT_CUT),
+                                cx,
+                            ))
+                        })
+                });
+                v_flex()
+                    .w_full()
+                    .border_b_1()
+                    .border_color(theme.border)
+                    .child(
+                        h_flex()
+                            .id(SharedString::from(format!("snippet-result-{}", row.host)))
+                            .test_support()
+                            .w_full()
+                            .h(crate::theme::list_height(metrics::HEIGHT_ROW, cx))
+                            .px(metrics::SPACE_2)
+                            .gap(metrics::SPACE_3)
+                            .items_center()
+                            .cursor_pointer()
+                            .hover(move |style| style.bg(hover))
+                            .child(
+                                div()
+                                    .flex_none()
+                                    .w(metrics::rpx(240.))
+                                    .truncate()
+                                    .text_size(metrics::FONT_SIZE_BODY)
+                                    .child(row.title.clone()),
+                            )
+                            .child(
+                                div()
+                                    .flex_none()
+                                    .w(metrics::rpx(96.))
+                                    .text_size(metrics::FONT_SIZE_CAPTION)
+                                    .text_color(color)
+                                    .child(status),
+                            )
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .truncate()
+                                    .text_size(metrics::FONT_SIZE_CAPTION)
+                                    .text_color(theme.muted_foreground)
+                                    .child(row.detail()),
+                            )
+                            .on_click(cx.listener(move |results, _: &ClickEvent, _, cx| {
+                                results.toggle(index, cx)
+                            })),
+                    )
+                    .children(output.map(|output| {
+                        div()
+                            .px(metrics::SPACE_2)
+                            .pb(metrics::SPACE_2)
+                            .child(output)
+                    }))
+            });
         v_flex()
             .id("snippet-results")
             .test_support()
@@ -599,6 +661,63 @@ impl Render for RunResults {
                             .child(summary),
                     ),
             )
+            .when(!self.finished() && self.stop.is_some(), |view| {
+                view.child(
+                    ControlButton::new("snippet-stop", ControlKind::Neutral)
+                        .label(crate::language::label(
+                            "Stop waiting and cancel queued hosts",
+                        ))
+                        .tooltip(crate::language::label(
+                            "Already submitted commands may continue on the server",
+                        ))
+                        .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
+                            if let Some(handle) = this.stop.take() {
+                                handle.abort();
+                            }
+                            cx.notify();
+                        })),
+                )
+            })
+            .when(
+                self.finished() && failures > 0 && self.retry.is_some(),
+                |view| {
+                    view.child(
+                        ControlButton::new("snippet-retry", ControlKind::Neutral)
+                            .label(crate::language::label("Retry failed..."))
+                            .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
+                                let Some((screen, id)) = this.retry.clone() else {
+                                    return;
+                                };
+                                let failed: Vec<_> = this
+                                    .rows
+                                    .iter()
+                                    .filter(|row| row.status().1)
+                                    .map(|row| row.host)
+                                    .collect();
+                                window.close_dialog(cx);
+                                window.defer(cx, move |window, cx| {
+                                    let _ = screen.update(cx, |screen, cx| {
+                                        screen.retry_failed(id, &failed, window, cx)
+                                    });
+                                });
+                            })),
+                    )
+                },
+            )
+            .when(failures > 0 || self.failed_only, |view| {
+                view.child(
+                    ControlButton::new("snippet-failed-only", ControlKind::Neutral)
+                        .label(if self.failed_only {
+                            "All results".to_owned()
+                        } else {
+                            format!("Failed ({failures})")
+                        })
+                        .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
+                            this.failed_only = !this.failed_only;
+                            cx.notify();
+                        })),
+                )
+            })
             .child(
                 v_flex()
                     .id("snippet-results-rows")
@@ -624,13 +743,13 @@ pub fn open_results(results: Entity<RunResults>, window: &mut Window, cx: &mut A
                 div()
                     .text_size(metrics::FONT_SIZE_TITLE)
                     .font_weight(FontWeight::SEMIBOLD)
-                    .child(strings::RESULTS_TITLE),
+                    .child(crate::language::label(strings::RESULTS_TITLE)),
             )
             .child(results.clone())
             .footer(
                 h_flex().w_full().justify_end().child(
                     ControlButton::new("snippet-results-close", ControlKind::Neutral)
-                        .label(strings::CLOSE)
+                        .label(crate::language::label(strings::CLOSE))
                         .on_click(|_, window, cx| window.close_dialog(cx)),
                 ),
             )

@@ -224,7 +224,7 @@ impl Render for DuplicatesHint {
                     .child(
                         widgets::text_button(
                             SharedString::from(format!("{}-review", self.id)),
-                            strings::HINT_REVIEW,
+                            crate::language::label(strings::HINT_REVIEW),
                             true,
                             cx,
                         )
@@ -417,14 +417,18 @@ impl DuplicatesDialog {
                             .child(record.title.clone()),
                     )
                     .child(widgets::caption(
-                        format!("{} {}", strings::CREATED, when(&record.created_at)),
+                        format!(
+                            "{} {}",
+                            crate::language::label(strings::CREATED),
+                            when(&record.created_at)
+                        ),
                         cx,
                     ))
                     .child(
                         widgets::caption(
                             format!(
                                 "{} {} · {}",
-                                strings::CHANGED,
+                                crate::language::label(strings::CHANGED),
                                 when(&record.modified_at),
                                 device_text(record)
                             ),
@@ -453,9 +457,16 @@ impl DuplicatesDialog {
         // older whichever is named).
         let key = item.type_name == "key";
         let labels: &[&str] = if key {
-            &[strings::MERGE_KEYS, strings::KEEP_BOTH]
+            &[
+                crate::language::label(strings::MERGE_KEYS),
+                crate::language::label(strings::KEEP_BOTH),
+            ]
         } else {
-            &[strings::KEEP_LEFT, strings::KEEP_RIGHT, strings::KEEP_BOTH]
+            &[
+                crate::language::label(strings::KEEP_LEFT),
+                crate::language::label(strings::KEEP_RIGHT),
+                crate::language::label(strings::KEEP_BOTH),
+            ]
         };
         // One group: every button as wide as the widest (design-system 6).
         let width = controls::text_group_width(window, labels);
@@ -476,13 +487,19 @@ impl DuplicatesDialog {
             .pr(metrics::SPACE_1)
             .pb(metrics::SPACE_1);
         let buttons = if key {
-            buttons.child(first("dup-merge", strings::MERGE_KEYS))
+            buttons.child(first(
+                "dup-merge",
+                crate::language::label(strings::MERGE_KEYS),
+            ))
         } else {
             buttons
-                .child(first("dup-keep-left", strings::KEEP_LEFT))
+                .child(first(
+                    "dup-keep-left",
+                    crate::language::label(strings::KEEP_LEFT),
+                ))
                 .child(
                     ControlButton::new(("dup-keep-right", index), ControlKind::Neutral)
-                        .label(strings::KEEP_RIGHT)
+                        .label(crate::language::label(strings::KEEP_RIGHT))
                         .min_w(width)
                         .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
                             this.merge(right, left, window, cx)
@@ -499,7 +516,10 @@ impl DuplicatesDialog {
                 cx,
             ))
             .when(key, |this| {
-                this.child(widgets::caption(strings::KEYS_MERGE_NOTE, cx))
+                this.child(widgets::caption(
+                    crate::language::label(strings::KEYS_MERGE_NOTE),
+                    cx,
+                ))
             })
             .child(
                 h_flex()
@@ -512,7 +532,7 @@ impl DuplicatesDialog {
             .child(
                 buttons.child(
                     ControlButton::new(("dup-keep-both", index), ControlKind::Neutral)
-                        .label(strings::KEEP_BOTH)
+                        .label(crate::language::label(strings::KEEP_BOTH))
                         .min_w(width)
                         .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
                             this.keep_both(&pair, window, cx)
@@ -526,13 +546,13 @@ impl DuplicatesDialog {
 /// start of its id (as the conflict comparison names a version's, UI 13.6).
 fn device_text(side: &DuplicateSide) -> String {
     if side.this_device {
-        return strings::VERSION_THIS_DEVICE.to_owned();
+        return crate::language::label(strings::VERSION_THIS_DEVICE).to_owned();
     }
     match &side.device_name {
         Some(name) => name.clone(),
         None => format!(
             "{} {}",
-            strings::DEVICE,
+            crate::language::label(strings::DEVICE),
             side.device_id.chars().take(8).collect::<String>()
         ),
     }
@@ -545,9 +565,15 @@ impl Render for DuplicatesDialog {
             .test_support()
             .w_full()
             .gap(metrics::SPACE_4)
-            .child(widgets::caption(strings::DUPLICATES_COMPARE_HINT, cx));
+            .child(widgets::caption(
+                crate::language::label(strings::DUPLICATES_COMPARE_HINT),
+                cx,
+            ));
         if self.items.is_empty() {
-            body = body.child(widgets::caption(strings::NOTHING_TO_REVIEW, cx));
+            body = body.child(widgets::caption(
+                crate::language::label(strings::NOTHING_TO_REVIEW),
+                cx,
+            ));
         }
         for (index, item) in self.items.clone().iter().enumerate() {
             if index > 0 {
@@ -604,7 +630,7 @@ fn open_with(
             .bg(cx.theme().popover)
             .rounded(metrics::RADIUS_OVERLAY)
             .close_button(false)
-            .title(title(strings::DUPLICATES))
+            .title(title(crate::language::label(strings::DUPLICATES)))
             .child(view.clone())
             .footer(close_footer("sync-duplicates-close"))
     });

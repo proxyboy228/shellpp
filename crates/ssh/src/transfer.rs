@@ -19,7 +19,8 @@ use std::path::{Path, PathBuf};
 
 use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
 
-use crate::sftp::{EntryKind, PART_SUFFIX, Sftp, SftpError, join};
+use crate::sftp::options::CopyOptions;
+use crate::sftp::{EntryKind, Sftp, SftpError, join};
 
 /// What a folder transfer did.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -74,6 +75,102 @@ fn tree_path(parent: &str, name: &str) -> String {
     }
 }
 
+/// Bind a queue entry to the whole source before its first write. This
+/// also detects same-size changes outside the partly transferred region.
+async fn digest(
+    file: &mut (impl tokio::io::AsyncRead + Unpin),
+    size: u64,
+    options: &CopyOptions,
+    error: impl Fn(std::io::Error) -> SftpError,
+) -> Result<[u8; 32], SftpError> {
+    use sha2::{Digest, Sha256};
+    let mut sha = Sha256::new();
+    let mut buffer = vec![0; 256 * 1024];
+    let mut remaining = size;
+    loop {
+        let start = std::time::Instant::now();
+        let limit = options.block_size(buffer.len());
+        let n = file.read(&mut buffer[..limit]).await.map_err(&error)?;
+        if n == 0 {
+            return if remaining == 0 {
+                Ok(sha.finalize().into())
+            } else {
+                Err(SftpError::Changed)
+            };
+        }
+        remaining = remaining.checked_sub(n as u64).ok_or(SftpError::Changed)?;
+        sha.update(&buffer[..n]);
+        options.throttle(n, start).await;
+    }
+}
+
+pub async fn local_identity(
+    path: &Path,
+    size: u64,
+    options: &CopyOptions,
+) -> Result<[u8; 32], SftpError> {
+    let mut file = tokio::fs::File::open(path).await.map_err(local_io)?;
+    if !file.metadata().await.map_err(local_io)?.is_file() {
+        return Err(SftpError::NotAFile);
+    }
+    digest(&mut file, size, options, local_io).await
+}
+
+pub async fn remote_identity(
+    sftp: &Sftp,
+    path: &str,
+    size: u64,
+    options: &CopyOptions,
+) -> Result<[u8; 32], SftpError> {
+    let mut file = sftp.open_read(path).await?;
+    let result = digest(&mut file, size, options, |e| sftp.file_error(e)).await;
+    let _ = file.shutdown().await;
+    result
+}
+
+/// An existing destination is skipped only after a full content check.
+/// A different file blocks the resume. Never merge by replacing files.
+async fn completed(
+    sftp: &Sftp,
+    remote: &str,
+    local: &Path,
+    upload: bool,
+    options: &CopyOptions,
+) -> Result<Option<u64>, SftpError> {
+    if !options.continuing_tree() {
+        return Ok(None);
+    }
+    let file = if upload {
+        tokio::fs::metadata(local).await
+    } else {
+        tokio::fs::symlink_metadata(local).await
+    };
+    let file = match file {
+        Ok(meta) if meta.is_file() => meta,
+        Ok(_) => return Err(SftpError::NotAFile),
+        Err(e) if !upload && e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(e) => return Err(local_io(e)),
+    };
+    let entry = if upload {
+        sftp.stat(remote).await
+    } else {
+        sftp.stat_target(remote).await
+    };
+    let size = match entry {
+        Ok(entry) if entry.kind == EntryKind::File => entry.size,
+        Ok(_) => return Err(SftpError::NotAFile),
+        Err(SftpError::NotFound) if upload => return Ok(None),
+        Err(e) => return Err(e),
+    };
+    if file.len() != size
+        || local_identity(local, size, options).await?
+            != remote_identity(sftp, remote, size, options).await?
+    {
+        return Err(SftpError::Changed);
+    }
+    Ok(Some(size))
+}
+
 /// Downloads the remote folder `remote` into the local folder `local`
 /// (created if needed). `progress` gets the bytes done in all.
 pub async fn download_tree(
@@ -82,14 +179,56 @@ pub async fn download_tree(
     local: &Path,
     progress: &mut (dyn FnMut(u64) + Send),
 ) -> Result<TreeSummary, SftpError> {
+    download_tree_with(sftp, remote, local, &CopyOptions::legacy(), progress).await
+}
+
+pub async fn download_tree_with(
+    sftp: &Sftp,
+    remote: &str,
+    local: &Path,
+    options: &CopyOptions,
+    progress: &mut (dyn FnMut(u64) + Send),
+) -> Result<TreeSummary, SftpError> {
     let mut summary = TreeSummary::default();
     let mut folders: Vec<(String, PathBuf, String)> =
         vec![(remote.to_owned(), local.to_path_buf(), String::new())];
     let mut files: Vec<(String, PathBuf)> = Vec::new();
     while let Some((dir, target, at)) = folders.pop() {
-        tokio::fs::create_dir_all(&target).await.map_err(local_io)?;
+        if options.continuing_tree() {
+            if sftp.stat(&dir).await?.kind != EntryKind::Dir {
+                return Err(SftpError::NotAFile);
+            }
+            if let Err(e) = tokio::fs::create_dir(&target).await
+                && e.kind() != std::io::ErrorKind::AlreadyExists
+            {
+                return Err(local_io(e));
+            }
+        } else if options.may_replace() {
+            tokio::fs::create_dir_all(&target).await.map_err(local_io)?;
+        } else {
+            tokio::fs::create_dir(&target).await.map_err(local_io)?;
+        }
+        let info = tokio::fs::symlink_metadata(&target)
+            .await
+            .map_err(local_io)?;
+        if !info.is_dir() {
+            return Err(SftpError::NotAFile);
+        }
+        #[cfg(windows)]
+        {
+            use std::os::windows::fs::MetadataExt as _;
+            if info.file_attributes() & 0x400 != 0 {
+                return Err(SftpError::NotAFile);
+            }
+        }
         summary.folders += 1;
         for entry in sftp.list(&dir).await? {
+            if entry.name.is_empty()
+                || matches!(entry.name.as_str(), "." | "..")
+                || entry.name.contains(['/', '\0'])
+            {
+                return Err(SftpError::NotAFile);
+            }
             let source = join(&dir, &entry.name);
             let inside = tree_path(&at, &entry.name);
             if entry.name.contains(char::REPLACEMENT_CHARACTER)
@@ -108,7 +247,10 @@ pub async fn download_tree(
             let path = target.join(name);
             match entry.kind {
                 EntryKind::Dir => folders.push((source, path, inside)),
-                EntryKind::File => files.push((source, path)),
+                EntryKind::File => {
+                    options.add_file(entry.size);
+                    files.push((source, path));
+                }
                 EntryKind::Symlink { to_dir: true, .. } => {
                     summary.skip(inside, SkipReason::LinkToFolder);
                 }
@@ -116,6 +258,7 @@ pub async fn download_tree(
                 EntryKind::Symlink { .. } => match sftp.stat_target(&source).await {
                     Ok(target) if target.kind == EntryKind::File => {
                         summary.links += 1;
+                        options.add_file(target.size);
                         files.push((source, path));
                     }
                     Ok(target) if target.kind == EntryKind::Dir => {
@@ -135,11 +278,25 @@ pub async fn download_tree(
     let mut base = 0u64;
     for (source, path) in files {
         let path = crate::local_names::long_path(&path);
-        let size = sftp
-            .download(&source, &path, false, &mut |done| progress(base + done))
-            .await?;
+        let size = match completed(sftp, &source, &path, false, options).await? {
+            Some(size) => {
+                progress(base + size);
+                size
+            }
+            None => {
+                sftp.download_with(
+                    &source,
+                    &path,
+                    options.continuing_tree(),
+                    &options.tree_child(source.as_bytes()),
+                    &mut |done| progress(base + done),
+                )
+                .await?
+            }
+        };
         base += size;
         summary.files += 1;
+        options.completed_file();
     }
     summary.bytes = base;
     Ok(summary)
@@ -153,13 +310,33 @@ pub async fn upload_tree(
     remote: &str,
     progress: &mut (dyn FnMut(u64) + Send),
 ) -> Result<TreeSummary, SftpError> {
+    upload_tree_with(sftp, local, remote, &CopyOptions::legacy(), progress).await
+}
+
+pub async fn upload_tree_with(
+    sftp: &Sftp,
+    local: &Path,
+    remote: &str,
+    options: &CopyOptions,
+    progress: &mut (dyn FnMut(u64) + Send),
+) -> Result<TreeSummary, SftpError> {
     let mut summary = TreeSummary::default();
     let mut folders: Vec<(PathBuf, String, String)> =
         vec![(local.to_path_buf(), remote.to_owned(), String::new())];
     let mut files: Vec<(PathBuf, String)> = Vec::new();
     while let Some((dir, target, at)) = folders.pop() {
+        if options.continuing_tree()
+            && !tokio::fs::symlink_metadata(&dir)
+                .await
+                .map_err(local_io)?
+                .is_dir()
+        {
+            return Err(SftpError::NotAFile);
+        }
         match sftp.stat(&target).await {
-            Ok(entry) if entry.kind == EntryKind::Dir => {}
+            Ok(entry)
+                if entry.kind == EntryKind::Dir
+                    && (options.may_replace() || options.continuing_tree()) => {}
             Ok(_) => return Err(SftpError::NotAFile),
             Err(SftpError::NotFound) => sftp.create_dir(&target).await?,
             Err(error) => return Err(error),
@@ -179,6 +356,7 @@ pub async fn upload_tree(
                 match tokio::fs::metadata(&path).await {
                     Ok(target) if target.is_file() => {
                         summary.links += 1;
+                        options.add_file(target.len());
                         files.push((path, destination));
                     }
                     Ok(target) if target.is_dir() => {
@@ -190,6 +368,7 @@ pub async fn upload_tree(
             } else if kind.is_dir() {
                 folders.push((path, destination, inside));
             } else if kind.is_file() {
+                options.add_file(entry.metadata().await.map_err(local_io)?.len());
                 files.push((path, destination));
             } else {
                 summary.skip(inside, SkipReason::Special);
@@ -198,13 +377,30 @@ pub async fn upload_tree(
     }
     let mut base = 0u64;
     for (path, destination) in files {
-        let size = sftp
-            .upload(&path, &destination, false, &mut |done| {
-                progress(base + done)
-            })
-            .await?;
+        let child = options.tree_child(path.as_os_str().as_encoded_bytes());
+        let size = match completed(sftp, &destination, &path, true, options).await? {
+            Some(size) => {
+                // A previous connection may have died after publishing
+                // the new file but before acknowledging removal of the old.
+                sftp.check_backup(&child.remote_backup(&destination))
+                    .await?;
+                progress(base + size);
+                size
+            }
+            None => {
+                sftp.upload_with(
+                    &path,
+                    &destination,
+                    options.continuing_tree(),
+                    &child,
+                    &mut |done| progress(base + done),
+                )
+                .await?
+            }
+        };
         base += size;
         summary.files += 1;
+        options.completed_file();
     }
     summary.bytes = base;
     Ok(summary)
@@ -219,20 +415,39 @@ pub async fn copy_between(
     target: &str,
     progress: &mut (dyn FnMut(u64) + Send),
 ) -> Result<u64, SftpError> {
+    copy_between_with(from, source, to, target, &CopyOptions::legacy(), progress).await
+}
+
+pub async fn copy_between_with(
+    from: &Sftp,
+    source: &str,
+    to: &Sftp,
+    target: &str,
+    options: &CopyOptions,
+    progress: &mut (dyn FnMut(u64) + Send),
+) -> Result<u64, SftpError> {
     let entry = from.stat(source).await?;
     if entry.kind != EntryKind::File {
         return Err(SftpError::NotAFile);
     }
     let mut reader = from.open_read(source).await?;
-    let part = format!("{target}{PART_SUFFIX}");
+    let part = options.remote_part(target);
     // A file that is replaced keeps its permissions.
     let mode = to.mode_of(target).await;
-    let mut writer = to.open_write(&part, mode).await?;
+    let exclusive = match to.stat(&part).await {
+        Err(SftpError::NotFound) => true,
+        Ok(entry) if entry.kind == EntryKind::File && !options.private_part() => false,
+        Ok(_) => return Err(SftpError::NotAFile),
+        Err(error) => return Err(error),
+    };
+    let mut writer = to.open_write(&part, mode, exclusive).await?;
     let mut buffer = vec![0u8; 256 * 1024];
     let mut done = 0u64;
     loop {
+        let started = std::time::Instant::now();
+        let size = options.block_size(buffer.len());
         let read = reader
-            .read(&mut buffer)
+            .read(&mut buffer[..size])
             .await
             .map_err(|error| from.file_error(error))?;
         if read == 0 {
@@ -242,6 +457,7 @@ pub async fn copy_between(
             .write_all(&buffer[..read])
             .await
             .map_err(|error| to.file_error(error))?;
+        options.throttle(read, started).await;
         done += read as u64;
         progress(done);
     }
@@ -254,6 +470,6 @@ pub async fn copy_between(
     if done != entry.size {
         return Err(SftpError::Changed);
     }
-    to.replace(&part, target).await?;
+    options.publish_remote(to, &part, target).await?;
     Ok(done)
 }

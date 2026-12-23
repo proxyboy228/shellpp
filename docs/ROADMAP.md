@@ -1,6 +1,6 @@
 # Roadmap
 
-State of the project on 2026-10-27, after run 17. What each stage is comes from
+State of the project during run 19. What each stage is comes from
 `SPEC.md` ("Work order"); the reasons behind the choices are in
 `docs/decisions.md` (D-numbers below). "Done" means the code is in main with the
 full test criterion of `CLAUDE.md` green; the owner's acceptance of a stage
@@ -117,7 +117,7 @@ has the numbers. Run 12 added the soak of the memory finding (D207).
 Not obtained:
 
 - The owner's own install, the server in the homelab (`server/README.md`,
-  `docs/guide/06-sync.md`) and two devices: the condition from 1.0.0-rc.1 to
+  `docs/guide/06-sync.md`) and two devices: the condition from a release candidate to
   1.0.0 (D225, item 15; `docs/release.md`, "From a release candidate to
   1.0.0"), step 4 of section 3.
 - A run of the server's own tests in CI: run 11 set up `server.yml` (SQLite
@@ -173,7 +173,7 @@ of `CLAUDE.md` scans for secrets too (D205).
    Settings with the bell and About, the open-source licenses, the signed
    release build) and the rest of M2, before the owner's feedback with
    the owner's consent (D223, D224).
-   **Run 17** (this state), the release preparation run (D225, D226) — the
+   **Run 17**, the release preparation run (D225, D226) — the
    git history checked for anything private (nothing to remove, no
    rewrite), README, SECURITY.md, CHANGELOG.md and the guide for 1.0, the
    server's third-party notices, version 1.0.0-rc.1, the owner's minisign
@@ -183,13 +183,11 @@ of `CLAUDE.md` scans for secrets too (D205).
    local criterion, and the room stage 8 and the archive will need checked
    (`docs/stage8-readiness.md`). Parity runs do not come before the
    release: the owner has no list (D225, item 5).
-3. **Going public and 1.0.0-rc.1** — the owner's steps in `docs/release.md`,
-   "Going public": the repository public, Actions, the environment
-   `release`, the rules, the tag `v1.0.0-rc.1`, the draft checked and
-   published.
-4. **The owner's own installation** — the rc.1 server at home and two
-   devices (`docs/release.md`, "From a release candidate to 1.0.0"); what
-   it finds goes into a fix or an `rc.2`.
+3. **Run 18 and 19** reviewed rc.2 and addressed import, sync,
+   accessibility, scaled layouts and release checks. Verify the public
+   rc.2 assets separately before directing users to the release.
+4. **Owner acceptance** on two devices and a server, including restore
+   and offline conflicts (see `docs/release.md`).
 5. **Release 1.0.0**, in a commit of its own.
 
 After the release: parity in 1.x from the owner's notes (D225, item 5), the
@@ -305,18 +303,13 @@ All of it is code; the list with references is `docs/stage8-readiness.md`.
 
 ## 5. Open questions to the owner
 
-After run 17 (the run reports have the details; the questions of release
-preparation were answered in D225):
+Remaining release work after the Run 18 audit and Run 19 fixes (D225 and D226).
 
-1. **Release 1.0** (D225, D226): the steps of `docs/release.md`, "Going
-   public", and the check on the owner's own installation; whether the
-   owner's personal details in `docs/mobile/owner-notes.md`, D211 and
-   `docs/android-feasibility.md` (the phone, the homelab, the habits) go
-   public as they are; a bridge from `log` to `tracing`, so that GPUI's and
-   wgpu's messages reach the log (after a look at what they write, security
-   9.1); records of a later version shown as "requires a newer version"
-   (storage-format 5.6) before the archive ships, or the specification
-   changed.
+1. **Release 1.0** (D225, D226). Verify public downloads and complete
+   the two-device check on the owner's installation. Review the personal
+   details in the mobile documents and the scope of GPUI logging. Confirm
+   the newer-version notice on a mixed-version vault before shipping the
+   archive feature.
 2. **The Android app's first version** (D223, D224): the release key and
    the signed APK on the S25 (`docs/mobile/release.md`), the owner's
    checklist on the phone (run 16's report), the Samsung keyboard.
@@ -374,18 +367,14 @@ preparation were answered in D225):
   (UI 13.7).
 - **The core's version in the Android app** (D225, item 16):
   `apps/android/native` takes the workspace's version, so the phone reports
-  the desktop's `1.0.0-rc.1` in its device record, the User-Agent and
+  the desktop's `1.0.0-rc.2` in its device record, the User-Agent and
   exports instead of its own `versionName`; pass the latter through JNI.
 - **GPUI's messages reach no log** (D226): there is no bridge from `log` to
   `tracing`, so a renderer failure on a user's Linux leaves nothing in the
   log; add one after a look at what GPUI and wgpu write (security 9.1).
-- **Records of a later version are not shown** (D226): the core keeps them
-  (`Index::unsupported`), but the interface does not say "requires a newer
-  version" as storage-format 5.6 asks. One sync path still re-seals such a
-  record through the payload model, which drops top-level members it does
-  not know: this device's pending copy going over a newer server version
-  (rule 0, `engine::apply_page`); the push after a rotation keeps the bytes
-  since run 17 (`vault::reseal_row`).
+- **Later versions** (D226). Account & Sync reports the number of records
+  requiring a newer client. Rule 0 and rotation preserve the local bytes
+  via `vault::reseal_row`. Cross-version device acceptance remains open.
 - **The theme choice of Settings** (UI 12.1, item 10) is not built: the app
   follows the system's light or dark mode (`appearance.ui_theme` is not
   read; `--theme` only with developer tools).

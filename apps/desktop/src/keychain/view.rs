@@ -107,11 +107,19 @@ pub(super) fn open_remove_confirmation(
     let body: SharedString = strings::remove_body(label).into();
     let used = !users.is_empty();
     let lists: Vec<(&'static str, &'static str, SharedString)> = [
-        ("kc-remove-hosts", strings::REMOVE_HOSTS, &users.hosts),
-        ("kc-remove-groups", strings::REMOVE_GROUPS, &users.groups),
+        (
+            "kc-remove-hosts",
+            crate::language::label(strings::REMOVE_HOSTS),
+            &users.hosts,
+        ),
+        (
+            "kc-remove-groups",
+            crate::language::label(strings::REMOVE_GROUPS),
+            &users.groups,
+        ),
         (
             "kc-remove-identities",
-            strings::REMOVE_IDENTITIES,
+            crate::language::label(strings::REMOVE_IDENTITIES),
             &users.identities,
         ),
     ]
@@ -139,7 +147,7 @@ pub(super) fn open_remove_confirmation(
                     .id("kc-remove-warning")
                     .test_support()
                     .text_color(theme.warning)
-                    .child(strings::REMOVE_USED),
+                    .child(crate::language::label(strings::REMOVE_USED)),
             );
             for (id, heading, names) in &lists {
                 content = content.child(
@@ -156,7 +164,7 @@ pub(super) fn open_remove_confirmation(
                 );
             }
         } else {
-            content = content.child(div().child(strings::REMOVE_UNUSED));
+            content = content.child(div().child(crate::language::label(strings::REMOVE_UNUSED)));
         }
         dialog
             .w(metrics::to_px(REMOVE_DIALOG_WIDTH, cx))
@@ -167,7 +175,7 @@ pub(super) fn open_remove_confirmation(
                 div()
                     .text_size(metrics::FONT_SIZE_TITLE)
                     .font_weight(FontWeight::SEMIBOLD)
-                    .child(strings::REMOVE_TITLE),
+                    .child(crate::language::label(strings::REMOVE_TITLE)),
             )
             .child(content)
             .on_ok(move |_, window, cx| {
@@ -181,12 +189,12 @@ pub(super) fn open_remove_confirmation(
                     .gap(metrics::SPACE_2)
                     .child(
                         ControlButton::new("kc-remove-cancel", ControlKind::Neutral)
-                            .label(strings::CANCEL)
+                            .label(crate::language::label(strings::CANCEL))
                             .on_click(|_, window, cx| window.close_dialog(cx)),
                     )
                     .child(
                         ControlButton::new("kc-remove-confirm", ControlKind::Danger)
-                            .label(strings::REMOVE)
+                            .label(crate::language::label(strings::REMOVE))
                             .on_click(move |_, window, cx| {
                                 window.close_dialog(cx);
                                 confirm(window, cx);
@@ -285,13 +293,13 @@ impl KeychainScreen {
             .child(button(
                 "kc-view-tiles",
                 Lucide::LayoutGrid,
-                strings::VIEW_TILES,
+                crate::language::label(strings::VIEW_TILES),
                 KeychainLayout::Tiles,
             ))
             .child(button(
                 "kc-view-list",
                 Lucide::List,
-                strings::VIEW_LIST,
+                crate::language::label(strings::VIEW_LIST),
                 KeychainLayout::List,
             ))
     }
@@ -301,14 +309,22 @@ impl KeychainScreen {
         let current = self.sort;
         ControlButton::new("kc-sort", ControlKind::Ghost)
             .icon(Lucide::ArrowUpDown)
-            .tooltip(strings::SORT)
+            .tooltip(crate::language::label(strings::SORT))
             .dropdown_menu(move |mut menu, _, cx| {
                 menu = menu.min_w(metrics::to_px(MENU_WIDTH, cx));
                 for sort in KeychainSort::ALL {
                     let (id, label) = match sort {
-                        KeychainSort::Name => ("kc-sort-name", strings::SORT_NAME),
-                        KeychainSort::Created => ("kc-sort-created", strings::SORT_CREATED),
-                        KeychainSort::Modified => ("kc-sort-modified", strings::SORT_MODIFIED),
+                        KeychainSort::Name => {
+                            ("kc-sort-name", crate::language::label(strings::SORT_NAME))
+                        }
+                        KeychainSort::Created => (
+                            "kc-sort-created",
+                            crate::language::label(strings::SORT_CREATED),
+                        ),
+                        KeychainSort::Modified => (
+                            "kc-sort-modified",
+                            crate::language::label(strings::SORT_MODIFIED),
+                        ),
                     };
                     let screen = screen.clone();
                     menu = menu.item(
@@ -337,19 +353,24 @@ impl KeychainScreen {
         let screen = cx.entity().downgrade();
         let new_key = ControlButton::new("kc-new-key", ControlKind::Neutral)
             .icon(Lucide::Plus)
-            .label(strings::NEW_KEY)
+            .label(crate::language::label(strings::NEW_KEY))
             .rounded_sides(true, false)
             .on_click(cx.listener(|this, _: &ClickEvent, window, cx| this.open_import(window, cx)));
         let new_key_menu = ControlButton::new("kc-new-key-menu", ControlKind::Neutral)
             .icon(IconName::ChevronDown)
-            .tooltip(strings::NEW_KEY_MENU)
+            .tooltip(crate::language::label(strings::NEW_KEY_MENU))
             .rounded_sides(false, true)
             .dropdown_menu(move |menu, _, cx| {
                 let generate = screen.clone();
                 menu.min_w(metrics::to_px(MENU_WIDTH, cx))
                     .item(
                         PopupMenuItem::element(|_, cx| {
-                            menu_item("kc-menu-generate", strings::GENERATE_KEY, true, cx)
+                            menu_item(
+                                "kc-menu-generate",
+                                crate::language::label(strings::GENERATE_KEY),
+                                true,
+                                cx,
+                            )
                         })
                         .on_click(move |_, window, cx| {
                             let _ =
@@ -359,7 +380,12 @@ impl KeychainScreen {
                     // The identity panel (UI 7.4) is not built yet (D30).
                     .item(
                         PopupMenuItem::element(|_, cx| {
-                            menu_item("kc-menu-new-identity", strings::NEW_IDENTITY, false, cx)
+                            menu_item(
+                                "kc-menu-new-identity",
+                                crate::language::label(strings::NEW_IDENTITY),
+                                false,
+                                cx,
+                            )
                         })
                         .disabled(true),
                     )
@@ -375,7 +401,13 @@ impl KeychainScreen {
             )
             .child(new_key_menu);
         // Certificate and FIDO2 are one group: both as wide as the wider.
-        let width = controls::group_width(window, &[strings::CERTIFICATE, strings::FIDO2]);
+        let width = controls::group_width(
+            window,
+            &[
+                crate::language::label(strings::CERTIFICATE),
+                crate::language::label(strings::FIDO2),
+            ],
+        );
         let labelled = |button: ControlButton, label: &'static str| {
             if compact {
                 button
@@ -392,20 +424,20 @@ impl KeychainScreen {
             .child(labelled(
                 ControlButton::new("kc-certificate", ControlKind::Neutral)
                     .icon(IconName::FileText)
-                    .tooltip(strings::CERTIFICATE_TOOLTIP)
+                    .tooltip(crate::language::label(strings::CERTIFICATE_TOOLTIP))
                     .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
                         this.open_certificate(window, cx)
                     })),
-                strings::CERTIFICATE,
+                crate::language::label(strings::CERTIFICATE),
             ))
             .child(labelled(
                 ControlButton::new("kc-fido2", ControlKind::Neutral)
                     .icon(Lucide::Usb)
-                    .tooltip(strings::FIDO2_TOOLTIP)
+                    .tooltip(crate::language::label(strings::FIDO2_TOOLTIP))
                     .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
                         this.open_import_security_key(window, cx)
                     })),
-                strings::FIDO2,
+                crate::language::label(strings::FIDO2),
             ))
     }
 
@@ -426,8 +458,13 @@ impl KeychainScreen {
     pub(super) fn compact_bar(&self, window: &Window) -> bool {
         let label = |labels: &[&str]| metrics::design_px(controls::group_width(window, labels));
         let gap = metrics::design_px(metrics::SPACE_2);
-        let split = label(&[strings::NEW_KEY]) + 1. + metrics::design_px(metrics::HEIGHT_CONTROL);
-        let pair = label(&[strings::CERTIFICATE, strings::FIDO2]);
+        let split = label(&[crate::language::label(strings::NEW_KEY)])
+            + 1.
+            + metrics::design_px(metrics::HEIGHT_CONTROL);
+        let pair = label(&[
+            crate::language::label(strings::CERTIFICATE),
+            crate::language::label(strings::FIDO2),
+        ]);
         let left = split + 2. * (gap + pair);
         self.grid_width(window) < left + gap + Self::bar_right_min()
     }
@@ -587,21 +624,34 @@ impl KeychainScreen {
             (
                 "kc-keys-columns",
                 "kc-keys-column-name",
-                cell("kc-keys-column-type", strings::COLUMN_TYPE)
-                    .flex_none()
-                    .w(TYPE_COLUMN),
-                cell("kc-keys-column-fingerprint", strings::COLUMN_FINGERPRINT).flex_1(),
+                cell(
+                    "kc-keys-column-type",
+                    crate::language::label(strings::COLUMN_TYPE),
+                )
+                .flex_none()
+                .w(TYPE_COLUMN),
+                cell(
+                    "kc-keys-column-fingerprint",
+                    crate::language::label(strings::COLUMN_FINGERPRINT),
+                )
+                .flex_1(),
             )
         } else {
             (
                 "kc-identities-columns",
                 "kc-identities-column-name",
-                cell("kc-identities-column-username", strings::COLUMN_USERNAME)
-                    .flex_none()
-                    .w(USERNAME_COLUMN),
-                cell("kc-identities-column-method", strings::COLUMN_METHOD)
-                    .flex_none()
-                    .w(METHOD_COLUMN),
+                cell(
+                    "kc-identities-column-username",
+                    crate::language::label(strings::COLUMN_USERNAME),
+                )
+                .flex_none()
+                .w(USERNAME_COLUMN),
+                cell(
+                    "kc-identities-column-method",
+                    crate::language::label(strings::COLUMN_METHOD),
+                )
+                .flex_none()
+                .w(METHOD_COLUMN),
             )
         };
         h_flex()
@@ -619,7 +669,7 @@ impl KeychainScreen {
             .text_color(theme.muted_foreground)
             .child(crate::sync_ui::compare::list_name_heading(
                 name_id,
-                strings::COLUMN_NAME,
+                crate::language::label(strings::COLUMN_NAME),
                 LIST_TILE_SIZE,
             ))
             .child(second)
@@ -910,10 +960,14 @@ impl KeychainScreen {
         };
         let columns = self.row_columns();
         match kind {
-            Row::KeysHeading => self.render_heading("kc-heading-keys", strings::KEYS, cx),
-            Row::IdentitiesHeading => {
-                self.render_heading("kc-heading-identities", strings::IDENTITIES, cx)
+            Row::KeysHeading => {
+                self.render_heading("kc-heading-keys", crate::language::label(strings::KEYS), cx)
             }
+            Row::IdentitiesHeading => self.render_heading(
+                "kc-heading-identities",
+                crate::language::label(strings::IDENTITIES),
+                cx,
+            ),
             Row::KeyColumns => self.render_columns(true, cx),
             Row::IdentityColumns => self.render_columns(false, cx),
             Row::NoKeys => div()
@@ -923,7 +977,7 @@ impl KeychainScreen {
                 .flex()
                 .items_center()
                 .text_color(cx.theme().muted_foreground)
-                .child(strings::NO_KEYS)
+                .child(crate::language::label(strings::NO_KEYS))
                 .into_any_element(),
             Row::Keys(start) => {
                 let end = (start + columns).min(self.shown_keys.len());
@@ -956,9 +1010,17 @@ impl KeychainScreen {
         let theme = cx.theme();
         let none = self.keys.is_empty() && self.identities.is_empty();
         let (id, title, body) = if none {
-            ("kc-empty", strings::EMPTY_TITLE, Some(strings::EMPTY_BODY))
+            (
+                "kc-empty",
+                crate::language::label(strings::EMPTY_TITLE),
+                Some(crate::language::label(strings::EMPTY_BODY)),
+            )
         } else {
-            ("kc-no-matches", strings::NO_MATCHES, None)
+            (
+                "kc-no-matches",
+                crate::language::label(strings::NO_MATCHES),
+                None,
+            )
         };
         // One accent button per screen: the open panel holds the primary
         // action then (design-system 1).
@@ -998,9 +1060,9 @@ impl KeychainScreen {
                 let width = controls::group_width(
                     window,
                     &[
-                        strings::EMPTY_GENERATE,
-                        strings::EMPTY_IMPORT,
-                        strings::EMPTY_IMPORT_SSH,
+                        crate::language::label(strings::EMPTY_GENERATE),
+                        crate::language::label(strings::EMPTY_IMPORT),
+                        crate::language::label(strings::EMPTY_IMPORT_SSH),
                     ],
                 );
                 this.child(
@@ -1012,7 +1074,7 @@ impl KeychainScreen {
                         .child(
                             ControlButton::new("kc-empty-generate", generate_kind)
                                 .icon(Lucide::KeyRound)
-                                .label(strings::EMPTY_GENERATE)
+                                .label(crate::language::label(strings::EMPTY_GENERATE))
                                 .min_w(width)
                                 .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
                                     this.open_generate(window, cx)
@@ -1021,7 +1083,7 @@ impl KeychainScreen {
                         .child(
                             ControlButton::new("kc-empty-import", ControlKind::Neutral)
                                 .icon(Lucide::Import)
-                                .label(strings::EMPTY_IMPORT)
+                                .label(crate::language::label(strings::EMPTY_IMPORT))
                                 .min_w(width)
                                 .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
                                     this.open_import(window, cx)
@@ -1030,7 +1092,7 @@ impl KeychainScreen {
                         .child(
                             ControlButton::new("kc-empty-import-ssh", ControlKind::Neutral)
                                 .icon(Lucide::FolderOpen)
-                                .label(strings::EMPTY_IMPORT_SSH)
+                                .label(crate::language::label(strings::EMPTY_IMPORT_SSH))
                                 .path_tooltip(strings::SSH_FOLDER_PATH)
                                 .min_w(width)
                                 .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
@@ -1327,8 +1389,18 @@ fn passphrase_choice<T: 'static>(
         _ => ("kc-import-passphrase-store", "kc-import-passphrase-ask"),
     };
     widgets::segments([
-        choice(store_id, strings::PASSPHRASE_STORE, true, cx),
-        choice(ask_id, strings::PASSPHRASE_ASK, false, cx),
+        choice(
+            store_id,
+            crate::language::label(strings::PASSPHRASE_STORE),
+            true,
+            cx,
+        ),
+        choice(
+            ask_id,
+            crate::language::label(strings::PASSPHRASE_ASK),
+            false,
+            cx,
+        ),
     ])
 }
 
@@ -1355,7 +1427,7 @@ fn form_footer<T: 'static>(
         .justify_end()
         .child(
             ControlButton::new(cancel_id, ControlKind::Neutral)
-                .label(strings::CANCEL)
+                .label(crate::language::label(strings::CANCEL))
                 .on_click(
                     cx.listener(move |this, _: &ClickEvent, window, cx| {
                         on_cancel(this, window, cx)
@@ -1395,7 +1467,7 @@ impl KeyPanel {
         let panel = cx.entity().downgrade();
         let menu_panel = panel.clone();
         let has_public = self.public_key.is_some();
-        let header = DetailsHeader::new(strings::PANEL_TITLE)
+        let header = DetailsHeader::new(crate::language::label(strings::PANEL_TITLE))
             .menu(move |menu: PopupMenu, _, cx| {
                 let copy = menu_panel.clone();
                 let remove = menu_panel.clone();
@@ -1404,7 +1476,7 @@ impl KeyPanel {
                         PopupMenuItem::element(move |_, cx| {
                             menu_item(
                                 "kc-menu-copy-public",
-                                strings::COPY_PUBLIC_KEY,
+                                crate::language::label(strings::COPY_PUBLIC_KEY),
                                 has_public,
                                 cx,
                             )
@@ -1417,20 +1489,35 @@ impl KeyPanel {
                     // Not built yet (D30, D33).
                     .item(
                         PopupMenuItem::element(|_, cx| {
-                            menu_item("kc-menu-duplicate", strings::MENU_DUPLICATE, false, cx)
+                            menu_item(
+                                "kc-menu-duplicate",
+                                crate::language::label(strings::MENU_DUPLICATE),
+                                false,
+                                cx,
+                            )
                         })
                         .disabled(true),
                     )
                     .item(
                         PopupMenuItem::element(|_, cx| {
-                            menu_item("kc-menu-export-file", strings::MENU_EXPORT_FILE, false, cx)
+                            menu_item(
+                                "kc-menu-export-file",
+                                crate::language::label(strings::MENU_EXPORT_FILE),
+                                false,
+                                cx,
+                            )
                         })
                         .disabled(true),
                     )
                     .separator()
                     .item(
                         PopupMenuItem::element(|_, cx| {
-                            menu_item("kc-menu-remove", strings::MENU_REMOVE, true, cx)
+                            menu_item(
+                                "kc-menu-remove",
+                                crate::language::label(strings::MENU_REMOVE),
+                                true,
+                                cx,
+                            )
                         })
                         .on_click(move |_, window, cx| {
                             let _ = remove.update(cx, |panel, cx| panel.confirm_remove(window, cx));
@@ -1444,7 +1531,7 @@ impl KeyPanel {
         // 1. Vault: only the personal vault for now.
         let vault = widgets::block("kc-key-block-vault", None, cx).child(value_row(
             "kc-key-vault",
-            strings::FIELD_VAULT,
+            crate::language::label(strings::FIELD_VAULT),
             h_flex()
                 .gap(metrics::SPACE_2)
                 .items_center()
@@ -1452,7 +1539,9 @@ impl KeyPanel {
                 .child(
                     div()
                         .text_size(metrics::FONT_SIZE_BODY)
-                        .child(crate::panels::strings::PERSONAL_VAULT),
+                        .child(crate::language::label(
+                            crate::panels::strings::PERSONAL_VAULT,
+                        )),
                 ),
             cx,
         ));
@@ -1462,7 +1551,7 @@ impl KeyPanel {
             .label_error
             .map(|reason| strings::reason("label", reason));
         let label = widgets::block("kc-key-block-label", None, cx).child(widgets::field(
-            strings::FIELD_LABEL,
+            crate::language::label(strings::FIELD_LABEL),
             widgets::text_input(
                 &self.label,
                 "kc-key-label",
@@ -1479,16 +1568,28 @@ impl KeyPanel {
         let revealed = self.revealed_text();
         let shown = revealed.is_some();
         let toggle = if shown {
-            panel_button("kc-key-hide", IconName::EyeOff, strings::HIDE, true, cx)
-                .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.hide(cx)))
+            panel_button(
+                "kc-key-hide",
+                IconName::EyeOff,
+                crate::language::label(strings::HIDE),
+                true,
+                cx,
+            )
+            .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.hide(cx)))
         } else {
-            panel_button("kc-key-show", IconName::Eye, strings::SHOW, true, cx)
-                .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.reveal(cx)))
+            panel_button(
+                "kc-key-show",
+                IconName::Eye,
+                crate::language::label(strings::SHOW),
+                true,
+                cx,
+            )
+            .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.reveal(cx)))
         };
         let copy_private = panel_button(
             "kc-key-copy-private",
             IconName::Copy,
-            strings::COPY_PRIVATE_KEY,
+            crate::language::label(strings::COPY_PRIVATE_KEY),
             true,
             cx,
         )
@@ -1499,134 +1600,149 @@ impl KeyPanel {
             Some((
                 "kc-key-passphrase-note",
                 if view.passphrase_saved {
-                    strings::PASSPHRASE_SAVED
+                    crate::language::label(strings::PASSPHRASE_SAVED)
                 } else {
-                    strings::PASSPHRASE_ASKED
+                    crate::language::label(strings::PASSPHRASE_ASKED)
                 },
             ))
         } else if unknown {
             None
         } else {
             // The unobtrusive hint of 7.3.
-            Some(("kc-key-no-passphrase", strings::NOT_PROTECTED))
-        };
-        let private = widgets::block("kc-key-block-private", Some(strings::FIELD_PRIVATE_KEY), cx)
-            .child(value_row(
-                "kc-key-type",
-                strings::FIELD_TYPE,
-                type_line(&view, "kc-key-type-unknown".into(), cx).child(
-                    div()
-                        .text_size(metrics::FONT_SIZE_BODY)
-                        .child(key_type_text(&view)),
-                ),
-                cx,
+            Some((
+                "kc-key-no-passphrase",
+                crate::language::label(strings::NOT_PROTECTED),
             ))
-            .when(unknown, |this| {
-                this.child(
-                    div()
-                        .id("kc-key-unknown-reason")
-                        .test_support()
-                        .text_size(metrics::FONT_SIZE_CAPTION)
-                        .text_color(theme.muted_foreground)
-                        .child(strings::UNKNOWN_REASON),
-                )
-            })
-            .when_some(view.fingerprint.clone(), |this, fingerprint| {
-                let copied = fingerprint.clone();
-                this.child(value_row(
-                    "kc-key-fingerprint-row",
-                    strings::FIELD_FINGERPRINT,
-                    h_flex()
-                        .w_full()
-                        .min_w_0()
-                        .gap(metrics::SPACE_2)
-                        .items_center()
-                        .child(
-                            widgets::fingerprint_line(fingerprint)
-                                .id("kc-key-fingerprint")
-                                .test_support()
-                                .flex_1()
-                                .font_family(crate::terminal::fonts::JETBRAINS_MONO)
-                                .text_size(metrics::FONT_SIZE_DENSE)
-                                .text_color(cx.theme().foreground),
-                        )
-                        .child(
-                            ControlButton::new("kc-key-copy-fingerprint", ControlKind::Ghost)
-                                .icon(Lucide::Copy)
-                                .tooltip(strings::COPY_FINGERPRINT)
-                                .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
-                                    this.copy_fingerprint(&copied, window, cx)
-                                })),
-                        ),
-                    cx,
-                ))
-            })
-            .child(match revealed {
-                Some(text) => div()
-                    .w_full()
-                    .p(metrics::SPACE_3)
-                    .rounded(metrics::RADIUS_CONTROL)
-                    .bg(theme::tokens(cx).bg_input.hsla())
-                    .child(mono("kc-key-private", text, cx))
-                    .into_any_element(),
-                None => h_flex()
-                    .id("kc-key-hidden-note")
-                    .test_support()
-                    .gap(metrics::SPACE_2)
-                    .items_center()
+        };
+        let private = widgets::block(
+            "kc-key-block-private",
+            Some(crate::language::label(strings::FIELD_PRIVATE_KEY)),
+            cx,
+        )
+        .child(value_row(
+            "kc-key-type",
+            crate::language::label(strings::FIELD_TYPE),
+            type_line(&view, "kc-key-type-unknown".into(), cx).child(
+                div()
                     .text_size(metrics::FONT_SIZE_BODY)
+                    .child(key_type_text(&view)),
+            ),
+            cx,
+        ))
+        .when(unknown, |this| {
+            this.child(
+                div()
+                    .id("kc-key-unknown-reason")
+                    .test_support()
+                    .text_size(metrics::FONT_SIZE_CAPTION)
                     .text_color(theme.muted_foreground)
-                    .child(Icon::new(IconName::EyeOff).small())
-                    .child(strings::HIDDEN_NOTE)
-                    .into_any_element(),
-            })
-            .when(self.reveal_failed, |this| {
-                this.child(widgets::error_text(strings::PRIVATE_KEY_NOT_SHOWN, cx))
-            })
-            .child(
+                    .child(crate::language::label(strings::UNKNOWN_REASON)),
+            )
+        })
+        .when_some(view.fingerprint.clone(), |this, fingerprint| {
+            let copied = fingerprint.clone();
+            this.child(value_row(
+                "kc-key-fingerprint-row",
+                crate::language::label(strings::FIELD_FINGERPRINT),
                 h_flex()
                     .w_full()
-                    .flex_wrap()
+                    .min_w_0()
                     .gap(metrics::SPACE_2)
-                    .child(toggle)
-                    .child(copy_private),
+                    .items_center()
+                    .child(
+                        widgets::fingerprint_line(fingerprint)
+                            .id("kc-key-fingerprint")
+                            .test_support()
+                            .flex_1()
+                            .font_family(crate::terminal::fonts::JETBRAINS_MONO)
+                            .text_size(metrics::FONT_SIZE_DENSE)
+                            .text_color(cx.theme().foreground),
+                    )
+                    .child(
+                        ControlButton::new("kc-key-copy-fingerprint", ControlKind::Ghost)
+                            .icon(Lucide::Copy)
+                            .tooltip(crate::language::label(strings::COPY_FINGERPRINT))
+                            .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
+                                this.copy_fingerprint(&copied, window, cx)
+                            })),
+                    ),
+                cx,
+            ))
+        })
+        .child(match revealed {
+            Some(text) => div()
+                .w_full()
+                .p(metrics::SPACE_3)
+                .rounded(metrics::RADIUS_CONTROL)
+                .bg(theme::tokens(cx).bg_input.hsla())
+                .child(mono("kc-key-private", text, cx))
+                .into_any_element(),
+            None => h_flex()
+                .id("kc-key-hidden-note")
+                .test_support()
+                .gap(metrics::SPACE_2)
+                .items_center()
+                .text_size(metrics::FONT_SIZE_BODY)
+                .text_color(theme.muted_foreground)
+                .child(Icon::new(IconName::EyeOff).small())
+                .child(crate::language::label(strings::HIDDEN_NOTE))
+                .into_any_element(),
+        })
+        .when(self.reveal_failed, |this| {
+            this.child(widgets::error_text(
+                crate::language::label(strings::PRIVATE_KEY_NOT_SHOWN),
+                cx,
+            ))
+        })
+        .child(
+            h_flex()
+                .w_full()
+                .flex_wrap()
+                .gap(metrics::SPACE_2)
+                .child(toggle)
+                .child(copy_private),
+        )
+        .when_some(passphrase_note, |this, (id, note)| {
+            this.child(
+                div()
+                    .id(id)
+                    .test_support()
+                    .text_size(metrics::FONT_SIZE_CAPTION)
+                    .text_color(theme.muted_foreground)
+                    .child(note),
             )
-            .when_some(passphrase_note, |this, (id, note)| {
-                this.child(
-                    div()
-                        .id(id)
-                        .test_support()
-                        .text_size(metrics::FONT_SIZE_CAPTION)
-                        .text_color(theme.muted_foreground)
-                        .child(note),
-                )
-            });
+        });
 
         // 4. Public key (derived from the private key when the record has
         // none).
-        let public = widgets::block("kc-key-block-public", Some(strings::FIELD_PUBLIC_KEY), cx)
-            .child(match self.public_key.clone() {
-                Some(line) => h_flex()
-                    .w_full()
-                    .gap(metrics::SPACE_2)
-                    .items_start()
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .child(mono("kc-key-public", line, cx)),
-                    )
-                    .child(
-                        ControlButton::new("kc-key-copy-public", ControlKind::Ghost)
-                            .icon(Lucide::Copy)
-                            .tooltip(strings::COPY_PUBLIC_KEY)
-                            .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
-                                this.copy_public_key(window, cx)
-                            })),
-                    )
-                    .into_any_element(),
-                None => widgets::caption(strings::PUBLIC_KEY_MISSING, cx).into_any_element(),
-            });
+        let public = widgets::block(
+            "kc-key-block-public",
+            Some(crate::language::label(strings::FIELD_PUBLIC_KEY)),
+            cx,
+        )
+        .child(match self.public_key.clone() {
+            Some(line) => h_flex()
+                .w_full()
+                .gap(metrics::SPACE_2)
+                .items_start()
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .child(mono("kc-key-public", line, cx)),
+                )
+                .child(
+                    ControlButton::new("kc-key-copy-public", ControlKind::Ghost)
+                        .icon(Lucide::Copy)
+                        .tooltip(crate::language::label(strings::COPY_PUBLIC_KEY))
+                        .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
+                            this.copy_public_key(window, cx)
+                        })),
+                )
+                .into_any_element(),
+            None => widgets::caption(crate::language::label(strings::PUBLIC_KEY_MISSING), cx)
+                .into_any_element(),
+        });
 
         // 4b. The certificate (stage 4, item 9): principals, validity, CA.
         let certificate = self.certificate.clone().map(|info| {
@@ -1640,7 +1756,9 @@ impl KeyPanel {
                 info.valid_before
                     .as_deref()
                     .map(crate::dates::timestamp_text)
-                    .unwrap_or_else(|| strings::CERTIFICATE_FOREVER.to_owned())
+                    .unwrap_or_else(
+                        || crate::language::label(strings::CERTIFICATE_FOREVER).to_owned()
+                    )
             );
             let valid_utc = [info.valid_after.as_deref(), info.valid_before.as_deref()]
                 .into_iter()
@@ -1649,23 +1767,23 @@ impl KeyPanel {
                 .collect::<Vec<_>>();
             let valid_utc = (!valid_utc.is_empty()).then(|| valid_utc.join(" \u{2013} "));
             let principals = if info.principals.is_empty() {
-                strings::CERTIFICATE_ANY_PRINCIPAL.to_owned()
+                crate::language::label(strings::CERTIFICATE_ANY_PRINCIPAL).to_owned()
             } else {
                 info.principals.join(", ")
             };
             let warning = match info.status {
                 shellpp_core::keys::certificate::CertificateStatus::Expired => {
-                    Some(strings::CERTIFICATE_EXPIRED)
+                    Some(crate::language::label(strings::CERTIFICATE_EXPIRED))
                 }
                 shellpp_core::keys::certificate::CertificateStatus::NotYetValid => {
-                    Some(strings::CERTIFICATE_NOT_YET)
+                    Some(crate::language::label(strings::CERTIFICATE_NOT_YET))
                 }
                 shellpp_core::keys::certificate::CertificateStatus::Valid => None,
             };
             let danger = theme.danger;
             widgets::block(
                 "kc-key-block-certificate",
-                Some(strings::CERTIFICATE_TITLE),
+                Some(crate::language::label(strings::CERTIFICATE_TITLE)),
                 cx,
             )
             .when_some(warning, |this, warning| {
@@ -1680,19 +1798,19 @@ impl KeyPanel {
             })
             .child(value_row(
                 "kc-key-certificate-id",
-                strings::CERTIFICATE_KEY_ID,
+                crate::language::label(strings::CERTIFICATE_KEY_ID),
                 div().child(info.key_id.clone()),
                 cx,
             ))
             .child(value_row(
                 "kc-key-certificate-principals",
-                strings::CERTIFICATE_PRINCIPALS,
+                crate::language::label(strings::CERTIFICATE_PRINCIPALS),
                 div().child(principals),
                 cx,
             ))
             .child(value_row(
                 "kc-key-certificate-valid",
-                strings::CERTIFICATE_VALID,
+                crate::language::label(strings::CERTIFICATE_VALID),
                 div()
                     .id("kc-key-certificate-valid-dates")
                     .child(valid)
@@ -1703,7 +1821,7 @@ impl KeyPanel {
             ))
             .child(value_row(
                 "kc-key-certificate-ca",
-                strings::CERTIFICATE_CA,
+                crate::language::label(strings::CERTIFICATE_CA),
                 widgets::fingerprint_line(info.ca_fingerprint.clone())
                     .font_family(crate::terminal::fonts::JETBRAINS_MONO)
                     .text_size(metrics::FONT_SIZE_DENSE),
@@ -1714,7 +1832,7 @@ impl KeyPanel {
                     panel_button(
                         "kc-key-certificate-remove",
                         Lucide::Trash,
-                        strings::CERTIFICATE_REMOVE,
+                        crate::language::label(strings::CERTIFICATE_REMOVE),
                         true,
                         cx,
                     )
@@ -1726,23 +1844,29 @@ impl KeyPanel {
         });
 
         // 5. Key export: Export to host (stage 4, item 8).
-        let export =
-            widgets::block("kc-key-block-export", Some(strings::EXPORT_TITLE), cx)
-                .child(widgets::caption(strings::EXPORT_HELP, cx))
-                .child(
-                    h_flex().child(
-                        panel_button(
-                            "kc-key-export",
-                            Lucide::Upload,
-                            strings::EXPORT_TO_HOST,
-                            self.public_key.is_some(),
-                            cx,
-                        )
-                        .on_click(cx.listener(
-                            |this, _: &ClickEvent, window, cx| this.open_export(window, cx),
-                        )),
-                    ),
-                );
+        let export = widgets::block(
+            "kc-key-block-export",
+            Some(crate::language::label(strings::EXPORT_TITLE)),
+            cx,
+        )
+        .child(widgets::caption(
+            crate::language::label(strings::EXPORT_HELP),
+            cx,
+        ))
+        .child(
+            h_flex().child(
+                panel_button(
+                    "kc-key-export",
+                    Lucide::Upload,
+                    crate::language::label(strings::EXPORT_TO_HOST),
+                    self.public_key.is_some(),
+                    cx,
+                )
+                .on_click(
+                    cx.listener(|this, _: &ClickEvent, window, cx| this.open_export(window, cx)),
+                ),
+            ),
+        );
 
         v_flex()
             .id("kc-key-panel")
@@ -1766,9 +1890,10 @@ impl Render for GenerateForm {
         let (foreground, muted) = (cx.theme().foreground, cx.theme().muted_foreground);
         let generating = self.is_generating();
         let form = cx.entity().downgrade();
-        let header = DetailsHeader::new(strings::GENERATE_TITLE).on_collapse(move |_, _, cx| {
-            let _ = form.update(cx, |form, cx| form.cancel(cx));
-        });
+        let header = DetailsHeader::new(crate::language::label(strings::GENERATE_TITLE))
+            .on_collapse(move |_, _, cx| {
+                let _ = form.update(cx, |form, cx| form.cancel(cx));
+            });
         let family = self.family();
         let kind = self.kind();
         let family_segment =
@@ -1790,41 +1915,81 @@ impl Render for GenerateForm {
         let families = widgets::segments([
             family_segment(
                 "kc-gen-type-ed25519",
-                strings::ED25519,
+                crate::language::label(strings::ED25519),
                 KeyFamily::Ed25519,
                 cx,
             ),
-            family_segment("kc-gen-type-ecdsa", strings::ECDSA, KeyFamily::Ecdsa, cx),
-            family_segment("kc-gen-type-rsa", strings::RSA, KeyFamily::Rsa, cx),
+            family_segment(
+                "kc-gen-type-ecdsa",
+                crate::language::label(strings::ECDSA),
+                KeyFamily::Ecdsa,
+                cx,
+            ),
+            family_segment(
+                "kc-gen-type-rsa",
+                crate::language::label(strings::RSA),
+                KeyFamily::Rsa,
+                cx,
+            ),
         ]);
         let parameters = match family {
             KeyFamily::Ed25519 => None,
             KeyFamily::Ecdsa => Some(widgets::field(
-                strings::FIELD_CURVE,
+                crate::language::label(strings::FIELD_CURVE),
                 widgets::segments([
-                    kind_segment("kc-gen-curve-p256", strings::P256, KeyKind::EcdsaP256, cx),
-                    kind_segment("kc-gen-curve-p384", strings::P384, KeyKind::EcdsaP384, cx),
-                    kind_segment("kc-gen-curve-p521", strings::P521, KeyKind::EcdsaP521, cx),
+                    kind_segment(
+                        "kc-gen-curve-p256",
+                        crate::language::label(strings::P256),
+                        KeyKind::EcdsaP256,
+                        cx,
+                    ),
+                    kind_segment(
+                        "kc-gen-curve-p384",
+                        crate::language::label(strings::P384),
+                        KeyKind::EcdsaP384,
+                        cx,
+                    ),
+                    kind_segment(
+                        "kc-gen-curve-p521",
+                        crate::language::label(strings::P521),
+                        KeyKind::EcdsaP521,
+                        cx,
+                    ),
                 ]),
                 None,
                 cx,
             )),
             KeyFamily::Rsa => Some(widgets::field(
-                strings::FIELD_KEY_SIZE,
+                crate::language::label(strings::FIELD_KEY_SIZE),
                 widgets::segments([
-                    kind_segment("kc-gen-bits-3072", strings::BITS_3072, KeyKind::Rsa3072, cx),
-                    kind_segment("kc-gen-bits-4096", strings::BITS_4096, KeyKind::Rsa4096, cx),
+                    kind_segment(
+                        "kc-gen-bits-3072",
+                        crate::language::label(strings::BITS_3072),
+                        KeyKind::Rsa3072,
+                        cx,
+                    ),
+                    kind_segment(
+                        "kc-gen-bits-4096",
+                        crate::language::label(strings::BITS_4096),
+                        KeyKind::Rsa4096,
+                        cx,
+                    ),
                 ]),
                 None,
                 cx,
             )),
         };
         let type_block = widgets::block("kc-gen-block-type", None, cx)
-            .child(widgets::field(strings::FIELD_KEY_TYPE, families, None, cx))
+            .child(widgets::field(
+                crate::language::label(strings::FIELD_KEY_TYPE),
+                families,
+                None,
+                cx,
+            ))
             .children(parameters);
         let label_error = field_error(self.errors(), "label");
         let label_block = widgets::block("kc-gen-block-label", None, cx).child(widgets::field(
-            strings::FIELD_LABEL,
+            crate::language::label(strings::FIELD_LABEL),
             widgets::text_input(
                 &self.label,
                 "kc-gen-label",
@@ -1840,7 +2005,7 @@ impl Render for GenerateForm {
         let has_passphrase = self.has_passphrase(cx);
         let passphrase_block = widgets::block("kc-gen-block-passphrase", None, cx)
             .child(widgets::field(
-                strings::FIELD_PASSPHRASE,
+                crate::language::label(strings::FIELD_PASSPHRASE),
                 widgets::text_input_with(
                     Input::new(&self.passphrase).mask_toggle(),
                     &self.passphrase,
@@ -1856,7 +2021,7 @@ impl Render for GenerateForm {
             // typed twice.
             .when(has_passphrase, |this| {
                 this.child(widgets::field(
-                    strings::FIELD_PASSPHRASE_REPEAT,
+                    crate::language::label(strings::FIELD_PASSPHRASE_REPEAT),
                     widgets::text_input_with(
                         Input::new(&self.repeat).mask_toggle(),
                         &self.repeat,
@@ -1888,9 +2053,12 @@ impl Render for GenerateForm {
                 .text_size(metrics::FONT_SIZE_BODY)
                 .text_color(foreground)
                 .child(Icon::new(Lucide::LoaderCircle).small().text_color(muted))
-                .child(strings::GENERATING)
+                .child(crate::language::label(strings::GENERATING))
                 .when(family == KeyFamily::Rsa, |this| {
-                    this.child(widgets::caption(strings::GENERATING_RSA, cx))
+                    this.child(widgets::caption(
+                        crate::language::label(strings::GENERATING_RSA),
+                        cx,
+                    ))
                 })
         });
         v_flex()
@@ -1909,9 +2077,9 @@ impl Render for GenerateForm {
                 "kc-gen-cancel",
                 "kc-gen-submit",
                 if generating {
-                    strings::GENERATING
+                    crate::language::label(strings::GENERATING)
                 } else {
-                    strings::GENERATE
+                    crate::language::label(strings::GENERATE)
                 },
                 !generating,
                 |form: &mut Self, _, cx| form.cancel(cx),
@@ -1932,11 +2100,14 @@ impl Render for ImportForm {
         let form = cx.entity().downgrade();
         let (title, hint) = if self.is_security_key() {
             (
-                strings::IMPORT_SECURITY_KEY_TITLE,
-                strings::IMPORT_SECURITY_KEY_HINT,
+                crate::language::label(strings::IMPORT_SECURITY_KEY_TITLE),
+                crate::language::label(strings::IMPORT_SECURITY_KEY_HINT),
             )
         } else {
-            (strings::IMPORT_TITLE, strings::IMPORT_HINT)
+            (
+                crate::language::label(strings::IMPORT_TITLE),
+                crate::language::label(strings::IMPORT_HINT),
+            )
         };
         let header = DetailsHeader::new(title).on_collapse(move |_, _, cx| {
             let _ = form.update(cx, |form, cx| form.cancel(cx));
@@ -1946,12 +2117,17 @@ impl Render for ImportForm {
         // "Import from ~/.ssh": the private key files of the folder.
         let ssh = self.ssh_scan().cloned().map(|scan| {
             let body = match scan {
-                SshScan::Scanning => widgets::caption(strings::CHECKING, cx).into_any_element(),
+                SshScan::Scanning => {
+                    widgets::caption(crate::language::label(strings::CHECKING), cx)
+                        .into_any_element()
+                }
                 SshScan::Missing => {
-                    widgets::caption(strings::SSH_FOLDER_MISSING, cx).into_any_element()
+                    widgets::caption(crate::language::label(strings::SSH_FOLDER_MISSING), cx)
+                        .into_any_element()
                 }
                 SshScan::Found(files) if files.is_empty() => {
-                    widgets::caption(strings::SSH_FOLDER_EMPTY, cx).into_any_element()
+                    widgets::caption(crate::language::label(strings::SSH_FOLDER_EMPTY), cx)
+                        .into_any_element()
                 }
                 SshScan::Found(files) => v_flex()
                     .w_full()
@@ -1974,7 +2150,12 @@ impl Render for ImportForm {
                     }))
                     .into_any_element(),
             };
-            widgets::block("kc-import-ssh-list", Some(strings::SSH_FOLDER), cx).child(body)
+            widgets::block(
+                "kc-import-ssh-list",
+                Some(crate::language::label(strings::SSH_FOLDER)),
+                cx,
+            )
+            .child(body)
         });
 
         // The key text: paste, Choose file, or drop a file on the block.
@@ -1993,13 +2174,16 @@ impl Render for ImportForm {
                 div()
                     .id("kc-import-checking")
                     .test_support()
-                    .child(widgets::caption(strings::CHECKING, cx))
+                    .child(widgets::caption(
+                        crate::language::label(strings::CHECKING),
+                        cx,
+                    ))
                     .into_any_element(),
             ),
             Inspection::Key { format, encrypted } => Some(
                 value_row(
                     "kc-import-format",
-                    strings::FORMAT,
+                    crate::language::label(strings::FORMAT),
                     div()
                         .text_size(metrics::FONT_SIZE_BODY)
                         .child(strings::format_text(format, encrypted)),
@@ -2013,7 +2197,10 @@ impl Render for ImportForm {
                     .test_support()
                     .w_full()
                     .gap(metrics::SPACE_1)
-                    .child(widgets::caption(strings::FIELD_TYPE, cx))
+                    .child(widgets::caption(
+                        crate::language::label(strings::FIELD_TYPE),
+                        cx,
+                    ))
                     .child(
                         h_flex()
                             .gap(metrics::SPACE_1)
@@ -2026,7 +2213,7 @@ impl Render for ImportForm {
                             .child(
                                 div()
                                     .text_size(metrics::FONT_SIZE_BODY)
-                                    .child(strings::TYPE_UNKNOWN),
+                                    .child(crate::language::label(strings::TYPE_UNKNOWN)),
                             ),
                     )
                     .child(
@@ -2040,7 +2227,12 @@ impl Render for ImportForm {
                     .into_any_element(),
             ),
         };
-        let key_block = widgets::block("kc-import-block-key", Some(strings::FIELD_PRIVATE_KEY), cx)
+        let key_block =
+            widgets::block(
+                "kc-import-block-key",
+                Some(crate::language::label(strings::FIELD_PRIVATE_KEY)),
+                cx,
+            )
             .child(widgets::caption(hint, cx))
             .child(
                 div()
@@ -2069,7 +2261,7 @@ impl Render for ImportForm {
                         panel_button(
                             "kc-import-file",
                             Lucide::FolderOpen,
-                            strings::CHOOSE_FILE,
+                            crate::language::label(strings::CHOOSE_FILE),
                             true,
                             cx,
                         )
@@ -2088,9 +2280,9 @@ impl Render for ImportForm {
                                     "kc-import-create-sk",
                                     Lucide::Usb,
                                     if creating {
-                                        strings::CREATING_ON_SECURITY_KEY
+                                        crate::language::label(strings::CREATING_ON_SECURITY_KEY)
                                     } else {
-                                        strings::CREATE_ON_SECURITY_KEY
+                                        crate::language::label(strings::CREATE_ON_SECURITY_KEY)
                                     },
                                     !creating,
                                     cx,
@@ -2116,7 +2308,7 @@ impl Render for ImportForm {
 
         let label_error = field_error(self.errors(), "label");
         let label_block = widgets::block("kc-import-block-label", None, cx).child(widgets::field(
-            strings::FIELD_LABEL,
+            crate::language::label(strings::FIELD_LABEL),
             widgets::text_input(
                 &self.label,
                 "kc-import-label",
@@ -2130,9 +2322,12 @@ impl Render for ImportForm {
         let passphrase = self.needs_passphrase().then(|| {
             let error = field_error(self.errors(), "passphrase");
             widgets::block("kc-import-block-passphrase", None, cx)
-                .child(widgets::caption(strings::NEEDS_PASSPHRASE, cx))
+                .child(widgets::caption(
+                    crate::language::label(strings::NEEDS_PASSPHRASE),
+                    cx,
+                ))
                 .child(widgets::field(
-                    strings::FIELD_PASSPHRASE,
+                    crate::language::label(strings::FIELD_PASSPHRASE),
                     widgets::text_input_with(
                         Input::new(&self.passphrase).mask_toggle(),
                         &self.passphrase,
@@ -2175,9 +2370,9 @@ impl Render for ImportForm {
                 "kc-import-cancel",
                 "kc-import-submit",
                 if importing {
-                    strings::IMPORTING
+                    crate::language::label(strings::IMPORTING)
                 } else {
-                    strings::IMPORT
+                    crate::language::label(strings::IMPORT)
                 },
                 can_import,
                 |form: &mut Self, _, cx| form.cancel(cx),

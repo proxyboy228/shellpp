@@ -268,6 +268,32 @@ clears a copied password when it can, instead of taking an empty read for
   layout is fixed-size little-endian fields
   (`apps/android/native/src/screen.rs`). A reused direct buffer can replace
   the array when profiling asks for it.
+- Run 21 uses the last u32 of the 44-byte header for model lock wait and
+  appends a u32 for elapsed Rust snapshot time after the combining table.
+  Both times are nanoseconds, saturated to u32. A trailing u64 records
+  evicted lines. Search and rendering use the combined journal and live
+  grid, including a scroll offset through both. The JNI copy replaces
+  concealed characters and their combining marks with blank cells.
+  The reader accepts a missing trailer in full-grid test fixtures.
+  Consecutive cells of identical style reuse the palette lookup within a
+  single snapshot. Rust releases the terminal lock before writing the
+  combining table.
+- Run 22 adds a compact grid for printable ASCII and blank cells in the
+  default resolved foreground and background, with no cell flags.
+  `MODE_PLAIN_ASCII` marks this layout. After the header and wrap bytes
+  come one ASCII byte per cell in row-major order (spaces for blanks),
+  one little-endian u16 per row giving its width without trailing spaces,
+  and the timing and eviction trailer. Rust writes the compact grid in
+  place after releasing the terminal lock. Kotlin decodes it as one
+  string and draws the visible part of each row with a single text call.
+  Styled cells, non-ASCII text and wide or combining cells use the full
+  grid of code-point, color and flag arrays with the combining table.
+- Only the pump takes terminal snapshots. A detached tab and a stopped
+  activity drain wake-ups without copying cells. A visible tab requests a
+  fresh snapshot on attach and resume. Connection card previews stop when
+  their activity stops. The drawing path appends ordinary code points
+  directly to a reusable text run. Wide and combining cells retain their
+  full cell text.
 - The view draws rows with `Canvas.drawText` per run of equal attributes, in
   the desktop's terminal font, JetBrains Mono (OFL, in the app's assets)
   [decision]: backgrounds, then text, then decorations, the cursor and the
@@ -281,6 +307,36 @@ clears a copied password when it can, instead of taking an empty read for
   exploration and a double tap, and the view announces the cursor's row
   when the output settles (run 16, D224; UI spec 9.8a). The view gives the
   assistant's and autofill's structure nothing.
+
+#### Profiling and search (Run 21)
+
+`SnapshotTimingTest` still checks the full average snapshot time against
+2,000 µs and the full average draw time against 8,000 µs on both `seq` and
+`cat`. The counters in `FrameTiming` are aggregate values without terminal
+content. Averages are truncated to whole microseconds.
+
+| Counter | Scope |
+|---|---|
+| `snapshotAvgUs` | JNI call through the end of Kotlin parsing |
+| `nativeAvgUs` | Whole native call, including JNI |
+| `lockWaitAvgUs` | Time to acquire the terminal model lock |
+| `rustCopyAvgUs` | Rust snapshot time excluding lock wait |
+| `jniOverheadAvgUs` | Native call minus Rust snapshot, including lookup, copying, scheduling and crossing JNI |
+| `parseAvgUs` | Time after JNI returns until the screen is parsed |
+| `bytesPerSnapshot` | Serialized bytes per frame |
+| `drawAvgUs`, `textAvgUs` | Whole draw and the text drawing portion |
+| `scrolls`, `scrollAvgUs` | Number and duration of successful queued row scrolls, including worker queue wait |
+| `artAllocatedBytes` | ART process allocation delta during the flood when the runtime exposes it, including UI and test polling |
+
+Search runs on a background dispatcher after a short debounce. It uses
+the shared terminal's literal case-insensitive matcher, including soft
+wraps, wide cells and concealed-text handling. The input field limits the
+query to 256 UTF-16 code units. Kotlin receives the count, selected index,
+truncation flag, scroll delta, dimensions and match coordinates. The
+terminal worker applies a nonzero delta only after the result is accepted.
+Rows are highlighted using the selection color. A changed history length
+or column count invalidates the highlight. New output can change results
+between searches. The match count is capped at 10,000 with a + indicator.
 
 ### 6.1a The session screen (run 15)
 

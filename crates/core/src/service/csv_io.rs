@@ -23,7 +23,9 @@
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 
-use secrecy::SecretString;
+use super::dto::CsvKey;
+use crate::{keys, model::key};
+use secrecy::{ExposeSecret as _, SecretString};
 use serde_json::{Map, Value, json};
 use uuid::Uuid;
 use zeroize::Zeroizing;
@@ -473,9 +475,27 @@ impl Core {
     pub(super) fn csv_import_impl(
         &self,
         input: &CsvInput,
-        keys: &BTreeMap<usize, Option<Uuid>>,
+        stored: &BTreeMap<usize, Option<Uuid>>,
+        private: &BTreeMap<usize, CsvKey>,
     ) -> Result<CsvImportSummary, CoreError> {
         let read = read(input)?;
+        // Parse once per unique input outside the session lock. Nothing is
+        // persisted until the same Plan as the referencing host commits.
+        let mut unique = HashMap::new();
+        let mut prepared = BTreeMap::new();
+        for (&line, key) in private {
+            let raw = key.private_key.expose_secret();
+            let pass = key.passphrase.as_ref();
+            let id = (raw, pass.map(|v| v.expose_secret()));
+            unique.entry(id).or_insert_with(|| {
+                let text = keys::prepare(raw, pass).ok()?;
+                let parsed = keys::parse(&text).ok()?;
+                keys::check_passphrase(&parsed, pass).ok()?;
+                let label = keys::label_for(None, &parsed).ok()?;
+                Some((parsed, label))
+            });
+            prepared.insert(line, id);
+        }
         let now = self.now();
         let mut guard = self.inner();
         let mut parts = parts(&mut guard)?;
@@ -524,12 +544,49 @@ impl Core {
             }
         }
         let mut linked = HashSet::new();
+        let mut staged = HashMap::new();
+        let mut used = HashSet::new();
+        let mut key_links = 0;
         for (row, status) in &planned.rows {
-            let key_id = match keys.get(&row.line) {
-                Some(Some(id)) if parts.session.index.get_kind(id, RecordKind::Key).is_some() => {
-                    Some(*id)
-                }
-                Some(_) => {
+            if *status == ImportStatus::Error {
+                summary.errors.push((
+                    row.line,
+                    row.error.clone().unwrap_or_else(|| "not imported".into()),
+                ));
+                continue;
+            }
+            let candidate = stored
+                .get(&row.line)
+                .map(|id| {
+                    id.filter(|id| parts.session.index.get_kind(id, RecordKind::Key).is_some())
+                })
+                .or_else(|| {
+                    prepared.get(&row.line).map(|input| {
+                        let (parsed, label) = unique[input].as_ref()?;
+                        if let Some(id) =
+                            Self::key_by_fingerprint(parts.session, &parsed.fingerprint)
+                        {
+                            return Some(id);
+                        }
+                        let (id, _) = staged.entry(&parsed.fingerprint).or_insert_with(|| {
+                            let pass = input.1.filter(|p| parsed.encrypted && !p.is_empty());
+                            let mut data = WipeOnDrop::new(key::new_stored(
+                                label,
+                                &parsed.text,
+                                &parsed.public_key,
+                                pass,
+                            ));
+                            if let Some(fido) = keys::fido2_member(&parsed.text) {
+                                data.insert("fido2".into(), fido);
+                            }
+                            (parts.ids.next(now), data)
+                        });
+                        Some(*id)
+                    })
+                });
+            let key_id = match candidate {
+                Some(Some(id)) => Some(id),
+                Some(None) => {
                     summary
                         .errors
                         .push((row.line, "SSH key could not be imported".into()));
@@ -550,19 +607,15 @@ impl Core {
                         let mut data = host.data().clone();
                         link_key(&mut data, key_id);
                         plan.set(RecordKind::Host, host.record_id, data);
+                        key_links += 1;
+                        used.insert(key_id);
                         summary.keys_linked += 1;
                         continue;
                     }
                     summary.skipped += 1;
                     continue;
                 }
-                ImportStatus::Error => {
-                    summary.errors.push((
-                        row.line,
-                        row.error.clone().unwrap_or_else(|| "not imported".into()),
-                    ));
-                    continue;
-                }
+                ImportStatus::Error => unreachable!(),
                 ImportStatus::New => {}
             }
             let group_id = if row.group.is_empty() {
@@ -592,6 +645,8 @@ impl Core {
             match host::build(&data, None, &secrets, &rules) {
                 Ok(built) => {
                     plan.set(RecordKind::Host, id, built);
+                    key_links += usize::from(key_id.is_some());
+                    used.extend(key_id);
                     summary.added += 1;
                 }
                 Err(errors) => {
@@ -602,6 +657,14 @@ impl Core {
                 }
             }
         }
+        for (id, data) in staged.into_values() {
+            if used.contains(&id) {
+                summary.keys_created += 1;
+                plan.set(RecordKind::Key, id, data.into_inner());
+            }
+        }
+        summary.keys_reused = key_links - summary.keys_created;
+        summary.key_rows_skipped = (stored.len() + private.len()).saturating_sub(key_links);
         if summary.added > 0 || summary.groups_added > 0 || summary.keys_linked > 0 {
             let prepared = plan.prepare(&mut parts, now)?;
             self.commit_records(&mut parts, prepared, Vec::new(), Vec::new())?;

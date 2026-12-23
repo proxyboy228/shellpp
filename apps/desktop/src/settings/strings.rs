@@ -69,6 +69,12 @@ pub const CANCEL: &str = "Cancel";
 
 /// "90 days".
 pub fn days(days: u64) -> String {
+    if crate::language::russian_ui() {
+        return match days {
+            365 => "1 год".into(),
+            _ => format!("{days} дн."),
+        };
+    }
     match days {
         365 => "1 year".to_owned(),
         days => format!("{days} days"),
@@ -77,6 +83,9 @@ pub fn days(days: u64) -> String {
 
 /// "3 entries removed".
 pub fn cleared(count: usize) -> String {
+    if crate::language::russian_ui() {
+        return format!("Удалено записей: {count}");
+    }
     match count {
         1 => "1 entry removed".to_owned(),
         count => format!("{count} entries removed"),
@@ -173,21 +182,37 @@ pub const SECONDS: &str = "seconds";
 
 /// "Enter a whole number from 6 to 72."
 pub fn font_size_range(min: u32, max: u32) -> String {
+    if crate::language::russian_ui() {
+        return format!("Введите целое число от {min} до {max}.");
+    }
     format!("Enter a whole number from {min} to {max}.")
 }
 
 /// "Enter a number from 1.0 to 2.0."
 pub fn line_height_range(min: f32, max: f32) -> String {
+    if crate::language::russian_ui() {
+        return format!("Введите число от {min:.1} до {max:.1}.");
+    }
     format!("Enter a number from {min:.1} to {max:.1}.")
 }
 
 /// "Enter a whole number from 0 to 3600 (0 = off)."
 pub fn keepalive_range(max: u32) -> String {
+    if crate::language::russian_ui() {
+        return format!("Введите целое число от 0 до {max} (0 отключает проверку).");
+    }
     format!("Enter a whole number from 0 to {max} (0 = off).")
 }
 
 /// "5 minutes", "1 hour" or "Never".
 pub fn auto_lock_label(minutes: Option<u64>) -> String {
+    if crate::language::russian_ui() {
+        return match minutes {
+            None => "Никогда".into(),
+            Some(60) => "1 час".into(),
+            Some(n) => format!("{n} мин."),
+        };
+    }
     match minutes {
         None => NEVER.to_owned(),
         Some(60) => "1 hour".to_owned(),

@@ -1,5 +1,7 @@
 package dev.shellpp.android
 
+import androidx.compose.ui.res.stringResource
+
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -8,6 +10,7 @@ import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -90,6 +93,9 @@ fun SessionBar(
     onConnect: () -> Unit,
     onSftp: () -> Unit,
     onKeyboard: () -> Unit,
+    onSearch: () -> Unit,
+    recoveryLabel: String?,
+    onRecovery: () -> Unit,
 ) {
     var plus by remember { mutableStateOf(false) }
     val strip = rememberLazyListState()
@@ -99,7 +105,7 @@ fun SessionBar(
         Modifier.fillMaxWidth().background(colors.background).padding(horizontal = 8.dp, vertical = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        SquareButton(Icons.AutoMirrored.Filled.ArrowBack, "Back to the lists", "session_back", colors, onBack)
+        SquareButton(Icons.AutoMirrored.Filled.ArrowBack, stringResource(R.string.back_lists), "session_back", colors, onBack)
         Spacer(Modifier.width(8.dp))
         BoxWithConstraints(Modifier.weight(1f)) {
             // The active chip fits the strip, so its x is always in view.
@@ -111,6 +117,7 @@ fun SessionBar(
                     SessionChip(
                         session, session.id == active, colors, widest, closable = !plus,
                         onSwitch = { onSwitch(session.id) }, onClose = { onClose(session.id) },
+                        recoveryLabel = recoveryLabel, onRecovery = onRecovery,
                     )
                 }
             }
@@ -118,18 +125,41 @@ fun SessionBar(
         // Set apart from the chip's ×, so that a miss does not close a session.
         Spacer(Modifier.width(12.dp))
         Box {
-            SquareButton(Icons.Filled.Add, "Connect again", "session_plus", colors) { plus = true }
+            SquareButton(Icons.Filled.Add, stringResource(R.string.connect_again), "session_plus", colors) { plus = true }
             // Opens above the bar, anchored to "+": never over the chip's × (D220).
             DropdownMenu(expanded = plus, onDismissRequest = { plus = false }, containerColor = Tokens.bgRaised) {
-                DropdownMenuItem(text = { Text("Connect") }, onClick = { plus = false; onConnect() }, modifier = Modifier.testTag("plus_connect"))
-                DropdownMenuItem(text = { Text("Connect via SFTP") }, onClick = { plus = false; onSftp() }, modifier = Modifier.testTag("plus_sftp"))
+                if (showKeyboardButton) {
+                    DropdownMenuItem(
+                        text = { Text(stringResource(R.string.find_terminal)) },
+                        onClick = { plus = false; onSearch() }, modifier = Modifier.testTag("plus_search"),
+                    )
+                }
+                DropdownMenuItem(text = { Text(stringResource(R.string.connect)) }, onClick = { plus = false; onConnect() }, modifier = Modifier.testTag("plus_connect"))
+                DropdownMenuItem(text = { Text(stringResource(R.string.connect_sftp)) }, onClick = { plus = false; onSftp() }, modifier = Modifier.testTag("plus_sftp"))
+                if (sessions.size > 1) {
+                    androidx.compose.material3.HorizontalDivider()
+                    for (session in sessions) {
+                        val protocol = if (session.sftp) "SFTP" else "SSH"
+                        DropdownMenuItem(
+                            text = {
+                                Text(
+                                    (if (session.id == active) "● " else "") + session.title + " · " + protocol,
+                                    maxLines = 1, overflow = TextOverflow.Ellipsis,
+                                )
+                            },
+                            enabled = session.id != active,
+                            onClick = { plus = false; onSwitch(session.id) },
+                            modifier = Modifier.testTag("switch_session_" + session.id),
+                        )
+                    }
+                }
             }
         }
         if (showKeyboardButton) {
             Spacer(Modifier.width(6.dp))
             SquareButton(
                 if (keyboardShown) Icons.Filled.Apps else Icons.Filled.Keyboard,
-                if (keyboardShown) "Hide the keyboard" else "Show the keyboard",
+                if (keyboardShown) stringResource(R.string.hide_keyboard) else stringResource(R.string.show_keyboard),
                 "session_keyboard", colors, onKeyboard,
             )
         }
@@ -154,39 +184,52 @@ private fun SessionChip(
     closable: Boolean,
     onSwitch: () -> Unit,
     onClose: () -> Unit,
+    recoveryLabel: String?,
+    onRecovery: () -> Unit,
 ) {
+    val summary = recoveryLabel?.takeIf { active }
     Row(
         Modifier.height(48.dp).widthIn(max = if (active) widest else minOf(widest, 140.dp))
             .clip(RoundedCornerShape(12.dp)).background(colors.surface)
             .alpha(if (active) 1f else 0.55f)
-            .clickable(enabled = !active, onClick = onSwitch)
+            .clickable(enabled = !active || summary != null, onClick = if (active) onRecovery else onSwitch)
             .padding(start = 6.dp, end = if (active) 0.dp else 10.dp)
             .testTag((if (active) "chip_active_" else "chip_") + session.title),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        OsTile(session.mark, 32.dp, sftp = session.sftp)
+        OsTile(session.mark, 32.dp, sftp = session.sftp, active = session.state == "connected")
         Spacer(Modifier.width(8.dp))
-        Text(
-            session.title + if (session.state.isNotEmpty() && session.state != "connected") " · ${stateText(session.state)}" else "",
-            color = colors.content, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false),
-        )
+        Column(Modifier.weight(1f, fill = false)) {
+            Text(
+                session.title + if (session.state.isNotEmpty() && session.state != "connected") " · ${stateText(session.state)}" else "",
+                color = colors.content, maxLines = 1, overflow = TextOverflow.Ellipsis,
+            )
+            if (summary != null) {
+                Text(
+                    "$summary ›", color = colors.accent, fontSize = 12.sp, lineHeight = 16.sp,
+                    maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.testTag("recovery_summary"),
+                )
+            }
+        }
         // No x while the "+" menu is open: a menu never lies over a x (D220).
         if (active && closable) {
             Box(
                 Modifier.size(48.dp).clickable(onClick = onClose).testTag("chip_close"),
                 contentAlignment = Alignment.Center,
-            ) { Icon(Icons.Filled.Close, contentDescription = "Close the session", tint = colors.muted, modifier = Modifier.size(20.dp)) }
+            ) { Icon(Icons.Filled.Close, contentDescription = stringResource(R.string.close_session), tint = colors.muted, modifier = Modifier.size(20.dp)) }
         } else if (active) {
             Spacer(Modifier.width(48.dp))
         }
     }
 }
 
+@Composable
 fun stateText(state: String): String = when (state) {
-    "connecting" -> "connecting"
-    "dropped" -> "reconnecting"
-    "ended" -> "ended"
-    "failed" -> "failed"
+    "connecting" -> stringResource(R.string.session_connecting)
+    "dropped" -> stringResource(R.string.session_dropped)
+    "reconnecting" -> stringResource(R.string.session_reconnecting)
+    "ended" -> stringResource(R.string.session_ended)
+    "failed" -> stringResource(R.string.session_failed)
     else -> state
 }
 
@@ -199,6 +242,7 @@ interface KeySink {
     fun key(key: XKey, session: Long)
     val ctrlState: StickyModifier.State
     val altState: StickyModifier.State
+    val shiftState: StickyModifier.State
     val cursorMode: Boolean
 }
 
@@ -209,9 +253,9 @@ interface KeySink {
  */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-fun ExtraKeysRow(groups: List<List<XKey>>, colors: BarColors, sink: KeySink, version: Int, password: Boolean, passwordWhy: String?, attach: Boolean) {
+fun ExtraKeysRow(tag: String, groups: List<List<XKey>>, colors: BarColors, sink: KeySink, version: Int, password: Boolean, passwordWhy: String?, attach: Boolean) {
     LazyRow(
-        Modifier.fillMaxWidth().background(colors.background).heightIn(min = 48.dp).testTag("extra_keys"),
+        Modifier.fillMaxWidth().background(colors.background).heightIn(min = 48.dp).testTag(tag),
         horizontalArrangement = Arrangement.spacedBy(14.dp),
     ) {
         items(groups.size) { index ->
@@ -235,11 +279,13 @@ private fun KeyChip(key: XKey, colors: BarColors, sink: KeySink, @Suppress("UNUS
     val tappable = enabled || key == XKey.Password
     val lit = when (key) {
         XKey.Ctrl -> sink.ctrlState != StickyModifier.State.OFF
+        XKey.Shift -> sink.shiftState != StickyModifier.State.OFF
         XKey.Alt -> sink.altState != StickyModifier.State.OFF
         XKey.Cursor -> sink.cursorMode
         else -> false
     }
     val locked = (key == XKey.Ctrl && sink.ctrlState == StickyModifier.State.LOCKED) ||
+        (key == XKey.Shift && sink.shiftState == StickyModifier.State.LOCKED) ||
         (key == XKey.Alt && sink.altState == StickyModifier.State.LOCKED)
     // TalkBack (plan of run 16, 3.3): a button with the key's spoken name, its
     // state, and a double tap that sends it to the session in front.

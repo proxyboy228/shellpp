@@ -121,7 +121,14 @@ class ProgramsTest {
             // nano 8 asks "Write to File:", older ones "File Name to Write:".
             s.waitFor("nano asks the file name") { rows -> rows.any { "Write to File" in it || "File Name to Write" in it } }
             s.type("\r")
-            s.waitFor("nano wrote") { rows -> rows.any { "Wrote" in it } }
+            // The transient "Wrote" message can disappear before the next
+            // snapshot. Wait for the editor to return with a clean buffer.
+            // After exiting, verify the actual contents from the shell.
+            s.waitFor("nano returned to the saved buffer") { rows ->
+                rows.any { "GNU nano" in it && "shellpp-run16.conf" in it && '*' !in it && "Modified" !in it } &&
+                    rows.any { "^O" in it && "Write Out" in it } &&
+                    rows.none { "Write to File" in it || "File Name to Write" in it }
+            }
             s.ctrl("x")
             s.shell("nano")
             s.type("tr '\\n' , < /tmp/shellpp-run16.conf; echo\r")

@@ -310,6 +310,8 @@ pub struct SyncStatus {
     pub pending: usize,
     /// Items the server refused.
     pub failed: usize,
+    /// Records retained but not understood by this version.
+    pub unsupported_records: usize,
     pub integrity_warnings: usize,
     pub recovery_mismatch: bool,
     /// The server's recovery verifier belongs to an older key than this
@@ -514,6 +516,40 @@ pub struct PairField {
     /// The values differ (compared before masking: a different secret is
     /// a difference).
     pub differs: bool,
+}
+
+/// A local comparison. Both hosts and the groups that supply their
+/// inherited settings must still be the reviewed versions when accepted.
+/// The UI sees only the same masked fields as a sync comparison.
+pub struct HostMergePreview {
+    vault: Uuid,
+    keep: Uuid,
+    remove: Uuid,
+    versions: Vec<(Uuid, u64, Hlc, Uuid)>,
+    fields: Vec<PairField>,
+}
+
+impl std::fmt::Debug for HostMergePreview {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("HostMergePreview").finish_non_exhaustive()
+    }
+}
+
+impl HostMergePreview {
+    pub fn fields(&self) -> &[PairField] {
+        &self.fields
+    }
+
+    fn current(&self, session: &Session) -> bool {
+        self.vault == session.ring.vault_id()
+            && self.versions.iter().all(|&(id, revision, hlc, device)| {
+                session.index.get(&id).is_some_and(|record| {
+                    record.revision == revision
+                        && record.payload.hlc == hlc
+                        && record.payload.device_id == device
+                })
+            })
+    }
 }
 
 // Debug without host data: titles, addresses, usernames and field values
@@ -3450,6 +3486,7 @@ impl Core {
         let Some(session) = inner.session.as_mut() else {
             return Ok(status);
         };
+        status.unsupported_records = session.index.unsupported().len();
         let vault_id = session.ring.vault_id();
         let state = inner.store.sync_state(&vault_id)?;
         status.last_sync_at = state.last_sync_at;
@@ -3460,7 +3497,14 @@ impl Core {
                 .store
                 .records_pending(&vault_id)?
                 .iter()
-                .filter(|row| sel.class(row.class) && !(row.tombstone && row.synced_revision == 0))
+                .filter(|row| {
+                    sel.class(row.class)
+                        && !(row.tombstone && row.synced_revision == 0)
+                        && session
+                            .index
+                            .get_kind(&row.record_id, RecordKind::LastSession)
+                            .is_none()
+                })
                 .count();
         }
         status.recently_deleted = inner
@@ -3583,7 +3627,21 @@ impl Core {
             }
             let left_out = !sel.class(row.class)
                 || open_payload(&mut session.ring, &row).is_some_and(|payload| {
-                    payload.type_name != "last_session" && !sel.type_name(&payload.type_name)
+                    if payload.type_name == "last_session" {
+                        // Pure restore metadata is transient. A device record can
+                        // now also hold saved searches and local bookmarks.
+                        payload
+                            .data
+                            .as_ref()
+                            .and_then(|d| d.get("device_preferences"))
+                            .and_then(Value::as_object)
+                            .is_some_and(|prefs| {
+                                prefs.contains_key("host_searches")
+                                    || prefs.contains_key("sftp_bookmarks")
+                            })
+                    } else {
+                        !sel.type_name(&payload.type_name)
+                    }
                 });
             if left_out {
                 only.records += 1;
@@ -4829,7 +4887,57 @@ impl Core {
             self.duplicate_links_move(kept, &gone)?;
             return Ok(());
         }
-        self.duplicate_merge_into(keep, drop_id)
+        self.duplicate_merge_into(keep, drop_id, None)
+    }
+
+    /// Compare two local hosts before consolidating their links. The
+    /// caller supplies the revisions used for the match, including groups.
+    pub fn host_merge_preview(
+        &self,
+        vault: Uuid,
+        keep: Uuid,
+        remove: Uuid,
+        reviewed: &[(Uuid, u64)],
+    ) -> Result<HostMergePreview, CoreError> {
+        self.with_session(|inner| {
+            let session = inner.session.as_ref().ok_or(CoreError::Locked)?;
+            if keep == remove || session.ring.vault_id() != vault {
+                return Err(CoreError::NotFound);
+            }
+            let mut versions = Vec::new();
+            for id in [keep, remove] {
+                let Some(super::dto::RecordView::Host(host)) = session.index.view(&id) else {
+                    return Err(CoreError::NotFound);
+                };
+                for id in std::iter::once(id).chain(host.path) {
+                    let record = session.index.get(&id).ok_or(CoreError::NotFound)?;
+                    if !reviewed.contains(&(id, record.revision)) {
+                        return Err(CoreError::NotFound);
+                    }
+                    versions.push((
+                        id,
+                        record.revision,
+                        record.payload.hlc,
+                        record.payload.device_id,
+                    ));
+                }
+            }
+            let left = session.index.get(&keep).ok_or(CoreError::NotFound)?;
+            let right = session.index.get(&remove).ok_or(CoreError::NotFound)?;
+            Ok(HostMergePreview {
+                vault,
+                keep,
+                remove,
+                versions,
+                fields: pair_fields(left.data(), right.data()),
+            })
+        })
+    }
+
+    /// Keep the preview's left host and redirect the right host's links to
+    /// it. Refuse a stale preview before making any change.
+    pub fn merge_hosts_if_current(&self, preview: &HostMergePreview) -> Result<(), CoreError> {
+        self.duplicate_merge_into(preview.keep, preview.remove, Some(preview))
     }
 
     /// The merge of two records that are not copies of one key: the links
@@ -4842,10 +4950,18 @@ impl Core {
     /// that removal applies, as nothing links `drop_id` any more (its
     /// group's children, its package's snippets and the workspaces with it
     /// now name `keep`).
-    fn duplicate_merge_into(&self, keep: Uuid, drop_id: Uuid) -> Result<(), CoreError> {
+    fn duplicate_merge_into(
+        &self,
+        keep: Uuid,
+        drop_id: Uuid,
+        preview: Option<&HostMergePreview>,
+    ) -> Result<(), CoreError> {
         let now = self.now();
         let mut guard = self.inner();
         let mut parts = super::records::parts(&mut guard)?;
+        if preview.is_some_and(|preview| !preview.current(parts.session)) {
+            return Err(CoreError::NotFound);
+        }
         let writes = link_writes(parts.store, parts.session, keep, &[drop_id], now)?;
         let record = parts
             .session
@@ -5373,6 +5489,156 @@ fn key_copies(session: &Session, a: Uuid, b: Uuid) -> Option<Vec<Uuid>> {
     Some(ids)
 }
 
+/// Host references have a fixed schema. Free text and arbitrary JSON
+/// (including passwords, keys, notes and snippets) never participate.
+fn remap_host_links(
+    kind: RecordKind,
+    data: &mut Map<String, Value>,
+    vault: Uuid,
+    keep: Uuid,
+    remove: Uuid,
+) -> Result<(), CoreError> {
+    let old = remove.to_string();
+    let new = keep.to_string();
+    let update = |value: &mut Value| {
+        if value.as_str() == Some(old.as_str()) {
+            *value = Value::String(new.clone());
+        }
+    };
+    let link = |value: &mut Value| {
+        if value
+            .get("vault_id")
+            .and_then(Value::as_str)
+            .and_then(|v| Uuid::parse_str(v).ok())
+            == Some(vault)
+            && let Some(id) = value.get_mut("record_id")
+        {
+            update(id);
+        }
+    };
+    fn panes(pane: &mut Value, link: &impl Fn(&mut Value), depth: usize) {
+        if depth > 16 {
+            return;
+        }
+        if let Some(host) = pane.pointer_mut("/session/host") {
+            link(host);
+        }
+        if let Some(children) = pane.get_mut("children").and_then(Value::as_array_mut) {
+            for child in children {
+                panes(child, link, depth + 1);
+            }
+        }
+    }
+    let tabs = |value: &mut Value| {
+        if let Some(tabs) = value.as_array_mut() {
+            for tab in tabs {
+                if let Some(root) = tab.get_mut("root") {
+                    panes(root, &link, 0);
+                }
+            }
+        }
+    };
+    match kind {
+        RecordKind::Host | RecordKind::Group => {
+            if let Some(hops) = data
+                .get_mut("ssh")
+                .and_then(|ssh| ssh.get_mut("jump_chain"))
+                .and_then(Value::as_array_mut)
+            {
+                if hops.iter().any(|id| id.as_str() == Some(&old))
+                    && hops.iter().any(|id| id.as_str() == Some(&new))
+                {
+                    return Err(CoreError::field(
+                        "ssh.jump_chain",
+                        crate::error::ValidationReason::Duplicate,
+                    ));
+                }
+                hops.iter_mut().for_each(update);
+            }
+        }
+        RecordKind::ForwardingRule => {
+            if let Some(id) = data.get_mut("host_id") {
+                update(id);
+            }
+        }
+        RecordKind::Snippet => {
+            if let Some(targets) = data
+                .get_mut("target_host_ids")
+                .and_then(Value::as_array_mut)
+            {
+                if targets.iter().any(|id| id.as_str() == Some(&new)) {
+                    targets.retain(|id| id.as_str() != Some(&old));
+                } else {
+                    targets.iter_mut().for_each(update);
+                }
+            }
+        }
+        RecordKind::HistoryEntry
+        | RecordKind::HistoryHintState
+        | RecordKind::ConnectionLogEntry => {
+            if let Some(host) = data.get_mut("host") {
+                link(host);
+            }
+        }
+        RecordKind::Workspace => {
+            if let Some(entries) = data.get_mut("host_names").and_then(Value::as_array_mut) {
+                for entry in entries {
+                    if let Some(host) = entry.get_mut("host") {
+                        link(host);
+                    }
+                }
+            }
+            if let Some(list) = data.get_mut("tabs") {
+                tabs(list);
+            }
+        }
+        RecordKind::LastSession => {
+            if let Some(windows) = data.get_mut("windows").and_then(Value::as_array_mut) {
+                for window in windows {
+                    if let Some(list) = window.get_mut("tabs") {
+                        tabs(list);
+                    }
+                }
+            }
+        }
+        _ => {}
+    }
+    Ok(())
+}
+
+/// Redirecting a hop to the retained host would close a cycle exactly
+/// when that host already reaches the removed one (including inheritance).
+fn check_host_chain(session: &Session, keep: Uuid, remove: Uuid) -> Result<(), CoreError> {
+    let mut pending = vec![keep];
+    let mut visited = HashSet::new();
+    while let Some(id) = pending.pop() {
+        if id == remove {
+            return Err(CoreError::field(
+                "ssh.jump_chain",
+                crate::error::ValidationReason::Cycle,
+            ));
+        }
+        if !visited.insert(id) {
+            continue;
+        }
+        if let Some(super::dto::RecordView::Host(host)) = session.index.view(&id) {
+            if let Some(hops) = host
+                .data
+                .pointer("/ssh/jump_chain")
+                .and_then(Value::as_array)
+            {
+                pending.extend(
+                    hops.iter()
+                        .filter_map(|hop| Uuid::parse_str(hop.as_str()?).ok()),
+                );
+            } else if let Some(hops) = host.inherited.jump_chain {
+                pending.extend(hops.value);
+            }
+        }
+    }
+    Ok(())
+}
+
 /// The next versions of the live records (other than `gone`) that link one
 /// of `gone`, the links rewritten to `keep` (UI 13.7; data-model 18.3).
 /// History and log entries link hosts too (`history_entry`,
@@ -5392,15 +5658,47 @@ fn link_writes(
         .iter()
         .map(|id| (id.to_string(), keep.to_string()))
         .collect();
-    let targets: Vec<(Uuid, RecordKind, Map<String, Value>)> = session
+    let host_pair = if session.index.get_kind(&keep, RecordKind::Host).is_some() {
+        let [remove] = gone else {
+            return Err(CoreError::NotFound);
+        };
+        if keep == *remove || session.index.get_kind(remove, RecordKind::Host).is_none() {
+            return Err(CoreError::NotFound);
+        }
+        check_host_chain(session, keep, *remove)?;
+        Some(*remove)
+    } else {
+        if gone
+            .iter()
+            .any(|id| session.index.get_kind(id, RecordKind::Host).is_some())
+        {
+            return Err(CoreError::NotFound);
+        }
+        None
+    };
+    let mut targets = Vec::new();
+    for record in session
         .index
         .iter()
         .filter(|record| !gone.contains(&record.record_id))
-        .filter_map(|record| {
-            let data = remap_data(record.data(), &map);
-            (data != *record.data()).then_some((record.record_id, record.kind, data))
-        })
-        .collect();
+    {
+        let data = if let Some(remove) = host_pair {
+            let mut data = record.data().clone();
+            remap_host_links(
+                record.kind,
+                &mut data,
+                session.ring.vault_id(),
+                keep,
+                remove,
+            )?;
+            data
+        } else {
+            remap_data(record.data(), &map)
+        };
+        if data != *record.data() {
+            targets.push((record.record_id, record.kind, data));
+        }
+    }
     let mut writes = Vec::with_capacity(targets.len());
     for (id, kind, data) in targets {
         writes.push(session.prepare_write(store, kind, id, data, now)?);
@@ -5970,6 +6268,7 @@ mod tests {
                 assert!(index.unsupported().contains(id), "{id} is unsupported");
             }
         }
+        assert_eq!(core.sync_status().unwrap().unsupported_records, ids.len());
         for (id, before) in &ids {
             let after = row_of(&core, *id).unwrap();
             assert_eq!(&after, before, "kept byte for byte, every column");
@@ -6605,7 +6904,7 @@ mod tests {
         // device's edit at a revision below the one this device synced (a
         // server rolled back unnoticed). It is kept as a copy, and the local
         // version is sealed above it to be pushed again.
-        let (_dir, core) = unlocked_core();
+        let (_dir, core, password) = core_with_password();
         let host = save_host(&core, "Local", &random_text());
         let vault_id = core.vaults().unwrap()[0].vault_id;
         let now = core.now();
@@ -6633,6 +6932,13 @@ mod tests {
         local.synced_revision = local.revision;
         local.base_envelope = None;
         assert_eq!(local.revision, 3);
+        // A newer client wrote a field this client's Payload cannot model.
+        let key = session.ring.record_key(local.key_epoch).unwrap();
+        let (header, bytes) = crypto::open_envelope(key, &local.envelope).unwrap();
+        let mut future: Value = serde_json::from_slice(&bytes).unwrap();
+        future["future_member"] = json!({"kept":true});
+        let original = serde_json::to_vec_pretty(&future).unwrap();
+        local.envelope = crypto::seal_envelope(key, &header, &original).unwrap();
         inner.store.write(|tx| tx.record_put(&local)).unwrap();
         // Another device's later edit at revision 2.
         let mut data = stored_data_of(session, &local);
@@ -6678,11 +6984,20 @@ mod tests {
         assert_eq!(after.synced_revision, 2, "above the server's version");
         assert!(after.revision > 3, "pending, to be pushed again");
         assert_eq!(stored_data_of(session, &after)["label"], json!("Local"));
+        let key = session.ring.record_key(after.key_epoch).unwrap();
+        let (_, bytes) = crypto::open_envelope(key, &after.envelope).unwrap();
+        assert_eq!(&bytes[..], original);
+        assert_eq!(after.base_envelope.as_ref(), Some(&server.envelope));
+        assert_eq!(after.server_seq, Some(11));
         let copies = conflict_rows(&inner.store, session).unwrap();
         assert_eq!(
             copies[0].1.data.as_ref().unwrap()["losing_data"]["label"],
             json!("Other device, later")
         );
+        drop(guard);
+        core.lock().unwrap();
+        core.unlock(password).unwrap();
+        assert_eq!(row_of(&core, host).unwrap(), after);
     }
 
     fn stored_data_of(session: &mut Session, row: &RecordRow) -> Map<String, Value> {

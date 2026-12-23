@@ -174,7 +174,7 @@ impl RenderOnce for DetailsHeader {
                 .icon(IconName::Ellipsis)
                 .size(metrics::HEIGHT_CONTROL)
                 .rounded(metrics::to_px(metrics::RADIUS_CONTROL, cx))
-                .tooltip(i18n::details::MORE_ACTIONS)
+                .tooltip(crate::language::label(i18n::details::MORE_ACTIONS))
                 .focus_ring(false)
                 .focus_ring_visible(surface, cx)
                 .dropdown_menu_with_anchor(gpui::Anchor::TopRight, move |menu, window, cx| {
@@ -186,7 +186,7 @@ impl RenderOnce for DetailsHeader {
             .icon(IconName::PanelRightClose)
             .size(metrics::HEIGHT_CONTROL)
             .rounded(metrics::to_px(metrics::RADIUS_CONTROL, cx))
-            .tooltip(i18n::details::COLLAPSE)
+            .tooltip(crate::language::label(i18n::details::COLLAPSE))
             .focus_ring(false)
             .focus_ring_visible(surface, cx)
             .when_some(self.on_collapse, |button, handler| {

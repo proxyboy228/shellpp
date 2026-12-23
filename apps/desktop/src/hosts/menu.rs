@@ -28,15 +28,30 @@ use uuid::Uuid;
 use super::strings;
 use crate::theme::{self, metrics};
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum HostField {
+    Favorite,
+    AddTag,
+    RemoveTag,
+    Color,
+    User,
+    Port,
+    Key,
+}
+
 /// What a menu item does.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum MenuCommand {
     QuickConnect,
+    ConnectNewWindow,
+    CopyAddress,
     ConnectSsh,
     ConnectSftp,
     /// Connect ▸ via Telnet: the hosts that have a Telnet block (D87).
     ConnectTelnet,
     EditHost,
+    Patch(HostField),
+    EditMultiple,
     Collaborate,
     /// Move into a group (`None`: the top level).
     MoveTo(Option<Uuid>),
@@ -225,7 +240,7 @@ fn workspace_entries(workspaces: &[(Uuid, String)]) -> Vec<MenuEntry> {
     }
     entries.push(MenuEntry::command(
         "menu-workspace-new",
-        strings::MENU_NEW_WORKSPACE,
+        crate::language::label(strings::MENU_NEW_WORKSPACE),
         MenuCommand::AddToWorkspace(None),
     ));
     entries
@@ -250,7 +265,7 @@ fn move_to_entries(targets: &[MoveTarget]) -> Vec<MenuEntry> {
     entries.push(MenuEntry::Separator);
     entries.push(MenuEntry::command(
         "menu-move-vault",
-        strings::MENU_VAULT,
+        crate::language::label(strings::MENU_VAULT),
         MenuCommand::MoveToVault,
     ));
     entries
@@ -270,79 +285,176 @@ pub fn host_menu(
     vec![
         MenuEntry::command(
             "menu-quick-connect",
-            strings::MENU_QUICK_CONNECT,
+            crate::language::label(strings::MENU_QUICK_CONNECT),
             MenuCommand::QuickConnect,
         )
-        .hint(strings::KEY_ENTER),
+        .hint(crate::language::label(strings::KEY_ENTER)),
         MenuEntry::submenu(
             "menu-connect",
-            strings::MENU_CONNECT,
+            crate::language::label(strings::MENU_CONNECT),
             vec![
                 MenuEntry::command(
                     "menu-connect-ssh",
-                    strings::MENU_VIA_SSH,
+                    crate::language::label(strings::MENU_VIA_SSH),
                     MenuCommand::ConnectSsh,
                 ),
-                // SFTP session tabs come in a later stage: shown disabled (D30, D31).
                 MenuEntry::command(
                     "menu-connect-sftp",
-                    strings::MENU_VIA_SFTP,
+                    crate::language::label(strings::MENU_VIA_SFTP),
                     MenuCommand::ConnectSftp,
                 )
-                .enabled(false),
+                .hint("S"),
                 // The hosts with a Telnet block (UI 3.1 "Add Telnet", D87).
                 MenuEntry::command(
                     "menu-connect-telnet",
-                    strings::MENU_VIA_TELNET,
+                    crate::language::label(strings::MENU_VIA_TELNET),
                     MenuCommand::ConnectTelnet,
                 )
                 .enabled(telnet),
+                MenuEntry::command(
+                    "menu-connect-window",
+                    crate::language::tr("Open in new window", "Открыть в новом окне"),
+                    MenuCommand::ConnectNewWindow,
+                )
+                .hint("N"),
                 MenuEntry::Separator,
-                MenuEntry::note("menu-connect-alt-hint", strings::MENU_NEW_WINDOW_HINT),
+                MenuEntry::note(
+                    "menu-connect-alt-hint",
+                    crate::language::label(strings::MENU_NEW_WINDOW_HINT),
+                ),
             ],
         ),
         MenuEntry::submenu(
             "menu-add-to-workspace",
-            strings::MENU_ADD_TO_WORKSPACE,
+            crate::language::label(strings::MENU_ADD_TO_WORKSPACE),
             workspace_entries(workspaces),
         ),
         MenuEntry::command(
             "menu-edit-host",
-            strings::MENU_EDIT_HOST,
+            crate::language::label(strings::MENU_EDIT_HOST),
             MenuCommand::EditHost,
         )
-        .hint(strings::KEY_E)
+        .hint(crate::language::label(strings::KEY_E))
         .enabled(single),
+        MenuEntry::submenu(
+            "menu-patch",
+            "Edit properties",
+            vec![
+                MenuEntry::command(
+                    "patch-multiple",
+                    crate::language::tr("Multiple properties…", "Несколько свойств…"),
+                    MenuCommand::EditMultiple,
+                ),
+                MenuEntry::command(
+                    "patch-favorite",
+                    "Toggle favorite tag",
+                    MenuCommand::Patch(HostField::Favorite),
+                )
+                .hint("F"),
+                MenuEntry::command(
+                    "patch-add",
+                    "Add tag",
+                    MenuCommand::Patch(HostField::AddTag),
+                ),
+                MenuEntry::command(
+                    "patch-remove",
+                    "Remove tag",
+                    MenuCommand::Patch(HostField::RemoveTag),
+                ),
+                MenuEntry::command("patch-color", "Color", MenuCommand::Patch(HostField::Color)),
+                MenuEntry::command(
+                    "patch-user",
+                    "SSH username",
+                    MenuCommand::Patch(HostField::User),
+                ),
+                MenuEntry::command(
+                    "patch-port",
+                    "SSH port",
+                    MenuCommand::Patch(HostField::Port),
+                ),
+                MenuEntry::command("patch-key", "SSH key", MenuCommand::Patch(HostField::Key)),
+            ],
+        ),
         MenuEntry::command(
             "menu-collaborate",
-            strings::MENU_COLLABORATE,
+            crate::language::label(strings::MENU_COLLABORATE),
             MenuCommand::Collaborate,
         )
         .enabled(single),
         MenuEntry::submenu(
             "menu-move-to",
-            strings::MENU_MOVE_TO,
+            crate::language::label(strings::MENU_MOVE_TO),
             move_to_entries(move_targets),
         ),
         MenuEntry::submenu(
             "menu-copy-to",
-            strings::MENU_COPY_TO,
+            crate::language::label(strings::MENU_COPY_TO),
             copy_to_entries(move_targets),
         ),
         MenuEntry::command(
             "menu-duplicate",
-            strings::MENU_DUPLICATE,
+            crate::language::label(strings::MENU_DUPLICATE),
             MenuCommand::Duplicate,
         )
         .enabled(single),
         MenuEntry::command(
             "menu-copy-link",
-            strings::MENU_COPY_LINK,
+            crate::language::label(strings::MENU_COPY_LINK),
             MenuCommand::CopyLink,
         )
-        .info(strings::MENU_COPY_LINK_INFO)
+        .info(crate::language::label(strings::MENU_COPY_LINK_INFO))
         .enabled(single),
-        MenuEntry::command("menu-remove", strings::MENU_REMOVE, MenuCommand::Remove).danger(),
+        MenuEntry::command(
+            "menu-copy-address",
+            crate::language::tr("Copy address", "Скопировать адрес"),
+            MenuCommand::CopyAddress,
+        )
+        .hint("C")
+        .enabled(single),
+        MenuEntry::command(
+            "menu-remove",
+            crate::language::label(strings::MENU_REMOVE),
+            MenuCommand::Remove,
+        )
+        .danger(),
+    ]
+}
+
+/// Hover actions always target the card under the pointer, even with a
+/// multi-selection. Keep the contextual bulk menu separate.
+pub(super) fn quick_actions(favorite: bool) -> Vec<MenuEntry> {
+    use crate::language::tr;
+    vec![
+        MenuEntry::command(
+            "quick-primary",
+            tr("Connect", "Подключиться"),
+            MenuCommand::QuickConnect,
+        ),
+        MenuEntry::command("quick-sftp", "SFTP", MenuCommand::ConnectSftp),
+        MenuEntry::command(
+            "quick-window",
+            tr("Connect in new window", "Открыть в новом окне"),
+            MenuCommand::ConnectNewWindow,
+        ),
+        MenuEntry::command(
+            "quick-favorite",
+            if favorite {
+                tr("Remove from favorites", "Убрать из избранного")
+            } else {
+                tr("Add to favorites", "В избранное")
+            },
+            MenuCommand::Patch(HostField::Favorite),
+        ),
+        MenuEntry::command(
+            "quick-address",
+            tr("Copy address", "Скопировать адрес"),
+            MenuCommand::CopyAddress,
+        ),
+        MenuEntry::command(
+            "quick-edit",
+            tr("Edit host", "Изменить сервер"),
+            MenuCommand::EditHost,
+        ),
     ]
 }
 
@@ -352,22 +464,27 @@ pub fn group_menu(count: usize, move_targets: &[MoveTarget]) -> Vec<MenuEntry> {
     vec![
         MenuEntry::command(
             "menu-open-group",
-            strings::MENU_OPEN,
+            crate::language::label(strings::MENU_OPEN),
             MenuCommand::OpenGroup,
         )
         .enabled(single),
         MenuEntry::command(
             "menu-edit-group",
-            strings::MENU_EDIT,
+            crate::language::label(strings::MENU_EDIT),
             MenuCommand::EditGroup,
         )
         .enabled(single),
         MenuEntry::submenu(
             "menu-move-to",
-            strings::MENU_MOVE_TO,
+            crate::language::label(strings::MENU_MOVE_TO),
             move_to_entries(move_targets),
         ),
-        MenuEntry::command("menu-remove", strings::MENU_REMOVE, MenuCommand::Remove).danger(),
+        MenuEntry::command(
+            "menu-remove",
+            crate::language::label(strings::MENU_REMOVE),
+            MenuCommand::Remove,
+        )
+        .danger(),
     ]
 }
 
@@ -578,11 +695,13 @@ mod tests {
                 "menu-connect",
                 "menu-add-to-workspace",
                 "menu-edit-host",
+                "menu-patch",
                 "menu-collaborate",
                 "menu-move-to",
                 "menu-copy-to",
                 "menu-duplicate",
                 "menu-copy-link",
+                "menu-copy-address",
                 "menu-remove",
             ]
         );
@@ -597,28 +716,31 @@ mod tests {
                 "Connect",
                 "Add to Workspace",
                 "Edit Host Details",
+                "Edit properties",
                 "Collaborate",
                 "Move to",
                 "Copy to",
                 "Duplicate",
                 "Copy Link",
+                "Copy address",
                 "Remove",
             ]
         );
         // Connect ▸: via SSH, via SFTP, via Telnet (D87), a separator, the
         // Alt hint.
         let connect = submenu(&entries, "menu-connect");
-        assert_eq!(connect.len(), 5);
+        assert_eq!(connect.len(), 6);
         assert_eq!(
             entry_ids(connect),
             [
                 "menu-connect-ssh",
                 "menu-connect-sftp",
                 "menu-connect-telnet",
+                "menu-connect-window",
                 "menu-connect-alt-hint"
             ]
         );
-        assert_eq!(connect[3], MenuEntry::Separator);
+        assert_eq!(connect[4], MenuEntry::Separator);
         // Telnet only for hosts with a Telnet block.
         assert!(matches!(
             &connect[2],
@@ -629,10 +751,10 @@ mod tests {
             &submenu(&telnet, "menu-connect")[2],
             MenuEntry::Command { enabled: true, .. }
         ));
-        // SFTP comes in a later stage (D30, D31): shown, disabled.
+        // SFTP opens a real file browser tab.
         assert!(matches!(
             &connect[1],
-            MenuEntry::Command { enabled: false, .. }
+            MenuEntry::Command { enabled: true, .. }
         ));
         // Move to ▸: the groups, a separator, another vault.
         assert_eq!(
@@ -679,11 +801,11 @@ mod tests {
             }
         ));
         assert!(matches!(
-            &entries[9],
+            &entries[11],
             MenuEntry::Command { danger: true, .. }
         ));
         assert!(matches!(
-            &entries[8],
+            &entries[9],
             MenuEntry::Command { info: Some(_), .. }
         ));
     }
@@ -708,12 +830,13 @@ mod tests {
                 "menu-quick-connect",
                 "menu-connect",
                 "menu-add-to-workspace",
+                "menu-patch",
                 "menu-move-to",
                 "menu-copy-to",
                 "menu-remove",
             ]
         );
-        assert_eq!(enabled(&host_menu(1, &targets(), &[], false)).len(), 10);
+        assert_eq!(enabled(&host_menu(1, &targets(), &[], false)).len(), 12);
     }
 
     #[test]

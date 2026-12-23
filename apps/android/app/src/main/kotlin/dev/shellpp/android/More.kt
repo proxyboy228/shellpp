@@ -1,5 +1,7 @@
 package dev.shellpp.android
 
+import androidx.compose.ui.res.stringResource
+
 import android.content.Intent
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -71,7 +73,7 @@ internal fun Screen(title: String, onClose: (() -> Unit)?, content: @Composable 
                 navigationIcon = {
                     if (onClose != null) {
                         IconButton(onClick = onClose, modifier = Modifier.testTag("screen_close")) {
-                            Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
+                            Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = stringResource(R.string.back))
                         }
                     }
                 },
@@ -98,14 +100,14 @@ fun RecentlyDeletedScreen(app: App, onClose: () -> Unit) {
             }
         }
     }
-    Screen("Recently deleted", onClose) {
+    Screen(stringResource(R.string.recently_deleted), onClose) {
         androidx.compose.material3.OutlinedTextField(
-            value = search, onValueChange = { search = it }, placeholder = { Text("Search") }, singleLine = true,
+            value = search, onValueChange = { search = it }, placeholder = { Text(stringResource(R.string.search)) }, singleLine = true,
             modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
         )
         val shown = items.filter { search.isBlank() || it.optString("title").contains(search, ignoreCase = true) }
         if (shown.isEmpty()) {
-            Text("Nothing deleted in the last 90 days", Modifier.padding(24.dp), color = Tokens.textSecondary)
+            Text(stringResource(R.string.recent_empty), Modifier.padding(24.dp), color = Tokens.textSecondary)
             return@Screen
         }
         LazyColumn {
@@ -132,7 +134,7 @@ fun RecentlyDeletedScreen(app: App, onClose: () -> Unit) {
                             }
                             refresh += 1
                         }
-                    }) { Text("Restore") }
+                    }) { Text(stringResource(R.string.restore)) }
                 }
                 HorizontalDivider(color = Tokens.border.copy(alpha = 0.4f))
             }
@@ -208,7 +210,7 @@ fun SecuritySettingsScreen(app: App, activity: MainActivity, onClose: () -> Unit
                 }
             }
             if (turnedOn) {
-                val (result, read) = Fingerprint.withDeviceKey(activity, app, "Turn on fingerprint unlock") {
+                val (result, read) = Fingerprint.withDeviceKey(activity, app, app.getString(R.string.fingerprint_enable)) {
                     val keys = app.platform.deviceKeys
                     val account = keys.storedAccount()
                     val out = ByteArray(32)
@@ -234,10 +236,10 @@ fun SecuritySettingsScreen(app: App, activity: MainActivity, onClose: () -> Unit
         }
     }
 
-    Screen("Security & Privacy", onClose) {
+    Screen(stringResource(R.string.security_privacy), onClose) {
         Column(Modifier.verticalScroll(rememberScrollState()).padding(vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            Text("Security", style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp))
-            MenuRow("Auto-lock", "settings_auto_lock", detail = AUTO_LOCK.firstOrNull { it.first == autoLock }?.second ?: "Never") {
+            Text(stringResource(R.string.security), style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp))
+            MenuRow(stringResource(R.string.auto_lock), "settings_auto_lock", detail = AUTO_LOCK.firstOrNull { it.first == autoLock }?.second ?: "Never") {
                 picking = true
             }
             Row(
@@ -245,15 +247,15 @@ fun SecuritySettingsScreen(app: App, activity: MainActivity, onClose: () -> Unit
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Column(Modifier.weight(1f)) {
-                    Text("Fingerprint unlock", color = if (available) Tokens.text else Tokens.textMuted)
+                    Text(stringResource(R.string.fingerprint_unlock), color = if (available) Tokens.text else Tokens.textMuted)
                     val detail = when {
                         offReason == Fingerprint.REASON_KEY_GONE -> "Turned off: the phone's fingerprint key is gone (the screen lock changed). Turn it on again."
-                        !available && !fingerprintOn -> "No fingerprint is enrolled on this phone (Android 11 or newer)."
-                        fingerprintOn -> "Unlocks at a start and after a lock; the master password is asked once a week."
-                        offReason == Fingerprint.REASON_NEW_FINGERPRINT -> "Turned off: a new fingerprint was added to the phone. Turn it on again."
-                        offReason == Fingerprint.REASON_NONE_ENROLLED -> "Turned off: no fingerprint is enrolled any more."
-                        offReason == Fingerprint.REASON_FAILED -> "Turned off: the fingerprint key could not be used."
-                        else -> "Off. Unlock with the fingerprint instead of the master password."
+                        !available && !fingerprintOn -> stringResource(R.string.fingerprint_none)
+                        fingerprintOn -> stringResource(R.string.fingerprint_info)
+                        offReason == Fingerprint.REASON_NEW_FINGERPRINT -> stringResource(R.string.fingerprint_new)
+                        offReason == Fingerprint.REASON_NONE_ENROLLED -> stringResource(R.string.fingerprint_removed)
+                        offReason == Fingerprint.REASON_FAILED -> stringResource(R.string.fingerprint_error)
+                        else -> stringResource(R.string.fingerprint_off)
                     }
                     Text(detail, color = Tokens.textSecondary, style = MaterialTheme.typography.bodySmall)
                 }
@@ -279,7 +281,7 @@ fun SecuritySettingsScreen(app: App, activity: MainActivity, onClose: () -> Unit
         var checking by remember { mutableStateOf(false) }
         androidx.compose.material3.AlertDialog(
             onDismissRequest = { if (!checking) askPassword = false },
-            title = { Text("Master password") },
+            title = { Text(stringResource(R.string.master_password)) },
             text = {
                 // A dialog is a window of its own: its tags too as ids for the emulator test.
                 @OptIn(androidx.compose.ui.ExperimentalComposeUiApi::class)
@@ -287,8 +289,8 @@ fun SecuritySettingsScreen(app: App, activity: MainActivity, onClose: () -> Unit
                     Modifier.semantics { testTagsAsResourceId = true },
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    Text("Enter the master password to turn on fingerprint unlock.")
-                    PasswordField(password, { password = it; wrong = null }, "Master password", "fingerprint_password", error = wrong)
+                    Text(stringResource(R.string.fingerprint_password))
+                    PasswordField(password, { password = it; wrong = null }, stringResource(R.string.master_password), "fingerprint_password", error = wrong)
                 }
             },
             confirmButton = {
@@ -304,8 +306,8 @@ fun SecuritySettingsScreen(app: App, activity: MainActivity, onClose: () -> Unit
                                     null
                                 } catch (error: CoreException) {
                                     when (error.code) {
-                                        "invalid_password" -> "Wrong password"
-                                        "too_many_attempts" -> "Too many wrong passwords: try again later."
+                                        "invalid_password" -> app.getString(R.string.wrong_unlock)
+                                        "too_many_attempts" -> app.getString(R.string.wrong_many)
                                         else -> error.message
                                     }
                                 }
@@ -321,13 +323,13 @@ fun SecuritySettingsScreen(app: App, activity: MainActivity, onClose: () -> Unit
                         }
                     },
                     modifier = Modifier.testTag("fingerprint_password_ok"),
-                ) { Text("Continue") }
+                ) { Text(stringResource(R.string.continue_action)) }
             },
-            dismissButton = { TextButton(onClick = { askPassword = false }) { Text("Cancel") } },
+            dismissButton = { TextButton(onClick = { askPassword = false }) { Text(stringResource(R.string.cancel)) } },
         )
     }
     if (picking) {
-        ChoiceDialog("Auto-lock", AUTO_LOCK.map { it.first?.toString() to it.second }, onDismiss = { picking = false }) { picked ->
+        ChoiceDialog(stringResource(R.string.auto_lock), AUTO_LOCK.map { it.first?.toString() to it.second }, onDismiss = { picking = false }) { picked ->
             picking = false
             scope.launch {
                 withContext(Dispatchers.IO) {

@@ -10,7 +10,7 @@
 //!   starts first.
 //! - A name conflict follows the policy (setting `sftp.name_conflict`): ask,
 //!   replace, skip or rename. "Ask" waits for an answer, which may apply to
-//!   every later conflict of the queue ("apply to all"). A waiting transfer
+//!   every later conflict of the same operation ("apply to all"). A waiting transfer
 //!   does not hold a running slot.
 //! - Speed is measured over the last [`SPEED_WINDOW`]; the time left follows
 //!   from it.
@@ -18,6 +18,7 @@
 //!   before the extension.
 
 use std::collections::VecDeque;
+use std::sync::{Arc, OnceLock};
 use std::time::{Duration, Instant};
 
 /// Allowed values of `sftp.parallel_transfers`.
@@ -107,6 +108,9 @@ pub struct Transfer {
     pub state: State,
     /// (when, bytes done) of the recent progress reports.
     samples: VecDeque<(Instant, u64)>,
+    first_sample: Option<(Instant, u64)>,
+    /// Shared only by items added together. A retry is a separate decision.
+    operation: Option<Arc<OnceLock<ConflictChoice>>>,
 }
 
 impl Transfer {
@@ -122,11 +126,20 @@ impl Transfer {
         (seconds > 0.0).then(|| last_done.saturating_sub(first_done) as f64 / seconds)
     }
 
+    /// Average since this attempt's first sample. Never count the resume
+    /// offset or time spent paused or waiting for the user.
+    pub fn average_speed(&self) -> Option<f64> {
+        let (start, offset) = self.first_sample?;
+        let (now, done) = *self.samples.back()?;
+        let elapsed = now.saturating_duration_since(start).as_secs_f64();
+        (elapsed > 0.).then(|| done.saturating_sub(offset) as f64 / elapsed)
+    }
+
     /// Time left at the current speed.
     pub fn time_left(&self) -> Option<Duration> {
         let speed = self.speed().filter(|speed| *speed > 0.0)?;
         let left = self.total?.saturating_sub(self.done);
-        Some(Duration::from_secs_f64(left as f64 / speed))
+        Duration::try_from_secs_f64(left as f64 / speed).ok()
     }
 
     /// Done, from 0 to 1, when the size is known.
@@ -156,8 +169,9 @@ pub struct TransferQueue {
     next_id: u64,
     parallel: usize,
     policy: ConflictPolicy,
-    /// An "apply to all" answer, for the later conflicts.
-    for_all: Option<ConflictChoice>,
+    /// New items join this operation. Older ones retain their own answer
+    /// even if their conflict dialog opens after another operation starts.
+    operation: Arc<OnceLock<ConflictChoice>>,
 }
 
 impl TransferQueue {
@@ -167,7 +181,7 @@ impl TransferQueue {
             next_id: 1,
             parallel: clamp_parallel(parallel),
             policy,
-            for_all: None,
+            operation: Arc::default(),
         }
     }
 
@@ -204,6 +218,8 @@ impl TransferQueue {
             done: 0,
             state: State::Queued,
             samples: VecDeque::new(),
+            first_sample: None,
+            operation: Some(self.operation.clone()),
         });
         id
     }
@@ -215,7 +231,25 @@ impl TransferQueue {
             .count()
     }
 
-    /// The queued transfers that start now, oldest first, marked running.
+    /// Move to the first waiting slot without interrupting active transfers.
+    pub fn prioritize(&mut self, id: TransferId) {
+        let Some(index) = self
+            .transfers
+            .iter()
+            .position(|t| t.id == id && t.state == State::Queued)
+        else {
+            return;
+        };
+        let Some(first) = self.transfers[..index]
+            .iter()
+            .position(|t| t.state == State::Queued)
+        else {
+            return;
+        };
+        self.transfers[first..=index].rotate_right(1);
+    }
+
+    /// The queued transfers that start now, in queue order, marked running.
     pub fn start_next(&mut self) -> Vec<TransferId> {
         let mut room = self.parallel.saturating_sub(self.running());
         let mut started = Vec::new();
@@ -226,6 +260,7 @@ impl TransferQueue {
             if transfer.state == State::Queued {
                 transfer.state = State::Running;
                 transfer.samples.clear();
+                transfer.first_sample = None;
                 started.push(transfer.id);
                 room -= 1;
             }
@@ -241,6 +276,10 @@ impl TransferQueue {
         if transfer.state != State::Running {
             return;
         }
+        if transfer.first_sample.is_none() || done < transfer.done {
+            transfer.first_sample = Some((now, done));
+            transfer.samples.clear();
+        }
         transfer.done = done;
         transfer.samples.push_back((now, done));
         while let Some((at, _)) = transfer.samples.front() {
@@ -255,13 +294,30 @@ impl TransferQueue {
     /// The target of a running transfer exists: the policy, an "apply to
     /// all" answer, or a question.
     pub fn conflict(&mut self, id: TransferId) -> ConflictOutcome {
-        let decided = match (self.for_all, self.policy) {
-            (Some(choice), _) | (None, ConflictPolicy::Always(choice)) => Some(choice),
-            (None, ConflictPolicy::Ask) => None,
-        };
-        let Some(transfer) = self.get_mut(id) else {
+        let policy = self.policy;
+        let Some(transfer) = self.get_mut(id).filter(|t| t.state == State::Running) else {
             return ConflictOutcome::Ask;
         };
+        // A folder restored or paused before its first target check needs
+        // an explicit merge decision, even with an automatic policy.
+        if transfer.operation.is_none() && transfer.total.is_none() {
+            transfer.state = State::Conflict;
+            return ConflictOutcome::Ask;
+        }
+        // A lost connection can leave the destination in an unknown
+        // state, even when automatic replacement was originally allowed.
+        // Non-destructive automatic choices remain safe on retries.
+        let decided = transfer
+            .operation
+            .as_ref()
+            .and_then(|op| op.get().copied())
+            .or(match policy {
+                ConflictPolicy::Always(ConflictChoice::Replace) if transfer.operation.is_none() => {
+                    None
+                }
+                ConflictPolicy::Always(choice) => Some(choice),
+                ConflictPolicy::Ask => None,
+            });
         match decided {
             Some(ConflictChoice::Skip) => {
                 transfer.state = State::Skipped;
@@ -279,21 +335,21 @@ impl TransferQueue {
     /// no longer applies (UI 5.7: "the remaining conflicts of the same
     /// operation").
     pub fn forget_for_all(&mut self) {
-        self.for_all = None;
+        self.operation = Arc::default();
     }
 
     /// The user's answer to a conflict; with `for_all`, it also answers the
-    /// later conflicts of this queue. A skipped transfer ends; the others
+    /// later conflicts of this operation. A skipped transfer ends; the others
     /// queue again (the runner starts them with the answer).
     pub fn answer_conflict(&mut self, id: TransferId, choice: ConflictChoice, for_all: bool) {
-        if for_all {
-            self.for_all = Some(choice);
-        }
         let Some(transfer) = self.get_mut(id) else {
             return;
         };
         if transfer.state != State::Conflict {
             return;
+        }
+        if for_all && let Some(operation) = &transfer.operation {
+            let _ = operation.set(choice);
         }
         transfer.state = match choice {
             ConflictChoice::Skip => State::Skipped,
@@ -304,12 +360,11 @@ impl TransferQueue {
     /// Waiting transfers that an "apply to all" answer now decides: each
     /// with the choice (skipped ones end here).
     pub fn decided_by_all(&mut self) -> Vec<(TransferId, ConflictChoice)> {
-        let Some(choice) = self.for_all else {
-            return Vec::new();
-        };
         let mut out = Vec::new();
         for transfer in &mut self.transfers {
-            if transfer.state == State::Conflict {
+            if transfer.state == State::Conflict
+                && let Some(&choice) = transfer.operation.as_ref().and_then(|op| op.get())
+            {
                 transfer.state = match choice {
                     ConflictChoice::Skip => State::Skipped,
                     _ => State::Queued,
@@ -321,7 +376,9 @@ impl TransferQueue {
     }
 
     pub fn finish(&mut self, id: TransferId) {
-        if let Some(transfer) = self.get_mut(id) {
+        if let Some(transfer) = self.get_mut(id)
+            && transfer.state == State::Running
+        {
             if let Some(total) = transfer.total {
                 transfer.done = total;
             }
@@ -353,6 +410,7 @@ impl TransferQueue {
         if let Some(transfer) = self.get_mut(id)
             && matches!(transfer.state, State::Paused | State::Failed(_))
         {
+            transfer.operation = None;
             transfer.state = State::Queued;
         }
     }
@@ -363,6 +421,12 @@ impl TransferQueue {
         {
             transfer.state = State::Cancelled;
         }
+    }
+
+    /// Hand off a stopped row to the device-wide interrupted list.
+    pub fn remove_stopped(&mut self, id: TransferId) {
+        self.transfers
+            .retain(|t| t.id != id || matches!(t.state, State::Running));
     }
 
     /// Removes the transfers that ended (Clear finished).
@@ -416,6 +480,31 @@ mod tests {
         assert_eq!(q.start_next(), [ids[4]]);
         assert_eq!(TransferQueue::new(0, ConflictPolicy::Ask).parallel(), 1);
         assert_eq!(TransferQueue::new(99, ConflictPolicy::Ask).parallel(), 10);
+    }
+
+    #[test]
+    fn prioritization_and_average_omit_the_resumed_prefix() {
+        let mut q = queue(1);
+        let first = q.add("x", Direction::Upload, Some(5000));
+        let waiting = q.add("y", Direction::Upload, Some(20));
+        let urgent = q.add("z", Direction::Download, Some(1));
+        assert_eq!(q.start_next(), [first]);
+        q.prioritize(urgent);
+        assert!(q.start_next().is_empty());
+        let now = Instant::now();
+        q.progress(first, 1000, now);
+        q.progress(first, 1200, now + Duration::from_secs(2));
+        q.progress(first, 2000, now + Duration::from_secs(8));
+        assert_eq!(q.get(first).unwrap().average_speed(), Some(125.));
+        q.pause(first);
+        q.resume(first);
+        q.prioritize(urgent);
+        assert_eq!(q.start_next(), [urgent]);
+        q.finish(urgent);
+        assert_eq!(q.start_next(), [first]);
+        assert_eq!(q.get(first).unwrap().average_speed(), None);
+        q.finish(first);
+        assert_eq!(q.start_next(), [waiting]);
     }
 
     #[test]
@@ -526,6 +615,69 @@ mod tests {
         assert_eq!(renamed(".bashrc", taken(&[])), ".bashrc (2)");
         assert_eq!(renamed("Makefile", taken(&[])), "Makefile (2)");
         assert_eq!(renamed("отчёт.txt", taken(&[])), "отчёт (2).txt");
+    }
+
+    #[test]
+    fn late_answers_and_prioritization_do_not_cross_operations() {
+        let mut q = queue(3);
+        let first = q.add("a", Direction::Download, None);
+        let sibling = q.add("b", Direction::Download, None);
+        let later = q.add("c", Direction::Download, None);
+        q.forget_for_all();
+        let urgent = q.add("d", Direction::Upload, None);
+        q.prioritize(urgent);
+        assert_eq!(q.start_next(), [urgent, first, sibling]);
+        for id in [first, urgent, sibling] {
+            assert_eq!(q.conflict(id), ConflictOutcome::Ask);
+        }
+        q.answer_conflict(first, ConflictChoice::Replace, true);
+        assert_eq!(q.decided_by_all(), [(sibling, ConflictChoice::Replace)]);
+        assert_eq!(q.get(urgent).unwrap().state, State::Conflict);
+        q.cancel(urgent);
+        q.answer_conflict(urgent, ConflictChoice::Replace, true);
+        q.finish(urgent);
+        assert_eq!(q.get(urgent).unwrap().state, State::Cancelled);
+        let next = q.add("e", Direction::Upload, None);
+        assert_eq!(q.start_next(), [first, sibling, later]);
+        assert_eq!(
+            q.conflict(later),
+            ConflictOutcome::Decided(ConflictChoice::Replace)
+        );
+        q.finish(later);
+        assert_eq!(q.start_next(), [next]);
+        assert_eq!(q.conflict(next), ConflictOutcome::Ask);
+    }
+
+    #[test]
+    fn paused_folder_never_inherits_a_merge_decision() {
+        for choice in [
+            ConflictChoice::Replace,
+            ConflictChoice::Skip,
+            ConflictChoice::Rename,
+        ] {
+            let mut q = TransferQueue::new(1, ConflictPolicy::Always(choice));
+            let id = q.add("folder", Direction::Upload, None);
+            q.pause(id);
+            q.resume(id);
+            assert_eq!(q.start_next(), [id]);
+            assert_eq!(q.conflict(id), ConflictOutcome::Ask);
+            assert_eq!(q.get(id).unwrap().state, State::Conflict);
+        }
+    }
+
+    #[test]
+    fn interrupted_replacement_requires_a_fresh_decision() {
+        let mut q = TransferQueue::new(1, ConflictPolicy::Always(ConflictChoice::Replace));
+        let id = q.add("file", Direction::Upload, Some(100));
+        assert_eq!(q.start_next(), [id]);
+        assert_eq!(
+            q.conflict(id),
+            ConflictOutcome::Decided(ConflictChoice::Replace)
+        );
+        q.fail(id, "disconnected");
+        q.resume(id);
+        assert_eq!(q.start_next(), [id]);
+        assert_eq!(q.conflict(id), ConflictOutcome::Ask);
     }
 
     #[test]

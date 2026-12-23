@@ -30,6 +30,13 @@ pub const UNTITLED: &str = "Untitled snippet";
 
 /// "3 targets".
 pub fn targets(count: usize) -> String {
+    if crate::language::russian_ui() {
+        return if count == 0 {
+            "Нет целевых хостов".into()
+        } else {
+            crate::language::counted(count, ["хост", "хоста", "хостов"])
+        };
+    }
     match count {
         0 => NO_TARGETS.to_owned(),
         1 => "1 target".to_owned(),
@@ -39,6 +46,9 @@ pub fn targets(count: usize) -> String {
 
 /// "4 snippets".
 pub fn snippet_count(count: usize) -> String {
+    if crate::language::russian_ui() {
+        return crate::language::counted(count, ["сниппет", "сниппета", "сниппетов"]);
+    }
     match count {
         1 => "1 snippet".to_owned(),
         n => format!("{n} snippets"),
@@ -62,11 +72,21 @@ pub const SAVE_FAILED: &str = "The snippet could not be saved";
 
 /// "Remove "Restart nginx"?"
 pub fn remove_body(title: &str) -> String {
+    if crate::language::russian_ui() {
+        return format!("Удалить «{title}»?");
+    }
     format!("Remove \"{title}\"?")
 }
 
 /// "Remove "Deploy"? Its 3 snippets stay, outside any package."
 pub fn remove_package_body(name: &str, snippets: usize) -> String {
+    if crate::language::russian_ui() {
+        return if snippets == 0 {
+            format!("Удалить «{name}»?")
+        } else {
+            format!("Удалить «{name}»? Сниппеты ({snippets}) сохранятся вне пакета.")
+        };
+    }
     match snippets {
         0 => format!("Remove \"{name}\"?"),
         n => format!(
@@ -108,6 +128,11 @@ pub const GENERATE_NOTHING: &str = "The generation service returned no script.";
 
 /// Where the description goes, under the Generate row.
 pub fn generate_destination(host: &str) -> String {
+    if crate::language::russian_ui() {
+        return format!(
+            "При генерации описание отправится на {host}. Скрипт появится в поле выше и не запустится автоматически."
+        );
+    }
     format!(
         "Pressing Generate sends the description to {host}. The script goes into the field \
          above and never runs by itself."
@@ -123,6 +148,9 @@ pub const MISSING_HOST: &str = "Removed host";
 
 /// "Variables: name, port".
 pub fn variables(names: &[String]) -> String {
+    if crate::language::russian_ui() {
+        return format!("Переменные: {}", names.join(", "));
+    }
     format!("Variables: {}", names.join(", "))
 }
 
@@ -138,6 +166,12 @@ pub const SAVE_RUN_BODY: &str = "The snippet has changes that are not saved. A r
 /// "Save changes to "Restart nginx"?"; a new snippet: "Save the new
 /// snippet?".
 pub fn leave_title(title: Option<&str>) -> String {
+    if crate::language::russian_ui() {
+        return match title {
+            Some(title) => format!("Сохранить изменения в «{title}»?"),
+            None => "Сохранить новый сниппет?".into(),
+        };
+    }
     match title {
         Some(title) => format!("Save changes to \"{title}\"?"),
         None => "Save the new snippet?".to_owned(),
@@ -147,6 +181,12 @@ pub fn leave_title(title: Option<&str>) -> String {
 /// "Save and run "Restart nginx"?"; a new snippet: "Save and run the new
 /// snippet?".
 pub fn save_run_title(title: Option<&str>) -> String {
+    if crate::language::russian_ui() {
+        return match title {
+            Some(title) => format!("Сохранить и запустить «{title}»?"),
+            None => "Сохранить и запустить новый сниппет?".into(),
+        };
+    }
     match title {
         Some(title) => format!("Save and run \"{title}\"?"),
         None => "Save and run the new snippet?".to_owned(),
@@ -176,16 +216,25 @@ pub const NOT_CONNECTED: &str = "The run needs the session layer, which is not r
 
 /// "Run "Restart nginx" on 6 hosts?"
 pub fn confirm_body(title: &str, hosts: usize) -> String {
+    if crate::language::russian_ui() {
+        return format!("Запустить «{title}» на выбранных хостах ({hosts})?");
+    }
     format!("Run \"{title}\" on {hosts} hosts?")
 }
 
 /// "Exit code 1".
 pub fn exit_code(code: u32) -> String {
+    if crate::language::russian_ui() {
+        return format!("Код выхода {code}");
+    }
     format!("Exit code {code}")
 }
 
 /// "4 of 6 succeeded".
 pub fn summary(succeeded: usize, total: usize) -> String {
+    if crate::language::russian_ui() {
+        return format!("Успешно: {succeeded} из {total}");
+    }
     format!("{succeeded} of {total} succeeded")
 }
 

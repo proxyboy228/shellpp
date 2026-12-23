@@ -500,6 +500,9 @@ impl AppState {
 
     /// The app's temporary folder (`tmp/`, emptied when the app exits;
     /// SFTP Open copies, storage-format 9); `None` without a profile.
+    pub(crate) fn diagnostic_dirs(&self) -> Option<AppDirs> {
+        self.dirs.clone()
+    }
     pub fn tmp_dir(&self) -> Option<std::path::PathBuf> {
         self.dirs.as_ref().map(|dirs| dirs.tmp.clone())
     }

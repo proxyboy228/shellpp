@@ -211,6 +211,39 @@ fn the_tab_starts_with_local_files_and_an_empty_panel(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn host_picker_follows_keyboard_selection_beyond_the_viewport(cx: &mut TestAppContext) {
+    let hosts = (0..16)
+        .map(|n| json!({"address": format!("host-{n}.example.com")}))
+        .collect::<Vec<_>>();
+    let ui = Ui::open(cx, &hosts);
+    ui.click(cx, "sftp-right-choose-host");
+    let entries = ui
+        .panel(cx, Side::Right)
+        .read_with(cx, |panel, cx| panel.picker_hosts(cx));
+    let row = |index: usize| format!("sftp-right-pick-{}", entries[index].0.record_id);
+    let press = |key: &str, cx: &mut TestAppContext| {
+        cx.update_window(ui.handle, |_, window, cx| {
+            window.render_frame(cx);
+            window.press(key, cx);
+        })
+        .unwrap();
+        ui.settle(cx);
+    };
+    assert!(ui.visible(cx, &row(0)));
+    assert!(!ui.visible(cx, &row(15)));
+    for _ in 0..4 {
+        press("pagedown", cx);
+    }
+    assert!(ui.visible(cx, &row(15)));
+    for _ in 0..4 {
+        press("pageup", cx);
+    }
+    assert!(ui.visible(cx, &row(0)));
+    press("escape", cx);
+    assert!(ui.visible(cx, "sftp-right-choose-host"));
+}
+
+#[gpui_kit::test]
 fn a_local_panel_sorts_filters_and_navigates(cx: &mut TestAppContext) {
     let ui = Ui::open(cx, &[]);
     let dir = folder();
@@ -262,6 +295,7 @@ fn a_local_panel_sorts_filters_and_navigates(cx: &mut TestAppContext) {
         .panel(cx, Side::Left)
         .read_with(cx, |panel, _| panel.path().to_owned());
     assert!(path.ends_with("docs"), "{path}");
+    ui.click(cx, "sftp-left-bookmark");
     ui.click(cx, "sftp-left-back");
     ui.until(cx, "back", |cx| ui.names(cx, Side::Left).len() == 4);
     ui.click(cx, "sftp-left-forward");
@@ -270,6 +304,15 @@ fn a_local_panel_sorts_filters_and_navigates(cx: &mut TestAppContext) {
     });
     ui.update_panel(cx, Side::Left, |panel, _, cx| panel.up(cx));
     ui.until(cx, "up", |cx| ui.names(cx, Side::Left).len() == 4);
+    ui.click(cx, "sftp-left-bookmark");
+    ui.until(cx, "bookmark", |cx| {
+        ui.names(cx, Side::Left) == ["inside.md"]
+    });
+    ui.click(cx, "sftp-left-bookmark");
+    ui.click(cx, "sftp-left-back");
+    ui.until(cx, "back after bookmark", |cx| {
+        ui.names(cx, Side::Left).len() == 4
+    });
 }
 
 #[gpui_kit::test]
@@ -349,17 +392,180 @@ fn the_file_list_works_from_the_keyboard(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn places_persist_locally_and_history_requires_opt_in(cx: &mut TestAppContext) {
+    let ui = Ui::open(cx, &[]);
+    let dir = folder();
+    let root = dir.path().to_string_lossy().to_string();
+    let docs = dir.path().join("docs").to_string_lossy().to_string();
+    ui.open_local(cx, Side::Left, dir.path());
+    ui.update_panel(cx, Side::Left, |p, w, cx| {
+        let places = p.places(cx);
+        assert!(places.recent.is_empty() && !places.remember && !places.restore);
+        p.toggle_pin(&root, Some("Project"), w, cx);
+        p.toggle_pin(&docs, Some("Docs"), w, cx);
+        p.set_sort(Column::Size, cx);
+        p.history_setting(true, true, false, w, cx);
+        p.go(&docs, cx);
+    });
+    ui.until(cx, "first recent folder", |cx| {
+        ui.names(cx, Side::Left) == ["inside.md"]
+    });
+    ui.open_local(cx, Side::Right, dir.path());
+    ui.update_panel(cx, Side::Right, |p, w, cx| {
+        let places = p.places(cx);
+        assert_eq!(places.pins, [docs.clone(), root.clone()]);
+        assert_eq!(places.labels[&docs], "Docs");
+        assert!(places.recent.contains(&docs));
+        assert_eq!(p.sort().column, Column::Size);
+        assert!(places.restore);
+        p.history_setting(false, false, false, w, cx);
+        p.toggle_pin(&root, None, w, cx);
+    });
+    ui.update_panel(cx, Side::Left, |p, _, cx| {
+        let places = p.places(cx);
+        assert!(!places.remember && !places.restore && places.recent.is_empty());
+        assert_eq!(places.pins, [docs]);
+    });
+}
+
+#[gpui_kit::test]
+fn linked_navigation_tracks_matching_folders_and_stops_on_manual_paths(cx: &mut TestAppContext) {
+    let ui = Ui::open(cx, &[]);
+    let a = folder();
+    let b = folder();
+    ui.open_local(cx, Side::Left, a.path());
+    ui.open_local(cx, Side::Right, b.path());
+    ui.update_panel(cx, Side::Left, |_, _, cx| {
+        cx.emit(super::panel::PanelEvent::Link(true))
+    });
+    ui.update_panel(cx, Side::Left, |p, _, cx| {
+        assert!(p.linked);
+        let docs = p.rows().iter().find(|e| e.name == "docs").unwrap().clone();
+        p.open_entry(&docs, cx);
+    });
+    ui.until(cx, "linked descent", |cx| {
+        ui.names(cx, Side::Right) == ["inside.md"]
+    });
+    ui.update_panel(cx, Side::Right, |p, _, cx| p.up(cx));
+    ui.until(cx, "linked up", |cx| {
+        ui.names(cx, Side::Left).contains(&"docs".to_owned())
+    });
+    ui.update_panel(cx, Side::Left, |p, _, cx| {
+        p.go(&a.path().join("docs").to_string_lossy(), cx)
+    });
+    ui.update_panel(cx, Side::Right, |p, _, _| {
+        assert!(!p.linked);
+        assert_eq!(Path::new(p.path()), b.path());
+    });
+}
+
+#[gpui_kit::test]
+fn area_selection_and_batch_preview_rename_only_selected_files(cx: &mut TestAppContext) {
+    use gpui::{
+        InputEvent as _, Modifiers, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent,
+    };
+    let ui = Ui::open(cx, &[]);
+    let dir = folder();
+    ui.open_local(cx, Side::Left, dir.path());
+    ui.update_panel(cx, Side::Left, |p, w, cx| p.select_area(w, cx));
+    assert!(ui.visible(cx, "sftp-left-area"));
+    cx.update_window(ui.handle, |_, window, cx| {
+        window.render_frame(cx);
+        let mut start = window.find("sftp-left-row-a2.log").bounds().center();
+        let mut end = window.find("sftp-left-row-a10.log").bounds().center();
+        start.x -= px(50.);
+        end.x += px(50.);
+        let modifiers = Modifiers::default();
+        window.dispatch_event(
+            MouseMoveEvent {
+                position: start,
+                pressed_button: None,
+                modifiers,
+            }
+            .to_platform_input(),
+            cx,
+        );
+        window.dispatch_event(
+            MouseDownEvent {
+                button: MouseButton::Left,
+                position: start,
+                modifiers,
+                click_count: 1,
+                first_mouse: false,
+            }
+            .to_platform_input(),
+            cx,
+        );
+        window.render_frame(cx);
+        window.dispatch_event(
+            MouseMoveEvent {
+                position: end,
+                pressed_button: Some(MouseButton::Left),
+                modifiers,
+            }
+            .to_platform_input(),
+            cx,
+        );
+        window.dispatch_event(
+            MouseUpEvent {
+                button: MouseButton::Left,
+                position: end,
+                modifiers,
+                click_count: 1,
+            }
+            .to_platform_input(),
+            cx,
+        );
+    })
+    .unwrap();
+    ui.settle(cx);
+    let panel = ui.panel(cx, Side::Left);
+    panel.read_with(cx, |p, _| {
+        assert!(!p.selecting);
+        assert!(p.is_selected("a2.log") && p.is_selected("a10.log"));
+        assert_eq!(p.selection().len(), 2);
+    });
+    cx.update_window(ui.handle, |_, w, cx| FilePanel::batch_dialog(&panel, w, cx))
+        .unwrap();
+    ui.settle(cx);
+    assert!(ui.visible(cx, "sftp-batch-preview"));
+    assert!(dir.path().join("a2.log").exists());
+    ui.click(cx, "sftp-batch-submit");
+    ui.until(cx, "batch rename", |cx| {
+        ui.names(cx, Side::Left).contains(&"2-a10.log".to_owned())
+    });
+    assert_eq!(std::fs::read(dir.path().join("1-a2.log")).unwrap(), b"xyz");
+    assert_eq!(std::fs::read(dir.path().join("2-a10.log")).unwrap(), b"x");
+    assert!(dir.path().join("b.txt").exists());
+}
+
+#[gpui_kit::test]
 fn new_folder_rename_and_delete_in_a_local_panel(cx: &mut TestAppContext) {
     let ui = Ui::open(cx, &[]);
     let dir = folder();
     ui.open_local(cx, Side::Left, dir.path());
     ui.update_panel(cx, Side::Left, |panel, window, cx| {
+        panel.new_file("empty.txt", window, cx);
+        panel.new_file("b.txt", window, cx);
         panel.new_folder("made", window, cx)
     });
     ui.until(cx, "the new folder", |cx| {
         ui.names(cx, Side::Left).contains(&"made".to_owned())
     });
     assert!(dir.path().join("made").is_dir());
+    ui.until(cx, "new file", |cx| {
+        ui.names(cx, Side::Left).contains(&"empty.txt".to_owned())
+    });
+    assert_eq!(
+        std::fs::metadata(dir.path().join("empty.txt"))
+            .unwrap()
+            .len(),
+        0
+    );
+    assert_eq!(
+        std::fs::read(dir.path().join("b.txt")).unwrap(),
+        b"0123456789"
+    );
     // A name with a separator is refused before anything happens.
     ui.update_panel(cx, Side::Left, |panel, window, cx| {
         panel.new_folder("a/b", window, cx)
@@ -626,4 +832,103 @@ fn names_are_shown_safely_and_programs_are_named() {
         assert!(!text.contains('\u{202e}'), "{text}");
         assert!(text.contains("<U+202E>"), "{text}");
     }
+}
+
+/// Optional end-to-end keyboard test against tests/openssh/start.sh.
+/// Only the isolated loopback fixture is used, with its fingerprint checked.
+#[gpui_kit::test]
+#[ignore = "requires an isolated OpenSSH fixture"]
+fn remote_editor_against_openssh(cx: &mut TestAppContext) {
+    use crate::sessions::{KeySources, ManagerOptions, PromptKind};
+    use shellpp_core::service::dto::RecordRef;
+    assert_eq!(std::env::var("SHELLPP_TEST").as_deref(), Ok("1"));
+    let file = std::env::var_os("SHELLPP_OPENSSH_SERVER_JSON").expect("isolated OpenSSH fixture");
+    let config: Value = serde_json::from_slice(&std::fs::read(file).unwrap()).unwrap();
+    assert_eq!(config["host"], "127.0.0.1");
+    assert!(
+        config["container"]
+            .as_str()
+            .is_some_and(|name| name.starts_with("shellpp-openssh-"))
+    );
+    let user = &config["users"]["password"];
+    let ui = Ui::open(cx, &[]);
+    let host = ui.state.update(cx, |state, cx| {
+        let data =
+            json!({"address":"127.0.0.1","ssh":{"port":config["port"],"username":user["name"]}});
+        let secret = secrecy::SecretString::from(user["password"].as_str().unwrap().to_owned());
+        state
+            .save_host_with_secrets(
+                None,
+                data.as_object().unwrap().clone(),
+                std::collections::BTreeMap::from([("ssh.password".into(), Some(secret))]),
+                None,
+                cx,
+            )
+            .unwrap()
+    });
+    assert!(cx.update(|cx| crate::sessions::ui::install(
+        &ui.state,
+        ManagerOptions::with_keys(KeySources::none()),
+        cx
+    )));
+    ui.update_panel(cx, Side::Right, |p, w, cx| {
+        p.connect(
+            RecordRef {
+                vault_id: host.vault_id,
+                record_id: host.record_id,
+            },
+            "test".into(),
+            w,
+            cx,
+        )
+    });
+    ui.until(cx, "host key", |cx| ui.visible(cx, "host-key-once"));
+    let panel = ui.panel(cx, Side::Right);
+    panel.read_with(cx, |p, _| {
+        let prompt = p.handle().unwrap().view().prompt.expect("host key");
+        let PromptKind::HostKeyUnknown { key } = prompt.kind else {
+            panic!("expected a host key")
+        };
+        assert_eq!(config["host_keys"][&key.key_type], key.fingerprint);
+    });
+    ui.click(cx, "host-key-once");
+    ui.until(cx, "remote home", |cx| {
+        panel.read_with(cx, |p, _| {
+            p.is_ready() && !p.path().is_empty() && *p.load() == super::panel::Load::Idle
+        })
+    });
+    let name = format!("shellpp-{}.ini", uuid::Uuid::new_v4());
+    ui.update_panel(cx, Side::Right, |p, w, cx| p.new_file(&name, w, cx));
+    ui.until(cx, "empty remote file", |cx| {
+        ui.names(cx, Side::Right).contains(&name)
+    });
+    ui.click(cx, &format!("sftp-right-row-{name}"));
+    cx.update_window(ui.handle, |_, w, cx| w.press("f4", cx))
+        .unwrap();
+    ui.until(cx, "remote editor loaded", |cx| {
+        ui.visible(cx, "sftp-editor-save")
+    });
+    let text = "key=42";
+    cx.update_window(ui.handle, |_, w, cx| w.input(text, cx))
+        .unwrap();
+    ui.settle(cx);
+    cx.update_window(ui.handle, |_, w, cx| w.press("ctrl-s", cx))
+        .unwrap();
+    ui.settle(cx);
+    assert!(ui.visible(cx, "sftp-review"));
+    assert!(panel.read_with(cx, |p, _| {
+        p.rows().iter().any(|e| e.name == name && e.size == 0)
+    }));
+    ui.click(cx, "sftp-editor-save");
+    ui.until(cx, "saved remote file", |cx| {
+        panel.read_with(cx, |p, _| {
+            p.rows()
+                .iter()
+                .any(|e| e.name == name && e.size == text.len() as u64)
+        })
+    });
+    ui.click(cx, "sftp-editor-close");
+    assert!(!ui.visible(cx, "sftp-editor"));
+    ui.update_panel(cx, Side::Right, |p, _, cx| p.close(cx));
+    cx.update(crate::sessions::ui::shutdown);
 }

@@ -54,6 +54,9 @@ pub const CANCEL: &str = "Cancel";
 
 /// "3 lines match".
 pub fn matching_lines(count: usize) -> String {
+    if crate::language::russian_ui() {
+        return format!("Найдено строк: {count}");
+    }
     match count {
         1 => "1 line matches".to_owned(),
         n => format!("{n} lines match"),
@@ -66,6 +69,12 @@ pub const END_UNKNOWN: &str = "Unknown: the app stopped during the session";
 
 /// "Exit code 2".
 pub fn end_exit(code: Option<u32>) -> String {
+    if crate::language::russian_ui() {
+        return match code {
+            Some(code) => format!("Код выхода {code}"),
+            None => "Завершено с ошибкой".into(),
+        };
+    }
     match code {
         Some(code) => format!("Exit code {code}"),
         None => "Ended with an error".to_owned(),

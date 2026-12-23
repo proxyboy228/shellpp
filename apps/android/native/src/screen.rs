@@ -12,20 +12,27 @@
 //!   only the terminal's own snapshots take it, D223, D224);
 //!   then u32 colors `0x00RRGGBB`: background, foreground, cursor, cursor
 //!   text, the selection (`0xAARRGGBB`), and the scroll offset u32, the
-//!   number of rows of the scrollback above u32, 0 u32;
+//!   number of rows of the scrollback above u32, lock wait in nanoseconds u32;
 //! - `rows` bytes: 1 when that row continues on the next (the line wraps);
-//! - `rows × cols` cells of 14 bytes: the character u32 (a code point, 0 for
-//!   an empty cell), foreground u32, background u32, flags u16
-//!   ([`FLAG_BOLD`] and the others);
+//! - if MODE_PLAIN_ASCII is set, the next two items (planes and combining
+//!   table) are replaced by rows × cols printable ASCII bytes, spaces for
+//!   blanks, then rows × u16 text widths excluding trailing spaces;
+//! - four contiguous arrays, each with `rows × cols` entries in row-major
+//!   order: code points u32 (0 for an empty cell), foregrounds u32,
+//!   backgrounds u32, flags u16 ([`FLAG_BOLD`] and the others). No padding
+//!   between arrays. This lets Screen.parse copy each array in bulk;
 //! - the combining marks and emoji sequences: a count u32, then per entry
 //!   column u16, row u16, length u16 and that many bytes of UTF-8: the
-//!   cell's whole text.
+//!   cell's whole text;
+//! - time spent in the Rust snapshot including lock wait, nanoseconds u32;
+//! - number of evicted buffer lines u64, read while holding the same lock.
 
 use alacritty_terminal::grid::Dimensions as _;
 use alacritty_terminal::term::TermMode;
 use alacritty_terminal::term::cell::Flags;
 use alacritty_terminal::vte::ansi::{CursorShape, Rgb};
 use shellpp_terminal::TerminalHandle;
+use shellpp_terminal::journal::Buffer as _;
 
 use crate::input::{Cell, Modes};
 
@@ -37,6 +44,7 @@ pub const MODE_MOUSE: u8 = 2;
 pub const MODE_SGR_MOUSE: u8 = 4;
 pub const MODE_BRACKETED_PASTE: u8 = 8;
 pub const MODE_ALT_SCREEN: u8 = 16;
+pub const MODE_PLAIN_ASCII: u8 = 32;
 
 pub const FLAG_BOLD: u16 = 1;
 pub const FLAG_ITALIC: u16 = 2;
@@ -126,18 +134,22 @@ pub fn cursor_and_wraps(handle: &TerminalHandle) -> Option<(Cell, u16, Vec<bool>
 /// Writes the snapshot of the visible screen; `take_bell`: the terminal
 /// view's own snapshot, which takes the bell (a preview's leaves it).
 pub fn snapshot(handle: &TerminalHandle, take_bell: bool) -> Vec<u8> {
+    let entered = std::time::Instant::now();
     let palette = handle.outbox().palette();
+    let started = std::time::Instant::now();
     let term = handle.term().lock();
+    let wait = u32::try_from(started.elapsed().as_nanos()).unwrap_or(u32::MAX);
     let cols = term.columns();
     let rows = term.screen_lines();
-    let history = term.history_size();
+    // The compressed journal and the live grid share one coordinate system.
+    let (history, offset) = handle.with_lines(&term, |lines| (lines.above(), lines.view_offset()));
+    let evicted = handle.evicted_lines() as u64;
     let content = term.renderable_content();
-    let offset = content.display_offset;
     let mode = content.mode;
     let colors = content.colors;
     let cursor = content.cursor;
 
-    let mut out = Vec::with_capacity(HEADER_BYTES + rows + rows * cols * CELL_BYTES + 4);
+    let mut out = Vec::with_capacity(HEADER_BYTES + rows + rows * cols * CELL_BYTES + 16);
     let u16_of = |value: usize| u16::try_from(value).unwrap_or(u16::MAX);
     let cursor_row = cursor.point.line.0 + offset as i32;
     let cursor_visible = mode.contains(TermMode::SHOW_CURSOR)
@@ -167,70 +179,149 @@ pub fn snapshot(handle: &TerminalHandle, take_bell: bool) -> Vec<u8> {
         (u32::from(selection.alpha) << 24) | rgb(selection.rgb),
         u32::try_from(offset).unwrap_or(u32::MAX),
         u32::try_from(history).unwrap_or(u32::MAX),
-        0,
+        wait,
     ] {
         out.extend_from_slice(&color.to_le_bytes());
     }
 
     let wraps_at = out.len();
     out.resize(wraps_at + rows, 0);
-    let cells_at = out.len();
-    out.resize(cells_at + rows * cols * CELL_BYTES, 0);
+    let count = rows * cols;
+    let chars_at = out.len();
+    let fg_at = chars_at + count * 4;
+    let bg_at = fg_at + count * 4;
+    let flags_at = bg_at + count * 4;
+    out.resize(chars_at + count * CELL_BYTES, 0);
     let mut combined: Vec<(u16, u16, String)> = Vec::new();
-    for indexed in content.display_iter {
-        let row = indexed.point.line.0 + offset as i32;
-        let (Ok(row), col) = (usize::try_from(row), indexed.point.column.0) else {
-            continue;
-        };
-        if row >= rows || col >= cols {
-            continue;
-        }
-        let cell = indexed.cell;
-        if col + 1 == cols && cell.flags.contains(Flags::WRAPLINE) {
-            out[wraps_at + row] = 1;
-        }
-        let (fg, bg) = palette.cell_colors(cell.fg, cell.bg, cell.flags, true, colors);
-        let mut flags = 0u16;
-        for (flag, bit) in [
-            (Flags::BOLD, FLAG_BOLD),
-            (Flags::ITALIC, FLAG_ITALIC),
-            (Flags::ALL_UNDERLINES, FLAG_UNDERLINE),
-            (Flags::STRIKEOUT, FLAG_STRIKEOUT),
-            (Flags::WIDE_CHAR, FLAG_WIDE),
-            (Flags::WIDE_CHAR_SPACER, FLAG_WIDE_SPACER),
-        ] {
-            if cell.flags.intersects(flag) {
-                flags |= bit;
+    // A row of plain output resolves its palette once. Local to this
+    // snapshot because both palette and dynamic terminal colors can change.
+    let mut previous = None;
+    let mut plain = true;
+    handle.with_lines(&term, |lines| {
+        let top = lines.view_top();
+        for row in 0..rows {
+            let line = lines.row(top + row);
+            for col in 0..cols {
+                let cell = &line[alacritty_terminal::index::Column(col)];
+                if col + 1 == cols && cell.flags.contains(Flags::WRAPLINE) {
+                    out[wraps_at + row] = 1;
+                }
+                let style = (cell.fg, cell.bg, cell.flags);
+                let (fg, bg) = match previous {
+                    Some((last, pair)) if last == style => pair,
+                    _ => {
+                        let pair = palette.cell_colors(cell.fg, cell.bg, cell.flags, true, colors);
+                        previous = Some((style, pair));
+                        pair
+                    }
+                };
+                let mut flags = 0u16;
+                for (flag, bit) in [
+                    (Flags::BOLD, FLAG_BOLD),
+                    (Flags::ITALIC, FLAG_ITALIC),
+                    (Flags::ALL_UNDERLINES, FLAG_UNDERLINE),
+                    (Flags::STRIKEOUT, FLAG_STRIKEOUT),
+                    (Flags::WIDE_CHAR, FLAG_WIDE),
+                    (Flags::WIDE_CHAR_SPACER, FLAG_WIDE_SPACER),
+                ] {
+                    if cell.flags.intersects(flag) {
+                        flags |= bit;
+                    }
+                }
+                // Concealed text must not reach JNI, accessibility, copy or previews.
+                let hidden = cell.flags.contains(Flags::HIDDEN);
+                if !hidden && let Some(marks) = cell.zerowidth() {
+                    flags |= FLAG_COMBINED;
+                    let mut text = String::from(cell.c);
+                    text.extend(marks.iter());
+                    combined.push((u16_of(col), u16_of(row), text));
+                }
+                let c = if hidden || cell.flags.contains(Flags::WIDE_CHAR_SPACER) || cell.c == ' ' {
+                    0
+                } else {
+                    u32::from(cell.c)
+                };
+                let i = row * cols + col;
+                let bg = bg.unwrap_or(palette.background());
+                // Compare resolved colors, including dynamic palette changes.
+                // The compact form omits all four planes and combining marks.
+                plain &= flags == 0
+                    && (c == 0 || (33..=126).contains(&c))
+                    && fg == palette.foreground()
+                    && bg == palette.background();
+                out[chars_at + i * 4..][..4].copy_from_slice(&c.to_le_bytes());
+                out[fg_at + i * 4..][..4].copy_from_slice(&rgb(fg).to_le_bytes());
+                out[bg_at + i * 4..][..4].copy_from_slice(&rgb(bg).to_le_bytes());
+                out[flags_at + i * 2..][..2].copy_from_slice(&flags.to_le_bytes());
             }
         }
-        if let Some(marks) = cell.zerowidth() {
-            flags |= FLAG_COMBINED;
-            let mut text = String::from(cell.c);
-            text.extend(marks.iter());
-            combined.push((u16_of(col), u16_of(row), text));
+    });
+    drop(term);
+    if plain {
+        out[10] |= MODE_PLAIN_ASCII;
+        // Pack in place after releasing the model. The destination never
+        // passes the source, including for the first cell.
+        for i in 0..count {
+            out[chars_at + i] = out[chars_at + 4 * i].max(b' ');
         }
-        let c = if cell.flags.contains(Flags::WIDE_CHAR_SPACER) || cell.c == ' ' {
-            0
-        } else {
-            u32::from(cell.c)
-        };
-        let at = cells_at + (row * cols + col) * CELL_BYTES;
-        out[at..at + 4].copy_from_slice(&c.to_le_bytes());
-        out[at + 4..at + 8].copy_from_slice(&rgb(fg).to_le_bytes());
-        out[at + 8..at + 12]
-            .copy_from_slice(&rgb(bg.unwrap_or(palette.background())).to_le_bytes());
-        out[at + 12..at + 14].copy_from_slice(&flags.to_le_bytes());
+        out.truncate(chars_at + count);
+        for row in 0..rows {
+            let start = chars_at + row * cols;
+            let width = out[start..start + cols].trim_ascii_end().len();
+            out.extend_from_slice(&u16_of(width).to_le_bytes());
+        }
+    } else {
+        out.extend_from_slice(&u32::try_from(combined.len()).unwrap_or(0).to_le_bytes());
+        for (col, row, text) in combined {
+            let bytes = text.as_bytes();
+            let length = u16::try_from(bytes.len()).unwrap_or(0);
+            out.extend_from_slice(&col.to_le_bytes());
+            out.extend_from_slice(&row.to_le_bytes());
+            out.extend_from_slice(&length.to_le_bytes());
+            out.extend_from_slice(&bytes[..usize::from(length)]);
+        }
     }
-    out.extend_from_slice(&u32::try_from(combined.len()).unwrap_or(0).to_le_bytes());
-    for (col, row, text) in combined {
-        let bytes = text.as_bytes();
-        let length = u16::try_from(bytes.len()).unwrap_or(0);
-        out.extend_from_slice(&col.to_le_bytes());
-        out.extend_from_slice(&row.to_le_bytes());
-        out.extend_from_slice(&length.to_le_bytes());
-        out.extend_from_slice(&bytes[..usize::from(length)]);
-    }
+    let elapsed = u32::try_from(entered.elapsed().as_nanos()).unwrap_or(u32::MAX);
+    out.extend_from_slice(&elapsed.to_le_bytes());
+    out.extend_from_slice(&evicted.to_le_bytes());
     out
+}
+
+/// A single literal result in buffer coordinates. No output text crosses JNI.
+/// Starting at -1 selects the last result, giving the most recent output first.
+pub fn search(handle: &TerminalHandle, query: &str, index: i32) -> Vec<i64> {
+    use shellpp_terminal::search::{self, SearchState};
+
+    if query.is_empty() || query.len() > 1024 {
+        return Vec::new();
+    }
+    let pattern = format!("literal:{query}");
+    let term = handle.term().lock();
+    handle.with_lines(&term, |lines| {
+        let matches = search::find(lines, &pattern, search::MAX_MATCHES);
+        let count = matches.list.len();
+        if count == 0 {
+            return Vec::new();
+        }
+        let selected = index.rem_euclid(count as i32) as usize;
+        let found = matches.list[selected];
+        let offset = SearchState::offset_showing(lines, 0, found);
+        vec![
+            count as i64,
+            selected as i64,
+            i64::from(matches.truncated),
+            offset as i64 - lines.view_offset() as i64,
+            lines.above() as i64,
+            term.columns() as i64,
+            found.start.line as i64,
+            found.start.column as i64,
+            found.end.line as i64,
+            found.end.column as i64,
+            handle.evicted_lines() as i64,
+            term.screen_lines() as i64,
+            i64::from(term.mode().contains(TermMode::ALT_SCREEN)),
+        ]
+    })
 }
 
 #[cfg(test)]
@@ -241,11 +332,18 @@ mod tests {
     use super::*;
 
     fn terminal(cols: u16, rows: u16) -> (TerminalHandle, async_channel::Receiver<()>) {
+        with_scrollback(cols, rows, 100)
+    }
+    fn with_scrollback(
+        cols: u16,
+        rows: u16,
+        scrollback: usize,
+    ) -> (TerminalHandle, async_channel::Receiver<()>) {
         let (wake, woken) = async_channel::bounded(1);
         let handle = TerminalHandle::spawn(
             ModelOptions {
                 size: TerminalSize::cells(cols, rows),
-                scrollback: 100,
+                scrollback,
                 cursor_shape: CursorShape::Block,
             },
             crate::theme::palette(true),
@@ -262,8 +360,125 @@ mod tests {
         u32::from_le_bytes([bytes[at], bytes[at + 1], bytes[at + 2], bytes[at + 3]])
     }
 
-    fn cell_at(rows: usize, cols: usize, col: usize, row: usize) -> usize {
-        HEADER_BYTES + rows + (row * cols + col) * CELL_BYTES
+    fn char_at(rows: usize, cols: usize, col: usize, row: usize) -> usize {
+        HEADER_BYTES + rows + (row * cols + col) * 4
+    }
+
+    fn flags_at(rows: usize, cols: usize, col: usize, row: usize) -> usize {
+        HEADER_BYTES + rows + rows * cols * 12 + (row * cols + col) * 2
+    }
+
+    #[test]
+    fn search_wraps_around_and_does_not_scroll_or_read_concealed_text() {
+        let (handle, _woken) = terminal(10, 4);
+        handle
+            .feed_blocking(b"0123456789XY\r\n\x1b[8msecret\x1b[0m\r\nxy\r\na\r\nb\r\nc\r\nd")
+            .unwrap();
+        handle.flush_blocking();
+        assert!(search(&handle, "secret", 0).is_empty());
+        assert!(search(&handle, "re:.*", 0).is_empty());
+        assert!(search(&handle, "", 0).is_empty());
+        let first = search(&handle, "xy", 2);
+        assert_eq!(&first[..3], &[2, 0, 0]);
+        assert!(first[3] > 0);
+        assert_eq!(&first[6..10], &[1, 0, 1, 1]);
+        assert_eq!(search(&handle, "XY", -1)[1], 1);
+        assert_eq!(&search(&handle, "89xy", 0)[6..10], &[0, 8, 1, 1]);
+        assert_eq!(handle.view_offset(), 0);
+    }
+
+    #[test]
+    fn search_origin_tracks_evictions_even_when_history_stays_full() {
+        let (handle, _woken) = terminal(10, 4);
+        handle.feed_blocking(&b"row\r\n".repeat(106)).unwrap();
+        handle.feed_blocking(b"anchor\r\n").unwrap();
+        handle.flush_blocking();
+        let before = search(&handle, "anchor", 0);
+        handle.feed_blocking(&b"row\r\n".repeat(5)).unwrap();
+        handle.flush_blocking();
+        let after = search(&handle, "anchor", 0);
+        assert_eq!(before[4], after[4]);
+        assert_eq!(before[6] + before[10], after[6] + after[10]);
+        assert_eq!(before[10] + 5, after[10]);
+        let frame = snapshot(&handle, true);
+        let origin = i64::from_le_bytes(frame[frame.len() - 8..].try_into().unwrap());
+        assert_eq!(after[10], origin);
+    }
+
+    #[test]
+    fn search_and_snapshot_share_the_compacted_journal() {
+        let (handle, _woken) = with_scrollback(10, 4, 2000);
+        handle.feed_blocking(&b"row\r\n".repeat(1400)).unwrap();
+        handle.feed_blocking(b"anchor\r\n").unwrap();
+        handle.feed_blocking(&b"row\r\n".repeat(1300)).unwrap();
+        handle.flush_blocking();
+        let found = search(&handle, "anchor", 0);
+        assert!(found[3] > 500);
+        handle.scroll(alacritty_terminal::grid::Scroll::Delta(found[3] as i32));
+        let frame = snapshot(&handle, true);
+        assert_eq!(i64::from(u32_at(&frame, 36)), found[4]);
+        let top = found[4] - i64::from(u32_at(&frame, 32));
+        let row = usize::try_from(found[6] - top).unwrap();
+        assert!(row < 4);
+        assert_ne!(frame[10] & MODE_PLAIN_ASCII, 0);
+        let start = HEADER_BYTES + 4 + row * 10;
+        assert_eq!(&frame[start..start + 10], b"anchor    ");
+        assert_eq!(u16_at(&frame, HEADER_BYTES + 4 + 40 + row * 2), 6);
+        assert_eq!(search(&handle, "anchor", 0)[3], 0);
+    }
+
+    #[test]
+    fn compact_screen_preserves_wrapped_spaces_cursor_and_widths() {
+        let (handle, _woken) = terminal(5, 3);
+        handle.feed_blocking(b"!a ~ 8").unwrap();
+        handle.flush_blocking();
+        let frame = snapshot(&handle, true);
+        assert_ne!(frame[10] & MODE_PLAIN_ASCII, 0);
+        assert_eq!((u16_at(&frame, 4), u16_at(&frame, 6)), (1, 1));
+        assert_eq!(&frame[HEADER_BYTES..HEADER_BYTES + 3], [1, 0, 0]);
+        let start = HEADER_BYTES + 3;
+        assert_eq!(&frame[start..start + 15], b"!a ~ 8         ");
+        assert_eq!(&frame[start + 15..start + 21], [4, 0, 1, 0, 0, 0]);
+        assert_eq!(frame.len(), start + 21 + 12);
+    }
+
+    #[test]
+    fn rich_cells_keep_full_planes_even_on_an_otherwise_plain_screen() {
+        for sample in [
+            "\x1b[31mred",
+            "\x1b[44m ",
+            "\x1b[4m ",
+            "\x1b[1mb",
+            "e\u{301}",
+            "漢",
+            "👩\u{200d}💻",
+        ] {
+            let (handle, _woken) = terminal(12, 3);
+            handle.feed_blocking(b"plain\r\n").unwrap();
+            handle.feed_blocking(sample.as_bytes()).unwrap();
+            handle.flush_blocking();
+            let frame = snapshot(&handle, true);
+            assert_eq!(frame[10] & MODE_PLAIN_ASCII, 0, "{sample:?}");
+            assert_eq!(u32_at(&frame, char_at(3, 12, 0, 0)), u32::from('p'));
+        }
+    }
+
+    #[test]
+    fn concealed_cells_and_combining_marks_never_cross_the_snapshot_boundary() {
+        let (handle, _woken) = terminal(10, 4);
+        handle
+            .feed_blocking("\x1b[8ma\u{301}b\x1b[0mc".as_bytes())
+            .unwrap();
+        handle.flush_blocking();
+        for preview in [false, true] {
+            let frame = snapshot(&handle, preview);
+            assert_eq!(u32_at(&frame, char_at(4, 10, 0, 0)), 0);
+            assert_eq!(u16_at(&frame, flags_at(4, 10, 0, 0)) & FLAG_COMBINED, 0);
+            assert_eq!(u32_at(&frame, char_at(4, 10, 1, 0)), 0);
+            assert_eq!(u32_at(&frame, char_at(4, 10, 2, 0)), u32::from('c'));
+            let table = HEADER_BYTES + 4 + 4 * 10 * CELL_BYTES;
+            assert_eq!(u32_at(&frame, table), 0);
+        }
     }
 
     /// Byte 11: the bell once, for the view's snapshot only (D223, D224).
@@ -288,23 +503,23 @@ mod tests {
         let bytes = snapshot(&handle, true);
         assert_eq!(u16_at(&bytes, 0), 10);
         assert_eq!(u16_at(&bytes, 2), 4);
-        // The cursor after "é" on row 2.
+        // The cursor after "é" on row 3.
         assert_eq!((u16_at(&bytes, 4), u16_at(&bytes, 6)), (1, 3));
         assert_eq!(bytes[8], 1);
         let palette = crate::theme::palette(true);
-        let a = cell_at(4, 10, 0, 0);
+        let a = char_at(4, 10, 0, 0);
         assert_eq!(u32_at(&bytes, a), u32::from('a'));
         // Bold red is drawn bright red (the theme's bold-is-bright rule).
-        assert_eq!(u32_at(&bytes, a + 4), rgb(palette.indexed(9)));
-        assert_eq!(u32_at(&bytes, a + 8), rgb(palette.background()));
-        assert_eq!(u16_at(&bytes, a + 12) & FLAG_BOLD, FLAG_BOLD);
+        assert_eq!(u32_at(&bytes, a + 4 * 40), rgb(palette.indexed(9)));
+        assert_eq!(u32_at(&bytes, a + 8 * 40), rgb(palette.background()));
+        assert_eq!(u16_at(&bytes, flags_at(4, 10, 0, 0)) & FLAG_BOLD, FLAG_BOLD);
         // Row 1 wraps onto row 2.
         assert_eq!(&bytes[HEADER_BYTES..HEADER_BYTES + 4], [0, 1, 0, 0]);
-        let x = cell_at(4, 10, 0, 2);
+        let x = char_at(4, 10, 0, 2);
         assert_eq!(u32_at(&bytes, x), u32::from('x'));
         // "é" as e plus a combining acute accent.
-        let e = cell_at(4, 10, 0, 3);
-        assert_eq!(u16_at(&bytes, e + 12) & FLAG_COMBINED, FLAG_COMBINED);
+        let e = flags_at(4, 10, 0, 3);
+        assert_eq!(u16_at(&bytes, e) & FLAG_COMBINED, FLAG_COMBINED);
         let table = HEADER_BYTES + 4 + 4 * 10 * CELL_BYTES;
         assert_eq!(u32_at(&bytes, table), 1);
         assert_eq!(
@@ -340,7 +555,10 @@ mod tests {
             }
         );
         let bytes = snapshot(&handle, true);
-        assert_eq!(bytes[10], MODE_APP_CURSOR | MODE_MOUSE | MODE_SGR_MOUSE);
+        assert_eq!(
+            bytes[10],
+            MODE_APP_CURSOR | MODE_MOUSE | MODE_SGR_MOUSE | MODE_PLAIN_ASCII
+        );
         handle
             .feed_blocking(b"\x1b[?1006l\x1b[?1005h\x1b[?1049h")
             .unwrap();

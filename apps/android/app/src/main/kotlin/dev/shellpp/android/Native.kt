@@ -92,6 +92,8 @@ object Native {
     @JvmStatic external fun awaitWake(session: Long): Boolean
     @JvmStatic external fun wake(session: Long)
     @JvmStatic external fun resize(session: Long, cols: Int, rows: Int)
+    @JvmStatic external fun search(session: Long, query: String, index: Int): String
+
     @JvmStatic external fun scroll(session: Long, lines: Int)
     @JvmStatic external fun close(session: Long)
 

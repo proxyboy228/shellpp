@@ -129,13 +129,27 @@ fn exit_end(info: Option<ExitInfo>) -> TermEnd {
     }
 }
 
+/// Only consume bytes already queued. Waiting for the next chunk would
+/// delay single-key echoes and make a cancelled read lose its first chunk.
+/// Bound the work per turn so input and window resizes can make progress.
+fn ready_output(mut data: Vec<u8>, output: &mut mpsc::Receiver<Vec<u8>>) -> TermEvent {
+    for _ in 1..16 {
+        if data.len() >= 16 * 1024 {
+            break;
+        }
+        let Ok(next) = output.try_recv() else { break };
+        data.extend_from_slice(&next);
+    }
+    TermEvent::Data(data)
+}
+
 impl TermEvents for LocalEvents {
     fn next(&mut self) -> BoxFuture<'_, TermEvent> {
         Box::pin(async move {
             loop {
                 if let Some(end) = self.exited.clone() {
                     return match tokio::time::timeout(DRAIN_AFTER_EXIT, self.output.recv()).await {
-                        Ok(Some(chunk)) => TermEvent::Data(chunk),
+                        Ok(Some(chunk)) => ready_output(chunk, &mut self.output),
                         Ok(None) | Err(_) => TermEvent::End(end),
                     };
                 }
@@ -148,7 +162,7 @@ impl TermEvents for LocalEvents {
                     info = exit => Got::Exit(info.ok()),
                 };
                 match got {
-                    Got::Chunk(Some(chunk)) => return TermEvent::Data(chunk),
+                    Got::Chunk(Some(chunk)) => return ready_output(chunk, &mut self.output),
                     Got::Chunk(None) => {
                         let info = match self.exit.take() {
                             Some(exit) => exit.await.ok(),
@@ -358,6 +372,26 @@ pub(crate) async fn run(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn ready_output_preserves_order_and_never_waits_for_an_echo() {
+        let (tx, mut rx) = mpsc::channel(32);
+        assert_eq!(ready_output(vec![42], &mut rx), TermEvent::Data(vec![42]));
+        for byte in 1..=20 {
+            tx.try_send(vec![byte]).unwrap();
+        }
+        assert_eq!(
+            ready_output(vec![0], &mut rx),
+            TermEvent::Data((0..16).collect())
+        );
+        drop(tx);
+        let first = rx.try_recv().unwrap();
+        assert_eq!(
+            ready_output(first, &mut rx),
+            TermEvent::Data((16..=20).collect())
+        );
+        assert!(rx.is_closed());
+    }
 
     #[test]
     fn only_a_closed_pty_ends_the_input() {

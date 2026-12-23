@@ -153,7 +153,7 @@ impl TrustPanel {
                         // server shows the pinned certificate again).
                         if let Ok(ServerCheck::Certificate { problem, .. }) = &current {
                             panel.problem = problem.clone();
-                            panel.error = Some(strings::TRUST_NOT_KEPT);
+                            panel.error = Some(crate::language::label(strings::TRUST_NOT_KEPT));
                             cx.notify();
                             return;
                         }
@@ -176,7 +176,8 @@ impl TrustPanel {
                             // has the same name and a signature that does
                             // not verify): back to the choice.
                             TlsProblem::UnknownIssuer(_) | TlsProblem::Other(_) => {
-                                panel.error = Some(strings::TRUST_CA_NOT_ISSUER);
+                                panel.error =
+                                    Some(crate::language::label(strings::TRUST_CA_NOT_ISSUER));
                             }
                             // Another name or out of its dates: refused with
                             // the reason.
@@ -194,7 +195,7 @@ impl TrustPanel {
         tracing::info!(code = error.code(), "certificate trust not kept");
         self.error = Some(match error {
             CoreError::Sync(shellpp_core::sync::HttpError::Refused("not_a_certificate")) => {
-                strings::TRUST_CA_INVALID
+                crate::language::label(strings::TRUST_CA_INVALID)
             }
             other => super::error_text(other),
         });
@@ -236,7 +237,10 @@ impl TrustPanel {
         self.ca = shellpp_core::sync::tls::ca_der_from_file(bytes).and_then(|der| {
             shellpp_core::sync::tls::cert_info(&der).map(|info| CaCandidate { der, info })
         });
-        self.error = self.ca.is_none().then_some(strings::TRUST_CA_INVALID);
+        self.error = self
+            .ca
+            .is_none()
+            .then_some(crate::language::label(strings::TRUST_CA_INVALID));
         cx.notify();
     }
 
@@ -288,7 +292,7 @@ impl TrustPanel {
             let back = handle.clone();
             return vec![
                 ControlButton::new("sync-ca-back", ControlKind::Neutral)
-                    .label(strings::BACK)
+                    .label(crate::language::label(strings::BACK))
                     .disabled(busy)
                     .on_click(move |_, _, cx| {
                         let _ = back.update(cx, |panel, cx| {
@@ -300,7 +304,7 @@ impl TrustPanel {
                     .into_any_element(),
                 button(
                     "sync-ca-add",
-                    strings::TRUST_CA_ADD,
+                    crate::language::label(strings::TRUST_CA_ADD),
                     ControlKind::Accent,
                     TrustPanel::add_ca,
                 ),
@@ -310,13 +314,13 @@ impl TrustPanel {
             TlsProblem::UnknownIssuer(_) => vec![
                 button(
                     "sync-ca-browse",
-                    strings::TRUST_CA_BROWSE,
+                    crate::language::label(strings::TRUST_CA_BROWSE),
                     ControlKind::Neutral,
                     TrustPanel::browse_ca,
                 ),
                 button(
                     "sync-pin",
-                    strings::TRUST_PIN,
+                    crate::language::label(strings::TRUST_PIN),
                     ControlKind::Accent,
                     TrustPanel::pin,
                 ),
@@ -326,14 +330,14 @@ impl TrustPanel {
                 if *system_trusts {
                     list.push(button(
                         "sync-use-system",
-                        strings::TRUST_USE_SYSTEM,
+                        crate::language::label(strings::TRUST_USE_SYSTEM),
                         ControlKind::Neutral,
                         TrustPanel::use_system,
                     ));
                 }
                 list.push(button(
                     "sync-pin-new",
-                    strings::TRUST_PIN_NEW,
+                    crate::language::label(strings::TRUST_PIN_NEW),
                     ControlKind::Accent,
                     TrustPanel::pin,
                 ));
@@ -357,20 +361,24 @@ impl TrustPanel {
         };
         v_flex()
             .gap(metrics::SPACE_3)
-            .child(row(strings::TRUST_SERVER, self.origin.clone(), cx))
+            .child(row(
+                crate::language::label(strings::TRUST_SERVER),
+                self.origin.clone(),
+                cx,
+            ))
             // Text from the server: control and bidi characters shown.
             .child(row(
-                strings::TRUST_SUBJECT,
+                crate::language::label(strings::TRUST_SUBJECT),
                 crate::sftp::display_name(&info.subject),
                 cx,
             ))
             .child(row(
-                strings::TRUST_ISSUER,
+                crate::language::label(strings::TRUST_ISSUER),
                 crate::sftp::display_name(&info.issuer),
                 cx,
             ))
             .child(row(
-                strings::TRUST_VALID,
+                crate::language::label(strings::TRUST_VALID),
                 format!("{} – {}", when(&info.not_before), when(&info.not_after)),
                 cx,
             ))
@@ -410,12 +418,18 @@ impl Render for TrustPanel {
                     .id("sync-ca-confirm")
                     .test_support()
                     .gap(metrics::SPACE_3)
-                    .child(label(strings::TRUST_CA_TITLE, cx))
-                    .child(widgets::caption(strings::TRUST_CA_TEXT, cx))
+                    .child(label(crate::language::label(strings::TRUST_CA_TITLE), cx))
+                    .child(widgets::caption(
+                        crate::language::label(strings::TRUST_CA_TEXT),
+                        cx,
+                    ))
                     .child(
                         v_flex()
                             .gap(metrics::SPACE_1)
-                            .child(widgets::caption(strings::TRUST_SUBJECT, cx))
+                            .child(widgets::caption(
+                                crate::language::label(strings::TRUST_SUBJECT),
+                                cx,
+                            ))
                             .child(
                                 div()
                                     .id("sync-ca-subject")
@@ -427,7 +441,7 @@ impl Render for TrustPanel {
                     )
                     .child(fingerprint(
                         "sync-ca-fingerprint",
-                        strings::TRUST_FINGERPRINT,
+                        crate::language::label(strings::TRUST_FINGERPRINT),
                         &ca.info.sha256,
                         cx,
                     )),
@@ -435,11 +449,11 @@ impl Render for TrustPanel {
             return body.children(super::error_line(self.error, cx));
         }
         let text = match &self.problem {
-            TlsProblem::UnknownIssuer(_) => strings::TRUST_UNKNOWN,
-            TlsProblem::PinChanged { .. } => strings::TRUST_CHANGED,
-            TlsProblem::Expired(_) => strings::TRUST_REFUSED_EXPIRED,
-            TlsProblem::WrongName(_) => strings::TRUST_REFUSED_NAME,
-            TlsProblem::Other(_) => strings::TRUST_REFUSED_OTHER,
+            TlsProblem::UnknownIssuer(_) => crate::language::label(strings::TRUST_UNKNOWN),
+            TlsProblem::PinChanged { .. } => crate::language::label(strings::TRUST_CHANGED),
+            TlsProblem::Expired(_) => crate::language::label(strings::TRUST_REFUSED_EXPIRED),
+            TlsProblem::WrongName(_) => crate::language::label(strings::TRUST_REFUSED_NAME),
+            TlsProblem::Other(_) => crate::language::label(strings::TRUST_REFUSED_OTHER),
         };
         body = body.child(widgets::caption(text, cx));
         if self.previously_trusted && matches!(self.problem, TlsProblem::UnknownIssuer(_)) {
@@ -449,7 +463,7 @@ impl Render for TrustPanel {
                     .test_support()
                     .text_size(metrics::FONT_SIZE_CAPTION)
                     .text_color(cx.theme().warning)
-                    .child(strings::TRUST_WAS_TRUSTED),
+                    .child(crate::language::label(strings::TRUST_WAS_TRUSTED)),
             );
         }
         if let TlsProblem::Other(reason) = &self.problem {
@@ -481,13 +495,13 @@ impl Render for TrustPanel {
                         .gap(metrics::SPACE_3)
                         .child(fingerprint(
                             "sync-fingerprint-pinned",
-                            strings::TRUST_PINNED,
+                            crate::language::label(strings::TRUST_PINNED),
                             pinned,
                             cx,
                         ))
                         .child(fingerprint(
                             "sync-fingerprint",
-                            strings::TRUST_NEW,
+                            crate::language::label(strings::TRUST_NEW),
                             &new.sha256,
                             cx,
                         )),
@@ -503,21 +517,24 @@ impl Render for TrustPanel {
                         .text_size(metrics::FONT_SIZE_CAPTION)
                         .text_color(cx.theme().popover_foreground)
                         .child(if *system_trusts {
-                            strings::TRUST_SYSTEM_TRUSTS
+                            crate::language::label(strings::TRUST_SYSTEM_TRUSTS)
                         } else {
-                            strings::TRUST_SYSTEM_DISTRUSTS
+                            crate::language::label(strings::TRUST_SYSTEM_DISTRUSTS)
                         }),
                 )
                 .child(self.details(new, cx));
         } else if let Some(info) = self.presented() {
             body = body.child(self.details(info, cx)).child(fingerprint(
                 "sync-fingerprint",
-                strings::TRUST_FINGERPRINT,
+                crate::language::label(strings::TRUST_FINGERPRINT),
                 &info.sha256,
                 cx,
             ));
             if matches!(self.problem, TlsProblem::UnknownIssuer(_)) {
-                body = body.child(widgets::caption(strings::TRUST_OPENSSL, cx));
+                body = body.child(widgets::caption(
+                    crate::language::label(strings::TRUST_OPENSSL),
+                    cx,
+                ));
             }
         }
         body.children(super::error_line(self.error, cx))
@@ -554,9 +571,9 @@ pub fn open_trust(
             .child(
                 ControlButton::new("sync-trust-cancel", ControlKind::Neutral)
                     .label(if can_trust {
-                        strings::CANCEL
+                        crate::language::label(strings::CANCEL)
                     } else {
-                        strings::CLOSE
+                        crate::language::label(strings::CLOSE)
                     })
                     .disabled(busy)
                     .on_click(|_, window, cx| window.close_dialog(cx)),
@@ -570,9 +587,9 @@ pub fn open_trust(
             .rounded(metrics::RADIUS_OVERLAY)
             .close_button(false)
             .title(title(if changed {
-                strings::TRUST_CHANGED_TITLE
+                crate::language::label(strings::TRUST_CHANGED_TITLE)
             } else {
-                strings::TRUST_TITLE
+                crate::language::label(strings::TRUST_TITLE)
             }))
             .child(shown.clone())
             .footer(footer)
@@ -623,14 +640,18 @@ pub fn trust_row(state: &Entity<AppState>, origin: &str, cx: &App) -> Option<Any
     let core = state.read(cx).core()?;
     let trust = core.sync_server_trust_info(origin).ok()?;
     let (text, sha256) = match trust {
-        shellpp_core::service::ServerTrust::System => (strings::TRUST_ROW_SYSTEM.to_owned(), None),
-        shellpp_core::service::ServerTrust::Pinned { sha256 } => {
-            (strings::TRUST_ROW_PINNED.to_owned(), Some(sha256))
-        }
+        shellpp_core::service::ServerTrust::System => (
+            crate::language::label(strings::TRUST_ROW_SYSTEM).to_owned(),
+            None,
+        ),
+        shellpp_core::service::ServerTrust::Pinned { sha256 } => (
+            crate::language::label(strings::TRUST_ROW_PINNED).to_owned(),
+            Some(sha256),
+        ),
         shellpp_core::service::ServerTrust::Ca { name, sha256 } => (
             format!(
                 "{}: {}",
-                strings::TRUST_ROW_CA,
+                crate::language::label(strings::TRUST_ROW_CA),
                 crate::sftp::display_name(&name)
             ),
             Some(sha256),

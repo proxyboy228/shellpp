@@ -186,6 +186,8 @@ fn first_step(info: &TabInfo) -> ConnectStep {
 /// What the pane asks of its owner (the shell).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum SessionPaneEvent {
+    BackgroundOutput,
+    CommandFinished(u8),
     /// The tab should close: exit status 0 or the user's Close. The
     /// session is already told to end.
     Close,
@@ -250,6 +252,7 @@ pub struct SessionPane {
     closed: bool,
     /// [`SessionPaneEvent::Connected`] was sent.
     connected_once: bool,
+    interrupted: bool,
     focus: FocusHandle,
     dialog_focus: FocusHandle,
     /// Move the keyboard focus into the pane at the next render.
@@ -323,6 +326,7 @@ impl SessionPane {
             ticker: None,
             closed: false,
             connected_once: false,
+            interrupted: false,
             focus: cx.focus_handle(),
             dialog_focus: cx.focus_handle(),
             focus_request: true,
@@ -331,6 +335,18 @@ impl SessionPane {
         }
     }
 
+    pub(crate) fn movable(&self) -> bool {
+        self.ask.is_none() && self.paste.is_none() && self.startup_pending.is_none() && !self.closed
+    }
+    pub(crate) fn move_to_window(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.window = Some(window.window_handle());
+        if let Some(terminal) = &self.terminal {
+            self._subscriptions.clear();
+            self._subscriptions
+                .push(cx.subscribe_in(terminal, window, Self::on_terminal_event));
+            terminal.update(cx, |v, cx| v.move_to_window(window, cx));
+        }
+    }
     /// Creates the terminal and starts the session through the launcher.
     /// Does nothing once started.
     pub fn start(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -352,6 +368,9 @@ impl SessionPane {
         terminal.read(cx).fit(area, window);
         self._subscriptions
             .push(cx.subscribe_in(&terminal, window, Self::on_terminal_event));
+        terminal.update(cx, |term, _| {
+            term.broadcast_label = self.info.title().clone()
+        });
         self.terminal = Some(terminal);
         self.launch(cx);
     }
@@ -470,6 +489,9 @@ impl SessionPane {
     /// terminal, the detected OS).
     pub fn set_info(&mut self, title: SharedString, icon: IconName, cx: &mut Context<Self>) {
         if self.info.title != title || self.info.icon != icon {
+            if let Some(term) = &self.terminal {
+                term.update(cx, |view, _| view.broadcast_label = title.clone());
+            }
             self.info.title = title;
             self.info.icon = icon;
             cx.emit(SessionPaneEvent::Retitled);
@@ -514,6 +536,23 @@ impl SessionPane {
         self.run_on_connect = Some(script);
     }
 
+    fn send_login_script(&self, login: u64, script: &str, cx: &mut App) {
+        if self.phase != Phase::Running || self.closed {
+            return;
+        }
+        if let (Some(terminal), Some(control)) = (&self.terminal, &self.control) {
+            terminal.update(cx, |terminal, cx| {
+                terminal.insert_snippet_with(script, true, cx, |bytes| {
+                    control.send_for_login(login, bytes);
+                });
+            });
+        }
+    }
+
+    pub(crate) fn has_interrupted(&self) -> bool {
+        self.interrupted
+    }
+
     /// The session layer reports a new phase (with the drop's automatic
     /// reconnection, if any).
     pub fn set_phase(
@@ -524,6 +563,17 @@ impl SessionPane {
     ) {
         if self.closed {
             return;
+        }
+        self.interrupted |= matches!(phase, Phase::Dropped(_));
+        if matches!(
+            phase,
+            Phase::Dropped(_) | Phase::Reconnecting(_) | Phase::Ended(_)
+        ) {
+            self.run_on_connect = None;
+        }
+        if phase != Phase::Running {
+            self.run_task = None;
+            self.paste = None;
         }
         if phase == Phase::Closed {
             self.phase = phase;
@@ -544,7 +594,10 @@ impl SessionPane {
         // again.
         let dimmed = matches!(self.phase, Phase::Dropped(_) | Phase::Reconnecting(_));
         if let Some(terminal) = &self.terminal {
-            terminal.update(cx, |terminal, cx| terminal.set_dimmed(dimmed, cx));
+            terminal.update(cx, |terminal, cx| {
+                terminal.set_connected(self.phase == Phase::Running);
+                terminal.set_dimmed(dimmed, cx);
+            });
         }
         let first_run = self.phase == Phase::Running && !self.connected_once;
         if first_run {
@@ -570,14 +623,7 @@ impl SessionPane {
                         cx.background_executor().timer(RUN_PROMPT_POLL).await;
                     }
                     let _ = this.update(cx, |this, cx| {
-                        if this.phase != Phase::Running {
-                            return;
-                        }
-                        if let Some(terminal) = &this.terminal {
-                            terminal.update(cx, |terminal, cx| {
-                                terminal.insert_snippet(&script, true, cx);
-                            });
-                        }
+                        this.send_login_script(1, &script, cx);
                     });
                 }));
             }
@@ -724,7 +770,7 @@ impl SessionPane {
         cx.show_system_notification(gpui::SystemNotification {
             tag: signature_tag(cx.entity_id()),
             title: strings::sign_notice_title(self.info.title()).into(),
-            body: strings::SIGN_NOTICE_BODY.into(),
+            body: crate::language::label(strings::SIGN_NOTICE_BODY).into(),
             actions: Vec::new(),
         });
         self.signature_notice = Some(id);
@@ -949,6 +995,10 @@ impl SessionPane {
     ) {
         match event {
             TerminalEvent::ConfirmPaste(paste) => self.confirm_paste(paste.clone(), cx),
+            TerminalEvent::CommandFinished(status) => {
+                cx.emit(SessionPaneEvent::CommandFinished(*status))
+            }
+            TerminalEvent::BackgroundOutput => cx.emit(SessionPaneEvent::BackgroundOutput),
             TerminalEvent::Bell => {
                 if crate::terminal::settings::settings(cx).bell_sound {
                     window.play_system_bell();
@@ -1010,7 +1060,7 @@ impl Render for SessionPane {
             && self.phase == Phase::Running
             && !window.has_active_dialog(cx)
             && let Some(ask) = self.startup_pending.take()
-            && let Some(terminal) = self.terminal.clone()
+            && self.terminal.is_some()
         {
             self.startup_asked = ask.login;
             let pane = cx.weak_entity();
@@ -1023,13 +1073,10 @@ impl Render for SessionPane {
                     cx,
                     move |script, _, cx| {
                         // Only into the shell of the login it was asked for.
-                        let current = pane
-                            .upgrade()
-                            .is_some_and(|pane| pane.read(cx).startup_current(login));
-                        if current {
-                            terminal.update(cx, |terminal, cx| {
-                                terminal.insert_snippet(&script, true, cx);
-                            });
+                        if let Some(pane) = pane.upgrade()
+                            && pane.read(cx).startup_current(login)
+                        {
+                            pane.update(cx, |pane, cx| pane.send_login_script(login, &script, cx));
                         }
                     },
                 );

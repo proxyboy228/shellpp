@@ -1,5 +1,8 @@
 package dev.shellpp.android
 
+import androidx.compose.ui.res.stringResource
+import androidx.lifecycle.repeatOnLifecycle
+
 import android.content.Intent
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -125,8 +128,8 @@ fun asciiEqualIgnoringCase(a: String, b: String): Boolean {
  * The last transfer of an SFTP session as its card says it (D223 item 9):
  * its direction, name and state, or "No transfers".
  */
-fun lastTransfer(transfers: Collection<JSONObject>): String {
-    val last = transfers.maxByOrNull { it.optLong("id") } ?: return "No transfers"
+fun lastTransfer(transfers: Collection<JSONObject>, empty: String = "No transfers"): String {
+    val last = transfers.maxByOrNull { it.optLong("id") } ?: return empty
     val arrow = if (last.optString("direction") == "upload") "↑" else "↓"
     val state = when (last.optString("state")) {
         "queued" -> "waiting"
@@ -189,7 +192,7 @@ fun ConnectionsScreen(app: App, activity: MainActivity, nav: Nav) {
     // `ssh <word>` looks for the saved host first: Connect waits for the
     // answer, so it never connects to the word as an address too early.
     val looking = single != null && found.first != query
-    Page(top = { TopBar("Connections") }) {
+    Page(top = { TopBar(stringResource(R.string.connections)) }) {
         QuickConnectField(query, { query = it }, enabled = !looking && (command != null || matches.isNotEmpty() || exact.isNotEmpty())) {
             when {
                 // The saved host of that name, with its settings; several
@@ -208,7 +211,7 @@ fun ConnectionsScreen(app: App, activity: MainActivity, nav: Nav) {
         }
         when {
             exact.size > 1 -> LazyColumn(Modifier.fillMaxSize()) {
-                item { Text("Several saved hosts are called “$single”: pick one.", color = Tokens.textSecondary, modifier = Modifier.padding(20.dp)) }
+                item { Text(stringResource(R.string.choose_existing, single.orEmpty()), color = Tokens.textSecondary, modifier = Modifier.padding(20.dp)) }
                 items(exact, key = { it.id }) { host ->
                     ListCard(
                         highlighted(host.title, single ?: ""), host.subtitle, "exact_" + host.id,
@@ -219,7 +222,7 @@ fun ConnectionsScreen(app: App, activity: MainActivity, nav: Nav) {
             }
             query.isNotBlank() && command == null -> LazyColumn(Modifier.fillMaxSize()) {
                 if (matches.isEmpty()) {
-                    item { Text("No saved host matches. Type an ssh command to connect: ssh user@host -p 22", color = Tokens.textSecondary, modifier = Modifier.padding(20.dp)) }
+                    item { Text(stringResource(R.string.search_empty), color = Tokens.textSecondary, modifier = Modifier.padding(20.dp)) }
                 }
                 items(matches, key = { it.id }) { host ->
                     ListCard(
@@ -238,7 +241,7 @@ fun ConnectionsScreen(app: App, activity: MainActivity, nav: Nav) {
         }
     }
     if (pickingSftp) {
-        HostChooser("Connect via SFTP", onDismiss = { pickingSftp = false }) { host ->
+        HostChooser(stringResource(R.string.connect_sftp), onDismiss = { pickingSftp = false }) { host ->
             pickingSftp = false
             connectSftp(activity, host)
         }
@@ -254,7 +257,7 @@ private fun QuickConnectField(query: String, onQuery: (String) -> Unit, enabled:
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Box(Modifier.weight(1f)) {
-            if (query.isEmpty()) Text("Search hosts or ssh user@host -p 22", color = Tokens.textMuted, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            if (query.isEmpty()) Text(stringResource(R.string.quick_search), color = Tokens.textMuted, maxLines = 1, overflow = TextOverflow.Ellipsis)
             BasicTextField(
                 query, onQuery, singleLine = true,
                 textStyle = MaterialTheme.typography.bodyLarge.copy(color = Tokens.text),
@@ -265,7 +268,7 @@ private fun QuickConnectField(query: String, onQuery: (String) -> Unit, enabled:
             )
         }
         TextButton(onClick = onConnect, enabled = enabled, modifier = Modifier.testTag("quick_connect_go")) {
-            Text("Connect", fontWeight = FontWeight.Bold, color = if (enabled) Tokens.accent else Tokens.textMuted)
+            Text(stringResource(R.string.connect), fontWeight = FontWeight.Bold, color = if (enabled) Tokens.accent else Tokens.textMuted)
         }
     }
 }
@@ -290,11 +293,13 @@ private fun SessionCard(app: App, activity: MainActivity, view: JSONObject) {
     // A live preview: read again every second while the card shows.
     val lines by produceState(listOf<String>(), id) {
         if (sftp) return@produceState
-        while (true) {
-            value = withContext(Dispatchers.IO) {
-                runCatching { Screen.parse(Native.snapshot(id, false)).logicalLines().dropLastWhile { it.isBlank() }.takeLast(6) }.getOrDefault(value)
+        activity.lifecycle.repeatOnLifecycle(androidx.lifecycle.Lifecycle.State.STARTED) {
+            while (true) {
+                value = withContext(Dispatchers.IO) {
+                    runCatching { Screen.parse(Native.snapshot(id, false)).logicalLines().dropLastWhile { it.isBlank() }.takeLast(6) }.getOrDefault(value)
+                }
+                delay(1_000)
             }
-            delay(1_000)
         }
     }
     Column(
@@ -319,7 +324,7 @@ private fun SessionCard(app: App, activity: MainActivity, view: JSONObject) {
                 }
                 Spacer(Modifier.height(8.dp))
                 Text(
-                    lastTransfer(transfers.values.filter { it.optLong("session") == id }),
+                    lastTransfer(transfers.values.filter { it.optLong("session") == id }, stringResource(R.string.no_transfers)),
                     color = Tokens.textSecondary, maxLines = 2, overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.testTag("sftp_card_transfer"),
                 )
@@ -333,10 +338,10 @@ private fun SessionCard(app: App, activity: MainActivity, view: JSONObject) {
             Modifier.fillMaxWidth().background(if (sftp) Tokens.bgRaised else Color.Black.copy(alpha = 0.18f)).padding(horizontal = 12.dp, vertical = 8.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            OsTile(mark, 40.dp, sftp = sftp)
-            Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {
+            OsTile(mark, 40.dp, sftp = sftp, active = view.optString("state") == "connected")
+            Column(Modifier.weight(1f).clickable { openSession(activity, id) }.padding(horizontal = 12.dp)) {
                 Text(view.optString("title"), color = if (sftp) Tokens.text else Tokens.accent, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                val state = view.optString("state")
+                val state = view.sessionState()
                 Text(
                     (if (sftp) "sftp" else "ssh") + if (state.isNotEmpty() && state != "connected") " · ${stateText(state)}" else "",
                     color = if (sftp) Tokens.textSecondary else Tokens.accent.copy(alpha = 0.7f), style = MaterialTheme.typography.bodyMedium,
@@ -353,7 +358,7 @@ private fun SessionCard(app: App, activity: MainActivity, view: JSONObject) {
                     app.forget(id)
                 }.testTag("session_close_$id"),
                 contentAlignment = Alignment.Center,
-            ) { Icon(Icons.Filled.Close, contentDescription = "Close the session", tint = if (sftp) Tokens.textSecondary else theme.fg) }
+            ) { Icon(Icons.Filled.Close, contentDescription = stringResource(R.string.close_session), tint = if (sftp) Tokens.textSecondary else theme.fg) }
         }
     }
 }
@@ -369,24 +374,24 @@ private fun Recents(activity: MainActivity, onSftp: () -> Unit) {
     LazyColumn(Modifier.fillMaxSize()) {
         item {
             Column(Modifier.padding(horizontal = 16.dp, vertical = 8.dp).fillMaxWidth().clip(CardShape).background(Tokens.bgRaised).padding(vertical = 8.dp)) {
-                Text("Recent connections", style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp))
-                Text("A tap connects again.", color = Tokens.textSecondary, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(horizontal = 16.dp))
+                Text(stringResource(R.string.recent), style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp))
+                Text(stringResource(R.string.tap_reconnect), color = Tokens.textSecondary, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(horizontal = 16.dp))
                 if (recents.isEmpty()) {
-                    Text("Nothing yet: the sessions you open show here.", color = Tokens.textMuted, modifier = Modifier.padding(16.dp))
+                    Text(stringResource(R.string.no_sessions), color = Tokens.textMuted, modifier = Modifier.padding(16.dp))
                 }
                 for (recent in recents) RecentRow(activity, recent)
             }
         }
         item {
             Column(Modifier.padding(horizontal = 16.dp, vertical = 8.dp).fillMaxWidth().clip(CardShape).background(Tokens.bgRaised).padding(vertical = 8.dp)) {
-                Text("Other ways to connect", style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp))
-                Text("Files of a saved host, by SFTP.", color = Tokens.textSecondary, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(horizontal = 16.dp))
+                Text(stringResource(R.string.other_connections), style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp))
+                Text(stringResource(R.string.saved_files), color = Tokens.textSecondary, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(horizontal = 16.dp))
                 Row(
                     Modifier.fillMaxWidth().heightIn(min = 64.dp).clickable(onClick = onSftp).padding(horizontal = 16.dp).testTag("connections_sftp"),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     IconTile(Icons.Filled.Folder, 40.dp)
-                    Text("Connect via SFTP", Modifier.padding(start = 14.dp))
+                    Text(stringResource(R.string.connect_sftp), Modifier.padding(start = 14.dp))
                 }
             }
         }
@@ -449,6 +454,6 @@ private fun HostChooser(title: String, onDismiss: () -> Unit, onPick: (Record) -
             }
         },
         confirmButton = {},
-        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
+        dismissButton = { TextButton(onClick = onDismiss) { Text(stringResource(R.string.cancel)) } },
     )
 }

@@ -39,10 +39,12 @@ use super::controls::{
 };
 use super::layout::{BarLabels, BarMeasure, BarPlan};
 use super::menu::{self, CommandHandler};
+use super::searches;
 use super::{
     DraggedCards, HostsEvent, HostsScreen, Row, SearchTarget, SessionKind, group_card_id,
     host_card_id, layout, list_cell_id, strings, tag_chip_id, tag_filter,
 };
+use crate::language::tr;
 use crate::state::hosts_view::{HostsLayout, HostsSort};
 use crate::theme::focus::FocusRingExt as _;
 use crate::theme::{self, metrics, palette};
@@ -62,7 +64,13 @@ const SEARCH_INPUT_PAD_RIGHT: f32 = 10.;
 /// The width of Terminal and Serial with their labels: one group, as wide
 /// as the wider of the two (design-system 6 [decision]).
 fn local_group_width(window: &Window) -> gpui::Rems {
-    controls::group_width(window, &[strings::TERMINAL, strings::SERIAL])
+    controls::group_width(
+        window,
+        &[
+            crate::language::label(strings::TERMINAL),
+            crate::language::label(strings::SERIAL),
+        ],
+    )
 }
 
 /// The floating label under the pointer while cards are dragged.
@@ -132,7 +140,7 @@ impl HostsScreen {
                 ControlKind::Neutral
             },
         )
-        .label(strings::CONNECT)
+        .label(crate::language::label(strings::CONNECT))
         .height(INNER_BUTTON_HEIGHT)
         .disabled(!enabled)
         .on_click(
@@ -199,6 +207,7 @@ impl HostsScreen {
                             .text_size(metrics::FONT_SIZE_BODY),
                     ),
             )
+            .child(self.filter_menu(cx))
             .child(connect)
             .when(focused, |this| {
                 this.child(controls::focus_ring(
@@ -230,7 +239,7 @@ impl HostsScreen {
         let gap = metrics::design_px(metrics::SPACE_2);
         // The split button: New host, the 1 px divider, the arrow.
         let split = |new_host: f32| new_host + 1. + icon;
-        let new_host = label(strings::NEW_HOST);
+        let new_host = label(crate::language::label(strings::NEW_HOST));
         // Terminal and Serial are one group: both as wide as the wider.
         let local = metrics::design_px(local_group_width(window));
         let left = [
@@ -323,14 +332,16 @@ impl HostsScreen {
         let new_host = ControlButton::new("new-host", ControlKind::Neutral)
             .icon(Lucide::Plus)
             .map(|button| match plan.labels {
-                BarLabels::Icons => button.tooltip(strings::NEW_HOST),
-                BarLabels::Full | BarLabels::LocalIcons => button.label(strings::NEW_HOST),
+                BarLabels::Icons => button.tooltip(crate::language::label(strings::NEW_HOST)),
+                BarLabels::Full | BarLabels::LocalIcons => {
+                    button.label(crate::language::label(strings::NEW_HOST))
+                }
             })
             .rounded_sides(true, false)
             .on_click(cx.listener(|_, _: &ClickEvent, _, cx| cx.emit(HostsEvent::NewHost)));
         let new_host_menu = ControlButton::new("new-host-menu", ControlKind::Neutral)
             .icon(IconName::ChevronDown)
-            .tooltip(strings::NEW_HOST_MENU)
+            .tooltip(crate::language::label(strings::NEW_HOST_MENU))
             .rounded_sides(false, true)
             .dropdown_menu(move |menu, _, cx| {
                 let new_group = screen.clone();
@@ -338,19 +349,21 @@ impl HostsScreen {
                 menu.min_w(metrics::scaled(200., cx))
                     .item(
                         PopupMenuItem::element(|_, cx| {
-                            menu_text("new-group", strings::NEW_GROUP, cx)
+                            menu_text("new-group", crate::language::label(strings::NEW_GROUP), cx)
                         })
                         .on_click(move |_, _, cx| {
                             let _ = new_group.update(cx, |_, cx| cx.emit(HostsEvent::NewGroup));
                         }),
                     )
                     .item(
-                        PopupMenuItem::element(|_, cx| menu_text("import", strings::IMPORT, cx))
-                            .on_click(move |_, window, cx| {
-                                let _ = import.update(cx, |screen, cx| {
-                                    crate::import_sources::open(screen.state.clone(), window, cx);
-                                });
-                            }),
+                        PopupMenuItem::element(|_, cx| {
+                            menu_text("import", crate::language::label(strings::IMPORT), cx)
+                        })
+                        .on_click(move |_, window, cx| {
+                            let _ = import.update(cx, |screen, cx| {
+                                crate::import_sources::open(screen.state.clone(), window, cx);
+                            });
+                        }),
                     )
             });
         let split = h_flex()
@@ -368,9 +381,11 @@ impl HostsScreen {
             .icon(Lucide::SquareTerminal)
             .map(|button| {
                 if local_labels {
-                    button.label(strings::TERMINAL).min_w(local_width)
+                    button
+                        .label(crate::language::label(strings::TERMINAL))
+                        .min_w(local_width)
                 } else {
-                    button.tooltip(strings::TERMINAL)
+                    button.tooltip(crate::language::label(strings::TERMINAL))
                 }
             })
             .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
@@ -380,9 +395,11 @@ impl HostsScreen {
             .icon(Lucide::Usb)
             .map(|button| {
                 if local_labels {
-                    button.label(strings::SERIAL).min_w(local_width)
+                    button
+                        .label(crate::language::label(strings::SERIAL))
+                        .min_w(local_width)
                 } else {
-                    button.tooltip(strings::SERIAL)
+                    button.tooltip(crate::language::label(strings::SERIAL))
                 }
             })
             .on_click(
@@ -414,13 +431,13 @@ impl HostsScreen {
             .child(button(
                 "view-tiles",
                 Lucide::LayoutGrid,
-                strings::VIEW_TILES,
+                crate::language::label(strings::VIEW_TILES),
                 HostsLayout::Tiles,
             ))
             .child(button(
                 "view-list",
                 Lucide::List,
-                strings::VIEW_LIST,
+                crate::language::label(strings::VIEW_LIST),
                 HostsLayout::List,
             ))
     }
@@ -438,7 +455,7 @@ impl HostsScreen {
             .trigger(
                 ControlButton::new("tag-filter", ControlKind::Ghost)
                     .icon(Lucide::Tag)
-                    .tooltip(strings::TAG_FILTER)
+                    .tooltip(crate::language::label(strings::TAG_FILTER))
                     .selected(active),
             )
             .open(self.tag_menu_open)
@@ -492,15 +509,25 @@ impl HostsScreen {
         let current = self.sort;
         ControlButton::new("sort", ControlKind::Ghost)
             .icon(Lucide::ArrowUpDown)
-            .tooltip(strings::SORT)
+            .tooltip(crate::language::label(strings::SORT))
             .dropdown_menu(move |mut menu, _, cx| {
                 menu = menu.min_w(metrics::scaled(200., cx));
                 for sort in HostsSort::ALL {
                     let (id, label) = match sort {
-                        HostsSort::Manual => ("sort-manual", strings::SORT_MANUAL),
-                        HostsSort::Name => ("sort-name", strings::SORT_NAME),
-                        HostsSort::Created => ("sort-created", strings::SORT_CREATED),
-                        HostsSort::Modified => ("sort-modified", strings::SORT_MODIFIED),
+                        HostsSort::Manual => {
+                            ("sort-manual", crate::language::label(strings::SORT_MANUAL))
+                        }
+                        HostsSort::Name => {
+                            ("sort-name", crate::language::label(strings::SORT_NAME))
+                        }
+                        HostsSort::Created => (
+                            "sort-created",
+                            crate::language::label(strings::SORT_CREATED),
+                        ),
+                        HostsSort::Modified => (
+                            "sort-modified",
+                            crate::language::label(strings::SORT_MODIFIED),
+                        ),
                     };
                     let screen = screen.clone();
                     menu = menu.item(
@@ -575,13 +602,18 @@ impl HostsScreen {
             .pb(metrics::SPACE_2)
             .gap(metrics::SPACE_1)
             .text_size(metrics::FONT_SIZE_BODY)
-            .child(crumb("crumb-root".into(), None, strings::HOSTS.into(), cx));
+            .child(crumb(
+                "crumb-root".into(),
+                None,
+                crate::language::label(strings::HOSTS).into(),
+                cx,
+            ));
         for (index, (id, name)) in path.into_iter().enumerate() {
             crumbs = crumbs.child(
                 div()
                     .flex_none()
                     .text_color(secondary)
-                    .child(strings::BREADCRUMB_SEPARATOR),
+                    .child(crate::language::label(strings::BREADCRUMB_SEPARATOR)),
             );
             let element_id: SharedString = format!("crumb-{id}").into();
             crumbs = crumbs.child(if index == last {
@@ -604,7 +636,24 @@ impl HostsScreen {
 
     // -- Content (UI 2.3) ----------------------------------------------------------------
 
-    /// Rebuilds the virtual-list rows for a content width.
+    fn card_height(&self) -> gpui::Rems {
+        if self.comfortable {
+            metrics::HEIGHT_HOST_CARD + metrics::rpx(10.)
+        } else {
+            metrics::HEIGHT_HOST_CARD
+        }
+    }
+
+    fn row_height(&self) -> gpui::Rems {
+        if self.compact {
+            metrics::rpx(36.)
+        } else if self.comfortable {
+            metrics::HEIGHT_ROW + metrics::rpx(8.)
+        } else {
+            metrics::HEIGHT_ROW
+        }
+    }
+
     fn rebuild_rows(&mut self, width: f32) {
         let columns = match self.layout {
             HostsLayout::Tiles => layout::columns_for(width),
@@ -643,10 +692,9 @@ impl HostsScreen {
         }
         let item_row = match self.layout {
             HostsLayout::Tiles => {
-                metrics::design_px(metrics::HEIGHT_HOST_CARD)
-                    + metrics::design_px(metrics::HOST_CARD_GAP)
+                metrics::design_px(self.card_height()) + metrics::design_px(metrics::HOST_CARD_GAP)
             }
-            HostsLayout::List => metrics::design_px(metrics::HEIGHT_ROW),
+            HostsLayout::List => metrics::design_px(self.row_height()),
         };
         self.row_sizes = Rc::new(
             rows.iter()
@@ -714,7 +762,7 @@ impl HostsScreen {
             HostsLayout::Tiles => frame
                 .flex_none()
                 .w(metrics::rpx(self.card_width))
-                .h(metrics::HEIGHT_HOST_CARD)
+                .h(self.card_height())
                 .gap(metrics::SPACE_3)
                 .px(metrics::SPACE_3)
                 .rounded(metrics::RADIUS_CARD)
@@ -729,7 +777,7 @@ impl HostsScreen {
                 .active(move |style| style.bg(pressed)),
             HostsLayout::List => frame
                 .w_full()
-                .h(metrics::HEIGHT_ROW)
+                .h(self.row_height())
                 .gap(metrics::SPACE_3)
                 .px(metrics::SPACE_3)
                 .border_b_1()
@@ -947,20 +995,28 @@ impl HostsScreen {
             )
             .child(
                 // The label sits over the titles, after the tiles.
-                cell("list-header-name", strings::COLUMN_NAME, Some(fitted[0]))
-                    .pl(LIST_TILE_SIZE + metrics::SPACE_3),
+                cell(
+                    "list-header-name",
+                    crate::language::label(strings::COLUMN_NAME),
+                    Some(fitted[0]),
+                )
+                .pl(LIST_TILE_SIZE + metrics::SPACE_3),
             )
             .child(cell(
                 "list-header-address",
-                strings::COLUMN_ADDRESS,
+                crate::language::label(strings::COLUMN_ADDRESS),
                 Some(fitted[1]),
             ))
             .child(cell(
                 "list-header-user",
-                strings::COLUMN_USER,
+                crate::language::label(strings::COLUMN_USER),
                 Some(fitted[2]),
             ))
-            .child(cell("list-header-tags", strings::COLUMN_TAGS, None))
+            .child(cell(
+                "list-header-tags",
+                crate::language::label(strings::COLUMN_TAGS),
+                None,
+            ))
             .children(dividers)
             .children(release)
     }
@@ -999,17 +1055,46 @@ impl HostsScreen {
         } else {
             None
         };
-        let title = host.title().to_owned();
+        let favorite = host
+            .tags
+            .iter()
+            .any(|tag| tag.eq_ignore_ascii_case("Favorite"));
+        let live = self.activity.live.get(&id).copied().unwrap_or_default();
+        let fields = self.card_fields;
+        let mut title = host.title().to_owned();
+        if live > 0 && fields.has(searches::ACTIVE) {
+            title = format!("● {live}  {title}");
+        }
+        if favorite && fields.has(searches::FAVORITE) {
+            title = format!("★ {title}");
+        }
         let host_tile = tile(
-            host.color,
-            layout::os_icon(host.os_family.as_deref()),
+            if fields.has(searches::COLOR) {
+                host.color
+            } else {
+                TagColor::Graphite
+            },
+            layout::os_icon(
+                host.os_family
+                    .as_deref()
+                    .filter(|_| fields.has(searches::OS)),
+            ),
             self.tile_size(),
         )
         .into_any_element();
         let mut body = match self.layout {
             HostsLayout::Tiles => vec![
                 host_tile,
-                self.render_texts(title, layout::subtitle(host, group_name.as_deref()), cx),
+                self.render_texts(
+                    title,
+                    fields.subtitle(
+                        host,
+                        group_name.as_deref(),
+                        live,
+                        self.activity.last.get(&id).copied(),
+                    ),
+                    cx,
+                ),
             ],
             HostsLayout::List => self.render_cells(
                 id,
@@ -1022,7 +1107,8 @@ impl HostsScreen {
             ),
         };
         // Sync kept another version of the host (UI 13.6).
-        if self.state.read(cx).sync_conflicted().contains(&id) {
+        let conflict = self.state.read(cx).sync_conflicted().contains(&id);
+        if conflict {
             body.push(
                 crate::sync_ui::compare::conflict_badge(
                     super::host_conflict_badge_id(id),
@@ -1037,7 +1123,78 @@ impl HostsScreen {
         let drag = self.drag_value(id, cx);
         let drop_bg = cx.theme().drop_target;
         let reorder_screen = cx.entity().downgrade();
+        let hover_group: SharedString = format!("host-actions-{id}").into();
+        let handler = self.menu_handler(vec![id], cx);
+        let actions = h_flex()
+            .absolute()
+            .right(metrics::rpx(6.))
+            .invisible()
+            .group_hover(hover_group.clone(), |style| style.visible())
+            .bg(cx.theme().secondary_hover)
+            .rounded(metrics::RADIUS_CONTROL)
+            .when(
+                self.layout == HostsLayout::List || self.card_width >= 210.,
+                |bar| {
+                    bar.child(
+                        ControlButton::new(
+                            SharedString::from(format!("connect-{id}")),
+                            ControlKind::Ghost,
+                        )
+                        .icon(Lucide::SquareTerminal)
+                        .height(INNER_BUTTON_HEIGHT)
+                        .tooltip(tr("Connect", "Подключиться"))
+                        .on_click(cx.listener(
+                            move |this, event: &ClickEvent, _, cx| {
+                                cx.stop_propagation();
+                                this.connect_primary(&[id], event.modifiers().alt, cx);
+                            },
+                        )),
+                    )
+                    .child(
+                        ControlButton::new(
+                            SharedString::from(format!("files-{id}")),
+                            ControlKind::Ghost,
+                        )
+                        .icon(Lucide::FolderOpen)
+                        .height(INNER_BUTTON_HEIGHT)
+                        .tooltip("SFTP")
+                        .on_click(cx.listener(
+                            move |this, event: &ClickEvent, _, cx| {
+                                cx.stop_propagation();
+                                this.connect_hosts(
+                                    &[id],
+                                    SessionKind::Sftp,
+                                    event.modifiers().alt,
+                                    cx,
+                                );
+                            },
+                        )),
+                    )
+                },
+            )
+            .child(
+                ControlButton::new(
+                    SharedString::from(format!("actions-{id}")),
+                    ControlKind::Ghost,
+                )
+                .height(INNER_BUTTON_HEIGHT)
+                .icon(Lucide::Ellipsis)
+                .tooltip(tr("Host actions", "Действия с сервером"))
+                .dropdown_menu(move |menu, window, cx| {
+                    menu::build_popup(
+                        menu,
+                        menu::quick_actions(favorite),
+                        handler.clone(),
+                        window,
+                        cx,
+                    )
+                }),
+            );
         self.item_frame(host_card_id(id), id, window, cx)
+            .group(hover_group)
+            .role(gpui::Role::Button)
+            .aria_label(host.title().to_owned())
+            .aria_selected(self.state.read(cx).selection().contains(&id))
             .on_click(cx.listener(move |this, event: &ClickEvent, window, cx| {
                 this.on_host_click(id, event, window, cx)
             }))
@@ -1059,6 +1216,9 @@ impl HostsScreen {
                 this.drop_on_host(dragged, id, cx)
             }))
             .children(body)
+            // Conflict badges take precedence over hover controls, even
+            // when the localized label occupies most of a narrow card.
+            .when(!conflict, |card| card.child(actions))
             .context_menu(move |menu, window, cx| {
                 let Some(screen) = screen.upgrade() else {
                     return menu;
@@ -1120,6 +1280,9 @@ impl HostsScreen {
         let drag = self.drag_value(id, cx);
         let drop_bg = cx.theme().drop_target;
         self.item_frame(group_card_id(id), id, window, cx)
+            .role(gpui::Role::Button)
+            .aria_label(group.name.clone())
+            .aria_selected(self.state.read(cx).selection().contains(&id))
             .on_click(cx.listener(move |this, event: &ClickEvent, window, cx| {
                 this.on_group_click(id, event, window, cx)
             }))
@@ -1166,15 +1329,21 @@ impl HostsScreen {
             h_flex()
                 .w_full()
                 .when(tiles, |this| {
-                    this.h(metrics::HEIGHT_HOST_CARD + metrics::HOST_CARD_GAP)
+                    this.h(self.card_height() + metrics::HOST_CARD_GAP)
                         .pb(metrics::HOST_CARD_GAP)
                         .gap(metrics::HOST_CARD_GAP)
                 })
-                .when(!tiles, |this| this.h(metrics::HEIGHT_ROW))
+                .when(!tiles, |this| this.h(self.row_height()))
         };
         match row {
-            Row::GroupsHeading => self.render_heading("heading-groups", strings::GROUPS, cx),
-            Row::HostsHeading => self.render_heading("heading-hosts", strings::HOSTS, cx),
+            Row::GroupsHeading => self.render_heading(
+                "heading-groups",
+                crate::language::label(strings::GROUPS),
+                cx,
+            ),
+            Row::HostsHeading => {
+                self.render_heading("heading-hosts", crate::language::label(strings::HOSTS), cx)
+            }
             Row::Groups(start) => {
                 let end = (start + columns).min(self.listing.groups.len());
                 let items: Vec<usize> = self.listing.groups[start..end].to_vec();
@@ -1225,15 +1394,23 @@ impl HostsScreen {
                     None,
                 )
             } else if self.filter.is_active() {
-                ("hosts-no-matches", strings::NO_MATCHES.into(), None)
+                (
+                    "hosts-no-matches",
+                    crate::language::label(strings::NO_MATCHES).into(),
+                    None,
+                )
             } else if vault_empty {
                 (
                     "hosts-empty",
-                    strings::EMPTY_TITLE.into(),
-                    Some(strings::EMPTY_BODY),
+                    crate::language::label(strings::EMPTY_TITLE).into(),
+                    Some(crate::language::label(strings::EMPTY_BODY)),
                 )
             } else {
-                ("group-empty", strings::EMPTY_GROUP.into(), None)
+                (
+                    "group-empty",
+                    crate::language::label(strings::EMPTY_GROUP).into(),
+                    None,
+                )
             };
         let buttons = || {
             h_flex()
@@ -1242,48 +1419,52 @@ impl HostsScreen {
                 .gap(metrics::SPACE_2)
                 .pt(metrics::SPACE_2)
         };
-        let actions = if let Some(target) = quick {
-            Some(
-                buttons().child(
-                    ControlButton::new("save-as-host", ControlKind::Neutral)
-                        .icon(Lucide::Plus)
-                        .label(strings::SAVE_AS_HOST)
-                        .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
-                            this.save_search_address(&target, window, cx)
-                        })),
-                ),
-            )
-        } else if vault_empty && !self.filter.is_active() {
-            // One group: both as wide as the wider (design-system 6).
-            let width =
-                controls::group_width(window, &[strings::CREATE_HOST, strings::IMPORT_SSH_CONFIG]);
-            Some(
-                buttons()
-                    .child(
-                        ControlButton::new("create-host", create_host_kind(panel_open))
+        let actions =
+            if let Some(target) = quick {
+                Some(
+                    buttons().child(
+                        ControlButton::new("save-as-host", ControlKind::Neutral)
                             .icon(Lucide::Plus)
-                            .label(strings::CREATE_HOST)
-                            .min_w(width)
-                            .on_click(
-                                cx.listener(|_, _: &ClickEvent, _, cx| {
-                                    cx.emit(HostsEvent::NewHost)
-                                }),
-                            ),
-                    )
-                    .child(
-                        ControlButton::new("import-ssh-config", ControlKind::Neutral)
-                            .icon(Lucide::Import)
-                            .label(strings::IMPORT_SSH_CONFIG)
-                            .path_tooltip(strings::SSH_CONFIG_PATH)
-                            .min_w(width)
-                            .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
-                                crate::import_sources::open(this.state.clone(), window, cx);
+                            .label(crate::language::label(strings::SAVE_AS_HOST))
+                            .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
+                                this.save_search_address(&target, window, cx)
                             })),
                     ),
-            )
-        } else {
-            None
-        };
+                )
+            } else if vault_empty && !self.filter.is_active() {
+                // One group: both as wide as the wider (design-system 6).
+                let width = controls::group_width(
+                    window,
+                    &[
+                        crate::language::label(strings::CREATE_HOST),
+                        crate::language::label(strings::IMPORT_SSH_CONFIG),
+                    ],
+                );
+                Some(
+                    buttons()
+                        .child(
+                            ControlButton::new("create-host", create_host_kind(panel_open))
+                                .icon(Lucide::Plus)
+                                .label(crate::language::label(strings::CREATE_HOST))
+                                .min_w(width)
+                                .on_click(cx.listener(|_, _: &ClickEvent, _, cx| {
+                                    cx.emit(HostsEvent::NewHost)
+                                })),
+                        )
+                        .child(
+                            ControlButton::new("import-ssh-config", ControlKind::Neutral)
+                                .icon(Lucide::Import)
+                                .label(crate::language::label(strings::IMPORT_SSH_CONFIG))
+                                .path_tooltip(strings::SSH_CONFIG_PATH)
+                                .min_w(width)
+                                .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
+                                    crate::import_sources::open(this.state.clone(), window, cx);
+                                })),
+                        ),
+                )
+            } else {
+                None
+            };
         v_flex()
             .id(id)
             .test_support()
@@ -1380,6 +1561,11 @@ fn create_host_kind(panel_open: bool) -> ControlKind {
 impl Render for HostsScreen {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let width = self.content_width(window);
+        if self.compact != theme::compact_hosts(cx) || self.comfortable != theme::comfortable(cx) {
+            self.comfortable = theme::comfortable(cx);
+            self.compact = theme::compact_hosts(cx);
+            self.layout_key = (0, 0, 0);
+        }
         self.rebuild_rows(width);
         self.reveal_pending();
         self.fitted_columns = self.list_columns.fit(self.list_row_inner_width());

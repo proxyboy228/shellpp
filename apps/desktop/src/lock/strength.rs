@@ -55,10 +55,10 @@ impl Strength {
 
     pub fn label(self) -> &'static str {
         match self {
-            Self::Weak => strings::STRENGTH_WEAK,
-            Self::Fair => strings::STRENGTH_FAIR,
-            Self::Good => strings::STRENGTH_GOOD,
-            Self::Strong => strings::STRENGTH_STRONG,
+            Self::Weak => crate::language::label(strings::STRENGTH_WEAK),
+            Self::Fair => crate::language::label(strings::STRENGTH_FAIR),
+            Self::Good => crate::language::label(strings::STRENGTH_GOOD),
+            Self::Strong => crate::language::label(strings::STRENGTH_STRONG),
         }
     }
 }

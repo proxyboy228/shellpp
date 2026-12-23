@@ -1,5 +1,7 @@
 package dev.shellpp.android
 
+import androidx.compose.ui.res.stringResource
+
 import android.content.Context
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
@@ -80,6 +82,7 @@ object TerminalPrefs {
     const val PINCH = "pinch_zoom"
     const val CURSOR_SPEED = "cursor_speed"
     const val KEEP_ON = "keep_screen_on"
+    const val DOUBLE_ROW = "double_key_row"
     const val KEYS = "extra_keys"
     const val FONT = "font_size"
     /** The bell vibrates (a setting of this device; the sound is the core's, D223). */
@@ -112,6 +115,43 @@ fun setCoreSetting(key: String, value: Any?) {
 private fun SettingsHeader(text: String, first: Boolean = false) {
     if (!first) HorizontalDivider(color = Tokens.border.copy(alpha = 0.4f))
     Text(text, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold, modifier = Modifier.padding(start = 20.dp, top = 20.dp, bottom = 4.dp))
+}
+
+/** Android persists this choice and recreates the activity on a change. */
+@androidx.annotation.RequiresApi(33)
+@Composable
+private fun LanguageRow() {
+    val manager = LocalContext.current.getSystemService(android.app.LocaleManager::class.java) ?: return
+    var open by remember { mutableStateOf(false) }
+    val choices = mapOf(
+        "" to stringResource(R.string.language_system),
+        "en" to stringResource(R.string.language_en),
+        "ru" to stringResource(R.string.language_ru),
+    )
+    val locales = manager.applicationLocales
+    val current = if (locales.isEmpty) "" else locales[0]?.language.orEmpty()
+    SettingsRow(stringResource(R.string.language), choices[current], "settings_language") { open = true }
+    if (open) AlertDialog(
+        onDismissRequest = { open = false },
+        title = { Text(stringResource(R.string.language)) },
+        text = {
+            Column {
+                for ((code, title) in choices) {
+                    Row(
+                        Modifier.fillMaxWidth().heightIn(min = 48.dp).clickable {
+                            open = false
+                            manager.applicationLocales = android.os.LocaleList.forLanguageTags(code)
+                        }.testTag("language_" + code.ifEmpty { "system" }),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        androidx.compose.material3.RadioButton(selected = code == current, onClick = null)
+                        Text(title, modifier = Modifier.padding(start = 12.dp))
+                    }
+                }
+            }
+        },
+        confirmButton = { TextButton(onClick = { open = false }) { Text(stringResource(R.string.cancel)) } },
+    )
 }
 
 /** A two-line row: the title, the current value muted under it, a toggle or a chevron. */
@@ -160,37 +200,38 @@ fun SettingsScreen(app: App, activity: MainActivity, nav: Nav) {
         }
     }
 
-    Page(top = { TopBar("Settings") }) {
+    Page(top = { TopBar(stringResource(R.string.settings)) }) {
         Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
-            SettingsHeader("Account", first = true)
+            SettingsHeader(stringResource(R.string.account), first = true)
             val signedIn = account?.optBoolean("signed_in") == true
             SettingsRow(
-                "Account and sync",
-                if (signedIn) account?.text("email") ?: "Signed in" else "Local only: sign in to sync with your server",
+                stringResource(R.string.account_sync),
+                if (signedIn) account?.text("email") ?: stringResource(R.string.signed_in) else stringResource(R.string.local_only),
                 "settings_account",
             ) { nav.push(Page.Account) }
 
-            SettingsHeader("Terminal")
+            if (android.os.Build.VERSION.SDK_INT >= 33) LanguageRow()
+            SettingsHeader(stringResource(R.string.terminal_description))
             val theme = terminalTheme(prefs.getString(TerminalPrefs.THEME, null))?.name ?: "Graphite / Paper"
-            SettingsRow("Font and colours", "$theme / ${prefs.getInt(TerminalPrefs.FONT, TerminalPrefs.DEFAULT_FONT_SP)} / JetBrains Mono", "settings_font") { nav.push(Page.FontColours) }
-            SettingsRow("Terminal type", values.text("terminal.term") ?: "xterm-256color", "settings_term") { editing = "terminal.term" }
-            SettingsRow("Customize keyboard", "The extra-keys row of the terminal", "settings_keyboard") { nav.push(Page.CustomizeKeyboard) }
-            SettingsRow("Pinch to zoom", "Two fingers change the font size", "settings_pinch", toggle = pinch) {
+            SettingsRow(stringResource(R.string.font_colors), "$theme / ${prefs.getInt(TerminalPrefs.FONT, TerminalPrefs.DEFAULT_FONT_SP)} / JetBrains Mono", "settings_font") { nav.push(Page.FontColours) }
+            SettingsRow(stringResource(R.string.terminal_type), values.text("terminal.term") ?: "xterm-256color", "settings_term") { editing = "terminal.term" }
+            SettingsRow(stringResource(R.string.keyboard_custom), stringResource(R.string.extra_keys_info), "settings_keyboard") { nav.push(Page.CustomizeKeyboard) }
+            SettingsRow(stringResource(R.string.pinch_zoom), stringResource(R.string.pinch_info), "settings_pinch", toggle = pinch) {
                 pinch = !pinch
                 prefs.edit().putBoolean(TerminalPrefs.PINCH, pinch).apply()
             }
-            SettingsRow("Cursor speed", listOf("Slow", "Normal", "Fast")[cursorSpeed - 1], "settings_cursor_speed") {
+            SettingsRow(stringResource(R.string.cursor_speed), listOf(stringResource(R.string.slow), stringResource(R.string.normal), stringResource(R.string.fast))[cursorSpeed - 1], "settings_cursor_speed") {
                 cursorSpeed = cursorSpeed % 3 + 1
                 prefs.edit().putInt(TerminalPrefs.CURSOR_SPEED, cursorSpeed).apply()
             }
-            SettingsRow("Keep the screen on", "While a terminal is shown", "settings_keep_on", toggle = keepOn) {
+            SettingsRow(stringResource(R.string.keep_screen), stringResource(R.string.keep_screen_info), "settings_keep_on", toggle = keepOn) {
                 keepOn = !keepOn
                 prefs.edit().putBoolean(TerminalPrefs.KEEP_ON, keepOn).apply()
             }
             // Off, Vibrate, Sound in turn (D223 item 11).
             // Not before the stored value is read; writes go one after another
             // (review of run 16).
-            SettingsRow("Bell", bell?.let { listOf("Off", "Vibrate", "Sound")[it.ordinal] } ?: "", "settings_bell") {
+            SettingsRow(stringResource(R.string.bell_label), bell?.let { listOf(stringResource(R.string.off), stringResource(R.string.vibrate), stringResource(R.string.sound))[it.ordinal] } ?: "", "settings_bell") {
                 val shown = bell ?: return@SettingsRow
                 val next = Bell.Mode.entries[(shown.ordinal + 1) % Bell.Mode.entries.size]
                 bell = next
@@ -198,21 +239,21 @@ fun SettingsScreen(app: App, activity: MainActivity, nav: Nav) {
             }
             val confirmPaste = values.optBoolean("terminal.confirm_multiline_paste", true)
             SettingsRow(
-                "Confirm a paste of several lines", "Asks before several lines go to the terminal", "settings_confirm_paste",
+                stringResource(R.string.confirm_paste), stringResource(R.string.confirm_paste_info), "settings_confirm_paste",
                 toggle = confirmPaste,
             ) { set("terminal.confirm_multiline_paste", !confirmPaste) }
 
-            SettingsHeader("Session")
+            SettingsHeader(stringResource(R.string.session))
             val keepalive = if (values.isNull("terminal.keepalive_s")) null else values.optInt("terminal.keepalive_s", -1).takeIf { it >= 0 }
-            SettingsRow("Keep-alive interval", keepalive?.let { if (it == 0) "Off" else "$it s" } ?: "Default", "settings_keepalive") { editing = "terminal.keepalive_s" }
+            SettingsRow(stringResource(R.string.keepalive), keepalive?.let { if (it == 0) stringResource(R.string.off) else "$it s" } ?: stringResource(R.string.default_value), "settings_keepalive") { editing = "terminal.keepalive_s" }
             val detect = values.optBoolean("terminal.os_detection_enabled", true)
-            SettingsRow("Detect OS", "Shows the system of each host on its tile", "settings_detect_os", toggle = detect) { set("terminal.os_detection_enabled", !detect) }
+            SettingsRow(stringResource(R.string.detect_os), stringResource(R.string.detect_info), "settings_detect_os", toggle = detect) { set("terminal.os_detection_enabled", !detect) }
             val reconnect = values.optBoolean("terminal.autoreconnect", true)
-            SettingsRow("Reconnect", "A dropped session connects again by itself", "settings_reconnect", toggle = reconnect) { set("terminal.autoreconnect", !reconnect) }
+            SettingsRow(stringResource(R.string.reconnect), stringResource(R.string.reconnect_info), "settings_reconnect", toggle = reconnect) { set("terminal.autoreconnect", !reconnect) }
 
-            SettingsHeader("Security & Privacy")
-            SettingsRow("Lock and fingerprint", "Auto-lock, fingerprint unlock", "settings_security") { nav.push(Page.Security) }
-            SettingsRow("Lock now", "The master password or the fingerprint opens it again", "more_lock") {
+            SettingsHeader(stringResource(R.string.security_privacy))
+            SettingsRow(stringResource(R.string.lock_fingerprint), stringResource(R.string.lock_fingerprint_info), "settings_security") { nav.push(Page.Security) }
+            SettingsRow(stringResource(R.string.lock_now), stringResource(R.string.lock_info), "more_lock") {
                 scope.launch {
                     withContext(Dispatchers.IO) {
                         runCatching { app.setLock(LockStatus.from(Core.obj("lock"))) }
@@ -221,13 +262,13 @@ fun SettingsScreen(app: App, activity: MainActivity, nav: Nav) {
                 }
             }
 
-            SettingsHeader("About")
+            SettingsHeader(stringResource(R.string.about))
             val version = remember { runCatching { context.packageManager.getPackageInfo(context.packageName, 0).versionName }.getOrNull() ?: "" }
-            SettingsRow("Shell++", "Version $version, build ${BuildConfig.COMMIT}", "settings_about", chevron = false) {}
-            SettingsRow("Project page", PROJECT_PAGE, "settings_project") {
+            SettingsRow("Shell++", stringResource(R.string.version_label, version, BuildConfig.COMMIT), "settings_about", chevron = false) {}
+            SettingsRow(stringResource(R.string.project), PROJECT_PAGE, "settings_project") {
                 runCatching { context.startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse(PROJECT_PAGE))) }
             }
-            SettingsRow("Open-source licenses", "The components the app is built from", "settings_licenses") { nav.push(Page.Licenses) }
+            SettingsRow(stringResource(R.string.licenses), stringResource(R.string.licenses_info), "settings_licenses") { nav.push(Page.Licenses) }
         }
     }
 
@@ -235,15 +276,15 @@ fun SettingsScreen(app: App, activity: MainActivity, nav: Nav) {
         var text by remember(key) { mutableStateOf(if (key == "terminal.term") values.text(key) ?: "xterm-256color" else values.opt(key)?.takeIf { it != JSONObject.NULL }?.toString() ?: "") }
         AlertDialog(
             onDismissRequest = { editing = null },
-            title = { Text(if (key == "terminal.term") "Terminal type" else "Keep-alive interval, seconds (0: off)") },
+            title = { Text(if (key == "terminal.term") stringResource(R.string.terminal_type) else stringResource(R.string.keepalive_hint)) },
             text = { OutlinedTextField(text, { text = it.trim() }, singleLine = true, modifier = Modifier.fillMaxWidth().testTag("settings_value")) },
             confirmButton = {
                 TextButton(onClick = {
                     editing = null
                     if (key == "terminal.term") set(key, text.ifBlank { null }) else set(key, text.toIntOrNull()?.coerceIn(0, 3600))
-                }, modifier = Modifier.testTag("settings_value_ok")) { Text("OK") }
+                }, modifier = Modifier.testTag("settings_value_ok")) { Text(stringResource(R.string.ok)) }
             },
-            dismissButton = { TextButton(onClick = { editing = null }) { Text("Cancel") } },
+            dismissButton = { TextButton(onClick = { editing = null }) { Text(stringResource(R.string.cancel)) } },
         )
     }
 }
@@ -258,6 +299,8 @@ fun SettingsScreen(app: App, activity: MainActivity, nav: Nav) {
 @Composable
 fun CustomizeKeyboardScreen(app: App, onClose: () -> Unit) {
     val context = LocalContext.current
+    val prefs = remember { TerminalPrefs.of(context) }
+    var twoRows by remember { mutableStateOf(prefs.getBoolean(TerminalPrefs.DOUBLE_ROW, false)) }
     // Each group with an id of this screen, so its card (and a drag on its
     // handle) stays while the group moves (review of 3.4).
     val made = remember { intArrayOf(0) }
@@ -273,13 +316,17 @@ fun CustomizeKeyboardScreen(app: App, onClose: () -> Unit) {
     Box(Modifier.fillMaxSize()) {
         Page(top = {
             TopBar(
-                "Customize keyboard",
+                stringResource(R.string.keyboard_custom),
                 left = { BackButton(onClose) },
-                actions = { BarIcon(Icons.Filled.RestartAlt, "Back to the default keys", "keys_reset") { resetting = true } },
+                actions = { BarIcon(Icons.Filled.RestartAlt, stringResource(R.string.default_keys), "keys_reset") { resetting = true } },
             )
         }) {
+            SettingsRow(stringResource(R.string.key_rows), stringResource(R.string.key_rows_info), "key_rows", toggle = twoRows) {
+                twoRows = !twoRows
+                prefs.edit().putBoolean(TerminalPrefs.DOUBLE_ROW, twoRows).apply()
+            }
             Text(
-                "The groups of the extra-keys row, in its order. Drag a group by its handle to move it.",
+                stringResource(R.string.key_groups_help),
                 color = Tokens.textSecondary, style = MaterialTheme.typography.bodyMedium,
                 modifier = Modifier.padding(horizontal = 20.dp, vertical = 4.dp),
             )
@@ -306,13 +353,13 @@ fun CustomizeKeyboardScreen(app: App, onClose: () -> Unit) {
         FloatingActionButton(
             onClick = { adding = true }, containerColor = Tokens.accent, contentColor = Tokens.onAccent,
             shape = RoundedCornerShape(16.dp), modifier = Modifier.align(Alignment.BottomEnd).padding(24.dp).testTag("keys_add"),
-        ) { Icon(Icons.Filled.Add, contentDescription = "Add a group") }
+        ) { Icon(Icons.Filled.Add, contentDescription = stringResource(R.string.add_group)) }
     }
     if (adding) {
         var chosen by remember { mutableStateOf(listOf<String>()) }
         AlertDialog(
             onDismissRequest = { adding = false },
-            title = { Text("New group (up to four keys)") },
+            title = { Text(stringResource(R.string.key_group_new)) },
             text = {
                 FlowRow(Modifier.verticalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     for (key in XKey.ALL.values) {
@@ -324,24 +371,26 @@ fun CustomizeKeyboardScreen(app: App, onClose: () -> Unit) {
                 }
             },
             confirmButton = {
-                TextButton(enabled = chosen.isNotEmpty(), onClick = { adding = false; store(groups + numbered(listOf(chosen))) }, modifier = Modifier.testTag("keys_add_ok")) { Text("Add") }
+                TextButton(enabled = chosen.isNotEmpty(), onClick = { adding = false; store(groups + numbered(listOf(chosen))) }, modifier = Modifier.testTag("keys_add_ok")) { Text(stringResource(R.string.add)) }
             },
-            dismissButton = { TextButton(onClick = { adding = false }) { Text("Cancel") } },
+            dismissButton = { TextButton(onClick = { adding = false }) { Text(stringResource(R.string.cancel)) } },
         )
     }
     if (resetting) {
         AlertDialog(
             onDismissRequest = { resetting = false },
-            title = { Text("Back to the default keys?") },
-            text = { Text("The row gets its default groups again; your changes go.") },
+            title = { Text(stringResource(R.string.default_keys_confirm)) },
+            text = { Text(stringResource(R.string.keyboard_reset_info)) },
             confirmButton = {
                 TextButton(onClick = {
                     resetting = false
+                    twoRows = false
+                    prefs.edit().remove(TerminalPrefs.DOUBLE_ROW).apply()
                     XKey.save(context, null)
                     groups = numbered(XKey.DEFAULT)
-                }, modifier = Modifier.testTag("keys_reset_ok")) { Text("Reset") }
+                }, modifier = Modifier.testTag("keys_reset_ok")) { Text(stringResource(R.string.reset)) }
             },
-            dismissButton = { TextButton(onClick = { resetting = false }) { Text("Cancel") } },
+            dismissButton = { TextButton(onClick = { resetting = false }) { Text(stringResource(R.string.cancel)) } },
         )
     }
 }
@@ -378,7 +427,7 @@ private fun KeyGroupCard(group: List<String>, tag: String, onDelete: () -> Unit,
             .heightIn(min = 64.dp).padding(horizontal = 4.dp).testTag(tag),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        BarIcon(Icons.Filled.DeleteOutline, "Delete the group", tag + "_delete", onClick = onDelete)
+        BarIcon(Icons.Filled.DeleteOutline, stringResource(R.string.remove_group), tag + "_delete", onClick = onDelete)
         FlowRow(Modifier.weight(1f), horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally)) {
             for (id in group) XKey.ALL[id]?.let { KeyLabel(it) }
         }
@@ -396,7 +445,7 @@ private fun KeyGroupCard(group: List<String>, tag: String, onDelete: () -> Unit,
                 }
             }.testTag(tag + "_handle"),
             contentAlignment = Alignment.Center,
-        ) { Icon(Icons.Filled.DragHandle, contentDescription = "Move the group", tint = Tokens.textSecondary) }
+        ) { Icon(Icons.Filled.DragHandle, contentDescription = stringResource(R.string.move_group_action), tint = Tokens.textSecondary) }
     }
 }
 
@@ -419,16 +468,16 @@ fun FontColoursScreen(app: App, onClose: () -> Unit) {
         prefs.edit().putInt(TerminalPrefs.FONT, next).apply()
     }
     BackHandler(onBack = onClose)
-    Page(top = { TopBar("Font & colours", left = { BackButton(onClose) }) }) {
+    Page(top = { TopBar(stringResource(R.string.font_title), left = { BackButton(onClose) }) }) {
         Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-            BarIcon(Icons.Filled.Remove, "Smaller", "font_smaller", enabled = size > FONT_SIZES.first()) {
+            BarIcon(Icons.Filled.Remove, stringResource(R.string.smaller), "font_smaller", enabled = size > FONT_SIZES.first()) {
                 setSize(FONT_SIZES.lastOrNull { it < size } ?: size)
             }
             Box(
                 Modifier.widthIn(min = 48.dp).clip(RoundedCornerShape(8.dp)).background(Tokens.bgInput).padding(horizontal = 12.dp, vertical = 8.dp).testTag("font_size"),
                 contentAlignment = Alignment.Center,
             ) { Text(size.toString()) }
-            BarIcon(Icons.Filled.Add, "Larger", "font_larger", enabled = size < FONT_SIZES.last()) {
+            BarIcon(Icons.Filled.Add, stringResource(R.string.larger), "font_larger", enabled = size < FONT_SIZES.last()) {
                 setSize(FONT_SIZES.firstOrNull { it > size } ?: size)
             }
             Spacer(Modifier.width(12.dp))
@@ -441,7 +490,7 @@ fun FontColoursScreen(app: App, onClose: () -> Unit) {
         LazyVerticalGrid(GridCells.Fixed(2), Modifier.fillMaxSize().padding(horizontal = 10.dp)) {
             item {
                 // Graphite in dark mode, Paper in light mode: the app's own default.
-                ThemeTile(terminalTheme(if (isSystemInDarkTheme()) "graphite" else "paper"), "Graphite / Paper (system)", theme.isEmpty(), "theme_system") {
+                ThemeTile(terminalTheme(if (isSystemInDarkTheme()) "graphite" else "paper"), stringResource(R.string.system_theme), theme.isEmpty(), "theme_system") {
                     theme = ""
                     prefs.edit().remove(TerminalPrefs.THEME).apply()
                     runCatching { Native.setTheme("") }

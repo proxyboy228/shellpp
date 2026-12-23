@@ -110,6 +110,8 @@ pub fn bind_keys(cx: &mut App) {
 /// What a pane group tells the window shell.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum PaneGroupEvent {
+    BackgroundOutput,
+    CommandFinished(u8),
     /// The last pane closed: the tab closes (UI 4.6). Every session of the
     /// group has ended.
     Empty,
@@ -202,6 +204,7 @@ impl Render for DragGhost {
 pub struct PaneGroup {
     state: Entity<AppState>,
     layout: Layout<PaneId>,
+    zoomed: bool,
     panes: Vec<Pane>,
     active: PaneId,
     last_id: PaneId,
@@ -316,6 +319,7 @@ impl PaneGroup {
         Self {
             state,
             layout: Layout::leaf(0),
+            zoomed: false,
             panes: Vec::new(),
             active: 0,
             last_id: 0,
@@ -344,6 +348,9 @@ impl PaneGroup {
 
     /// Turns Broadcast input on or off; it needs more than one pane.
     pub fn set_broadcast(&mut self, on: bool, cx: &mut Context<Self>) {
+        if on {
+            self.zoomed = false;
+        }
         self.broadcast_members = if on {
             self.panes
                 .iter()
@@ -367,6 +374,7 @@ impl PaneGroup {
     /// then sets the other tabs' members ([`Self::set_broadcast_peers`]).
     /// Returns the members.
     pub fn join_broadcast(&mut self, cx: &mut Context<Self>) -> usize {
+        self.zoomed = false;
         self.broadcast_members = self
             .panes
             .iter()
@@ -411,6 +419,17 @@ impl PaneGroup {
             .filter_map(|id| self.running_terminal(*id, cx))
             .map(|terminal| terminal.downgrade())
             .collect()
+    }
+
+    pub(crate) fn watch_output(&self, watch: bool, visible: bool, cx: &App) {
+        for pane in &self.panes {
+            if let Content::Session(session) = &pane.content
+                && let Some(view) = session.read(cx).terminal()
+            {
+                view.read(cx)
+                    .watch_output(watch, visible && (!self.zoomed || self.active == pane.id));
+            }
+        }
     }
 
     /// The terminal of pane `id` while its session runs.
@@ -636,6 +655,9 @@ impl PaneGroup {
     pub fn worst_status(&self, cx: &App) -> Option<PaneStatus> {
         self.sessions()
             .into_iter()
+            .filter(|session| {
+                self.unstarted.is_empty() || !crate::shell::restore::paused(session.entity_id(), cx)
+            })
             .filter_map(|session| PaneStatus::of(session.read(cx).phase()))
             .min()
     }
@@ -697,6 +719,7 @@ impl PaneGroup {
             None => None,
         };
         let id = self.next_id();
+        self.zoomed = false;
         self.layout.split(&from, direction, id);
         self.panes.push(Pane {
             id,
@@ -806,17 +829,47 @@ impl PaneGroup {
     /// when it was active, the sibling's pane next to it becomes active.
     /// Closing the last pane emits [`PaneGroupEvent::Empty`].
     pub fn close_pane(&mut self, id: PaneId, cx: &mut Context<Self>) -> PaneClosed {
+        self.remove_pane(id, true, cx)
+    }
+    pub(crate) fn extract_active(&mut self, cx: &mut Context<Self>) -> Option<Entity<SessionPane>> {
+        if !self.has_splits() || self.broadcasting() {
+            return None;
+        }
+        let pane = self.active_session()?.clone();
+        self.remove_pane(self.active, false, cx);
+        Some(pane)
+    }
+    pub(crate) fn accept_session(
+        &mut self,
+        session: Entity<SessionPane>,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        if self.broadcasting() {
+            return false;
+        }
+        let Some(id) = self.split(Direction::Row, cx) else {
+            return false;
+        };
+        self.install_session(id, session, cx);
+        self.set_active(id, cx);
+        true
+    }
+    fn remove_pane(&mut self, id: PaneId, release: bool, cx: &mut Context<Self>) -> PaneClosed {
         let Some(index) = self.panes.iter().position(|pane| pane.id == id) else {
             return PaneClosed::NotFound;
         };
         let pane = self.panes.remove(index);
         if let Content::Session(session) = &pane.content {
             self.unstarted.retain(|unstarted| unstarted != session);
-            session.update(cx, |session, cx| session.release(cx));
+            if release {
+                crate::shell::restore::finished(session.entity_id(), cx);
+                session.update(cx, |session, cx| session.release(cx));
+            }
         }
         if self.last_session == Some(id) {
             self.last_session = None;
         }
+        self.zoomed = false;
         match self.layout.remove(&id) {
             layout::Removed::Removed { next } => {
                 if self.active == id {
@@ -851,7 +904,9 @@ impl PaneGroup {
 
     /// Ends every session (the window closes). Safe to call more than once.
     pub fn shutdown(&mut self, cx: &mut Context<Self>) {
+        self.unstarted.clear();
         for session in self.sessions().into_iter().cloned().collect::<Vec<_>>() {
+            crate::shell::restore::finished(session.entity_id(), cx);
             session.update(cx, |session, cx| session.shutdown(cx));
         }
     }
@@ -861,8 +916,71 @@ impl PaneGroup {
     pub fn release(&mut self, cx: &mut Context<Self>) {
         self.unstarted.clear();
         for session in self.sessions().into_iter().cloned().collect::<Vec<_>>() {
+            crate::shell::restore::finished(session.entity_id(), cx);
             session.update(cx, |session, cx| session.release(cx));
         }
+    }
+
+    pub fn zoomed(&self) -> bool {
+        self.zoomed
+    }
+
+    pub fn toggle_zoom(&mut self, cx: &mut Context<Self>) {
+        if self.has_splits() && !self.broadcast {
+            self.zoomed = !self.zoomed;
+            self.focus_request = true;
+            cx.notify();
+        }
+    }
+
+    pub fn swap_next(&mut self, cx: &mut Context<Self>) {
+        let ids = self.pane_ids();
+        if ids.len() < 2 {
+            return;
+        }
+        let Some(index) = ids.iter().position(|id| *id == self.active) else {
+            return;
+        };
+        let next = ids[(index + 1) % ids.len()];
+        self.swap_panes(self.active, next, cx);
+    }
+    fn swap_panes(&mut self, current: PaneId, next: PaneId, cx: &mut Context<Self>) {
+        if current == next || self.pane(current).is_none() || self.pane(next).is_none() {
+            return;
+        }
+        if let Some(tree) = self.layout.filter_map(&mut |id| {
+            Some(if *id == current {
+                next
+            } else if *id == next {
+                current
+            } else {
+                *id
+            })
+        }) {
+            self.layout = tree;
+            self.zoomed = false;
+            self.focus_request = true;
+            cx.notify();
+        }
+    }
+
+    pub fn equalize(&mut self, cx: &mut Context<Self>) {
+        self.zoomed = false;
+        fn reset<T>(node: &mut Layout<T>) {
+            if let Layout::Split {
+                ratio,
+                first,
+                second,
+                ..
+            } = node
+            {
+                *ratio = 0.5;
+                reset(first);
+                reset(second);
+            }
+        }
+        reset(&mut self.layout);
+        cx.notify();
     }
 
     /// The tab for Restore (lead decision L5): the pane tree with each
@@ -885,6 +1003,10 @@ impl PaneGroup {
         let bounds = self.bounds.get();
         let rects = self.layout.rects();
         for session in std::mem::take(&mut self.unstarted) {
+            if !crate::shell::restore::allow_start(&session, cx) {
+                self.unstarted.push(session);
+                continue;
+            }
             let area = bounds.and_then(|bounds| {
                 let id = self.panes.iter().find_map(|pane| match &pane.content {
                     Content::Session(own) if *own == session => Some(pane.id),
@@ -918,6 +1040,10 @@ impl PaneGroup {
     ) {
         match event {
             // Exit status 0 or Close (UI 4.6, 4.7): this pane closes.
+            SessionPaneEvent::CommandFinished(status) => {
+                cx.emit(PaneGroupEvent::CommandFinished(*status))
+            }
+            SessionPaneEvent::BackgroundOutput => cx.emit(PaneGroupEvent::BackgroundOutput),
             SessionPaneEvent::Close => {
                 self.close_pane(id, cx);
             }
@@ -966,6 +1092,34 @@ impl PaneGroup {
         };
         let tokens = theme::tokens(cx);
         let content = match &pane.content {
+            Content::Session(session) if self.unstarted.contains(session) => {
+                use crate::hosts::controls::{ControlButton, ControlKind};
+                use gpui_kit::component::Disableable as _;
+                let key = session.entity_id();
+                let paused = crate::shell::restore::paused(key, cx);
+                div()
+                    .size_full()
+                    .flex()
+                    .justify_center()
+                    .items_center()
+                    .child(
+                        ControlButton::new(
+                            SharedString::from(format!("resume-session-{id}")),
+                            ControlKind::Neutral,
+                        )
+                        .label(if paused {
+                            crate::language::tr("Start session", "Начать сеанс")
+                        } else {
+                            crate::language::tr("Waiting to connect", "Ожидает подключения")
+                        })
+                        .disabled(!paused)
+                        .on_click(cx.listener(move |_, _, _, cx| {
+                            crate::shell::restore::resume(key, cx);
+                            cx.notify();
+                        })),
+                    )
+                    .into_any_element()
+            }
             Content::Session(session) => session.clone().into_any_element(),
             Content::Picker {
                 picker: Some(picker),
@@ -1001,7 +1155,58 @@ impl PaneGroup {
                     this.set_active(id, cx);
                 }
             }))
-            .child(content)
+            .flex()
+            .flex_col()
+            .when(self.has_splits() && !self.zoomed, |pane| {
+                let owner = cx.entity_id();
+                let title = self
+                    .session(id)
+                    .map(|s| s.read(cx).info().title().clone())
+                    .unwrap_or_else(|| crate::language::tr("New tab", "Новая вкладка").into());
+                let accent = tokens.accent.hsla();
+                pane.child(
+                    div()
+                        .id(SharedString::from(format!("pane-header-{id}")))
+                        .test_support()
+                        .truncate()
+                        .flex_none()
+                        .px(metrics::SPACE_2)
+                        .py(metrics::SPACE_1)
+                        .text_size(metrics::FONT_SIZE_BODY)
+                        .bg(tokens.bg_sidebar.hsla())
+                        .text_color(if marked {
+                            tokens.accent_text.hsla()
+                        } else {
+                            tokens.text_secondary.hsla()
+                        })
+                        .cursor_move()
+                        .child(title.clone())
+                        .on_drag(PaneDrag(owner, id, title), |drag, _, _, cx| {
+                            cx.new(|_| drag.clone())
+                        })
+                        .can_drop(move |value, _, _| {
+                            value
+                                .downcast_ref::<PaneDrag>()
+                                .is_some_and(|d| d.0 == owner && d.1 != id)
+                        })
+                        .drag_over::<PaneDrag>(move |style, _, _, _| {
+                            style.border_b_2().border_color(accent)
+                        })
+                        .on_drop(cx.listener(move |this, d: &PaneDrag, _, cx| {
+                            if d.0 == cx.entity_id() {
+                                this.swap_panes(d.1, id, cx);
+                            }
+                        })),
+                )
+            })
+            .child(
+                div()
+                    .relative()
+                    .flex_1()
+                    .min_h_0()
+                    .size_full()
+                    .child(content),
+            )
             .when(broadcast, |pane| {
                 pane.child(
                     div()
@@ -1175,13 +1380,14 @@ impl Render for PaneGroup {
                 .absolute()
                 .size_full()
         };
-        let rects = self.layout.rects();
+        let single = Layout::leaf(self.active);
+        let visible = if self.zoomed { &single } else { &self.layout };
+        let rects = visible.rects();
         let panes: Vec<AnyElement> = rects
             .iter()
             .map(|(id, rect)| self.render_pane(**id, *rect, cx))
             .collect();
-        let dividers: Vec<AnyElement> = self
-            .layout
+        let dividers: Vec<AnyElement> = visible
             .dividers()
             .iter()
             .map(|divider| self.render_divider(divider, cx))
@@ -1220,5 +1426,17 @@ impl Render for PaneGroup {
             .child(measure)
             .children(panes)
             .children(dividers)
+    }
+}
+
+#[derive(Clone)]
+struct PaneDrag(gpui::EntityId, PaneId, SharedString);
+impl gpui::Render for PaneDrag {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        div()
+            .bg(theme::tokens(cx).bg_raised.hsla())
+            .px(metrics::SPACE_2)
+            .py(metrics::SPACE_1)
+            .child(self.2.clone())
     }
 }

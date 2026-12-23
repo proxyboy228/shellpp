@@ -69,12 +69,12 @@ pub(super) fn open_remove_confirmation(
                     .gap(metrics::SPACE_2)
                     .child(
                         ControlButton::new("remove-cancel", ControlKind::Neutral)
-                            .label(strings::CANCEL)
+                            .label(crate::language::label(strings::CANCEL))
                             .on_click(|_, window, cx| window.close_dialog(cx)),
                     )
                     .child(
                         ControlButton::new("remove-confirm", ControlKind::Danger)
-                            .label(strings::MENU_REMOVE)
+                            .label(crate::language::label(strings::MENU_REMOVE))
                             .on_click(move |_, window, cx| {
                                 window.close_dialog(cx);
                                 confirm(window, cx);
@@ -98,11 +98,15 @@ pub(super) fn open_placeholder(
             .rounded(metrics::RADIUS_OVERLAY)
             .close_button(false)
             .title(title(heading.into()))
-            .child(body(id, strings::IN_DEVELOPMENT.into(), cx))
+            .child(body(
+                id,
+                crate::language::label(strings::IN_DEVELOPMENT).into(),
+                cx,
+            ))
             .footer(
                 h_flex().w_full().justify_end().child(
                     ControlButton::new("placeholder-close", ControlKind::Neutral)
-                        .label(strings::CLOSE)
+                        .label(crate::language::label(strings::CLOSE))
                         .on_click(|_, window, cx| window.close_dialog(cx)),
                 ),
             )

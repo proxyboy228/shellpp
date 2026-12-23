@@ -107,13 +107,31 @@ impl Credentials {
             key_needs_passphrase: false,
             key_store_passphrase: true,
             key_importing: false,
-            identity_label: new_input(strings::IDENTITY_LABEL_PLACEHOLDER, "", window, cx),
-            identity_username: new_input(strings::USERNAME, "", window, cx),
-            identity_password: masked(strings::PASSWORD, window, cx),
-            key_text: textarea(strings::KEY_TEXT_PLACEHOLDER, window, cx),
-            key_label: new_input(strings::KEY_LABEL_PLACEHOLDER, "", window, cx),
-            key_passphrase: masked(strings::PASSPHRASE, window, cx),
-            certificate_text: textarea(strings::CERTIFICATE_PLACEHOLDER, window, cx),
+            identity_label: new_input(
+                crate::language::label(strings::IDENTITY_LABEL_PLACEHOLDER),
+                "",
+                window,
+                cx,
+            ),
+            identity_username: new_input(crate::language::label(strings::USERNAME), "", window, cx),
+            identity_password: masked(crate::language::label(strings::PASSWORD), window, cx),
+            key_text: textarea(
+                crate::language::label(strings::KEY_TEXT_PLACEHOLDER),
+                window,
+                cx,
+            ),
+            key_label: new_input(
+                crate::language::label(strings::KEY_LABEL_PLACEHOLDER),
+                "",
+                window,
+                cx,
+            ),
+            key_passphrase: masked(crate::language::label(strings::PASSPHRASE), window, cx),
+            certificate_text: textarea(
+                crate::language::label(strings::CERTIFICATE_PLACEHOLDER),
+                window,
+                cx,
+            ),
         }
     }
 
@@ -122,7 +140,7 @@ impl Credentials {
             .iter()
             .find(|identity| identity.record_id == id)
             .map(|identity| identity.label.clone())
-            .unwrap_or_else(|| strings::MISSING_ITEM.to_owned())
+            .unwrap_or_else(|| crate::language::label(strings::MISSING_ITEM).to_owned())
     }
 
     fn key_name(&self, id: Uuid) -> String {
@@ -130,7 +148,7 @@ impl Credentials {
             .iter()
             .find(|key| key.record_id == id)
             .map(key_title)
-            .unwrap_or_else(|| strings::MISSING_ITEM.to_owned())
+            .unwrap_or_else(|| crate::language::label(strings::MISSING_ITEM).to_owned())
     }
 }
 
@@ -282,7 +300,9 @@ impl HostPanel {
             }
             Err(error) => {
                 tracing::warn!(code = error.code(), "identity not created from the hint");
-                cx.emit(PanelEvent::Toast(strings::IDENTITY_HINT_FAILED.into()));
+                cx.emit(PanelEvent::Toast(
+                    crate::language::label(strings::IDENTITY_HINT_FAILED).into(),
+                ));
             }
         }
         cx.notify();
@@ -313,7 +333,7 @@ impl HostPanel {
                 .child(
                     widgets::text_button(
                         "host-identity-hint-create",
-                        strings::IDENTITY_HINT_CREATE,
+                        crate::language::label(strings::IDENTITY_HINT_CREATE),
                         true,
                         cx,
                     )
@@ -448,7 +468,9 @@ impl HostPanel {
             }
             Err(error) => {
                 tracing::warn!(code = error.code(), "identity not created");
-                cx.emit(PanelEvent::Toast(strings::NOT_SAVED.into()));
+                cx.emit(PanelEvent::Toast(
+                    crate::language::label(strings::NOT_SAVED).into(),
+                ));
             }
         }
     }
@@ -534,7 +556,9 @@ impl HostPanel {
         match result {
             Ok(imported) => {
                 if !imported.created {
-                    cx.emit(PanelEvent::Toast(strings::KEY_ALREADY_SAVED.into()));
+                    cx.emit(PanelEvent::Toast(
+                        crate::language::label(strings::KEY_ALREADY_SAVED).into(),
+                    ));
                 }
                 self.refresh_keychain(cx);
                 self.pick_key(imported.key.record_id, window, cx);
@@ -557,7 +581,9 @@ impl HostPanel {
             }
             Err(error) => {
                 tracing::warn!(code = error.code(), "key not imported");
-                cx.emit(PanelEvent::Toast(strings::NOT_SAVED.into()));
+                cx.emit(PanelEvent::Toast(
+                    crate::language::label(strings::NOT_SAVED).into(),
+                ));
                 cx.notify();
             }
         }
@@ -600,7 +626,9 @@ impl HostPanel {
             }
             Err(error) => {
                 tracing::warn!(code = error.code(), "certificate not saved");
-                cx.emit(PanelEvent::Toast(strings::NOT_SAVED.into()));
+                cx.emit(PanelEvent::Toast(
+                    crate::language::label(strings::NOT_SAVED).into(),
+                ));
             }
         }
     }
@@ -659,7 +687,7 @@ impl HostPanel {
         let inherited = state.inherited_ssh(self.draft.group_id);
         for (label, from) in [
             (
-                strings::CREDENTIAL_IDENTITY,
+                crate::language::label(strings::CREDENTIAL_IDENTITY),
                 inherited
                     .identity_id
                     .as_ref()
@@ -667,7 +695,7 @@ impl HostPanel {
                     .map(|value| value.group_id),
             ),
             (
-                strings::CREDENTIAL_KEY,
+                crate::language::label(strings::CREDENTIAL_KEY),
                 inherited
                     .key_id
                     .as_ref()
@@ -701,7 +729,7 @@ impl HostPanel {
                 .focus_ring(false)
                 .focus_ring_visible(surface, cx)
                 .icon(IconName::Plus)
-                .tooltip(strings::ADD_CREDENTIAL)
+                .tooltip(crate::language::label(strings::ADD_CREDENTIAL))
                 .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
                     this.toggle_dropdown(Dropdown::Credential, window, cx)
                 }))
@@ -762,10 +790,15 @@ impl HostPanel {
                 cx.listener(move |this, _: &ClickEvent, window, cx| on_submit(this, window, cx)),
             )
         });
-        let cancel = widgets::text_button("host-credential-cancel", strings::CANCEL, true, cx)
-            .on_click(
-                cx.listener(|this, _: &ClickEvent, window, cx| this.cancel_credential(window, cx)),
-            );
+        let cancel = widgets::text_button(
+            "host-credential-cancel",
+            crate::language::label(strings::CANCEL),
+            true,
+            cx,
+        )
+        .on_click(
+            cx.listener(|this, _: &ClickEvent, window, cx| this.cancel_credential(window, cx)),
+        );
         h_flex()
             .w_full()
             .gap(metrics::SPACE_3)
@@ -809,7 +842,7 @@ impl HostPanel {
                 .w_full()
                 .gap(metrics::SPACE_2)
                 .child(widgets::field(
-                    strings::LABEL,
+                    crate::language::label(strings::LABEL),
                     widgets::text_input(
                         &credentials.identity_label,
                         "host-identity-label",
@@ -821,7 +854,7 @@ impl HostPanel {
                     cx,
                 ))
                 .child(widgets::field(
-                    strings::USERNAME,
+                    crate::language::label(strings::USERNAME),
                     widgets::text_input(
                         &credentials.identity_username,
                         "host-identity-username",
@@ -833,7 +866,7 @@ impl HostPanel {
                     cx,
                 ))
                 .child(widgets::field(
-                    strings::PASSWORD,
+                    crate::language::label(strings::PASSWORD),
                     widgets::text_input_with(
                         Input::new(&credentials.identity_password),
                         &credentials.identity_password,
@@ -847,7 +880,7 @@ impl HostPanel {
                 ))
                 .child(self.form_buttons(
                     "host-identity-create",
-                    strings::CREATE,
+                    crate::language::label(strings::CREATE),
                     true,
                     |this, window, cx| this.create_identity(window, cx),
                     cx,
@@ -870,7 +903,12 @@ impl HostPanel {
                 })
                 .collect();
             rows.push(
-                PickerRow::new("new", PickValue::NewIdentity, strings::NEW_IDENTITY).leading(
+                PickerRow::new(
+                    "new",
+                    PickValue::NewIdentity,
+                    crate::language::label(strings::NEW_IDENTITY),
+                )
+                .leading(
                     gpui_kit::component::Icon::new(IconName::Plus)
                         .small()
                         .text_color(cx.theme().muted_foreground),
@@ -879,7 +917,10 @@ impl HostPanel {
             v_flex()
                 .w_full()
                 .gap(metrics::SPACE_2)
-                .child(widgets::caption(strings::CHOOSE_IDENTITY, cx))
+                .child(widgets::caption(
+                    crate::language::label(strings::CHOOSE_IDENTITY),
+                    cx,
+                ))
                 .child(picker::render_list(
                     "host-identity",
                     None,
@@ -890,10 +931,15 @@ impl HostPanel {
                 ))
                 .child(
                     h_flex().w_full().justify_end().child(
-                        widgets::text_button("host-credential-cancel", strings::CANCEL, true, cx)
-                            .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
-                                this.cancel_credential(window, cx)
-                            })),
+                        widgets::text_button(
+                            "host-credential-cancel",
+                            crate::language::label(strings::CANCEL),
+                            true,
+                            cx,
+                        )
+                        .on_click(cx.listener(
+                            |this, _: &ClickEvent, window, cx| this.cancel_credential(window, cx),
+                        )),
                     ),
                 )
                 .into_any_element()
@@ -919,7 +965,10 @@ impl HostPanel {
             v_flex()
                 .w_full()
                 .gap(metrics::SPACE_1)
-                .child(widgets::caption(strings::SAVED_KEYS, cx))
+                .child(widgets::caption(
+                    crate::language::label(strings::SAVED_KEYS),
+                    cx,
+                ))
                 .child(picker::render_list(
                     "host-key",
                     None,
@@ -943,9 +992,12 @@ impl HostPanel {
             v_flex()
                 .w_full()
                 .gap(metrics::SPACE_2)
-                .child(widgets::caption(strings::KEY_PASSPHRASE_NOTE, cx))
+                .child(widgets::caption(
+                    crate::language::label(strings::KEY_PASSPHRASE_NOTE),
+                    cx,
+                ))
                 .child(widgets::field(
-                    strings::PASSPHRASE,
+                    crate::language::label(strings::PASSPHRASE),
                     widgets::text_input(
                         &credentials.key_passphrase,
                         "host-key-passphrase",
@@ -957,19 +1009,33 @@ impl HostPanel {
                     cx,
                 ))
                 .child(widgets::segments([
-                    choice("host-key-passphrase-store", strings::PASSPHRASE_STORE, true),
-                    choice("host-key-passphrase-ask", strings::PASSPHRASE_ASK, false),
+                    choice(
+                        "host-key-passphrase-store",
+                        crate::language::label(strings::PASSPHRASE_STORE),
+                        true,
+                    ),
+                    choice(
+                        "host-key-passphrase-ask",
+                        crate::language::label(strings::PASSPHRASE_ASK),
+                        false,
+                    ),
                 ]))
         });
         let label_error = self.form_error("label");
-        let choose = widgets::text_button("host-key-file", strings::CHOOSE_FILE, true, cx)
-            .on_click(
-                cx.listener(|this, _: &ClickEvent, window, cx| this.choose_key_file(window, cx)),
-            );
+        let choose = widgets::text_button(
+            "host-key-file",
+            crate::language::label(strings::CHOOSE_FILE),
+            true,
+            cx,
+        )
+        .on_click(cx.listener(|this, _: &ClickEvent, window, cx| this.choose_key_file(window, cx)));
         let importing = credentials.key_importing;
         widgets::inset("host-key-form", cx)
             .children(saved)
-            .child(widgets::caption(strings::ADD_A_KEY, cx))
+            .child(widgets::caption(
+                crate::language::label(strings::ADD_A_KEY),
+                cx,
+            ))
             .child(self.textarea(
                 &credentials.key_text,
                 "host-key-text",
@@ -980,11 +1046,14 @@ impl HostPanel {
                 this.child(widgets::error_text(error, cx))
             })
             .when(credentials.file_error, |this| {
-                this.child(widgets::error_text(strings::FILE_NOT_READ, cx))
+                this.child(widgets::error_text(
+                    crate::language::label(strings::FILE_NOT_READ),
+                    cx,
+                ))
             })
             .child(choose)
             .child(widgets::field(
-                strings::LABEL,
+                crate::language::label(strings::LABEL),
                 widgets::text_input(
                     &credentials.key_label,
                     "host-key-label",
@@ -999,9 +1068,9 @@ impl HostPanel {
             .child(self.form_buttons(
                 "host-key-import",
                 if importing {
-                    strings::IMPORTING
+                    crate::language::label(strings::IMPORTING)
                 } else {
-                    strings::IMPORT
+                    crate::language::label(strings::IMPORT)
                 },
                 !importing,
                 |this, window, cx| this.import_key(window, cx),
@@ -1018,13 +1087,21 @@ impl HostPanel {
         let inset = widgets::inset("host-cert-form", cx);
         match target {
             None => inset
-                .child(widgets::caption(strings::CERTIFICATE_NEEDS_KEY, cx))
+                .child(widgets::caption(
+                    crate::language::label(strings::CERTIFICATE_NEEDS_KEY),
+                    cx,
+                ))
                 .child(
                     h_flex().w_full().justify_end().child(
-                        widgets::text_button("host-credential-cancel", strings::CANCEL, true, cx)
-                            .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
-                                this.cancel_credential(window, cx)
-                            })),
+                        widgets::text_button(
+                            "host-credential-cancel",
+                            crate::language::label(strings::CANCEL),
+                            true,
+                            cx,
+                        )
+                        .on_click(cx.listener(
+                            |this, _: &ClickEvent, window, cx| this.cancel_credential(window, cx),
+                        )),
                     ),
                 ),
             Some(key_id) => {
@@ -1045,7 +1122,7 @@ impl HostPanel {
                     })
                     .child(self.form_buttons(
                         "host-cert-attach",
-                        strings::ATTACH,
+                        crate::language::label(strings::ATTACH),
                         true,
                         |this, window, cx| this.attach_certificate(window, cx),
                         cx,

@@ -150,8 +150,10 @@ impl std::fmt::Debug for AppearanceTab {
 impl AppearanceTab {
     pub fn new(state: Entity<AppState>, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let prefs = TerminalPrefs::current(cx);
-        let font_search =
-            cx.new(|cx| InputState::new(window, cx).placeholder(strings::FONT_SEARCH_PLACEHOLDER));
+        let font_search = cx.new(|cx| {
+            InputState::new(window, cx)
+                .placeholder(crate::language::label(strings::FONT_SEARCH_PLACEHOLDER))
+        });
         let size_text = prefs.font_size.to_string();
         let font_size = cx.new(|cx| InputState::new(window, cx).default_value(size_text));
         let spacing_text = line_height_text(prefs.line_height);
@@ -297,7 +299,7 @@ impl AppearanceTab {
                 Ok(()) => None,
                 Err(error) => {
                     tracing::warn!(code = error.code(), "the host theme was not saved");
-                    Some(strings::THEME_NOT_SAVED)
+                    Some(crate::language::label(strings::THEME_NOT_SAVED))
                 }
             },
             None => None,
@@ -335,7 +337,7 @@ impl AppearanceTab {
                 self.prefs = prefs;
                 self.notice = None;
             }
-            Err(_) => self.notice = Some(strings::SETTING_NOT_SAVED),
+            Err(_) => self.notice = Some(crate::language::label(strings::SETTING_NOT_SAVED)),
         }
         cx.notify();
     }
@@ -502,7 +504,7 @@ impl AppearanceTab {
                         div()
                             .text_size(metrics::FONT_SIZE_BODY)
                             .text_color(theme.foreground)
-                            .child(strings::FONT),
+                            .child(crate::language::label(strings::FONT)),
                     )
                     .child(
                         div()
@@ -527,9 +529,11 @@ impl AppearanceTab {
             .and_then(SidebarTarget::terminal)
             .is_some();
         let scope = match &self.target {
-            _ if !has_terminal => strings::THEME_NO_SESSION,
-            Some(target) if target.host_id().is_some() => strings::THEME_SAVED_FOR_HOST,
-            _ => strings::THEME_SESSION_ONLY,
+            _ if !has_terminal => crate::language::label(strings::THEME_NO_SESSION),
+            Some(target) if target.host_id().is_some() => {
+                crate::language::label(strings::THEME_SAVED_FOR_HOST)
+            }
+            _ => crate::language::label(strings::THEME_SESSION_ONLY),
         };
         let current = self.current_theme(cx);
         let themes = self.themes.clone();
@@ -571,7 +575,7 @@ impl AppearanceTab {
             .test_support()
             .p(metrics::SPACE_4)
             .gap(metrics::SPACE_4)
-            .child(heading(strings::APPEARANCE, cx))
+            .child(heading(crate::language::label(strings::APPEARANCE), cx))
             .child(font_row)
             .child(
                 v_flex()
@@ -581,7 +585,7 @@ impl AppearanceTab {
                             .text_size(metrics::FONT_SIZE_BODY)
                             .font_weight(metrics::FONT_WEIGHT_SEMIBOLD)
                             .text_color(theme.foreground)
-                            .child(strings::THEMES),
+                            .child(crate::language::label(strings::THEMES)),
                     )
                     .child(widgets::caption(scope, cx))
                     .children(self.notice.map(|notice| {
@@ -613,7 +617,7 @@ impl AppearanceTab {
             .icon(Icon::new(IconName::ChevronLeft).size(metrics::rpx(16.)))
             .size(metrics::rpx(32.))
             .rounded(metrics::to_px(metrics::RADIUS_CONTROL, cx))
-            .tooltip(strings::BACK)
+            .tooltip(crate::language::label(strings::BACK))
             .focus_ring(false)
             .focus_ring_visible(surface, cx)
             .on_click(
@@ -632,7 +636,8 @@ impl AppearanceTab {
                     SharedString::from(format!("terminal-font-{family}")),
                     None,
                     family,
-                    bundled.then(|| SharedString::from(strings::FONT_BUNDLED)),
+                    bundled
+                        .then(|| SharedString::from(crate::language::label(strings::FONT_BUNDLED))),
                     selected,
                     cx,
                 )
@@ -644,7 +649,7 @@ impl AppearanceTab {
             .collect();
         let family = v_flex()
             .gap(metrics::SPACE_1)
-            .child(label(strings::FONT_FAMILY, cx))
+            .child(label(crate::language::label(strings::FONT_FAMILY), cx))
             .child(widgets::text_input(
                 &self.font_search,
                 "terminal-font-search",
@@ -658,17 +663,14 @@ impl AppearanceTab {
                     .overflow_y_scroll()
                     .children(families)
                     .when(loading, |list| {
-                        list.child(
-                            div()
-                                .px(metrics::SPACE_2)
-                                .py(metrics::SPACE_1)
-                                .child(widgets::caption(strings::FONTS_LOADING, cx)),
-                        )
+                        list.child(div().px(metrics::SPACE_2).py(metrics::SPACE_1).child(
+                            widgets::caption(crate::language::label(strings::FONTS_LOADING), cx),
+                        ))
                     }),
             );
         let size = self.number_row(
             "terminal-font-size",
-            strings::FONT_SIZE,
+            crate::language::label(strings::FONT_SIZE),
             &self.font_size.clone(),
             self.font_size_invalid,
             self.prefs.font_size <= FONT_SIZE_MIN,
@@ -680,7 +682,7 @@ impl AppearanceTab {
         );
         let spacing = self.number_row(
             "terminal-line-height",
-            strings::LINE_HEIGHT,
+            crate::language::label(strings::LINE_HEIGHT),
             &self.line_height.clone(),
             self.line_height_invalid,
             self.prefs.line_height <= LINE_HEIGHT_MIN + 0.001,
@@ -703,9 +705,12 @@ impl AppearanceTab {
                     .gap(metrics::SPACE_2)
                     .items_center()
                     .child(back)
-                    .child(heading(strings::FONT, cx)),
+                    .child(heading(crate::language::label(strings::FONT), cx)),
             )
-            .child(widgets::caption(strings::FONT_SCOPE, cx))
+            .child(widgets::caption(
+                crate::language::label(strings::FONT_SCOPE),
+                cx,
+            ))
             .children(self.notice.map(|notice| {
                 div()
                     .id("terminal-appearance-notice")

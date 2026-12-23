@@ -151,7 +151,7 @@ means the crate is available under either license.
 | ctr | 0.10.1 | MIT OR Apache-2.0 | <https://github.com/RustCrypto/block-modes> |
 | ctutils | 0.4.5 | Apache-2.0 OR MIT | <https://github.com/RustCrypto/utils> |
 | cursor-icon | 1.2.0 | MIT OR Apache-2.0 OR Zlib | <https://github.com/rust-windowing/cursor-icon> |
-| curve25519-dalek | 5.0.0 | BSD-3-Clause | <https://github.com/dalek-cryptography/curve25519-dalek/tree/main/curve25519-dalek> |
+| curve25519-dalek | 5.1.0 | BSD-3-Clause | <https://github.com/dalek-cryptography/curve25519-dalek/tree/main/curve25519-dalek> |
 | dashmap | 6.2.1 | MIT | <https://github.com/xacrimon/dashmap> |
 | data-encoding | 2.11.1 | MIT | <https://github.com/ia0/data-encoding> |
 | data-url | 0.3.2 | MIT OR Apache-2.0 | <https://github.com/servo/rust-url> |
@@ -170,11 +170,11 @@ means the crate is available under either license.
 | downcast-rs | 1.2.1 | MIT OR Apache-2.0 | <https://github.com/marcianx/downcast-rs> |
 | dunce | 1.0.5 | CC0-1.0 OR MIT-0 OR Apache-2.0 | <https://gitlab.com/kornelski/dunce> |
 | dyn-clone | 1.0.20 | MIT OR Apache-2.0 | <https://github.com/dtolnay/dyn-clone> |
-| ecdsa | 0.17.0 | Apache-2.0 OR MIT | <https://github.com/RustCrypto/signatures> |
+| ecdsa | 0.17.1 | Apache-2.0 OR MIT | <https://github.com/RustCrypto/signatures> |
 | ed25519 | 3.0.0 | Apache-2.0 OR MIT | <https://github.com/RustCrypto/signatures> |
 | ed25519-dalek | 3.0.0 | BSD-3-Clause | <https://github.com/dalek-cryptography/curve25519-dalek/tree/main/ed25519-dalek> |
 | either | 1.19.0 | MIT OR Apache-2.0 | <https://github.com/rayon-rs/either> |
-| elliptic-curve | 0.14.1 | Apache-2.0 OR MIT | <https://github.com/RustCrypto/traits> |
+| elliptic-curve | 0.14.3 | Apache-2.0 OR MIT | <https://github.com/RustCrypto/traits> |
 | encoding_rs | 0.8.42 | (Apache-2.0 OR MIT) AND BSD-3-Clause | <https://github.com/hsivonen/encoding_rs> |
 | endi | 1.1.1 | MIT | <https://github.com/zeenix/endi> |
 | enum-iterator | 2.3.0 | 0BSD | <https://github.com/stephaneyfx/enum-iterator.git> |
@@ -210,7 +210,7 @@ means the crate is available under either license.
 | fontdb | 0.23.0 | MIT | <https://github.com/RazrFalcon/fontdb> |
 | foreign-types | 0.5.0 | MIT OR Apache-2.0 | <https://github.com/sfackler/foreign-types> |
 | foreign-types-shared | 0.3.1 | MIT OR Apache-2.0 | <https://github.com/sfackler/foreign-types> |
-| form_urlencoded | 1.2.2 | MIT OR Apache-2.0 | <https://github.com/servo/rust-url> |
+| form_urlencoded | 1.2.3 | MIT OR Apache-2.0 | <https://github.com/servo/rust-url> |
 | freetype-sys | 0.20.1 | MIT | <https://github.com/PistonDevelopers/freetype-sys.git> |
 | fsevent-sys | 4.1.0 | MIT | <https://github.com/octplane/fsevent-rust/tree/master/fsevent-sys> |
 | futf | 0.1.5 | MIT OR Apache-2.0 | <https://github.com/servo/futf> |
@@ -407,7 +407,7 @@ means the crate is available under either license.
 | ordered-stream | 0.2.0 | MIT OR Apache-2.0 | <https://github.com/danieldg/ordered-stream> |
 | p256 | 0.14.0 | Apache-2.0 OR MIT | <https://github.com/RustCrypto/elliptic-curves> |
 | p384 | 0.14.0 | Apache-2.0 OR MIT | <https://github.com/RustCrypto/elliptic-curves> |
-| p521 | 0.14.0 | Apache-2.0 OR MIT | <https://github.com/RustCrypto/elliptic-curves> |
+| p521 | 0.14.1 | Apache-2.0 OR MIT | <https://github.com/RustCrypto/elliptic-curves> |
 | pageant | 0.2.4 | Apache-2.0 | <https://github.com/warp-tech/russh> |
 | parking | 2.2.1 | Apache-2.0 OR MIT | <https://github.com/smol-rs/parking> |
 | parking_lot | 0.12.5 | MIT OR Apache-2.0 | <https://github.com/Amanieu/parking_lot> |
@@ -424,7 +424,7 @@ means the crate is available under either license.
 | phf_shared | 0.13.1 | MIT | <https://github.com/rust-phf/rust-phf> |
 | pico-args | 0.5.0 | MIT | <https://github.com/RazrFalcon/pico-args> |
 | pin-project | 1.1.13 | Apache-2.0 OR MIT | <https://github.com/taiki-e/pin-project> |
-| pin-project-lite | 0.2.17 | Apache-2.0 OR MIT | <https://github.com/taiki-e/pin-project-lite> |
+| pin-project-lite | 0.2.19 | Apache-2.0 OR MIT | <https://github.com/taiki-e/pin-project-lite> |
 | piper | 0.2.5 | MIT OR Apache-2.0 | <https://github.com/smol-rs/piper> |
 | pkcs1 | 0.8.0-rc.4 | Apache-2.0 OR MIT | <https://github.com/RustCrypto/formats> |
 | pkcs5 | 0.8.1 | Apache-2.0 OR MIT | <https://github.com/RustCrypto/formats> |
@@ -519,10 +519,10 @@ means the crate is available under either license.
 | security-framework-sys | 2.17.0 | MIT OR Apache-2.0 | <https://github.com/kornelski/rust-security-framework> |
 | self_cell | 1.3.0 | Apache-2.0 OR GPL-2.0-only | <https://github.com/Voultapher/self_cell> |
 | semver | 1.0.28 | MIT OR Apache-2.0 | <https://github.com/dtolnay/semver> |
-| serde | 1.0.229 | MIT OR Apache-2.0 | <https://github.com/serde-rs/serde> |
+| serde | 1.0.230 | MIT OR Apache-2.0 | <https://github.com/serde-rs/serde> |
 | serde_bytes | 0.11.19 | MIT OR Apache-2.0 | <https://github.com/serde-rs/bytes> |
-| serde_core | 1.0.229 | MIT OR Apache-2.0 | <https://github.com/serde-rs/serde> |
-| serde_json | 1.0.154 | MIT OR Apache-2.0 | <https://github.com/serde-rs/json> |
+| serde_core | 1.0.230 | MIT OR Apache-2.0 | <https://github.com/serde-rs/serde> |
+| serde_json | 1.0.157 | MIT OR Apache-2.0 | <https://github.com/serde-rs/json> |
 | serde_urlencoded | 0.7.1 | MIT OR Apache-2.0 | <https://github.com/nox/serde_urlencoded> |
 | serial2 | 0.2.38 | BSD-2-Clause OR Apache-2.0 | <https://github.com/de-vri-es/serial2-rs> |
 | serialport | 4.10.1 | MPL-2.0 | <https://github.com/serialport/serialport-rs> |
@@ -618,7 +618,7 @@ means the crate is available under either license.
 | untrusted | 0.9.0 | ISC | <https://github.com/briansmith/untrusted> |
 | ureq | 3.5.0 | MIT OR Apache-2.0 | <https://github.com/algesten/ureq> |
 | ureq-proto | 0.6.5 | MIT OR Apache-2.0 | <https://github.com/algesten/ureq-proto> |
-| url | 2.5.8 | MIT OR Apache-2.0 | <https://github.com/servo/rust-url> |
+| url | 2.5.9 | MIT OR Apache-2.0 | <https://github.com/servo/rust-url> |
 | usvg | 0.45.1 | Apache-2.0 OR MIT | <https://github.com/linebender/resvg> |
 | usvg | 0.46.0 | Apache-2.0 OR MIT | <https://github.com/linebender/resvg> |
 | utf-8 | 0.7.6 | MIT OR Apache-2.0 | <https://github.com/SimonSapin/rust-utf8> |
@@ -857,7 +857,7 @@ which never ship in the app.
 | ctr | 0.10.1 | MIT OR Apache-2.0 | <https://github.com/RustCrypto/block-modes> |
 | ctutils | 0.4.5 | Apache-2.0 OR MIT | <https://github.com/RustCrypto/utils> |
 | cursor-icon | 1.2.0 | MIT OR Apache-2.0 OR Zlib | <https://github.com/rust-windowing/cursor-icon> |
-| curve25519-dalek | 5.0.0 | BSD-3-Clause | <https://github.com/dalek-cryptography/curve25519-dalek/tree/main/curve25519-dalek> |
+| curve25519-dalek | 5.1.0 | BSD-3-Clause | <https://github.com/dalek-cryptography/curve25519-dalek/tree/main/curve25519-dalek> |
 | dashmap | 6.2.1 | MIT | <https://github.com/xacrimon/dashmap> |
 | data-encoding | 2.11.1 | MIT | <https://github.com/ia0/data-encoding> |
 | der | 0.7.10 | Apache-2.0 OR MIT | <https://github.com/RustCrypto/formats/tree/master/der> |
@@ -867,10 +867,10 @@ which never ship in the app.
 | dirs | 7.0.0 | MIT OR Apache-2.0 | <https://codeberg.org/dirs/dirs-rs> |
 | dirs-sys | 0.5.0 | MIT OR Apache-2.0 | <https://github.com/dirs-dev/dirs-sys-rs> |
 | downcast-rs | 1.2.1 | MIT OR Apache-2.0 | <https://github.com/marcianx/downcast-rs> |
-| ecdsa | 0.17.0 | Apache-2.0 OR MIT | <https://github.com/RustCrypto/signatures> |
+| ecdsa | 0.17.1 | Apache-2.0 OR MIT | <https://github.com/RustCrypto/signatures> |
 | ed25519 | 3.0.0 | Apache-2.0 OR MIT | <https://github.com/RustCrypto/signatures> |
 | ed25519-dalek | 3.0.0 | BSD-3-Clause | <https://github.com/dalek-cryptography/curve25519-dalek/tree/main/ed25519-dalek> |
-| elliptic-curve | 0.14.1 | Apache-2.0 OR MIT | <https://github.com/RustCrypto/traits> |
+| elliptic-curve | 0.14.3 | Apache-2.0 OR MIT | <https://github.com/RustCrypto/traits> |
 | encoding_rs | 0.8.42 | (Apache-2.0 OR MIT) AND BSD-3-Clause | <https://github.com/hsivonen/encoding_rs> |
 | errno | 0.3.14 | MIT OR Apache-2.0 | <https://github.com/lambda-fairy/rust-errno> |
 | event-listener | 5.4.2 | Apache-2.0 OR MIT | <https://github.com/smol-rs/event-listener> |
@@ -882,7 +882,7 @@ which never ship in the app.
 | flagset | 0.4.7 | Apache-2.0 | <https://github.com/enarx/flagset> |
 | flate2 | 1.1.10 | MIT OR Apache-2.0 | <https://github.com/rust-lang/flate2-rs> |
 | foldhash | 0.2.0 | Zlib | <https://github.com/orlp/foldhash> |
-| form_urlencoded | 1.2.2 | MIT OR Apache-2.0 | <https://github.com/servo/rust-url> |
+| form_urlencoded | 1.2.3 | MIT OR Apache-2.0 | <https://github.com/servo/rust-url> |
 | futures | 0.3.34 | MIT OR Apache-2.0 | <https://github.com/rust-lang/futures-rs> |
 | futures-channel | 0.3.34 | MIT OR Apache-2.0 | <https://github.com/rust-lang/futures-rs> |
 | futures-core | 0.3.34 | MIT OR Apache-2.0 | <https://github.com/rust-lang/futures-rs> |
@@ -955,14 +955,14 @@ which never ship in the app.
 | option-ext | 0.2.0 | MPL-2.0 | <https://github.com/soc/option-ext.git> |
 | p256 | 0.14.0 | Apache-2.0 OR MIT | <https://github.com/RustCrypto/elliptic-curves> |
 | p384 | 0.14.0 | Apache-2.0 OR MIT | <https://github.com/RustCrypto/elliptic-curves> |
-| p521 | 0.14.0 | Apache-2.0 OR MIT | <https://github.com/RustCrypto/elliptic-curves> |
+| p521 | 0.14.1 | Apache-2.0 OR MIT | <https://github.com/RustCrypto/elliptic-curves> |
 | parking | 2.2.1 | Apache-2.0 OR MIT | <https://github.com/smol-rs/parking> |
 | parking_lot | 0.12.5 | MIT OR Apache-2.0 | <https://github.com/Amanieu/parking_lot> |
 | parking_lot_core | 0.9.12 | MIT OR Apache-2.0 | <https://github.com/Amanieu/parking_lot> |
 | pbkdf2 | 0.13.0 | MIT OR Apache-2.0 | <https://github.com/RustCrypto/password-hashes> |
 | pem-rfc7468 | 1.0.0 | Apache-2.0 OR MIT | <https://github.com/RustCrypto/formats> |
 | percent-encoding | 2.3.2 | MIT OR Apache-2.0 | <https://github.com/servo/rust-url/> |
-| pin-project-lite | 0.2.17 | Apache-2.0 OR MIT | <https://github.com/taiki-e/pin-project-lite> |
+| pin-project-lite | 0.2.19 | Apache-2.0 OR MIT | <https://github.com/taiki-e/pin-project-lite> |
 | pkcs1 | 0.8.0-rc.4 | Apache-2.0 OR MIT | <https://github.com/RustCrypto/formats> |
 | pkcs5 | 0.8.1 | Apache-2.0 OR MIT | <https://github.com/RustCrypto/formats> |
 | pkcs8 | 0.11.0 | Apache-2.0 OR MIT | <https://github.com/RustCrypto/formats> |
@@ -1001,10 +1001,10 @@ which never ship in the app.
 | scrypt | 0.12.0 | MIT OR Apache-2.0 | <https://github.com/RustCrypto/password-hashes> |
 | sec1 | 0.8.1 | Apache-2.0 OR MIT | <https://github.com/RustCrypto/formats> |
 | secrecy | 0.10.3 | Apache-2.0 OR MIT | <https://github.com/iqlusioninc/crates/tree/main/secrecy> |
-| serde | 1.0.229 | MIT OR Apache-2.0 | <https://github.com/serde-rs/serde> |
+| serde | 1.0.230 | MIT OR Apache-2.0 | <https://github.com/serde-rs/serde> |
 | serde_bytes | 0.11.19 | MIT OR Apache-2.0 | <https://github.com/serde-rs/bytes> |
-| serde_core | 1.0.229 | MIT OR Apache-2.0 | <https://github.com/serde-rs/serde> |
-| serde_json | 1.0.154 | MIT OR Apache-2.0 | <https://github.com/serde-rs/json> |
+| serde_core | 1.0.230 | MIT OR Apache-2.0 | <https://github.com/serde-rs/serde> |
+| serde_json | 1.0.157 | MIT OR Apache-2.0 | <https://github.com/serde-rs/json> |
 | serial2 | 0.2.38 | BSD-2-Clause OR Apache-2.0 | <https://github.com/de-vri-es/serial2-rs> |
 | serialport | 4.10.1 | MPL-2.0 | <https://github.com/serialport/serialport-rs> |
 | sha1 | 0.11.0 | MIT OR Apache-2.0 | <https://github.com/RustCrypto/hashes> |
@@ -1054,7 +1054,7 @@ which never ship in the app.
 | unicode-width | 0.2.2 | MIT OR Apache-2.0 | <https://github.com/unicode-rs/unicode-width> |
 | universal-hash | 0.6.1 | MIT OR Apache-2.0 | <https://github.com/RustCrypto/traits> |
 | untrusted | 0.9.0 | ISC | <https://github.com/briansmith/untrusted> |
-| url | 2.5.8 | MIT OR Apache-2.0 | <https://github.com/servo/rust-url> |
+| url | 2.5.9 | MIT OR Apache-2.0 | <https://github.com/servo/rust-url> |
 | utf8_iter | 1.0.4 | Apache-2.0 OR MIT | <https://github.com/hsivonen/utf8_iter> |
 | uuid | 1.28.0 | Apache-2.0 OR MIT | <https://github.com/uuid-rs/uuid> |
 | vte | 0.15.0 | Apache-2.0 OR MIT | <https://github.com/alacritty/vte> |

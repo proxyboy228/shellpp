@@ -27,9 +27,33 @@ import android.widget.Magnifier
 import android.widget.Toast
 import org.json.JSONObject
 import java.util.concurrent.Executors
+import java.util.concurrent.Semaphore
 import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.min
+
+/** Per session. The overlay is recreated whenever a tab returns to the front. */
+internal class ScrollbackIndicator {
+    private var visible = false
+    private var unread = false
+    var onChange: ((Boolean, Boolean) -> Unit)? = null
+        set(value) {
+            field = value
+            value?.invoke(visible, unread)
+        }
+
+    fun update(before: Screen?, current: Screen) {
+        val scrolled = current.scrollOffset > 0 && !current.alternateScreen
+        // Once the history fills, each new line evicts one old line.
+        val newOutput = scrolled && (unread || (visible && before != null &&
+            before.cols == current.cols && before.rows == current.rows &&
+            current.history.toLong() + current.evicted > before.history.toLong() + before.evicted))
+        if (scrolled == visible && newOutput == unread) return
+        visible = scrolled
+        unread = newOutput
+        onChange?.invoke(visible, unread)
+    }
+}
 
 /**
  * The terminal of the prototype (docs/mobile/ui-spec.md 9): draws the Rust
@@ -42,6 +66,7 @@ import kotlin.math.min
 class TerminalView(context: Context, private val modifiers: Modifiers) : View(context) {
     /** The armed or locked Ctrl and Alt of the extra keys. */
     interface Modifiers {
+        val shift: Boolean get() = false
         val ctrl: Boolean
         val alt: Boolean
         fun consume()
@@ -58,6 +83,13 @@ class TerminalView(context: Context, private val modifiers: Modifiers) : View(co
     @Volatile
     var screen: Screen? = null
         private set
+
+    internal val scrollback = ScrollbackIndicator()
+
+    fun jumpToLatest() {
+        clearSelection()
+        scrollByLines(0)
+    }
 
     /** The size the terminal has now, once laid out. */
     var onSize: ((cols: Int, rows: Int) -> Unit)? = null
@@ -77,7 +109,8 @@ class TerminalView(context: Context, private val modifiers: Modifiers) : View(co
             field = value
             // The app left the screen: the paste question goes with it.
             if (value) dismissPaste()
-            if (resumed && session != 0L && !released) Thread({ refresh() }, "terminal-resume").start()
+            if (value) stopPresenting()
+            if (resumed && onScreen) requestSnapshot()
         }
 
     /** The screen's rows as nodes for TalkBack (plan of run 16, 3.3). */
@@ -132,13 +165,20 @@ class TerminalView(context: Context, private val modifiers: Modifiers) : View(co
 
     override fun onAttachedToWindow() {
         super.onAttachedToWindow()
-        onScreen = true
         bellArmed = false
+        onScreen = true
+        requestSnapshot()
+    }
+
+    // Only the pump takes snapshots, including after switching tabs or unlocking.
+    private fun requestSnapshot() {
+        if (!paused && !released && session != 0L) runCatching { Native.wake(session) }
     }
 
     override fun onDetachedFromWindow() {
         // Another session came to the front: its question goes (review of run 16).
         onScreen = false
+        stopPresenting()
         dismissPaste()
         super.onDetachedFromWindow()
     }
@@ -164,6 +204,37 @@ class TerminalView(context: Context, private val modifiers: Modifiers) : View(co
     /** False until the first snapshot since the session was seen again. */
     @Volatile private var bellArmed = false
 
+    internal var invalidateFind: (() -> Unit)? = null
+    internal var finding = false
+    internal fun showSearchHit(hit: SearchHit?) {
+        if (!finding || paused || !onScreen || released) return
+        if (hit != null && screen?.let(hit::matches) == false) {
+            searchHit = null
+            invalidateFind?.invoke()
+            return
+        }
+        searchHit = hit
+        if (hit != null && hit.delta != 0) scrollByLines(hit.delta)
+    }
+
+    /** Includes time waiting for the session worker. */
+    internal fun scrollByLines(lines: Int) {
+        if (worker.isShutdown) return
+        val id = session
+        val started = System.nanoTime()
+        worker.execute {
+            runCatching { Native.scroll(id, lines) }.onSuccess {
+                FrameTiming.scrolled(System.nanoTime() - started)
+            }
+        }
+    }
+
+    internal var searchHit: SearchHit? = null
+        set(value) {
+            field = value
+            invalidate()
+        }
+
     private var selection: Selection? = null
     private var actionMode: ActionMode? = null
     private var dragging: Drag = Drag.None
@@ -182,6 +253,27 @@ class TerminalView(context: Context, private val modifiers: Modifiers) : View(co
 
     // ----- session --------------------------------------------------------
 
+    // Rust queues just one wake. Leave it there until the UI takes this
+    // snapshot for drawing, coalescing any further output in the model.
+    // Only the pump waits. Pausing, detaching or releasing can cancel a draw.
+    private val presented = Semaphore(0)
+    private var pendingDraw = false
+    @Volatile private var generation = 0L
+
+    private fun stopPresenting() {
+        generation++
+        bellArmed = false
+        drawnScreen = null
+        if (pendingDraw) {
+            pendingDraw = false
+            presented.release()
+        }
+    }
+
+    /** A frame that reached onDraw, for instrumentation on the UI thread. */
+    internal var drawnScreen: Screen? = null
+        private set
+
     /** Starts drawing session [id]: a pump thread waits for the model's wake-ups. */
     fun attach(id: Long) {
         session = id
@@ -189,7 +281,7 @@ class TerminalView(context: Context, private val modifiers: Modifiers) : View(co
         if (cols > 0 && rows > 0) worker.execute { runCatching { Native.resize(id, cols, rows) } }
         Thread({
             refresh()
-            while (try { Native.awaitWake(id) } catch (e: RuntimeException) { false }) {
+            while (!released && try { Native.awaitWake(id) } catch (e: RuntimeException) { false }) {
                 if (released) {
                     // One wake channel per session: a wake this let-go view
                     // took belongs to the screen that replaced it.
@@ -202,7 +294,8 @@ class TerminalView(context: Context, private val modifiers: Modifiers) : View(co
     }
 
     private fun refresh() {
-        if (paused) {
+        val epoch = generation
+        if (paused || !onScreen || released) {
             // A bell while the session is not seen does not ring later.
             bellArmed = false
             return
@@ -213,15 +306,28 @@ class TerminalView(context: Context, private val modifiers: Modifiers) : View(co
         } catch (e: RuntimeException) {
             return
         }
+        val received = System.nanoTime()
         val parsed = Screen.parse(bytes)
-        FrameTiming.snapshot(System.nanoTime() - started, parsed.cols * parsed.rows)
+        FrameTiming.snapshot(System.nanoTime() - started, parsed, received - started, bytes.size)
         // Only the session on the screen rings, and a bell from while it was
         // not there does not ring later.
-        if (parsed.bell && bellArmed && onScreen) bell.ring()
-        bellArmed = onScreen
-        main.post {
+        val posted = main.post {
+            if (released || paused || !onScreen || generation != epoch) {
+                presented.release()
+                return@post
+            }
+            pendingDraw = true
+            if (parsed.bell && bellArmed) bell.ring()
+            bellArmed = true
             val before = screen
             screen = parsed
+            if (finding && before != null && (before.cols != parsed.cols || before.rows != parsed.rows ||
+                    before.alternateScreen != parsed.alternateScreen || before.history != parsed.history ||
+                    before.evicted != parsed.evicted)) {
+                searchHit = null
+                invalidateFind?.invoke()
+            }
+            scrollback.update(before, parsed)
             val shown = (0xFF000000.toInt() or parsed.background) to (0xFF000000.toInt() or parsed.foreground)
             if (colors[session] != shown) colors[session] = shown
             // Another program took the screen (nano left, a pager came):
@@ -243,6 +349,7 @@ class TerminalView(context: Context, private val modifiers: Modifiers) : View(co
                 postDelayed(announceCursorRow, ANNOUNCE_DELAY_MS)
             }
         }
+        if (posted) presented.acquireUninterruptibly()
     }
 
     /** Types [text] as the soft keyboard would (tests). */
@@ -293,10 +400,19 @@ class TerminalView(context: Context, private val modifiers: Modifiers) : View(co
     // ----- drawing -------------------------------------------------------
 
     override fun onDraw(canvas: Canvas) {
+        val fresh = pendingDraw
+        if (fresh) {
+            pendingDraw = false
+            presented.release()
+        }
         val started = System.nanoTime()
+        textNanos = 0
         drawScreen(canvas)
-        FrameTiming.drawn(System.nanoTime() - started)
+        drawnScreen = screen
+        FrameTiming.drawn(System.nanoTime() - started, textNanos, fresh)
     }
+
+    private var textNanos = 0L
 
     private fun drawScreen(canvas: Canvas) {
         val s = screen
@@ -306,21 +422,46 @@ class TerminalView(context: Context, private val modifiers: Modifiers) : View(co
         }
         canvas.drawColor(0xFF000000.toInt() or s.background)
         val sel = selection
+        val plain = s.plain
+        if (plain != null) {
+            val textStarted = System.nanoTime()
+            paint.color = 0xFF000000.toInt() or s.foreground
+            paint.isFakeBoldText = false
+            paint.textSkewX = 0f
+            paint.isUnderlineText = false
+            paint.isStrikeThruText = false
+            for (row in 0 until s.rows) {
+                val count = s.textColumns(row)
+                val start = row * s.cols
+                if (count > 0) canvas.drawText(plain, start, start + count, 0f, row * cellH + ascent, paint)
+            }
+            textNanos = System.nanoTime() - textStarted
+        }
         for (row in 0 until s.rows) {
             val y = row * cellH
-            var col = 0
-            while (col < s.cols) {
-                val i = s.index(col, row)
-                val wide = s.flags[i] and Screen.FLAG_WIDE != 0
-                val span = if (wide) 2 else 1
-                val x = col * cellW
-                if (s.bg[i] != s.background) {
-                    fill.color = 0xFF000000.toInt() or s.bg[i]
-                    canvas.drawRect(x, y, x + cellW * span, y + cellH, fill)
+            if (plain == null) {
+                val flags = s.flags
+                val backgrounds = s.bg
+                var col = 0
+                while (col < s.cols) {
+                    val i = s.index(col, row)
+                    val wide = flags[i].code and Screen.FLAG_WIDE != 0
+                    val span = if (wide) 2 else 1
+                    val x = col * cellW
+                    if (backgrounds[i] != s.background) {
+                        fill.color = 0xFF000000.toInt() or backgrounds[i]
+                        canvas.drawRect(x, y, x + cellW * span, y + cellH, fill)
+                    }
+                    col += span
                 }
-                col += span
+                val textStarted = System.nanoTime()
+                drawRowText(canvas, s, row, y)
+                textNanos += System.nanoTime() - textStarted
             }
-            drawRowText(canvas, s, row, y)
+            searchHit?.span(s.history, s.scrollOffset, s.cols, row)?.let { columns ->
+                fill.color = s.selection
+                canvas.drawRect(columns.first * cellW, y, (columns.last + 1) * cellW, y + cellH, fill)
+            }
             if (sel != null) {
                 fill.color = s.selection
                 for (c in 0 until s.cols) {
@@ -332,9 +473,13 @@ class TerminalView(context: Context, private val modifiers: Modifiers) : View(co
         drawHandles(canvas, s)
     }
 
+    private val textRun = StringBuilder()
+
     /** Runs of cells with the same color and style go out as one drawText. */
     private fun drawRowText(canvas: Canvas, s: Screen, row: Int, y: Float) {
-        val run = StringBuilder()
+        val columns = s.textColumns(row)
+        if (columns == 0) return
+        val run = textRun.apply { setLength(0) }
         var runStart = 0
         var runFg = 0
         var runFlags = 0
@@ -349,22 +494,29 @@ class TerminalView(context: Context, private val modifiers: Modifiers) : View(co
             run.setLength(0)
         }
         val styleMask = Screen.FLAG_BOLD or Screen.FLAG_ITALIC or Screen.FLAG_UNDERLINE or Screen.FLAG_STRIKEOUT
-        for (col in 0 until s.cols) {
-            val i = s.index(col, row)
-            val flags = s.flags[i]
+        val foregrounds = s.fg
+        val cellFlags = s.flags
+        val chars = s.chars
+        for (col in 0 until columns) {
+            val i = row * s.cols + col
+            val flags = cellFlags[i].code
             if (flags and Screen.FLAG_WIDE_SPACER != 0) continue
             val single = flags and (Screen.FLAG_WIDE or Screen.FLAG_COMBINED) == 0
-            if (!single || s.fg[i] != runFg || flags and styleMask != runFlags and styleMask) {
+            if (!single || foregrounds[i] != runFg || flags and styleMask != runFlags and styleMask) {
                 flush()
                 runStart = col
-                runFg = s.fg[i]
+                runFg = foregrounds[i]
                 runFlags = flags
             }
-            val text = s.cellText(col, row)
             if (single) {
-                run.append(if (text.isEmpty()) " " else text)
+                val point = chars[i]
+                when {
+                    point == 0 -> run.append(' ')
+                    point <= 0xFFFF -> run.append(point.toChar())
+                    else -> run.appendCodePoint(point)
+                }
             } else {
-                run.append(text)
+                run.append(s.cellText(col, row))
                 flush()
                 runStart = col + if (flags and Screen.FLAG_WIDE != 0) 2 else 1
             }
@@ -531,27 +683,32 @@ class TerminalView(context: Context, private val modifiers: Modifiers) : View(co
 
     /** [raw]: without the armed Ctrl and Alt, which stay armed. */
     fun sendKey(code: Int, ctrl: Boolean = false, alt: Boolean = false, shift: Boolean = false, raw: Boolean = false) {
-        if (session == 0L) return
+        if (finding || session == 0L) return
         // Keys of the soft keyboard count as input for the auto-lock (UI spec 5).
         (context.applicationContext as? App)?.noteActivity()
         val withCtrl = ctrl || (!raw && modifiers.ctrl)
         val withAlt = alt || (!raw && modifiers.alt)
+        val withShift = !raw && modifiers.shift
         if (!raw) modifiers.consume()
         if (selection != null) clearSelection()
         if (worker.isShutdown) return
-        worker.execute { runCatching { Native.key(session, code, withCtrl, withAlt, shift) } }
+        val shifted = shift || withShift
+        val key = if (shifted && code == Native.KEY_TAB) Native.KEY_BACKTAB else code
+        worker.execute { runCatching { Native.key(session, key, withCtrl, withAlt, shifted) } }
     }
 
     /** [raw]: as it is, without the armed Ctrl and Alt (a tmux sequence). */
     fun sendText(text: String, ctrl: Boolean = false, alt: Boolean = false, raw: Boolean = false) {
-        if (session == 0L || text.isEmpty()) return
+        if (finding || session == 0L || text.isEmpty()) return
         (context.applicationContext as? App)?.noteActivity()
         val withCtrl = ctrl || (!raw && modifiers.ctrl)
         val withAlt = alt || (!raw && modifiers.alt)
+        val withShift = !raw && modifiers.shift
         if (!raw) modifiers.consume()
         if (selection != null) clearSelection()
         if (worker.isShutdown) return
-        worker.execute { runCatching { Native.text(session, text, withCtrl, withAlt) } }
+        val typed = if (withShift && text.length == 1) text[0].uppercaseChar().toString() else text
+        worker.execute { runCatching { Native.text(session, typed, withCtrl, withAlt) } }
     }
 
     fun toggleKeyboard() {
@@ -591,6 +748,7 @@ class TerminalView(context: Context, private val modifiers: Modifiers) : View(co
         override fun onDown(e: MotionEvent) = true
 
         override fun onSingleTapUp(e: MotionEvent): Boolean {
+            if (finding) return true
             if (selection != null) {
                 clearSelection()
                 return true
@@ -625,7 +783,7 @@ class TerminalView(context: Context, private val modifiers: Modifiers) : View(co
                 val key = if (lines < 0) Native.KEY_UP else Native.KEY_DOWN
                 repeat(abs(lines)) { sendKey(key, raw = true) }
             } else {
-                worker.execute { runCatching { Native.scroll(session, -lines) } }
+                scrollByLines(-lines)
             }
             return true
         }
@@ -1038,6 +1196,8 @@ class TerminalView(context: Context, private val modifiers: Modifiers) : View(co
 
     fun release() {
         released = true
+        // A pending main.post can be removed below before it runs.
+        presented.release()
         // Unblocks this view's pump, which hands the wake on and ends.
         if (session != 0L) runCatching { Native.wake(session) }
         main.removeCallbacksAndMessages(null)

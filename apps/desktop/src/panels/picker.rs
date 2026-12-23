@@ -71,10 +71,10 @@ impl CredentialKind {
 
     pub fn label(self) -> &'static str {
         match self {
-            Self::Identity => super::strings::CREDENTIAL_IDENTITY,
-            Self::Key => super::strings::CREDENTIAL_KEY,
-            Self::Certificate => super::strings::CREDENTIAL_CERTIFICATE,
-            Self::Fido2 => super::strings::CREDENTIAL_FIDO2,
+            Self::Identity => crate::language::label(super::strings::CREDENTIAL_IDENTITY),
+            Self::Key => crate::language::label(super::strings::CREDENTIAL_KEY),
+            Self::Certificate => crate::language::label(super::strings::CREDENTIAL_CERTIFICATE),
+            Self::Fido2 => crate::language::label(super::strings::CREDENTIAL_FIDO2),
         }
     }
 }
@@ -210,7 +210,7 @@ pub fn render_list<V: 'static>(
                             .py(metrics::SPACE_2)
                             .text_size(metrics::FONT_SIZE_CAPTION)
                             .text_color(cx.theme().muted_foreground)
-                            .child(super::strings::NO_MATCHES),
+                            .child(crate::language::label(super::strings::NO_MATCHES)),
                     )
                 }),
         )

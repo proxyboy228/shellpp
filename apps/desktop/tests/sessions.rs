@@ -700,6 +700,50 @@ fn dropped_connection_reconnects_automatically() {
     session.wait_state(SessionState::Closed);
 }
 
+/// Long-running regression test on a single saved host and session.
+/// Use only the private in-process russh server, never a shared fixture.
+#[test]
+#[ignore = "one-hour reconnect soak"]
+fn repeated_reconnect_soak() {
+    use std::io::Write as _;
+    assert_eq!(std::env::var("SHELLPP_TEST_SSHD").as_deref(), Ok("russh"));
+    let harness = Harness::new();
+    let mut session = harness.open(harness.password_host());
+    session.accept_host_key();
+    session.wait_state(SessionState::Connected);
+    session.run_marker(&harness.server);
+    let start = Instant::now();
+    let mut rounds = 0;
+    let mut minute = 0;
+    while start.elapsed() < Duration::from_secs(3600) {
+        let before = session.terminal.len();
+        assert!(harness.server.drop_connections() > 0);
+        session.wait("automatic reconnect", |view| {
+            view.state == SessionState::Dropped && view.reconnect.is_some()
+        });
+        session.wait_state(SessionState::Connected);
+        assert!(session.terminal.len() >= before);
+        session.run_marker(&harness.server);
+        assert_eq!(session.prompts, ["host_key_unknown"]);
+        rounds += 1;
+        if start.elapsed().as_secs() / 60 > minute {
+            minute += 1;
+            let _ = writeln!(
+                std::io::stderr(),
+                "minute {minute}: {rounds} successful reconnects"
+            );
+        }
+        std::thread::sleep(Duration::from_secs(3));
+    }
+    session.handle.close();
+    session.wait_state(SessionState::Closed);
+    let _ = writeln!(
+        std::io::stderr(),
+        "completed {rounds} reconnects in {:?}",
+        start.elapsed()
+    );
+}
+
 /// A dropped connection with Autoreconnect off: the session stays dropped
 /// with the reason and no countdown; "Reconnect" connects again.
 #[test]

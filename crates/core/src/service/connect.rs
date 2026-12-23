@@ -1275,7 +1275,7 @@ impl Core {
     }
 
     /// The live key with this fingerprint, if any (natural key).
-    fn key_by_fingerprint(session: &Session, fingerprint: &str) -> Option<Uuid> {
+    pub(super) fn key_by_fingerprint(session: &Session, fingerprint: &str) -> Option<Uuid> {
         let mut ids: Vec<Uuid> = session
             .index
             .of_kind(RecordKind::Key)
