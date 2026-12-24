@@ -145,7 +145,12 @@ impl Screen {
     fn type_search(&self, cx: &mut TestAppContext, text: &str) {
         self.frame(cx, |window, cx| {
             window.click("search", cx);
-            window.press("ctrl-a", cx);
+            let select_all = if cfg!(target_os = "macos") {
+                "cmd-a"
+            } else {
+                "ctrl-a"
+            };
+            window.press(select_all, cx);
             window.press("backspace", cx);
             if !text.is_empty() {
                 window.input(text, cx);

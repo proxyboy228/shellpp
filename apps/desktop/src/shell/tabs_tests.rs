@@ -1806,18 +1806,24 @@ fn live_tabs_join_and_separate_without_a_second_launch(cx: &mut TestAppContext) 
     ui.finish(cx);
 }
 
+// Exercise the actual default binding on each platform. Keep expectations
+// independent of the shortcut table so accidental remaps still fail.
+fn app_key<'a>(pc: &'a str, mac: &'a str) -> &'a str {
+    if cfg!(target_os = "macos") { mac } else { pc }
+}
+
 #[gpui_kit::test]
 fn palette_opens_a_terminal_and_reorders_it(cx: &mut TestAppContext) {
     let ui = Ui::open(cx);
     let first = ui.open_tab(SessionRequest::new(SessionKind::Local), cx);
-    ui.press("ctrl-shift-p", cx);
+    ui.press(app_key("ctrl-shift-p", "cmd-shift-p"), cx);
     ui.input("opnloc", cx);
     ui.press("enter", cx);
     ui.frame(cx);
     assert_eq!(ui.tabs(cx).len(), 2);
-    ui.press("ctrl-shift-pageup", cx);
+    ui.press(app_key("ctrl-shift-pageup", "cmd-shift-pageup"), cx);
     assert_eq!(ui.tabs(cx)[1].id(), first);
-    ui.press("ctrl-alt-r", cx);
+    ui.press(app_key("ctrl-alt-r", "cmd-alt-r"), cx);
     assert_eq!(ui.top_tab(cx), TopTab::Session(first));
     ui.finish(cx);
 }
@@ -1850,7 +1856,7 @@ fn layout_restore_stays_idle_until_started(cx: &mut TestAppContext) {
     let id = ui.tabs(cx)[0].id();
     ui.shell(cx).update(cx, |v, cx| v.close_session(id, cx));
     ui.frame(cx);
-    ui.press("ctrl-alt-t", cx);
+    ui.press(app_key("ctrl-alt-t", "cmd-alt-t"), cx);
     ui.frame(cx);
     assert_eq!(ui.tabs(cx).len(), 1);
     assert!(

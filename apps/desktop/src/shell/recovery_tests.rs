@@ -91,7 +91,7 @@ fn recovery_follows_split_panes_without_answering_a_prompt(cx: &mut TestAppConte
 #[gpui_kit::test]
 fn palette_opens_recovery_and_lock_removes_it(cx: &mut TestAppContext) {
     let ui = Ui::open(cx);
-    ui.press("ctrl-shift-p", cx);
+    ui.press(app_key("ctrl-shift-p", "cmd-shift-p"), cx);
     ui.input("session recovery", cx);
     ui.press("enter", cx);
     assert!(ui.visible("session-recovery", cx));
