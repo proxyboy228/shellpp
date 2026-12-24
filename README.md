@@ -21,7 +21,7 @@ The screenshots show demo data: made-up hosts on documentation addresses and a t
 
 ## Status
 
-Shell++ 1.0.0-rc.2 is the release candidate of release 1.0, for Windows and Linux ([CHANGELOG.md](CHANGELOG.md)). The desktop app has:
+Shell++ 1.0.0-rc.3 is the release candidate of release 1.0, for Windows and Linux ([CHANGELOG.md](CHANGELOG.md)). The desktop app has:
 
 - hosts and groups with tags, search and quick connect (`ssh user@host`), and Recently deleted;
 - a keychain: SSH keys (generated or imported), identities, FIDO2 security keys on Windows, a built-in SSH agent, agent forwarding and Known Hosts;

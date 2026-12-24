@@ -8,6 +8,15 @@ version (`docs/release.md`). The Android app has versions of its own
 
 ## [Unreleased]
 
+## [1.0.0-rc.3]
+
+- Switch between vertical and horizontal session tabs. Middle-click a session tab to close it. Host lists now distinguish column headers, rows and quick actions on hover.
+- Save and restore workspaces. Review connections before opening them and recheck host settings when reconnecting.
+- Open the Linux resource monitor with Ctrl+Shift+M. Inspect CPU, memory, network and disk activity. Port forwards now show active connections and traffic.
+- Browse multiple SFTP folders, search recursively, pause and reorder transfers, and inspect large remote files in read-only pages. The editor adds line navigation, syntax highlighting and regular expression search.
+- Preview expanded snippets, validate parameters and copy a diagnostic summary without account data or host addresses.
+- Android source changes include workspace selection and Linux monitoring. Android builds are distributed separately.
+
 - See a new output indicator on background terminal tabs.
 - Pin or mark a tab, move live terminal tabs between windows, reopen a closed layout, close other terminals with confirmation, maximize one pane, swap panes and reset their sizes. On Windows, drag terminals between windows or drag a tab out to detach it.
 - Search terminal output with `case:`, `word:` and `re:`. Use `literal:` to search for a prefix itself. Inspect HTTP and HTTPS links, save terminal output as plain text, or enable long-command alerts for shells that emit OSC 133 markers. Multiline broadcast paste lists the destinations and cancels if they change.
