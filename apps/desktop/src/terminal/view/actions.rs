@@ -14,6 +14,7 @@ pub(crate) enum Action {
     Save,
     Settings,
     Info,
+    LinuxSnapshot,
     Notifications,
     RightClick,
 }
@@ -24,6 +25,7 @@ pub(crate) struct Availability {
     pub duplicate: bool,
     pub split: bool,
     pub sftp: bool,
+    pub snapshot: bool,
 }
 #[derive(Default, Clone, Copy, Serialize, Deserialize)]
 #[serde(default)]
@@ -136,6 +138,11 @@ pub(super) fn menu(
             Info,
             tr("Session information", "Сведения о сессии"),
             status.active,
+        ),
+        (
+            LinuxSnapshot,
+            tr("Read Linux metrics", "Получить показатели Linux"),
+            status.snapshot,
         ),
         (
             Settings,

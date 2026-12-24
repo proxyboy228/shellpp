@@ -518,6 +518,14 @@ pub enum HostKeyReply {
 /// What the tab sends to the session layer. Every method returns at once;
 /// the layer reports the outcome through the tab's setters.
 pub trait SessionControl: 'static {
+    fn linux_snapshot(
+        &self,
+    ) -> Option<tokio::task::JoinHandle<Option<crate::sessions::LinuxSnapshot>>> {
+        None
+    }
+    fn ssh_stats(&self) -> (Option<std::time::Duration>, u64) {
+        (None, 0)
+    }
     /// Delayed snippet input belongs only to its original shell.
     fn send_for_login(&self, login: u64, bytes: Vec<u8>);
     /// "Cancel" on the connection screen, on a reconnect attempt, or of the

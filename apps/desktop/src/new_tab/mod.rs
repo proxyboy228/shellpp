@@ -114,8 +114,8 @@ pub enum NewTabEvent {
     CreateWorkspace,
     /// Open the tabs of a workspace (its record id).
     OpenWorkspace(Uuid),
-    /// Remove a workspace (its record id).
-    RemoveWorkspace(Uuid),
+    /// Remove only the version displayed when the button was clicked.
+    RemoveWorkspace(crate::state::WorkspaceItem),
     /// Rename a workspace (its record id).
     RenameWorkspace(Uuid),
     /// Esc or a click outside (the overlay; the focus is back where it

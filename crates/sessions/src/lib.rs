@@ -52,7 +52,9 @@ mod backend;
 mod background;
 pub mod charset;
 pub mod keys;
+mod linux_snapshot;
 pub mod local;
+pub use linux_snapshot::LinuxSnapshot;
 pub mod serial;
 mod ssh;
 pub mod strings;
@@ -525,6 +527,10 @@ pub(crate) struct SessionMut {
     /// Valid only for one active SSH countdown. Network notifications
     /// must never survive cancellation or start another attempt later.
     expedite: Option<oneshot::Sender<()>>,
+    // The session task owns the transport. Queries must not keep it alive.
+    remote: Option<std::sync::Weak<dyn transport::RemoteConnection>>,
+    connected_count: u64,
+    snapshot_pending: bool,
     prompt: Option<PendingPrompt>,
     next_prompt_id: u64,
     pub(crate) input: Option<InputQueue>,
@@ -584,6 +590,7 @@ impl Session {
         }
         st.closed = true;
         st.expedite = None;
+        st.remote = None;
         st.prompt = None;
         st.input = None;
         st.kept = KeptCredentials::default();
@@ -845,6 +852,32 @@ impl SessionHandle {
     /// attempt); "Cancel" of the reconnect countdown: stops automatic attempts.
     pub fn cancel(&self) {
         let _ = self.session.ctrl.send(Control::Cancel);
+    }
+
+    fn live_remote(&self) -> Option<Arc<dyn transport::RemoteConnection>> {
+        if !self.shared.is_unlocked() {
+            return None;
+        }
+        let st = self.session.lock();
+        if st.closed || st.view.state != SessionState::Connected {
+            return None;
+        }
+        st.remote.as_ref()?.upgrade()
+    }
+
+    /// Check only a currently open SSH connection. No new connection is made.
+    pub fn probe_after_resume(&self) {
+        if let Some(remote) = self.live_remote() {
+            remote.network_resumed();
+        }
+    }
+
+    pub fn keepalive_rtt(&self) -> Option<Duration> {
+        self.live_remote()?.keepalive_rtt()
+    }
+
+    pub fn successful_reconnections(&self) -> u64 {
+        self.session.lock().connected_count.saturating_sub(1)
     }
 
     /// Signal a network change to the current automatic SSH countdown.
@@ -1410,6 +1443,9 @@ impl SessionManager {
                 view: view.clone(),
                 closed: false,
                 expedite: None,
+                remote: None,
+                connected_count: 0,
+                snapshot_pending: false,
                 prompt: None,
                 next_prompt_id: 1,
                 input: None,
@@ -1445,6 +1481,23 @@ impl SessionManager {
             session,
             shared: self.shared.clone(),
         })
+    }
+
+    /// A long gap in the application clock is only a hint. Respect the
+    /// existing countdown's cancellation and autoreconnect policy.
+    pub fn network_resumed(&self) {
+        if !self.shared.is_unlocked() {
+            return;
+        }
+        let sessions: Vec<_> = self.shared.registry().values().cloned().collect();
+        for session in sessions {
+            let handle = SessionHandle {
+                session,
+                shared: self.shared.clone(),
+            };
+            handle.probe_after_resume();
+            handle.expedite_reconnect();
+        }
     }
 
     /// Views of the open sessions, oldest first.

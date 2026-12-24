@@ -68,6 +68,11 @@ pub struct TabStyle {
     pub pinned: bool,
     pub color: Option<super::dto::TagColor>,
     pub selected: bool,
+    /// Layout-only tabs require an explicit start, even in automatic restore mode.
+    /// Keep ordinary snapshots readable by older clients. Their strict decoder
+    /// skips a snapshot containing a dormant tab instead of launching it.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub dormant: bool,
 }
 
 /// One session tab.
@@ -524,6 +529,23 @@ mod tests {
     use uuid::Uuid;
 
     use super::*;
+
+    #[test]
+    fn dormant_tabs_are_explicit_and_ordinary_styles_keep_their_old_shape() {
+        let legacy = json!({"selected":true,"pinned":false,"color":null});
+        let mut style: TabStyle = serde_json::from_value(legacy.clone()).unwrap();
+        assert!(!style.dormant);
+        assert_eq!(serde_json::to_value(style).unwrap(), legacy);
+        style.dormant = true;
+        let mut saved = serde_json::to_value(style).unwrap();
+        assert_eq!(saved["dormant"], true);
+        assert_eq!(
+            serde_json::from_value::<TabStyle>(saved.clone()).unwrap(),
+            style
+        );
+        saved["dormant"] = json!("true");
+        assert!(serde_json::from_value::<TabStyle>(saved).is_err());
+    }
 
     fn host() -> SavedSession {
         SavedSession::Host(RecordRef {

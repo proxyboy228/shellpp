@@ -78,6 +78,11 @@ impl Shell {
         }
         let facts = self.tab_facts(id, cx);
         actions.active = true;
+        actions.snapshot = matches!(pane.phase(), Phase::Running)
+            && matches!(
+                group.active_target(cx),
+                Some(PaneTarget::Host { .. } | PaneTarget::Quick(_))
+            );
         actions.reconnect = matches!(pane.phase(), Phase::Dropped(_) | Phase::Ended(_));
         actions.duplicate = facts.can_duplicate;
         actions.split = facts.can_split_right;
@@ -125,6 +130,39 @@ impl Shell {
                 }
             }
             Action::Settings => crate::settings::open_terminal(self.state.clone(), window, cx),
+            Action::LinuxSnapshot if flags.snapshot => {
+                let Some(task) = pane.read(cx).linux_snapshot() else {
+                    super::show_toast(
+                        tr(
+                            "Request pending or unavailable",
+                            "Запрос уже выполняется или недоступен",
+                        ),
+                        window,
+                        cx,
+                    );
+                    return;
+                };
+                let generation = pane.read(cx).ssh_stats().1;
+                let pane = pane.downgrade();
+                cx.spawn_in(window, async move |this, cx| {
+                    let result = task.await.ok().flatten();
+                    let _ = this.update_in(cx, |shell,window,cx| {
+                        if !shell.terminal_actions(source,cx).snapshot || pane.upgrade().is_none_or(|p| p.read(cx).ssh_stats().1 != generation) { return; }
+                        let Some(stats) = result else {
+                            super::show_toast(tr("Linux metrics unavailable. Check /proc and permission to open an SSH exec channel.", "Показатели Linux недоступны. Проверьте /proc и разрешение на канал SSH exec."),window,cx);
+                            return;
+                        };
+                        let [one,five,fifteen] = stats.load;
+                        let rows = vec![
+                            format!("{}   {} {} {} {}", tr("Uptime","Время работы"),stats.uptime_seconds/3600,tr("h","ч"),stats.uptime_seconds/60%60,tr("min","мин")),
+                            format!("{}   {one:.2}  /  {five:.2}  /  {fifteen:.2}",tr("Load (1, 5, 15 min)", "Нагрузка (1, 5, 15 мин)")),
+                            format!("{}   {} / {} MiB",tr("RAM available","Доступно ОЗУ"),stats.memory_available_kib/1024,stats.memory_total_kib/1024),
+                            format!("{}   {} / {} MiB",tr("Disk / used","Занято на диске /"),stats.root_used_kib/1024,stats.root_total_kib/1024),
+                        ];
+                        window.open_alert_dialog(cx,move |dialog,_,_|dialog.title(tr("Linux metrics","Показатели Linux")).description(v_flex().gap(metrics::SPACE_2).children(rows.clone())));
+                    });
+                }).detach();
+            }
             Action::Info => {
                 let pane = pane.read(cx);
                 let Some(terminal) = pane.terminal() else {
@@ -166,7 +204,7 @@ impl Shell {
                 let (received, sent) = view.handle().traffic();
                 let (start, duration) = view.connection_times();
                 let info = pane.info();
-                let rows = vec![
+                let mut rows = vec![
                     format!("{protocol} · {status}"),
                     info.title().to_string(),
                     format!(
@@ -201,6 +239,19 @@ impl Shell {
                     )
                     .to_owned(),
                 ];
+                if protocol == "SSH" {
+                    let (rtt, reconnects) = pane.ssh_stats();
+                    let latency = rtt
+                        .map(|sample| {
+                            format!("{:.1} {}", sample.as_secs_f64() * 1000.0, tr("ms", "мс"))
+                        })
+                        .unwrap_or_else(|| "—".to_owned());
+                    rows.push(format!(
+                        "{}   {latency}   ·   {}   {reconnects}",
+                        tr("Last SSH RTT", "Последний RTT SSH"),
+                        tr("Reconnects", "Переподключения")
+                    ));
+                }
                 window.open_alert_dialog(cx, move |dialog, _, _| {
                     dialog
                         .title(tr("Session information", "Сведения о сессии"))

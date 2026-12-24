@@ -301,3 +301,41 @@ fn identities_recent_connections_and_a_partial_save_through_the_binding() {
             .is_some_and(|revision| revision > 0)
     );
 }
+
+#[test]
+fn vault_filters_reject_stale_edits_and_deletes() {
+    let files = tempfile::tempdir().unwrap();
+    let store = Arc::new(MemorySecretStore::new());
+    let engine = Engine::start(files.path(), services(&store)).unwrap();
+    ok(
+        &engine,
+        "first_run_setup",
+        &json!({"password":random("pw")}),
+    );
+    let vault = ok(&engine, "vaults", &Value::Null)[0]["vault_id"].clone();
+    let list = json!({"vault_id":vault});
+    let before = json!({"name":"Группа", "text":"tag:web", "tags":[]});
+    let after = json!({"name":"Работа", "text":"", "tags":["dev"]});
+    let id = ok(
+        &engine,
+        "host_filter_save",
+        &json!({"vault_id":vault,"data":before}),
+    );
+    let mut edit = json!({"vault_id":vault,"record_id":id,"data":after});
+    let reject = |op, input: &Value| code(&engine, op, input.to_string().as_bytes());
+    assert_eq!(reject("host_filter_save", &edit), "bad_input");
+    edit["expected"] = before.clone();
+    assert_eq!(ok(&engine, "host_filter_save", &edit), id);
+    assert_eq!(reject("host_filter_save", &edit), "not_found");
+    let mut delete = json!({"vault_id":vault,"record_id":id,"expected":before});
+    assert_eq!(reject("host_filter_delete", &delete), "not_found");
+    let mut visible = after.clone();
+    visible["record_id"] = id;
+    assert_eq!(ok(&engine, "host_filters", &list), json!([visible]));
+    delete["expected"] = after;
+    ok(&engine, "host_filter_delete", &delete);
+    assert_eq!(ok(&engine, "host_filters", &list), json!([]));
+    assert_eq!(reject("host_filter_save", &edit), "not_found");
+    ok(&engine, "lock", &Value::Null);
+    assert_eq!(reject("host_filters", &list), "locked");
+}

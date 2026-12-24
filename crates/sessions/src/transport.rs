@@ -144,6 +144,10 @@ impl std::fmt::Debug for AuthResult {
 
 /// An authenticated SSH connection.
 pub trait RemoteConnection: Send + Sync + 'static {
+    fn network_resumed(&self) {}
+    fn keepalive_rtt(&self) -> Option<Duration> {
+        None
+    }
     /// The server identification line (OS detection from the banner).
     fn server_ident(&self) -> String;
     /// The username and the prompted secrets; the secrets are handed out
@@ -198,6 +202,12 @@ fn move_answer(answer: Option<shellpp_ssh::PromptAnswer>) -> Option<PromptedSecr
 }
 
 impl RemoteConnection for SshConnection {
+    fn network_resumed(&self) {
+        self.0.network_resumed();
+    }
+    fn keepalive_rtt(&self) -> Option<Duration> {
+        self.0.keepalive_rtt()
+    }
     fn server_ident(&self) -> String {
         self.0.server_ident().to_owned()
     }

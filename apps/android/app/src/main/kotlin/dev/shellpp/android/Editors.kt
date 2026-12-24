@@ -208,7 +208,7 @@ fun RoundAction(icon: ImageVector, description: String, tag: String, onClick: ()
  * optional round [action]. [readOnly] fields open a picker on a tap.
  */
 @Composable
-private fun FormField(
+internal fun FormField(
     value: String,
     onChange: (String) -> Unit,
     label: String,
@@ -956,14 +956,14 @@ private fun NameDialog(title: String, label: String, onDismiss: () -> Unit, onDo
 
 /** The tag picker (reference-2 3.2): every tag of the vault, several at once; a tap applies. */
 @Composable
-private fun TagPickerPage(current: List<String>, onBack: () -> Unit, onChange: (List<String>) -> Unit) {
+internal fun TagPickerPage(current: List<String>, onBack: () -> Unit, vaultId: String? = null, onChange: (List<String>) -> Unit) {
     var chosen by remember { mutableStateOf(current) }
     var added by remember { mutableStateOf(listOf<String>()) }
     var creating by remember { mutableStateOf(false) }
-    val all by produceState(listOf<String>()) {
+    val all by produceState(listOf<String>(), vaultId) {
         value = withContext(Dispatchers.IO) {
             runCatching {
-                records(JSONObject().put("types", JSONArray().put("host")).put("scope", JSONObject().put("kind", "all")))
+                records(JSONObject().put("types", JSONArray().put("host")).put("scope", JSONObject().put("kind", "all")).put("vault_id", vaultId))
                     .flatMap { it.data.optJSONArray("tags").strings() }
             }.getOrDefault(emptyList())
         }
@@ -971,7 +971,7 @@ private fun TagPickerPage(current: List<String>, onBack: () -> Unit, onChange: (
     val tags = (all + current + added).distinctBy { it.lowercase() }.sortedBy { it.lowercase() }
     PickerPage(stringResource(R.string.tags), onBack, fab = { AddFab("picker_new_tag") { creating = true } }) {
         if (tags.isEmpty()) {
-            EmptyState(Icons.Filled.Sell, stringResource(R.string.no_tags), "Tags group hosts across groups; add one with +.")
+            EmptyState(Icons.Filled.Sell, stringResource(R.string.no_tags), stringResource(R.string.tags_hint))
         }
         LazyColumn(Modifier.fillMaxSize().padding(top = 8.dp)) {
             items(tags, key = { it }) { tag ->
@@ -986,16 +986,16 @@ private fun TagPickerPage(current: List<String>, onBack: () -> Unit, onChange: (
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Text(tag, Modifier.weight(1f))
-                    Icon(Icons.Filled.Check, contentDescription = if (on) "Selected" else null, tint = if (on) Tokens.accent else Tokens.textMuted.copy(alpha = 0.4f))
+                    Icon(Icons.Filled.Check, contentDescription = if (on) stringResource(R.string.tag_selected) else null, tint = if (on) Tokens.accent else Tokens.textMuted.copy(alpha = 0.4f))
                 }
             }
         }
     }
     if (creating) {
-        NameDialog("New tag", "Tag", onDismiss = { creating = false }) { name ->
+        NameDialog(stringResource(R.string.tag_new), stringResource(R.string.tag_name), onDismiss = { creating = false }) { name ->
             withContext(Dispatchers.Main) {
                 added = added + name
-                chosen = chosen + name
+                if (chosen.none { it.equals(name, ignoreCase = true) }) chosen = chosen + name
                 onChange(chosen)
                 creating = false
             }

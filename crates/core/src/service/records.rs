@@ -9,6 +9,7 @@ use serde_json::{Map, Value, json};
 use uuid::Uuid;
 
 use super::session::{PendingWrite, Session};
+use super::snippets::{HostFilter, WorkspaceVersion};
 use super::{Core, Inner};
 use crate::crypto;
 use crate::error::{CoreError, FieldError, ValidationReason};
@@ -31,6 +32,11 @@ use crate::service::dto::{
 use crate::service::sync_ops::{open_envelope_payload, open_payload};
 use crate::store::{RecordRow, Store};
 use crate::vault;
+
+pub(super) enum DeleteGuard<'a> {
+    Filter(&'a HostFilter),
+    Workspace(WorkspaceVersion),
+}
 
 /// The personal vault as the UI sees it (`name` and `color` from `vault_meta`).
 pub(super) fn vault_view(session: &Session) -> VaultView {
@@ -764,14 +770,28 @@ impl Core {
                 vault_id,
                 record_ids: vec![record_id],
             },
-            Some(expected),
+            Some(DeleteGuard::Filter(expected)),
+        )
+    }
+
+    /// Delete only the version of the workspace shown in the list.
+    pub fn workspace_delete_if_unchanged(
+        &self,
+        expected: WorkspaceVersion,
+    ) -> Result<RecordDeleteResult, CoreError> {
+        self.record_delete_impl(
+            RecordsRef {
+                vault_id: expected.vault_id,
+                record_ids: vec![expected.record_id],
+            },
+            Some(DeleteGuard::Workspace(expected)),
         )
     }
 
     pub(super) fn record_delete_impl(
         &self,
         input: RecordsRef,
-        expected: Option<&super::snippets::HostFilter>,
+        expected: Option<DeleteGuard<'_>>,
     ) -> Result<RecordDeleteResult, CoreError> {
         let now = self.now();
         let mut guard = self.inner();
@@ -783,12 +803,20 @@ impl Core {
             let [id] = ids.as_slice() else {
                 return Err(CoreError::NotFound);
             };
-            let current = parts
-                .session
-                .index
-                .get_kind(id, RecordKind::HostFilter)
-                .and_then(|r| super::snippets::checked_filter(r.data()));
-            if current.as_ref() != Some(expected) {
+            let index = &parts.session.index;
+            let unchanged = match expected {
+                DeleteGuard::Filter(filter) => {
+                    index
+                        .get_kind(id, RecordKind::HostFilter)
+                        .and_then(|r| super::snippets::checked_filter(r.data()))
+                        .as_ref()
+                        == Some(filter)
+                }
+                DeleteGuard::Workspace(version) => index
+                    .get_kind(id, RecordKind::Workspace)
+                    .is_some_and(|r| WorkspaceVersion::of(input.vault_id, r) == version),
+            };
+            if !unchanged {
                 return Err(CoreError::NotFound);
             }
         }

@@ -1,8 +1,9 @@
 //! Restore (UI 6; lead decision L5): the windows, tabs, pane trees and the
 //! titles set with Rename of the previous launch come back. Layout mode
-//! waits for an explicit start. The first saved window is restored into the window
-//! where Restore was chosen (its tabs are added), the others open as new
-//! windows.
+//! waits for an explicit start. An unstarted tab keeps that requirement
+//! across checkpoints, even when automatic restore is enabled. The first
+//! saved window adds its tabs to the window where Restore was chosen.
+//! The remaining windows open separately.
 //!
 //! The app checkpoints every minute, when it exits (`crate::app::run`),
 //! when a window closes ([`super::windows::before_close`]) and before it locks
@@ -262,16 +263,23 @@ pub(super) fn workspace_tabs(snapshot: WindowSnapshot) -> Vec<SavedTab> {
 pub(super) fn open_workspace(
     shell: &mut Shell,
     tabs: Vec<SavedTab>,
+    dormant: bool,
     cx: &mut Context<Shell>,
 ) -> usize {
     let state = shell.state.clone();
-    let layouts: Vec<(Layout<PaneTarget>, Option<String>)> = tabs
+    let layouts: WindowSnapshot = tabs
         .into_iter()
-        .filter_map(|tab| Some((layout_of(&tab.root, state.read(cx))?, tab.title)))
+        .filter_map(|tab| {
+            Some((
+                layout_of(&tab.root, state.read(cx))?,
+                tab.title,
+                TabStyle::default(),
+            ))
+        })
         .collect();
     let opened = layouts.len();
-    for (layout, title) in layouts {
-        shell.open_snapshot(layout, title, cx);
+    if opened > 0 {
+        shell.restore_tabs(layouts, dormant, cx);
     }
     opened
 }
@@ -426,7 +434,7 @@ pub(super) fn save_from(shell: &Shell, cx: &mut Context<Shell>) -> bool {
     save_last_session(&shell.state, Some((cx.entity_id(), shell)), cx)
 }
 /// Restore (UI 6): the previous launch's first window into `shell`, the
-/// others as new windows; their sessions connect. Returns the number of
+/// others as new windows. Only awake tabs may connect. Returns the number of
 /// tabs opened in this window. A notification (UI 1.5: the notification
 /// center and a toast) says when nothing could be restored.
 pub fn restore_previous_launch(

@@ -612,6 +612,8 @@ impl SshTask {
         let mut input = None;
         self.update(|st| {
             input = Some(super::open_input(st, size));
+            st.remote = Some(Arc::downgrade(&connection));
+            st.connected_count = st.connected_count.saturating_add(1);
             let view = &mut st.view;
             view.state = SessionState::Connected;
             view.step = None;
@@ -801,6 +803,8 @@ impl SshTask {
     ) -> Next {
         self.update(|st| {
             st.sftp = Some(sftp.clone());
+            st.remote = Some(Arc::downgrade(&connection));
+            st.connected_count = st.connected_count.saturating_add(1);
             let view = &mut st.view;
             view.state = SessionState::Connected;
             view.step = None;

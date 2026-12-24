@@ -730,6 +730,7 @@ mod tests {
         let id = Uuid::now_v7();
         let workspaces = [crate::state::WorkspaceItem {
             id,
+            version: Default::default(),
             name: SharedString::from("Production"),
             missing: std::rc::Rc::from([]),
         }];

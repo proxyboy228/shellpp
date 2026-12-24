@@ -1127,13 +1127,9 @@ async fn session_tabs(
         let (_, pane) = open_host_tab(cx, window, &shell, host, fingerprints).await?;
         panes.push(pane);
     }
-    for pane in &panes {
-        wait_settled(cx, pane).await?;
-    }
-    say(&format!(
-        "sessions connected {count} in {} ms",
-        started.elapsed().as_millis()
-    ));
+    let connected_ms = started.elapsed().as_millis();
+    settle_all(cx, &panes).await?;
+    say(&format!("sessions connected {count} in {connected_ms} ms"));
     say("ready");
     Ok(())
 }
@@ -1231,13 +1227,12 @@ async fn split_tabs(
             return Err(format!("a tab has {count} panes, not {SPLIT_PANES}"));
         }
     }
-    for pane in &panes {
-        wait_settled(cx, pane).await?;
-    }
+    let connected_ms = started.elapsed().as_millis();
+    settle_all(cx, &panes).await?;
     say(&format!(
         "splits connected {} sessions ({SPLIT_TABS} tabs x {SPLIT_PANES} panes) in {} ms",
         panes.len(),
-        started.elapsed().as_millis()
+        connected_ms
     ));
     say("ready");
     Ok(())
@@ -1481,20 +1476,39 @@ pub(super) async fn wait_settled(
     cx: &mut AsyncApp,
     pane: &Entity<SessionPane>,
 ) -> Result<(), String> {
+    settle_all(cx, std::slice::from_ref(pane)).await
+}
+
+/// Start the quiet interval for every prompt in the same pass. Cached
+/// terminal text is not proof that the corresponding SSH session is alive.
+async fn settle_all(cx: &mut AsyncApp, panes: &[Entity<SessionPane>]) -> Result<(), String> {
     let deadline = Instant::now() + CONNECT_TIMEOUT;
-    let mut last: Vec<String> = Vec::new();
+    let mut previous = vec![Vec::<String>::new(); panes.len()];
     let mut since = Instant::now();
     loop {
-        let screen = cx.update(|cx| {
-            pane.read(cx)
-                .terminal()
-                .map(|terminal| terminal.read(cx).handle().screen_text())
-                .unwrap_or_default()
-        });
-        if screen != last {
-            last = screen;
+        let changed = cx.update(|cx| {
+            let mut changed = false;
+            for (pane, last) in panes.iter().zip(&mut previous) {
+                let pane = pane.read(cx);
+                check_live_prompt(pane.phase(), pane.ssh_stats().1)?;
+                let screen = pane
+                    .terminal()
+                    .map(|terminal| terminal.read(cx).handle().screen_text())
+                    .unwrap_or_default();
+                if *last != screen {
+                    *last = screen;
+                    changed = true;
+                }
+            }
+            Ok::<_, String>(changed)
+        })?;
+        if changed {
             since = Instant::now();
-        } else if since.elapsed() >= SETTLE && last.iter().any(|row| !row.trim().is_empty()) {
+        } else if since.elapsed() >= SETTLE
+            && previous
+                .iter()
+                .all(|screen| screen.iter().any(|row| !row.trim().is_empty()))
+        {
             return Ok(());
         }
         if Instant::now() > deadline {
@@ -1502,6 +1516,21 @@ pub(super) async fn wait_settled(
         }
         sleep(cx, Duration::from_millis(20)).await;
     }
+}
+
+fn check_live_prompt(phase: &Phase, reconnects: u64) -> Result<(), String> {
+    if !matches!(phase, Phase::Running) || reconnects != 0 {
+        return Err("session closed or reconnected during measurement".into());
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+#[test]
+fn a_retained_prompt_must_not_hide_a_disconnect() {
+    assert!(check_live_prompt(&Phase::Running, 0).is_ok());
+    assert!(check_live_prompt(&Phase::Closed, 0).is_err());
+    assert!(check_live_prompt(&Phase::Running, 1).is_err());
 }
 
 /// Closes every session tab of the main window (their sessions end).

@@ -108,6 +108,80 @@ class VaultAfterRestartTest {
 @RunWith(AndroidJUnit4::class)
 class EditorKeepsOtherChangesTest {
     @Test
+    fun vaultFilterAppliesTagsAndRefusesAnEditAfterSync() {
+        E2e.ensureUnlocked()
+        E2e.launch()
+        val context = E2e.instrumentation.targetContext
+        val vault = Core.array("vaults").getJSONObject(0).getString("vault_id")
+        val ref = JSONObject().put("vault_id", vault)
+        val unique = "filter-" + UUID.randomUUID().toString().take(6)
+        fun host(suffix: String, tag: String): String = Core.obj(
+            "record_save",
+            JSONObject().put("vault_id", vault).put("type", "host").put("data",
+                JSONObject().put("address", "test.example.org").put("label", unique + suffix).put("tags", JSONArray().put(tag))),
+        ).getString("record_id")
+        val ids = JSONArray().put(host("-one", unique)).put(host("-two", "other"))
+        fun filters(): List<VaultFilter> {
+            val array = Core.array("host_filters", ref)
+            return List(array.length()) { VaultFilter.read(vault, array.getJSONObject(it)) }
+        }
+
+        E2e.searchHosts(unique)
+        E2e.click("vault_filters")
+        E2e.click("filter_new")
+        E2e.type("filter_name", unique)
+        E2e.hideKeyboard()
+        E2e.click("filter_tags")
+        E2e.click("tag_$unique")
+        E2e.click("picker_back")
+        E2e.click("filter_save")
+        E2e.find("filter_active")
+        E2e.find("host_${unique}-one")
+        assertTrue(!E2e.has("host_${unique}-two", 500))
+        val row = filters().single { it.fields.name == unique }
+        assertEquals(FilterFields(unique, unique, listOf(unique)), row.fields)
+        E2e.click("filter_active")
+        E2e.click("vault_filters")
+        E2e.click("apply_filter_${row.id}")
+        E2e.find("filter_active")
+
+        E2e.click("vault_filters")
+        E2e.click("edit_filter_${row.id}")
+        E2e.type("filter_name", "Local")
+        val remote = row.fields.copy(name = "Remote")
+        Core.call("host_filter_save", FilterDraft(vault, row).request(remote))
+        E2e.click("filter_save")
+        E2e.text(context.getString(R.string.filter_changed))
+        assertEquals(remote, filters().single { it.id == row.id }.fields)
+        E2e.click("filter_cancel")
+        E2e.click("edit_filter_${row.id}")
+        E2e.type("filter_name", unique)
+        E2e.click("filter_save")
+        E2e.find("filter_active")
+        assertEquals(row, filters().single { it.id == row.id })
+
+        val sibling = FilterFields(unique, "is:recent", emptyList())
+        val siblingId = Core.call("host_filter_save", FilterDraft(vault, null).request(sibling)) as String
+        E2e.click("vault_filters")
+        E2e.click("apply_filter_$siblingId")
+        E2e.text(context.getString(R.string.filter_unsupported))
+        E2e.clickExact(context.getString(R.string.close))
+        E2e.click("delete_filter_${row.id}")
+        E2e.text(context.getString(R.string.filter_details, row.shortId, unique, unique))
+        E2e.clickExact(context.getString(R.string.cancel))
+        assertTrue(filters().contains(row))
+        E2e.click("delete_filter_${row.id}")
+        E2e.clickExact(context.getString(R.string.delete_selection))
+        E2e.device.wait(Until.gone(By.res("apply_filter_${row.id}")), 10_000)
+        assertTrue(filters().none { it.id == row.id })
+        assertEquals(sibling, filters().single { it.id == siblingId }.fields)
+        E2e.click("filters_back")
+        assertTrue(!E2e.has("filter_active", 500))
+        Core.call("host_filter_delete", VaultFilter(vault, siblingId, sibling).reference())
+        Core.call("record_delete", ref.put("record_ids", ids))
+    }
+
+    @Test
     fun aChangeThatComesInWhileTheEditorIsOpenStays() {
         E2e.ensureUnlocked()
         E2e.launch()

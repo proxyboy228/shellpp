@@ -2421,7 +2421,7 @@ fn hosts_are_added_to_workspaces(cx: &mut TestAppContext) {
         screen.update(cx, |screen, cx| {
             screen.run_command(
                 MenuCommand::AddToWorkspace(Some(lab)),
-                vec![two],
+                vec![one, two, two],
                 window,
                 cx,
             );

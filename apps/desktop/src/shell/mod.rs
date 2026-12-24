@@ -45,6 +45,7 @@ pub mod details;
 pub mod notifications;
 mod palette;
 mod recovery;
+mod sftp_background;
 mod tab_drag;
 mod transfers;
 #[cfg(test)]
@@ -355,6 +356,7 @@ pub fn flush_all_panels(cx: &mut App) {
 pub fn release_all_sessions(cx: &mut App) {
     for shell in all_shells(cx) {
         shell.update(cx, |shell, cx| {
+            shell.shutdown_sftp(cx);
             for group in shell.groups() {
                 group.update(cx, |group, cx| group.release(cx));
             }
@@ -506,7 +508,7 @@ pub struct Shell {
     marked: std::collections::HashMap<SessionId, shellpp_core::service::dto::TagColor>,
     sleeping: std::collections::HashSet<SessionId>,
     recent: Vec<SessionId>,
-    recently_closed: Vec<(restore::TabSnapshot, bool)>,
+    recently_closed: Vec<restore::TabSnapshot>,
     section: Section,
     sidebar_visible: bool,
     _placement: Subscription,
@@ -522,6 +524,7 @@ pub struct Shell {
     /// Recently deleted (UI 14), below the sidebar's separator.
     trash: Entity<crate::trash::TrashScreen>,
     sftp: Entity<crate::sftp::SftpScreen>,
+    background_sftp: Vec<sftp_background::BackgroundTab>,
     /// The Keychain section (UI 7), with its own details panel.
     keychain: Entity<crate::keychain::KeychainScreen>,
     panel: Option<Panel>,
@@ -696,6 +699,7 @@ impl Shell {
             logs,
             trash,
             sftp,
+            background_sftp: Vec::new(),
             keychain,
             panel: None,
             details_width,
@@ -946,6 +950,7 @@ impl Shell {
 
     /// Ends every session of this window (it closes).
     pub fn shutdown_sessions(&mut self, cx: &mut Context<Self>) {
+        self.shutdown_sftp(cx);
         for group in self.groups() {
             group.update(cx, |group, cx| group.shutdown(cx));
         }
@@ -1324,7 +1329,7 @@ impl Shell {
         self.command_results.remove(&id);
         self.pinned.remove(&id);
         self.marked.remove(&id);
-        let dormant = self.sleeping.remove(&id);
+        self.sleeping.remove(&id);
         self.recent.retain(|other| *other != id);
         if let Some(layout) = self.group(id).and_then(|g| g.read(cx).snapshot(cx)) {
             let name = self
@@ -1335,7 +1340,7 @@ impl Shell {
             if self.recently_closed.len() >= 10 {
                 self.recently_closed.remove(0);
             }
-            self.recently_closed.push(((layout, name, style), dormant));
+            self.recently_closed.push((layout, name, style));
         }
         let was_active = self.top_tab == TopTab::Session(id);
         if let Some(index) = self.contents.iter().position(|(tab, _)| *tab == id) {
@@ -1344,6 +1349,12 @@ impl Shell {
                 // Ends the sessions and lets go of them, so that nothing
                 // keeps the core open if the group outlives its tab.
                 group.update(cx, |group, cx| group.release(cx));
+            } else if let TabContent::Sftp {
+                screen: Some(screen),
+                ..
+            } = content
+            {
+                screen.update(cx, |screen, cx| screen.shutdown(cx));
             }
         }
         if self
@@ -1378,12 +1389,9 @@ impl Shell {
     }
 
     pub(crate) fn transfers_active(&self, cx: &App) -> usize {
-        self.sessions
-            .tabs()
-            .iter()
-            .map(|tab| self.transfers_for(tab.id(), cx))
-            .sum::<usize>()
-            + self.sftp.read(cx).transfers().read(cx).active()
+        self.sftp_screens()
+            .map(|screen| screen.read(cx).transfers().read(cx).active())
+            .sum()
     }
 
     fn request_tab_close(&mut self, id: SessionId, window: &mut Window, cx: &mut Context<Self>) {
@@ -1392,21 +1400,7 @@ impl Shell {
             self.close_session(id, cx);
             return;
         }
-        window.open_alert_dialog(cx, move |alert, _, _| {
-            alert
-                .title(crate::language::tr("Stop transfers?", "Остановить передачи?"))
-                .description(crate::language::tr(
-                    "Closing this tab interrupts {n} transfers. Unfinished SFTP files and folders between this device and a host stay in the shared queue for 7 days, except top-level links. Other transfers stop without recovery.",
-                    "Закрытие вкладки прервёт передачи ({n}). Файлы и папки SFTP между устройством и сервером останутся в общей очереди на 7 дней, кроме отдельно выбранных ссылок. Остальные передачи остановятся без восстановления."
-                ).replace("{n}", &n.to_string()))
-                .show_cancel(true)
-                .ok_text(crate::language::tr("Stop and close", "Остановить и закрыть"))
-                .ok_variant(ButtonVariant::Danger)
-                .on_ok(move |_, window, cx| {
-                    with_shell(window, cx, move |shell, _, cx| shell.close_session(id, cx));
-                    true
-                })
-        });
+        self.confirm_sftp_close(id, n, window, cx);
     }
 
     /// Ctrl+Shift+W (UI 4.7, 12.5): the active pane of a tab with splits,
@@ -1525,21 +1519,12 @@ impl Shell {
         }
     }
 
-    /// The tab list of Broadcast input (D86): every session tab, `id` and
-    /// the tabs that broadcast now ticked.
-    /// Removes workspace `id` and offers Undo for 5 seconds (D90).
-    fn remove_workspace(&mut self, id: Uuid, cx: &mut Context<Self>) {
-        let name = self
-            .state
-            .read(cx)
-            .workspaces()
-            .iter()
-            .find(|workspace| workspace.id == id)
-            .map(|workspace| workspace.name.to_string())
-            .unwrap_or_default();
+    /// Removes the displayed workspace and offers Undo for 5 seconds (D90).
+    fn remove_workspace(&mut self, item: &crate::state::WorkspaceItem, cx: &mut Context<Self>) {
+        let name = item.name.to_string();
         let removed = self
             .state
-            .update(cx, |state, cx| state.delete_records(vec![id], cx));
+            .update(cx, |state, cx| state.remove_workspace(item, cx));
         let deleted = match removed {
             Ok(result) => result.deleted,
             Err(error) => {
@@ -2165,8 +2150,7 @@ impl Shell {
                 }
                 if !view.recently_closed.is_empty() {
                     menu = menu.separator();
-                    for (index, ((layout, name, _), _)) in
-                        view.recently_closed.iter().enumerate().rev()
+                    for (index, (layout, name, _)) in view.recently_closed.iter().enumerate().rev()
                     {
                         let title = name.clone().unwrap_or_else(|| {
                             layout.leaves()[0]
@@ -2732,31 +2716,39 @@ impl Shell {
             }
             NewTabEvent::OpenWorkspace(id) => {
                 self.close_search(cx);
-                let tabs = self
-                    .workspace(*id, cx)
-                    .map(|view| view.tabs)
-                    .unwrap_or_default();
-                let opened = restore::open_workspace(self, tabs, cx);
-                if opened == 0 {
-                    self.toast(
-                        crate::language::label(crate::new_tab::strings::WORKSPACE_EMPTY),
+                if let Some(view) = self.workspace(*id, cx) {
+                    let shell = cx.weak_entity();
+                    crate::new_tab::workspace_dialog::preview(
+                        self.state.clone(),
+                        view,
+                        window,
                         cx,
+                        move |tabs, dormant, cx| {
+                            let _ = shell.update(cx, |shell, cx| {
+                                let opened = restore::open_workspace(shell, tabs, dormant, cx);
+                                if let Some(page) = page.filter(|_| opened > 0) {
+                                    shell.close_session(page, cx);
+                                }
+                            });
+                        },
                     );
-                }
-                // The workspace's tabs replace the page, as Restore's do.
-                if let Some(page) = page.filter(|_| opened > 0) {
-                    self.close_session(page, cx);
                 }
                 return;
             }
             NewTabEvent::RenameWorkspace(id) => {
-                self.rename_workspace(*id, window, cx);
+                if let Some(view) = self.workspace(*id, cx) {
+                    self.edit_workspace(
+                        crate::new_tab::workspace_dialog::Draft::Edit(view),
+                        window,
+                        cx,
+                    );
+                }
                 return;
             }
             // Removed at once, with Undo for 5 s like other removals (UI
             // 2.4; D90): its hosts and open tabs stay.
-            NewTabEvent::RemoveWorkspace(id) => {
-                self.remove_workspace(*id, cx);
+            NewTabEvent::RemoveWorkspace(item) => {
+                self.remove_workspace(item, cx);
                 return;
             }
             NewTabEvent::Restore => {
@@ -2802,43 +2794,25 @@ impl Shell {
         self.state.read(cx).workspaces().as_ref().clone()
     }
 
-    /// Rename a workspace (UI 4.5): the name dialog, its tabs kept.
-    fn rename_workspace(&mut self, id: Uuid, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(view) = self.workspace(id, cx) else {
-            return;
-        };
-        let Ok(tabs) = serde_json::to_value(&view.tabs) else {
-            return;
-        };
-        let state = self.state.clone();
-        crate::new_tab::workspace_dialog::open(
-            view.name.clone(),
-            true,
+    fn edit_workspace(
+        &self,
+        draft: crate::new_tab::workspace_dialog::Draft,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let shell = cx.weak_entity();
+        crate::new_tab::workspace_dialog::edit(
+            self.state.clone(),
+            draft,
             window,
             cx,
-            move |name: String, _: &mut Window, cx: &mut App| {
-                let (core, vault_id) = {
-                    let state = state.read(cx);
-                    match (state.core().cloned(), state.vault_id()) {
-                        (Some(core), Some(vault_id)) => (core, vault_id),
-                        _ => return false,
-                    }
-                };
-                let mut data = serde_json::Map::new();
-                data.insert("name".into(), serde_json::Value::String(name));
-                data.insert("tabs".into(), tabs.clone());
-                match core.workspace_save(shellpp_core::service::snippets::RecordInput {
-                    vault_id,
-                    record_id: Some(id),
-                    data,
-                }) {
-                    Ok(_) => true,
-                    Err(shellpp_core::CoreError::Validation(_)) => false,
-                    Err(error) => {
-                        tracing::info!(code = error.code(), "workspace not renamed");
-                        true
-                    }
-                }
+            move |_, cx| {
+                let _ = shell.update(cx, |shell, cx| {
+                    shell.toast(
+                        crate::language::label(crate::new_tab::strings::WORKSPACE_SAVED),
+                        cx,
+                    );
+                });
             },
         );
     }
@@ -2851,10 +2825,11 @@ impl Shell {
     ) -> Option<shellpp_core::service::snippets::WorkspaceView> {
         let state = self.state.read(cx);
         let core = state.core()?;
-        core.workspaces_list(state.vault_id()?)
-            .ok()?
-            .into_iter()
-            .find(|view| view.record.record_id == id)
+        core.workspace_get(shellpp_core::service::dto::RecordRef {
+            vault_id: state.vault_id()?,
+            record_id: id,
+        })
+        .ok()
     }
 
     /// "Create a workspace" (UI 4.5, 6): this window's tabs to saved hosts
@@ -2864,46 +2839,10 @@ impl Shell {
         if tabs.is_empty() {
             return;
         }
-        let Ok(tabs) = serde_json::to_value(&tabs) else {
-            return;
-        };
-        let shell = cx.entity().downgrade();
-        let state = self.state.clone();
-        crate::new_tab::workspace_dialog::open(
-            String::new(),
-            false,
+        self.edit_workspace(
+            crate::new_tab::workspace_dialog::Draft::New(tabs),
             window,
             cx,
-            move |name: String, _: &mut Window, cx: &mut App| {
-                let (core, vault_id) = {
-                    let state = state.read(cx);
-                    match (state.core().cloned(), state.vault_id()) {
-                        (Some(core), Some(vault_id)) => (core, vault_id),
-                        _ => return false,
-                    }
-                };
-                let mut data = serde_json::Map::new();
-                data.insert("name".into(), serde_json::Value::String(name));
-                data.insert("tabs".into(), tabs.clone());
-                let saved = core.workspace_save(shellpp_core::service::snippets::RecordInput {
-                    vault_id,
-                    record_id: None,
-                    data,
-                });
-                let message = match &saved {
-                    Ok(_) => crate::language::label(crate::new_tab::strings::WORKSPACE_SAVED),
-                    Err(error) => {
-                        tracing::info!(code = error.code(), "workspace not saved");
-                        // A name is needed: the dialog stays.
-                        if matches!(error, shellpp_core::CoreError::Validation(_)) {
-                            return false;
-                        }
-                        crate::language::label(crate::new_tab::strings::WORKSPACE_NOT_SAVED)
-                    }
-                };
-                let _ = shell.update(cx, |shell, cx| shell.toast(message, cx));
-                true
-            },
         );
     }
 
@@ -3052,7 +2991,7 @@ impl Shell {
                 }
             }
             TabCommand::Reopen => {
-                if let Some(((layout, title, style), dormant)) = self.recently_closed.pop()
+                if let Some((layout, title, style)) = self.recently_closed.pop()
                     && let Some(layout) = layout.filter_map(&mut |target| match target {
                         PaneTarget::Host { record_id, .. }
                         | PaneTarget::Telnet { record_id, .. }
@@ -3063,7 +3002,7 @@ impl Shell {
                         _ => Some(target.clone()),
                     })
                 {
-                    self.restore_tabs(vec![(layout, title, style)], dormant, cx);
+                    self.restore_tabs(vec![(layout, title, style)], false, cx);
                 }
             }
             TabCommand::Pin => {
@@ -3339,6 +3278,7 @@ impl Shell {
             pinned: self.pinned.contains(&id),
             color: self.marked.get(&id).copied(),
             selected: self.top_tab == TopTab::Session(id),
+            dormant: self.sleeping.contains(&id),
         }
     }
     fn restore_tabs(
@@ -3350,7 +3290,7 @@ impl Shell {
         let mut selected = None;
         for (layout, title, style) in tabs {
             let id = self.open_snapshot(layout, title, cx);
-            if dormant {
+            if dormant || style.dormant {
                 self.sleeping.insert(id);
             } else if let Some(group) = self.group(id) {
                 restore::enqueue(group, cx);
@@ -3682,13 +3622,14 @@ impl Render for Shell {
                 .child(self.render_main(cx))
                 .children(self.render_panel(window, cx))
                 .into_any_element(),
-            TopTab::Sftp => div()
+            TopTab::Sftp => v_flex()
                 .id("sftp-area")
                 .test_support()
                 .relative()
                 .size_full()
                 .bg(cx.theme().colors.list)
-                .child(self.sftp.clone())
+                .children(self.background_transfers_button(cx))
+                .child(div().flex_1().min_h_0().child(self.sftp.clone()))
                 .child(self.render_toast_host())
                 .into_any_element(),
             TopTab::Session(id) => self.render_session(id, window, cx).into_any_element(),

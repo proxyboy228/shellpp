@@ -181,6 +181,8 @@ pub struct Transfers {
     jobs: HashMap<TransferId, Job>,
     running: HashMap<TransferId, Running>,
     collapsed: bool,
+    /// Jobs still run, but a decision must wait for the user to reopen this tab.
+    parked: bool,
     scroll: VirtualListScrollHandle,
     bandwidth: Arc<AtomicU64>,
     parallel_override: Option<usize>,
@@ -242,6 +244,7 @@ impl Transfers {
             jobs: HashMap::new(),
             running: HashMap::new(),
             collapsed: false,
+            parked: false,
             scroll: VirtualListScrollHandle::new(),
             bandwidth: Arc::default(),
             parallel_override: None,
@@ -253,6 +256,33 @@ impl Transfers {
 
     pub fn transfers(&self) -> &[shellpp_ssh::transfer_queue::Transfer] {
         self.queue.transfers()
+    }
+
+    /// Stop this owner now, even when a test or a pending UI callback still
+    /// holds the entity. Unlike Clear all, leave durable tickets interrupted.
+    pub(super) fn shutdown(&mut self, cx: &mut Context<Self>) {
+        self.ticker = None;
+        self.unlock = None;
+        self.asking = None;
+        let mut uncertain = Vec::new();
+        for id in self.running.keys().copied().collect::<Vec<_>>() {
+            if !self.stop(id)
+                && let Some(ticket) = self.jobs.get(&id).and_then(|job| job.ticket.clone())
+            {
+                uncertain.push((ticket, Some(Self::unconfirmed().to_owned())));
+            }
+        }
+        self.jobs.clear();
+        self.queue = TransferQueue::new(self.queue.parallel(), ConflictPolicy::Ask);
+        let owner = cx.entity_id();
+        self.dispatcher.update(cx, |m, cx| {
+            // These warnings only release leases. No journal entry is removed.
+            if !uncertain.is_empty() {
+                m.sync(&self.state, owner, &uncertain, cx);
+            }
+            m.detach(owner, cx);
+        });
+        cx.notify();
     }
 
     pub fn is_empty(&self) -> bool {
@@ -269,6 +299,47 @@ impl Transfers {
                 transfer.state.is_open() && !matches!(transfer.state, State::Failed(_))
             })
             .count()
+    }
+
+    pub(super) fn using_session(&self, session: crate::sessions::SessionId) -> Vec<TransferId> {
+        self.transfers()
+            .iter()
+            .filter_map(|row| {
+                if !row.state.is_open() || matches!(row.state, State::Failed(_)) {
+                    return None;
+                }
+                let job = self.jobs.get(&row.id)?;
+                [&job.from, &job.to]
+                    .iter()
+                    .any(|place| place.handle().is_some_and(|handle| handle.id() == session))
+                    .then_some(row.id)
+            })
+            .collect()
+    }
+
+    /// Disconnecting interrupts the jobs on one connection. Hand journalled
+    /// rows back for manual recovery and preserve unrelated jobs.
+    pub(super) fn disconnect(
+        &mut self,
+        jobs: &[TransferId],
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        for &id in jobs {
+            if self.asking == Some(id) {
+                self.asking = None;
+            }
+            if self.stop_requested(id, window, cx) {
+                if self.jobs.get(&id).is_some_and(|job| job.ticket.is_some()) {
+                    self.queue
+                        .fail(id, tr("Panel disconnected", "Панель отключена"));
+                } else {
+                    self.queue.cancel(id);
+                }
+            }
+        }
+        self.pump(window, cx);
+        cx.notify();
     }
 
     /// Queues a copy of `entries` from `from` into `to`.
@@ -574,9 +645,10 @@ impl Transfers {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if let Some(running) = self.running.remove(&id)
-            && let Some(done) = running.done.get()
-        {
+        let Some(running) = self.running.remove(&id) else {
+            return;
+        };
+        if let Some(done) = running.done.get() {
             self.queue
                 .progress(id, done.load(Ordering::Relaxed), Instant::now());
         }
@@ -666,7 +738,7 @@ impl Transfers {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.asking != Some(id) || !self.state.read(cx).is_unlocked() {
+        if self.parked || self.asking != Some(id) || !self.state.read(cx).is_unlocked() {
             return;
         }
         self.asking = None;
@@ -820,8 +892,25 @@ impl Transfers {
         cx.notify();
     }
 
+    pub(crate) fn park(&mut self, cx: &mut Context<Self>) {
+        self.parked = true;
+        self.asking = None;
+        cx.notify();
+    }
+
+    pub(crate) fn reopen(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.parked = false;
+        self.set_collapsed(false, cx);
+        // Consult the current queue. A conflict may have been cancelled or
+        // returned to the interrupted journal during a lock.
+        self.ask_next_conflict(window, cx);
+    }
+
     /// The conflict dialog (UI 5.7) for `id`.
     fn ask_conflict(&mut self, id: TransferId, window: &mut Window, cx: &mut Context<Self>) {
+        if self.parked {
+            return;
+        }
         // Nothing opens over the lock screen (security.md 8; run 8, C5):
         // the transfer waits, and the unlock asks again. A lock also closes
         // a dialog that was open, so the unlock asks that one again too.
@@ -849,6 +938,23 @@ impl Transfers {
         let allow_all = !job.resume;
         let merge = job.resume && job.ticket.is_some() && job.entry.is_folder_like();
         let name: SharedString = super::display_name(&job.name).into();
+        let destination = match &job.to {
+            Place::Local(dir) => dir.to_string_lossy().into_owned(),
+            Place::Remote { handle, dir } => {
+                let view = handle.view();
+                let address = crate::shell::display_address(
+                    view.username.as_deref(),
+                    view.address.as_deref().unwrap_or(&view.title),
+                    view.port,
+                );
+                format!("{address} · {dir}")
+            }
+        };
+        let destination = format!(
+            "{} · {}",
+            tr("Destination", "Назначение"),
+            super::display_name(&destination)
+        );
         let copied = format!(
             "{}, {}",
             job.entry.size_text(),
@@ -902,6 +1008,20 @@ impl Transfers {
                         .id("sftp-conflict")
                         .test_support()
                         .gap(metrics::SPACE_2)
+                        .child(
+                            div()
+                                .id("sftp-conflict-destination")
+                                .test_support()
+                                .truncate()
+                                .text_size(metrics::FONT_SIZE_DENSE)
+                                .child(destination.clone())
+                                .tooltip({
+                                    let destination = destination.clone();
+                                    move |window, cx| {
+                                        gpui_kit::component::tooltip::Tooltip::new(destination.clone()).build(window, cx)
+                                    }
+                                }),
+                        )
                         .child(
                             div()
                                 .font_family(crate::terminal::fonts::JETBRAINS_MONO)
@@ -1340,6 +1460,29 @@ fn speed_text(transfer: &shellpp_ssh::transfer_queue::Transfer) -> String {
 }
 
 impl Transfers {
+    pub(crate) fn background_status(&self) -> String {
+        let rows = self.transfers();
+        let count = self.active();
+        if rows.iter().any(|row| row.state == State::Conflict) {
+            tr(
+                "Needs attention · Name conflict",
+                "Конфликт имён · Нужен ответ",
+            )
+            .to_owned()
+        } else if count > 0 && rows.iter().filter(|row| row.state == State::Paused).count() == count
+        {
+            state_text(&State::Paused).to_string()
+        } else if count > 0 {
+            strings::active_count(count)
+        } else if rows.iter().any(|row| matches!(row.state, State::Failed(_))) {
+            tr("Failed", "Ошибка").to_owned()
+        } else if rows.is_empty() {
+            tr("Check shared queue", "Проверьте общую очередь").to_owned()
+        } else {
+            self.summary()
+        }
+    }
+
     fn summary(&self) -> String {
         let mut files = 0u64;
         let mut complete = 0u64;

@@ -717,6 +717,14 @@ impl Engine {
     /// countdown, when the user lets sessions reconnect by themselves
     /// (`terminal.autoreconnect`, on by default). Returns how many did.
     pub fn reconnect_dropped(&self) -> usize {
+        let sessions: Vec<_> = self
+            .sessions()
+            .values()
+            .map(|live| live.session.clone())
+            .collect();
+        for session in &sessions {
+            session.probe_after_resume();
+        }
         let autoreconnect = self
             .core
             .settings_get()
@@ -730,16 +738,11 @@ impl Engine {
         if !autoreconnect {
             return 0;
         }
-        let dropped: Vec<SessionHandle> = self
-            .sessions()
-            .values()
-            .filter(|live| live.session.view().state == SessionState::Dropped)
-            .map(|live| live.session.clone())
-            .collect();
         // Network availability is a hint, never a request to retry a
         // cancelled connection or a failed authentication.
-        dropped
+        sessions
             .iter()
+            .filter(|session| session.view().state == SessionState::Dropped)
             .filter(|session| session.expedite_reconnect())
             .count()
     }

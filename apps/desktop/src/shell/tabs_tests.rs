@@ -33,6 +33,8 @@ mod drag_tests;
 mod recovery_tests;
 #[path = "restore_tests.rs"]
 mod restore_tests;
+#[path = "sftp_background_tests.rs"]
+mod sftp_background_tests;
 
 struct Ui {
     state: Entity<AppState>,
@@ -1532,12 +1534,32 @@ fn a_workspace_marks_hosts_that_are_gone(cx: &mut TestAppContext) {
     assert!(ui.visible(format!("new-tab-workspace-{id}"), cx));
     assert!(!ui.visible(format!("new-tab-workspace-missing-{id}"), cx));
 
+    // The host can change independently of the layout. The old preview
+    // must not start a session to a destination it did not show.
+    ui.click(format!("new-tab-workspace-{id}"), cx);
+    assert!(!ui.visible("workspace-unavailable", cx));
+    ui.state.update(cx, |state, cx| {
+        let mut data = web();
+        data["address"] = json!("192.0.2.21");
+        state
+            .save_host(Some(host), data.as_object().cloned().unwrap(), cx)
+            .unwrap();
+    });
+    ui.frame(cx);
+    assert!(ui.visible("workspace-unavailable", cx));
+    ui.click("workspace-cancel", cx);
+    assert!(ui.launches().is_empty());
+
     // The host is deleted: the mark shows, with the saved name.
     ui.state.update(cx, |state, cx| {
         state.delete_records(vec![host], cx).unwrap();
     });
     ui.frame(cx);
     assert!(ui.visible(format!("new-tab-workspace-missing-{id}"), cx));
+    ui.click(format!("new-tab-workspace-{id}"), cx);
+    assert!(ui.visible("workspace-unavailable", cx));
+    ui.click("workspace-cancel", cx);
+    assert!(ui.launches().is_empty());
     let item = cx.update(|cx| {
         ui.state
             .read(cx)
@@ -1565,7 +1587,7 @@ fn a_workspace_marks_hosts_that_are_gone(cx: &mut TestAppContext) {
 
 /// UI 4.5, 6 (D81): "Create a workspace" saves this window's tabs to saved
 /// hosts and local terminals (a quick connection is left out) under a
-/// name; the page lists it, a click opens its tabs, × removes it.
+/// name; preview precedes an explicit connection, × removes it.
 #[gpui_kit::test]
 fn a_workspace_is_created_opened_and_removed(cx: &mut TestAppContext) {
     let ui = Ui::open(cx);
@@ -1618,13 +1640,18 @@ fn a_workspace_is_created_opened_and_removed(cx: &mut TestAppContext) {
     assert_eq!(saved[0].name, "Production");
     assert_eq!(saved[0].tabs.len(), 1);
 
-    // A click on the workspace opens its tab in place of the page.
+    // Only the explicit Connect opens the sessions and replaces the page.
     let before = ui.tabs(cx).len();
+    let launches = ui.launches().len();
     ui.click(format!("new-tab-workspace-{id}"), cx);
+    assert!(ui.visible("workspace-preview", cx));
+    assert_eq!(ui.launches().len(), launches);
+    ui.click("workspace-connect", cx);
     assert_eq!(ui.tabs(cx).len(), before, "the page is replaced");
     let opened = ui.tabs(cx).last().unwrap().id();
     let opened_group = ui.group(opened, cx);
     assert_eq!(cx.update(|cx| opened_group.read(cx).pane_count()), 2);
+    assert_eq!(ui.launches().len(), launches + 2);
 
     // × removes it at once; the toast's Undo brings it back (D90).
     ui.click("tab-new", cx);
@@ -1642,6 +1669,63 @@ fn a_workspace_is_created_opened_and_removed(cx: &mut TestAppContext) {
     // Removed again, it stays removed.
     ui.click(format!("new-tab-workspace-remove-{id}"), cx);
     assert!(core.workspaces_list(vault).unwrap().is_empty());
+    drop(core);
+    ui.finish(cx);
+}
+
+#[gpui_kit::test]
+fn workspace_copy_changes_order_without_starting_sessions(cx: &mut TestAppContext) {
+    let ui = Ui::open(cx);
+    let core = cx.update(|cx| ui.state.read(cx).core().cloned().unwrap());
+    let vault = cx.update(|cx| ui.state.read(cx).vault_id().unwrap());
+    let original = core
+        .workspace_save(shellpp_core::service::snippets::RecordInput {
+            vault_id: vault,
+            record_id: None,
+            data: json!({"name": "Lab", "tabs": [
+                {"title":"First", "root":{"session":{"kind":"local"}}},
+                {"title":"Second", "root":{"session":{"kind":"local"}}},
+                {"title":"Third", "root":{"session":{"kind":"local"}}}
+            ]})
+            .as_object()
+            .cloned()
+            .unwrap(),
+        })
+        .unwrap();
+    ui.state.update(cx, |state, cx| state.reload_records(cx));
+    ui.click("tab-new", cx);
+    ui.click(
+        format!("new-tab-workspace-{}", original.record.record_id),
+        cx,
+    );
+    ui.click("workspace-duplicate", cx);
+    ui.click("workspace-tab-1-up", cx);
+    ui.click("workspace-tab-2-remove", cx);
+    ui.click("workspace-name", cx);
+    ui.press("ctrl-a", cx);
+    ui.input(" lab ", cx);
+    ui.click("workspace-create", cx);
+    assert!(ui.visible("workspace-name-error", cx));
+    ui.click("workspace-name", cx);
+    ui.press("ctrl-a", cx);
+    ui.input("Test", cx);
+    ui.click("workspace-create", cx);
+    let saved = core.workspaces_list(vault).unwrap();
+    assert_eq!(saved.len(), 2);
+    assert_eq!(saved[0], original);
+    assert_eq!(
+        saved[1].tabs,
+        [original.tabs[1].clone(), original.tabs[0].clone()]
+    );
+    ui.click(
+        format!("new-tab-workspace-{}", saved[1].record.record_id),
+        cx,
+    );
+    ui.click("workspace-layout", cx);
+    assert_eq!(ui.tabs(cx).len(), 2);
+    assert!(ui.launches().is_empty());
+    ui.click("wake-tab", cx);
+    assert_eq!(ui.launches().len(), 1);
     drop(core);
     ui.finish(cx);
 }
@@ -1738,6 +1822,7 @@ fn automatic_restore_reopens_a_saved_profile_once(cx: &mut TestAppContext) {
                     pinned: true,
                     color: Some(shellpp_core::service::dto::TagColor::Jade),
                     selected: true,
+                    dormant: false,
                 },
             )]]))
             .unwrap();

@@ -99,6 +99,15 @@ impl Control {
 }
 
 impl SessionControl for Control {
+    fn linux_snapshot(&self) -> Option<tokio::task::JoinHandle<Option<sessions::LinuxSnapshot>>> {
+        self.handle.linux_snapshot()
+    }
+    fn ssh_stats(&self) -> (Option<std::time::Duration>, u64) {
+        (
+            self.handle.keepalive_rtt(),
+            self.handle.successful_reconnections(),
+        )
+    }
     fn send_for_login(&self, login: u64, bytes: Vec<u8>) {
         if let Err(error) = self.handle.write_for_login(login, &bytes) {
             tracing::debug!(session = self.handle.id(), %error, "delayed input dropped");

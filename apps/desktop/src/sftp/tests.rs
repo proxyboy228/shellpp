@@ -929,6 +929,41 @@ fn remote_editor_against_openssh(cx: &mut TestAppContext) {
     });
     ui.click(cx, "sftp-editor-close");
     assert!(!ui.visible(cx, "sftp-editor"));
-    ui.update_panel(cx, Side::Right, |p, _, cx| p.close(cx));
+    // The same isolated connection exercises the real session-id match.
+    // Pause before the preflight returns, then cancel and confirm disconnect.
+    let dir = tempfile::tempdir().unwrap();
+    ui.open_local(cx, Side::Left, dir.path());
+    let entry = panel.read_with(cx, |p, _| {
+        p.rows()
+            .iter()
+            .find(|row| row.name == name)
+            .unwrap()
+            .clone()
+    });
+    let queue = ui.transfers(cx);
+    cx.update_window(ui.handle, |_, window, cx| {
+        ui.screen.update(cx, |screen, cx| {
+            screen.copy(Side::Right, vec![entry], window, cx)
+        });
+        queue.update(cx, |q, cx| q.pause(q.transfers()[0].id, window, cx));
+    })
+    .unwrap();
+    for key in ["escape", "enter"] {
+        ui.update_panel(cx, Side::Right, |_, _, cx| {
+            cx.emit(super::panel::PanelEvent::ChangeSource(
+                super::panel::SourceChange::Close,
+            ));
+        });
+        ui.until(cx, "panel disconnect prompt", |cx| {
+            ui.visible(cx, "sftp-disconnect-confirm")
+        });
+        assert_eq!(queue.read_with(cx, |q, _| q.active()), 1);
+        cx.update_window(ui.handle, |_, w, cx| w.press(key, cx))
+            .unwrap();
+        ui.settle(cx);
+    }
+    assert!(panel.read_with(cx, |p, _| p.handle().is_none()));
+    assert_eq!(queue.read_with(cx, |q, _| q.active()), 0);
+    assert_eq!(queue.read_with(cx, |q, _| q.interrupted_count()), 1);
     cx.update(crate::sessions::ui::shutdown);
 }

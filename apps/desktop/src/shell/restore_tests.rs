@@ -175,6 +175,73 @@ fn selective_restore_in_layout_mode_is_idle_and_uses_stable_indices(cx: &mut Tes
 }
 
 #[gpui_kit::test]
+fn automatic_restore_only_starts_the_awake_tabs(cx: &mut TestAppContext) {
+    let mut profile = TestProfile::new();
+    {
+        let opened = profile.open_unlocked();
+        mode(&opened.core, "auto");
+        let mut idle = local("idle");
+        idle.2.dormant = true;
+        idle.2.selected = true;
+        opened
+            .core
+            .last_session_save(restore::saved_windows(vec![vec![local("active"), idle]]))
+            .unwrap();
+    }
+    let ui = Ui::open_with_profile(cx, profile);
+    ui.frame(cx);
+    assert_eq!(ui.tabs(cx).len(), 2);
+    assert_eq!(ui.launches().len(), 1);
+    assert!(ui.visible("wake-tab", cx));
+    assert!(!cx.update(|cx| restore::has_pending(cx)));
+    ui.click("wake-tab", cx);
+    assert_eq!(ui.launches().len(), 2);
+    ui.finish(cx);
+}
+
+#[gpui_kit::test]
+fn layout_only_workspace_waits_for_explicit_start_after_checkpoint(cx: &mut TestAppContext) {
+    let ui = Ui::open(cx);
+    let host = ui.save_host(web(), cx);
+    let core = cx.update(|cx| ui.state.read(cx).core().cloned().unwrap());
+    mode(&core, "auto");
+    let shell = ui.shell(cx);
+    let workspace = restore::workspace_tabs(vec![(
+        Layout::leaf(PaneTarget::Host {
+            vault_id: cx.update(|cx| ui.state.read(cx).vault_id().unwrap()),
+            record_id: host,
+        }),
+        Some("layout only".to_owned()),
+        restore::TabStyle::default(),
+    )]);
+    shell.update(cx, |view, cx| {
+        assert_eq!(restore::open_workspace(view, workspace, true, cx), 1);
+    });
+    next_checkpoint(cx);
+    let dormant = || core.last_session().unwrap().unwrap().windows[0].styles[0].dormant;
+    assert!(dormant());
+    assert!(ui.launches().is_empty());
+
+    let id = ui.tabs(cx)[0].id();
+    shell.update(cx, |view, cx| view.close_session(id, cx));
+    cx.update(|cx| {
+        restore::forget_previous_launch(cx);
+        assert!(restore::load_previous_launch(&ui.state, cx));
+    });
+    shell.update(cx, |view, cx| restore::restore_one(view, 0, 0, cx));
+    ui.frame(cx);
+    assert_eq!(ui.tabs(cx)[0].host(), Some(host));
+    assert!(ui.launches().is_empty());
+    assert!(!cx.update(|cx| restore::has_pending(cx)));
+    ui.click("wake-tab", cx);
+    next_checkpoint(cx);
+    assert_eq!(ui.launches().len(), 1);
+    assert!(!dormant());
+    drop(core);
+    ui.finish(cx);
+}
+
+#[gpui_kit::test]
 fn split_restore_uses_one_slot_per_pane_and_cancellation_keeps_the_layout(cx: &mut TestAppContext) {
     let ui = Ui::open(cx);
     let mut split = local("split");

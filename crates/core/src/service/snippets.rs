@@ -114,6 +114,8 @@ pub struct WorkspaceView {
     pub record: RecordRef,
     pub name: String,
     pub tabs: Vec<crate::service::last_session::SavedTab>,
+    /// Advisory labels keyed by link for previews and copies (D94).
+    pub host_names: Vec<(RecordRef, String)>,
 }
 
 /// A workspace as the new tab page lists it (UI 6): its name and the hosts
@@ -123,8 +125,32 @@ pub struct WorkspaceView {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct WorkspaceSummary {
     pub record_id: Uuid,
+    pub version: WorkspaceVersion,
     pub name: String,
     pub missing_hosts: Vec<String>,
+}
+
+/// Version of a displayed workspace. Includes the author and logical clock
+/// so a revision from another device cannot be mistaken for this one.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct WorkspaceVersion {
+    pub(super) vault_id: Uuid,
+    pub(super) record_id: Uuid,
+    revision: u64,
+    clock: crate::model::Hlc,
+    author: Uuid,
+}
+
+impl WorkspaceVersion {
+    pub(super) fn of(vault_id: Uuid, record: &crate::index::IndexedRecord) -> Self {
+        Self {
+            vault_id,
+            record_id: record.record_id,
+            revision: record.revision,
+            clock: record.hlc(),
+            author: record.payload.device_id,
+        }
+    }
 }
 
 /// `data` with `host_names` written for its tabs (D94): the title of each
@@ -159,6 +185,7 @@ fn workspace_view(vault_id: Uuid, record_id: Uuid, data: &Map<String, Value>) ->
         },
         name: string_member(data, "name").unwrap_or_default(),
         tabs: crate::model::workspace::tabs(data).unwrap_or_default(),
+        host_names: crate::model::workspace::host_names(data),
     }
 }
 
@@ -313,12 +340,26 @@ impl Core {
             Option<&Map<String, Value>>,
         ) -> Result<Map<String, Value>, Vec<FieldError>>,
     ) -> Result<Uuid, CoreError> {
+        self.try_save_kind(input, kind, |session, stored| {
+            build(session, stored).map_err(CoreError::Validation)
+        })
+    }
+
+    fn try_save_kind(
+        &self,
+        input: &RecordInput,
+        kind: RecordKind,
+        build: impl FnOnce(
+            &Session,
+            Option<&Map<String, Value>>,
+        ) -> Result<Map<String, Value>, CoreError>,
+    ) -> Result<Uuid, CoreError> {
         let now = self.now();
         let mut guard = self.inner();
         let mut parts = parts(&mut guard)?;
         check_vault(parts.session, Some(input.vault_id))?;
         let stored = Self::stored_of(parts.session, input.record_id, kind)?;
-        let data = build(parts.session, stored.as_ref()).map_err(CoreError::Validation)?;
+        let data = build(parts.session, stored.as_ref())?;
         let record_id = input.record_id.unwrap_or_else(|| parts.ids.next(now));
         let write = parts
             .session
@@ -425,19 +466,65 @@ impl Core {
     /// Creates or updates a workspace (UI 4.5; data-model 12): a name and
     /// the tabs of a window, linking saved hosts and local terminals.
     pub fn workspace_save(&self, input: RecordInput) -> Result<WorkspaceView, CoreError> {
-        let record_id = self.save_kind(&input, RecordKind::Workspace, |session, stored| {
+        self.write_workspace(input, None)
+    }
+
+    /// Save a workspace edit only if the name, layout and host labels shown
+    /// by the editor still match the record under the session lock.
+    pub fn workspace_edit(
+        &self,
+        expected: &WorkspaceView,
+        data: Map<String, Value>,
+    ) -> Result<WorkspaceView, CoreError> {
+        self.write_workspace(
+            RecordInput {
+                vault_id: expected.record.vault_id,
+                record_id: Some(expected.record.record_id),
+                data,
+            },
+            Some(expected),
+        )
+    }
+
+    fn write_workspace(
+        &self,
+        input: RecordInput,
+        expected: Option<&WorkspaceView>,
+    ) -> Result<WorkspaceView, CoreError> {
+        let record_id = self.try_save_kind(&input, RecordKind::Workspace, |session, stored| {
+            if let Some(expected) = expected {
+                let current = workspace_view(
+                    input.vault_id,
+                    expected.record.record_id,
+                    stored.ok_or(CoreError::NotFound)?,
+                );
+                if &current != expected {
+                    return Err(CoreError::NotFound);
+                }
+            }
             // Checked first: the names read the tabs, which `build` checks
             // for size and depth before anything reads them.
-            let checked = crate::model::workspace::build(&input.data, stored)?;
+            let checked = crate::model::workspace::build(&input.data, stored)
+                .map_err(CoreError::Validation)?;
             crate::model::workspace::build(&with_host_names(session, &checked, stored), stored)
+                .map_err(CoreError::Validation)
         })?;
+        self.workspace_get(RecordRef {
+            vault_id: input.vault_id,
+            record_id,
+        })
+    }
+
+    /// Read one workspace without decoding the other saved layouts.
+    pub fn workspace_get(&self, link: RecordRef) -> Result<WorkspaceView, CoreError> {
         let inner = self.inner();
         let session = Self::require_session(&inner)?;
+        check_vault(session, Some(link.vault_id))?;
         let record = session
             .index
-            .get_kind(&record_id, RecordKind::Workspace)
+            .get_kind(&link.record_id, RecordKind::Workspace)
             .ok_or(CoreError::NotFound)?;
-        Ok(workspace_view(input.vault_id, record_id, record.data()))
+        Ok(workspace_view(link.vault_id, link.record_id, record.data()))
     }
 
     /// Every workspace of the vault, by name.
@@ -489,6 +576,7 @@ impl Core {
                     .collect();
                 WorkspaceSummary {
                     record_id: record.record_id,
+                    version: WorkspaceVersion::of(vault_id, record),
                     name: string_member(data, "name").unwrap_or_default(),
                     missing_hosts,
                 }
@@ -765,14 +853,45 @@ pub(super) fn filter_data(
 impl Core {
     /// Each filter has its own identity, even when two users choose the same name.
     pub fn host_filter_save(&self, input: RecordInput) -> Result<Uuid, CoreError> {
-        self.save_kind(&input, RecordKind::HostFilter, |_, stored| {
-            if stored.is_some_and(|s| checked_filter(s).is_none()) {
-                return Err(vec![FieldError::new(
+        self.write_host_filter(input, None)
+    }
+
+    /// Edit only the filter that was shown. The comparison and commit use
+    /// the same session lock, including when a sync landed during editing.
+    pub fn host_filter_edit(
+        &self,
+        vault_id: Uuid,
+        record_id: Uuid,
+        expected: &HostFilter,
+        data: Map<String, Value>,
+    ) -> Result<Uuid, CoreError> {
+        self.write_host_filter(
+            RecordInput {
+                vault_id,
+                record_id: Some(record_id),
+                data,
+            },
+            Some(expected),
+        )
+    }
+
+    fn write_host_filter(
+        &self,
+        input: RecordInput,
+        expected: Option<&HostFilter>,
+    ) -> Result<Uuid, CoreError> {
+        self.try_save_kind(&input, RecordKind::HostFilter, |_, stored| {
+            let current = stored.and_then(checked_filter);
+            if expected.is_some() && current.as_ref() != expected {
+                return Err(CoreError::NotFound);
+            }
+            if stored.is_some() && current.is_none() {
+                return Err(CoreError::Validation(vec![FieldError::new(
                     "host_filter",
                     ValidationReason::Invalid,
-                )]);
+                )]));
             }
-            let mut data = filter_data(&input.data)?;
+            let mut data = filter_data(&input.data).map_err(CoreError::Validation)?;
             if let Some(Value::String(key)) = stored.and_then(|s| s.get("import_key")) {
                 data.insert("import_key".into(), Value::String(key.clone()));
             }

@@ -689,10 +689,16 @@ async fn attempt(
         switch,
         request_timeout: timeout,
         keepalive: std::sync::Mutex::new(None),
+        wake: Arc::new(tokio::sync::Notify::new()),
+        sample: std::sync::Mutex::new(None),
         chain: std::sync::OnceLock::new(),
     });
     if let Some(interval) = spec.keepalive.filter(|interval| !interval.is_zero()) {
-        let task = tokio::spawn(keepalive_loop(Arc::downgrade(&core), interval));
+        let task = tokio::spawn(keepalive_loop(
+            Arc::downgrade(&core),
+            interval,
+            core.wake.clone(),
+        ));
         if let Ok(mut slot) = core.keepalive.lock() {
             *slot = Some(task);
         }
@@ -726,22 +732,39 @@ impl Drop for AttemptGuard {
 /// lost (`Timeout`) and cuts the transport after [`KEEPALIVE_MAX_MISSES`]
 /// consecutive unanswered keepalives, about three intervals after the link
 /// died.
-async fn keepalive_loop(core: Weak<ConnCore>, interval: Duration) {
+async fn keepalive_loop(core: Weak<ConnCore>, interval: Duration, wake: Arc<tokio::sync::Notify>) {
     let mut tick = tokio::time::interval_at(Instant::now() + interval, interval);
     tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
     let mut misses = 0u32;
     loop {
-        tick.tick().await;
+        // A resume hint only advances the next regular ping. No second
+        // request while one is in flight, no faster retries after a miss.
+        tokio::select! {
+            _ = tick.tick() => {}
+            _ = wake.notified() => {
+                if misses != 0 { continue; }
+                tick.reset();
+            }
+        }
         let Some(strong) = core.upgrade() else {
             return;
         };
         if strong.is_closed() {
             return;
         }
+        let sent = Instant::now();
         match tokio::time::timeout(interval, strong.handle.send_ping()).await {
-            Ok(Ok(())) => misses = 0,
+            Ok(Ok(())) => {
+                misses = 0;
+                if let Ok(mut sample) = strong.sample.lock() {
+                    *sample = Some((Instant::now(), sent.elapsed()));
+                }
+            }
             Ok(Err(_)) => return,
             Err(_) => {
+                if let Ok(mut sample) = strong.sample.lock() {
+                    *sample = None;
+                }
                 misses += 1;
                 tracing::debug!(misses, "keepalive unanswered");
                 if misses >= KEEPALIVE_MAX_MISSES {
@@ -762,6 +785,8 @@ pub(crate) struct ConnCore {
     switch: Arc<KillSwitch>,
     request_timeout: Duration,
     keepalive: std::sync::Mutex<Option<tokio::task::JoinHandle<()>>>,
+    wake: Arc<tokio::sync::Notify>,
+    sample: std::sync::Mutex<Option<(Instant, Duration)>>,
     /// The jump hosts of the route, first one first (set once, after the
     /// connection is made); dropped after this connection's own state.
     chain: std::sync::OnceLock<Vec<Connection>>,
@@ -971,6 +996,18 @@ impl Connection {
     /// `SSH-2.0-OpenSSH_9.6p1 Ubuntu-3ubuntu13` (OS detection from the banner).
     pub fn server_ident(&self) -> &str {
         &self.server_ident
+    }
+
+    /// Coalesce network changes into a hint for the existing worker.
+    /// No worker is created when keepalives are disabled.
+    pub fn network_resumed(&self) {
+        self.core.wake.notify_one();
+    }
+
+    /// Last completed SSH request/reply, excluding old samples and dead links.
+    pub fn keepalive_rtt(&self) -> Option<Duration> {
+        let (at, elapsed) = (*self.core.sample.lock().ok()?)?;
+        (!self.is_closed() && at.elapsed() < Duration::from_secs(90)).then_some(elapsed)
     }
 
     pub fn auth(&self) -> &AuthOutcome {

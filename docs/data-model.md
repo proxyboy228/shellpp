@@ -576,6 +576,12 @@ least one of a nonblank query or a selected tag is required. Tag names and query
 text are literals. Imports may attach a core-managed `import_key`. Local saved
 filters and search history are separate device preferences (section 16.3).
 
+Desktop and Android edit and delete by record ID and compare the name, query
+and ordered tags seen by the editor with the current record in the write
+transaction. A stale operation requires reopening the filter. The query
+language is interpreted on the device. Android reports unsupported activity
+and date predicates before applying them. The filter remains editable.
+
 ## 8. Inheritance and effective values
 
 ### 8.1 Inherited fields
@@ -820,7 +826,8 @@ A saved set of tabs and splits with linked hosts (UI 4.5, 6; Ctrl+K search, D23)
 }
 ```
 
-- Opening a workspace restores tabs and layout and connects (UI 4.5). A pane whose host is missing shows a "missing host" state instead of connecting.
+- Opening a named workspace shows a preview. Connect starts sessions and may run configured SSH startup snippets. Layout only creates dormant tabs that require explicit activation. Missing hosts are marked in the preview. If the underlying records change, the user must reopen the preview before connecting.
+- Editing a workspace compares the saved layout and linked names with the viewed version. Deletion checks the displayed record revision. Duplicating creates an independent workspace.
 - "Add to Workspace ▸" appends a new tab with one `ssh` session for each selected host.
 
 ## 13. History, connection log and recordings
@@ -1039,7 +1046,8 @@ Record type `last_session` (`0x0A02`, class `workspaces`, personal vault): the w
 
 | Object | Shape | Rules |
 |---|---|---|
-| window | `{"tabs": [tab]}` | 1 to 32 tabs, left to right |
+| window | `{"tabs": [tab], "styles": [style]?}` | 1 to 32 tabs, left to right. When present, styles follow the same order. |
+| style | `{"pinned": bool, "color": tag_color?, "selected": bool, "dormant": bool?}` | Missing dormant means false. When true, automatic and selective restoration preserve the tab without connecting. Older strict readers skip a checkpoint containing an unknown style field. |
 | tab | `{"title": string(256)?, "root": pane}` | `title`: the title set with Rename (UI 4.4); absent = the host's title |
 | pane | as in section 12 | at most 16 leaves and split depth 4 per tab; at most 512 leaves in all |
 | session | `{"kind": "ssh", "host": host_link}`, `{"kind": "ssh", "address": string(255), "port": int?, "username": string(255)?}` or `{"kind": "local", "shell": string(128)?}` | a saved host, a quick connect (UI 2.1) or a local terminal (`shell`: a detected shell's id, absent = the default shell of the device) |

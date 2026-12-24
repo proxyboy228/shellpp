@@ -86,6 +86,9 @@ pub fn create_profile_in(parent: &std::path::Path) -> Result<TempProfile, DemoEr
 /// runs the first run with a generated password and seeds the data. The
 /// returned value owns the profile, so the app deletes it at shutdown.
 pub fn open(profile: TempProfile) -> Result<(OpenedCore, SeedSummary), DemoError> {
+    if let Some(count) = super::startup::reopen_hosts() {
+        return reopen_profile(profile, count);
+    }
     let mut opened = open_core(profile)?;
     first_run(&opened.core)?;
     super::startup::milestone("demo-unlocked");
@@ -93,6 +96,48 @@ pub fn open(profile: TempProfile) -> Result<(OpenedCore, SeedSummary), DemoError
     // The seeding events are already reflected in the first load.
     while opened.events.try_recv().is_ok() {}
     Ok((opened, summary))
+}
+
+/// Measure loading an existing database separately from fixture creation.
+/// Only the synthetic in-memory device key store survives closing the core.
+fn reopen_profile(
+    profile: TempProfile,
+    count: usize,
+) -> Result<(OpenedCore, SeedSummary), DemoError> {
+    let dirs = profile.dirs();
+    let (sink, mut events) = event_channel();
+    let (platform, extras) = platform::temporary(sink);
+    crate::snippets::generate::keep_keys_in_memory();
+    let config = || CoreConfig {
+        data_dir: dirs.data.clone(),
+        app_version: env!("CARGO_PKG_VERSION").to_owned(),
+    };
+    let summary = {
+        let core = Core::open(config(), platform.clone()).map_err(DemoError::Core)?;
+        first_run(&core)?;
+        seed_hosts(&core, count).map_err(DemoError::Core)?
+    };
+    while events.try_recv().is_ok() {}
+    super::startup::milestone("fixture-ready");
+    super::startup::start_reopen();
+    let core = Core::open(config(), platform).map_err(DemoError::Core)?;
+    if !core.try_device_unlock().map_err(DemoError::Core)? {
+        return Err(DemoError::Profile(std::io::Error::other(
+            "temporary profile remained locked",
+        )));
+    }
+    super::startup::milestone("profile-unlocked");
+    while events.try_recv().is_ok() {}
+    Ok((
+        OpenedCore {
+            core: Arc::new(core),
+            events,
+            extras,
+            dirs: Some(dirs),
+            temp_profile: Some(profile),
+        },
+        summary,
+    ))
 }
 
 /// The lock stage of a profile opened by [`open_fresh`].
@@ -202,6 +247,10 @@ fn color_name(color: TagColor) -> Value {
 
 /// Writes the demo groups and hosts into the personal vault of an unlocked core.
 pub fn seed(core: &Core) -> Result<SeedSummary, CoreError> {
+    seed_hosts(core, DEMO_HOSTS)
+}
+
+fn seed_hosts(core: &Core, count: usize) -> Result<SeedSummary, CoreError> {
     let vault_id = core
         .vaults()?
         .into_iter()
@@ -245,7 +294,7 @@ pub fn seed(core: &Core) -> Result<SeedSummary, CoreError> {
         keys: 0,
         identities: 0,
     };
-    for index in 0..DEMO_HOSTS {
+    for index in 0..count {
         let role = ROLES[index % ROLES.len()];
         let environment = ENVIRONMENTS[(index / ROLES.len()) % ENVIRONMENTS.len()];
         let number = index / (ROLES.len() * ENVIRONMENTS.len()) + 1;
@@ -434,6 +483,29 @@ mod tests {
         drop(events);
         drop(opened.core);
         drop(opened.temp_profile);
+        assert!(!path.exists());
+    }
+
+    #[test]
+    fn reopening_an_existing_fixture_unlocks_and_cleans_up() {
+        let profile = create_profile().unwrap();
+        let path = profile.path().to_path_buf();
+        let (opened, summary) = reopen_profile(profile, 12).unwrap();
+        assert_eq!(opened.core.lock_status().state, LockState::Unlocked);
+        assert_eq!(summary.hosts, 12);
+        let stored = opened
+            .core
+            .records_query(RecordsQuery {
+                vault_id: None,
+                types: vec![RecordType::Host],
+                scope: QueryScope::All,
+                text: None,
+                tags: Vec::new(),
+                sort: SortMode::Manual,
+            })
+            .unwrap();
+        assert_eq!(stored.len(), summary.hosts);
+        drop(opened);
         assert!(!path.exists());
     }
 

@@ -1,5 +1,7 @@
 //! Remote text documents live only in this modal. A pending write keeps
 //! the original connection and bytes, even if a different tab is activated.
+mod find;
+
 use std::rc::Rc;
 use std::sync::Arc;
 
@@ -8,7 +10,7 @@ use gpui::{
     App, ClickEvent, Context, Entity, KeyDownEvent, Render, Subscription, WeakEntity, Window, div,
 };
 use gpui_kit::TestSupportExt as _;
-use gpui_kit::component::input::{Editor, EditorState, InputEvent, InputHighlighter};
+use gpui_kit::component::input::{self, Editor, EditorState, InputEvent, InputHighlighter};
 use gpui_kit::component::{ActiveTheme as _, Disableable as _, WindowExt as _, h_flex, v_flex};
 use shellpp_ssh::Sftp;
 use shellpp_ssh::sftp::editor::{Document, EDIT_LIMIT, EditError};
@@ -225,6 +227,7 @@ struct TextEditor {
     original: Option<Document>,
     format: Format,
     input: Entity<EditorState>,
+    find: find::Find,
     _subscription: Subscription,
     mode: Mode,
     status: String,
@@ -247,7 +250,9 @@ pub(super) fn open(panel: &Entity<FilePanel>, name: &str, window: &mut Window, c
             let input = EditorState::new(window, cx)
                 .line_number(true)
                 .folding(false)
-                .searchable(true);
+                // Keep the native matcher. This document's replace actions
+                // also check its encoded byte limit before changing the draft.
+                .searchable(false);
             if name.ends_with(".sh")
                 || name.ends_with(".bash")
                 || name == ".bashrc"
@@ -301,6 +306,7 @@ pub(super) fn open(panel: &Entity<FilePanel>, name: &str, window: &mut Window, c
             original: None,
             format: Format::default(),
             input,
+            find: find::Find::new(window, cx),
             _subscription: subscription,
             mode: Mode::Loading,
             status: String::new(),
@@ -497,7 +503,7 @@ impl TextEditor {
 }
 
 impl Render for TextEditor {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let prompt = matches!(self.mode, Mode::Review(..) | Mode::Discard);
         let busy = matches!(self.mode, Mode::Saving);
         let editable = matches!(self.mode, Mode::Edit) && !self.readonly;
@@ -551,27 +557,84 @@ impl Render for TextEditor {
             .id("sftp-editor")
             .test_support()
             .gap(metrics::SPACE_2)
+            .capture_action(cx.listener(|this, _: &input::Search, window, cx| {
+                cx.stop_propagation();
+                this.show_find(false, window, cx);
+            }))
+            .capture_action(cx.listener(|this, _: &input::Replace, window, cx| {
+                cx.stop_propagation();
+                this.show_find(true, window, cx);
+            }))
+            .capture_action(cx.listener(|this, _: &input::Escape, window, cx| {
+                if this.find.open && matches!(this.mode, Mode::Edit) {
+                    cx.stop_propagation();
+                    this.hide_find(window, cx);
+                }
+            }))
             .on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
                 let key = &event.keystroke;
                 if key.key == "s" && key.modifiers.secondary() {
                     cx.stop_propagation();
                     this.review(cx);
+                } else if key.key == "f3" && matches!(this.mode, Mode::Edit) {
+                    cx.stop_propagation();
+                    if this.find.open {
+                        this.step_match(key.modifiers.shift, cx);
+                    } else {
+                        this.show_find(false, window, cx);
+                    }
                 } else if key.key == "escape" {
                     cx.stop_propagation();
-                    this.cancel_or_close(window, cx);
+                    if this.find.open && matches!(this.mode, Mode::Edit) {
+                        this.hide_find(window, cx);
+                    } else {
+                        this.cancel_or_close(window, cx);
+                    }
                 }
             }))
             .child(
-                div()
-                    .truncate()
-                    .text_size(metrics::FONT_SIZE_DENSE)
-                    .text_color(cx.theme().muted_foreground)
-                    .child(display_name(&self.path)),
+                h_flex()
+                    .gap(metrics::SPACE_2)
+                    .child(
+                        div()
+                            .min_w_0()
+                            .flex_1()
+                            .truncate()
+                            .text_size(metrics::FONT_SIZE_DENSE)
+                            .text_color(cx.theme().muted_foreground)
+                            .child(display_name(&self.path)),
+                    )
+                    .when(matches!(self.mode, Mode::Edit), |row| {
+                        row.child(
+                            ControlButton::new("sftp-editor-find", ControlKind::Ghost)
+                                .label(tr("Find", "Найти"))
+                                .tooltip("Ctrl+F")
+                                .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
+                                    this.show_find(false, window, cx)
+                                })),
+                        )
+                        .when(editable, |row| {
+                            row.child(
+                                ControlButton::new("sftp-editor-replace", ControlKind::Ghost)
+                                    .label(tr("Replace", "Замена"))
+                                    .tooltip("Ctrl+H")
+                                    .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
+                                        this.show_find(true, window, cx)
+                                    })),
+                            )
+                        })
+                    }),
             )
+            .when(self.find.open && matches!(self.mode, Mode::Edit), |view| {
+                view.child(self.find_bar(window, cx))
+            })
             .when(self.original.is_some(), |this| {
                 this.child(
                     Editor::new(&self.input)
-                        .h(metrics::scaled(if prompt { 210. } else { 290. }, cx))
+                        .h(metrics::scaled(
+                            if prompt || self.find.open { 210. } else { 290. },
+                            cx,
+                        ))
                         .readonly(!editable)
                         .disabled(prompt || busy)
                         .aria_label(tr("Remote file", "Файл на сервере"))

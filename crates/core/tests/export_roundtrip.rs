@@ -1246,6 +1246,57 @@ fn workspace_links_to_missing_hosts_stay_and_hostile_workspaces_are_refused() {
     );
 }
 
+#[test]
+fn a_workspace_edit_requires_the_layout_that_was_previewed() {
+    let u = with_workspaces();
+    let original = u
+        .core
+        .workspaces_list(u.vault_id)
+        .unwrap()
+        .into_iter()
+        .find(|view| view.name == "Prod")
+        .unwrap();
+    let version = || {
+        u.core
+            .workspace_summaries(u.vault_id)
+            .unwrap()
+            .into_iter()
+            .find(|summary| summary.record_id == original.record.record_id)
+            .unwrap()
+            .version
+    };
+    let displayed = version();
+    let mut reversed = original.tabs.clone();
+    reversed.reverse();
+    assert_ne!(original.tabs, reversed);
+    let data = |name: &str| {
+        json!({"name": name, "tabs": reversed})
+            .as_object()
+            .cloned()
+            .unwrap()
+    };
+    let edited = u.core.workspace_edit(&original, data("Prod")).unwrap();
+    assert_eq!(edited.tabs, reversed);
+    assert!(matches!(
+        u.core.workspace_edit(&original, data("Stale")),
+        Err(shellpp_core::CoreError::NotFound)
+    ));
+    assert!(matches!(
+        u.core.workspace_delete_if_unchanged(displayed),
+        Err(shellpp_core::CoreError::NotFound)
+    ));
+    assert_eq!(u.core.workspace_get(original.record).unwrap(), edited);
+    u.core.workspace_delete_if_unchanged(version()).unwrap();
+    assert!(matches!(
+        u.core.workspace_edit(&edited, data("Deleted")),
+        Err(shellpp_core::CoreError::NotFound)
+    ));
+    assert!(matches!(
+        u.core.workspace_get(original.record),
+        Err(shellpp_core::CoreError::NotFound)
+    ));
+}
+
 /// A workspace keeps the names of its hosts when it is saved; a host deleted
 /// since is listed by that name, and is no longer missing once it is back
 /// (D94; UI 6, "N hosts not found").

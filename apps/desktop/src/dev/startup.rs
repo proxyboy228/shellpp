@@ -16,6 +16,26 @@ use gpui::{AnyWindowHandle, App};
 /// The environment variable that turns the measurement on.
 pub const ENV: &str = "SHELLPP_BENCH_STARTUP";
 
+static REOPEN: OnceLock<Instant> = OnceLock::new();
+
+pub(super) fn reopen_hosts() -> Option<usize> {
+    if !armed() || std::env::var_os("SHELLPP_TEST")?.to_str()? != "1" {
+        return None;
+    }
+    match std::env::var("SHELLPP_BENCH_REOPEN_HOSTS").ok()?.as_str() {
+        "300" => Some(300),
+        "1000" => Some(1000),
+        "10000" => Some(10000),
+        _ => None,
+    }
+}
+
+pub(super) fn start_reopen() {
+    if armed() {
+        let _ = REOPEN.set(Instant::now());
+    }
+}
+
 static STARTED: OnceLock<Instant> = OnceLock::new();
 
 /// Marks the start of `main`. Call it first.
@@ -58,6 +78,12 @@ pub fn arm(window: AnyWindowHandle, cx: &mut App) {
         window.on_next_frame(|window, _| {
             window.on_next_frame(|_, cx| {
                 let started = STARTED.get().copied().unwrap_or_else(Instant::now);
+                if let Some(reopened) = REOPEN.get() {
+                    say(&format!(
+                        "reopen frame {} ms",
+                        reopened.elapsed().as_millis()
+                    ));
+                }
                 say(&format!("first frame {} ms", started.elapsed().as_millis()));
                 cx.quit();
             });

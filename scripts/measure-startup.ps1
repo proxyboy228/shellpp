@@ -17,8 +17,10 @@
     and 5 groups (a new vault: one Argon2id derivation, 305 encrypted
     records) and starts unlocked; an upper bound that includes the data
     generation.
-  A profile that already holds 300 hosts and opens with the device key is
-  not measured: that needs the OS keychain, which test runs never use.
+  - reopen-300, reopen-1000, reopen-10000: create a demo fixture, drop the
+    core, open the same database with its in-memory device key and present
+    the first frame. Only Reopen excludes setup. This is a warm in-process
+    measurement without the OS keychain. Increase -TimeoutSeconds for large fixtures.
 
   Every launch gets SHELLPP_TEST=1 and SHELLPP_DATA_DIR, TEMP, TMP, APPDATA
   and LOCALAPPDATA in a fresh temporary folder, removed afterwards. The OS
@@ -50,7 +52,7 @@ $targetDir = if ($env:CARGO_TARGET_DIR) { $env:CARGO_TARGET_DIR } else { Join-Pa
 $exe = Join-Path $targetDir "$BuildProfile\shellpp.exe"
 $Scenario = @($Scenario | ForEach-Object { $_ -split ',' } | ForEach-Object { $_.Trim() } | Where-Object { $_ })
 foreach ($name in $Scenario) {
-    if ($name -notin @('first-run', 'demo')) { throw "unknown scenario '$name'" }
+    if ($name -notin @('first-run', 'demo', 'reopen-300', 'reopen-1000', 'reopen-10000')) { throw "unknown scenario '$name'" }
 }
 
 # Culture-invariant numbers ("1234 ms" also in a ru-RU console).
@@ -77,7 +79,7 @@ finally {
 }
 if (-not (Test-Path -LiteralPath $exe)) { Fail "binary not found: $exe" }
 
-# One launch; returns @(inside ms, outside ms).
+# One launch; the optional third measurement excludes generating the fixture.
 function Measure-Launch([string] $scenario) {
     $tempDir = Join-Path ([System.IO.Path]::GetTempPath()) ('shellpp-startup-' + [guid]::NewGuid().ToString('N'))
     New-Item -ItemType Directory -Path $tempDir | Out-Null
@@ -85,7 +87,12 @@ function Measure-Launch([string] $scenario) {
     try {
         $info = New-Object System.Diagnostics.ProcessStartInfo
         $info.FileName = $exe
-        $info.Arguments = if ($scenario -eq 'demo') { '--demo --theme dark' } else { '' }
+        $info.Arguments = if ($scenario -ne 'first-run') { '--demo --theme dark' } else { '' }
+        $reopen = $null
+        $info.EnvironmentVariables.Remove('SHELLPP_BENCH_REOPEN_HOSTS')
+        if ($scenario -match '^reopen-([0-9]+)$') {
+            $info.EnvironmentVariables['SHELLPP_BENCH_REOPEN_HOSTS'] = $Matches[1]
+        }
         $info.UseShellExecute = $false
         $info.WorkingDirectory = $repo
         $info.RedirectStandardOutput = $true
@@ -105,9 +112,11 @@ function Measure-Launch([string] $scenario) {
             $line = $read.Result
             if ($null -eq $line) { throw "the app exited without a first frame (code $($process.ExitCode))" }
             if ($line -match '^bench: startup [a-z-]+ [0-9]+ ms$') { Write-Host $line }
+            if ($line -match '^bench: reopen frame (\d+) ms$') { $reopen = [double]$Matches[1] }
             if ($line -match '^bench: first frame (\d+) ms$') {
                 $outside = $watch.Elapsed.TotalMilliseconds
-                return @([double]$Matches[1], $outside)
+                if ($scenario -like 'reopen-*' -and $null -eq $reopen) { throw 'missing reopen measurement' }
+                return @([double]$Matches[1], $outside, $reopen)
             }
         }
     }
@@ -136,6 +145,7 @@ $rows = @()
 foreach ($name in $Scenario) {
     $inside = @()
     $outside = @()
+    $warm = @()
     for ($run = 1; $run -le $Runs; $run++) {
         try {
             $result = Measure-Launch $name
@@ -145,10 +155,15 @@ foreach ($name in $Scenario) {
         }
         $inside += $result[0]
         $outside += $result[1]
+        if ($null -ne $result[2]) {
+            $warm += $result[2]
+            Write-Host "measure-startup: $name run ${run}: $($result[2]) ms from core reopen to first frame"
+        }
         Write-Host ("measure-startup: {0} run {1}: {2} ms in the app, {3} ms from process start" -f $name, $run, ([Math]::Round($result[0])).ToString($invariant), ([Math]::Round($result[1])).ToString($invariant))
     }
     $rows += [pscustomobject]@{
         Scenario       = $name
+        'Reopen median (ms)' = if ($warm.Count) { [Math]::Round((Median $warm)) } else { '-' }
         'First (ms)'   = [Math]::Round($outside[0])
         'Median (ms)'  = [Math]::Round((Median $outside))
         'Max (ms)'     = [Math]::Round(($outside | Measure-Object -Maximum).Maximum)

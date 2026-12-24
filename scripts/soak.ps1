@@ -51,7 +51,7 @@ param(
     # Length of the load.
     [ValidateRange(1, 600)]
     [int] $Minutes = 120,
-    [ValidateRange(3, 50)]
+    [ValidateRange(3, 100)]
     [int] $Tabs = 10,
     # A sample every so many minutes (and at the start and the end).
     [ValidateRange(1, 60)]

@@ -27,6 +27,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.ArrowDropDown
+import androidx.compose.material.icons.filled.Bookmarks
 import androidx.compose.material.icons.filled.CalendarMonth
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
@@ -66,7 +67,6 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -240,9 +240,16 @@ fun SortButton(order: SortOrder, onOrder: (SortOrder) -> Unit) {
 
 /** A search field across the top bar: × on the left, the keyboard open (reference-1 2.2). */
 @Composable
-fun SearchBar(query: String, onQuery: (String) -> Unit, placeholder: String, onClose: () -> Unit) {
+fun SearchBar(
+    query: String,
+    onQuery: (String) -> Unit,
+    placeholder: String,
+    onClose: () -> Unit,
+    focusOnOpen: Boolean = true,
+    trailing: (@Composable () -> Unit)? = null,
+) {
     val focus = remember { FocusRequester() }
-    LaunchedEffect(Unit) { focus.requestFocus() }
+    LaunchedEffect(Unit) { if (focusOnOpen) focus.requestFocus() }
     Row(
         Modifier.fillMaxWidth().height(64.dp).padding(horizontal = 12.dp, vertical = 8.dp)
             .clip(RoundedCornerShape(24.dp)).background(Tokens.bgInput),
@@ -260,6 +267,7 @@ fun SearchBar(query: String, onQuery: (String) -> Unit, placeholder: String, onC
                 modifier = Modifier.fillMaxWidth().focusRequester(focus).testTag("search"),
             )
         }
+        trailing?.invoke()
     }
 }
 
@@ -280,15 +288,18 @@ fun openSession(activity: android.app.Activity, id: Long) {
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun HostsScreen(app: App, activity: MainActivity, nav: Nav, path: List<Record>) {
+fun HostsScreen(app: App, activity: MainActivity, nav: Nav, page: Page.Hosts) {
     val context = LocalContext.current
     val changes by app.changes.collectAsState()
     val views by app.sessionViews.collectAsState()
+    val path = page.path
     val group = path.lastOrNull()
-    var searching by rememberSaveable { mutableStateOf(false) }
-    var query by rememberSaveable { mutableStateOf("") }
+    var searching by page.searching
+    var query by page.query
+    var activeFilter by page.filter
+    var managingFilters by page.managingFilters
     val prefs = remember { TerminalPrefs.of(context) }
-    // Only the filter names persist. Host names and search terms stay out of preferences.
+    // Only the local toggle enum names persist.
     var filters by remember {
         val saved = prefs.getStringSet("host_filters", emptySet()).orEmpty()
         mutableStateOf(HostFilter.entries.filter { it.name in saved }.toSet())
@@ -304,14 +315,36 @@ fun HostsScreen(app: App, activity: MainActivity, nav: Nav, path: List<Record>) 
     val scope = rememberCoroutineScope()
     val listState = rememberLazyListState()
 
-    val loaded by produceState<Pair<List<Record>, List<Record>>?>(null, changes, group?.id, searching, query, refresh) {
+    fun applyFilter(filter: VaultFilter?) {
+        activeFilter = filter
+        query = filter?.fields?.text.orEmpty()
+        listState.requestScrollToItem(0)
+    }
+
+    fun closeSearch() {
+        searching = false
+        activeFilter = null
+        query = ""
+    }
+
+    if (managingFilters) {
+        VaultFilters(
+            group?.vaultId ?: activeFilter?.vaultId, changes, query, activeFilter,
+            onApply = { applyFilter(it); managingFilters = false },
+            onDeleted = { if (activeFilter?.id == it.id && activeFilter?.vaultId == it.vaultId) applyFilter(null) },
+            onBack = { managingFilters = false },
+        )
+        return
+    }
+
+    val applied = activeFilter
+    val parsed = remember(applied, query) { applied?.let { VaultQuery(query) } }
+    val loaded by produceState<Pair<List<Record>, List<Record>>?>(null, changes, group?.id, searching, query, applied, refresh) {
         value = withContext(Dispatchers.IO) {
             try {
                 if (searching) {
                     // The whole vault, flat; typing filters it (reference-2 11.5).
-                    val input = JSONObject().put("types", JSONArray().put("group").put("host")).put("scope", JSONObject().put("kind", "all"))
-                    if (query.isNotBlank()) input.put("text", query.trim())
-                    val found = records(input)
+                    val found = findHosts(query, applied, parsed)
                     Pair(found.filter { it.isGroup }, found.filter { !it.isGroup })
                 } else {
                     val scopeJson = scopeOf(group?.id)
@@ -336,7 +369,8 @@ fun HostsScreen(app: App, activity: MainActivity, nav: Nav, path: List<Record>) 
             }.getOrDefault(emptyMap())
         }
     }
-    val filtering = searching && filters.isNotEmpty()
+    // The local toggles resume when the named filter is cleared.
+    val filtering = searching && applied == null && filters.isNotEmpty()
     val groups = if (filtering) emptyList() else order.sort(listed.first)
     val connected = views.values.filter { it.optString("state") == "connected" }.map { it.optString("recordId") }.toSet()
     val hosts = order.sort(if (filtering) listed.second.filter { it.matches(filters, connected) } else listed.second)
@@ -349,7 +383,7 @@ fun HostsScreen(app: App, activity: MainActivity, nav: Nav, path: List<Record>) 
     val selecting = selected.isNotEmpty()
 
     BackHandler(enabled = selecting) { selected = emptySet() }
-    BackHandler(enabled = searching && !selecting) { searching = false; query = "" }
+    BackHandler(enabled = searching && !selecting, onBack = ::closeSearch)
 
     fun toggle(record: Record) {
         selected = if (record.id in selected) selected - record.id else selected + record.id
@@ -398,8 +432,24 @@ fun HostsScreen(app: App, activity: MainActivity, nav: Nav, path: List<Record>) 
                     },
                 )
                 searching -> Column {
-                    SearchBar(query, { query = it }, stringResource(R.string.search_hosts), onClose = { searching = false; query = "" })
-                    androidx.compose.foundation.lazy.LazyRow(Modifier.fillMaxWidth().padding(horizontal = 12.dp)) {
+                    SearchBar(
+                        query, { query = it }, stringResource(if (applied == null) R.string.search_hosts else R.string.filter_query),
+                        onClose = ::closeSearch, focusOnOpen = applied == null,
+                    ) {
+                        BarIcon(Icons.Filled.Bookmarks, stringResource(R.string.search_filter), "vault_filters") { managingFilters = true }
+                    }
+                    if (applied != null) {
+                        androidx.compose.material3.InputChip(
+                            selected = true, onClick = { applyFilter(null) },
+                            label = {
+                                val tags = applied.fields.tags.joinToString(" · ") { "#$it" }
+                                val title = if (query == applied.fields.text) applied.fields.name else stringResource(R.string.filter_modified)
+                                Text(listOf(title, tags).filter { it.isNotBlank() }.joinToString(" · "), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            },
+                            trailingIcon = { Icon(Icons.Filled.Close, stringResource(R.string.filter_clear)) },
+                            modifier = Modifier.padding(horizontal = 12.dp).testTag("filter_active"),
+                        )
+                    } else androidx.compose.foundation.lazy.LazyRow(Modifier.fillMaxWidth().padding(horizontal = 12.dp)) {
                         items(HostFilter.entries.size) { index ->
                             val filter = HostFilter.entries[index]
                             androidx.compose.material3.FilterChip(
@@ -462,6 +512,10 @@ fun HostsScreen(app: App, activity: MainActivity, nav: Nav, path: List<Record>) 
         containerColor = Tokens.bgBase,
     ) { padding ->
         Box(Modifier.padding(padding).fillMaxSize()) {
+            if (parsed?.unsupported == true) {
+                Text(stringResource(R.string.filter_unsupported), Modifier.padding(16.dp), color = Tokens.textSecondary)
+                return@Box
+            }
             if (all.isEmpty()) {
                 // Nothing until the first answer: no "No hosts yet" flash.
                 if (loaded != null) EmptyHosts(app, nav, group, searching)
@@ -508,8 +562,7 @@ fun HostsScreen(app: App, activity: MainActivity, nav: Nav, path: List<Record>) 
                                         // (read off the main thread).
                                         scope.launch {
                                             val target = withContext(Dispatchers.IO) { pathTo(row, path) }
-                                            searching = false
-                                            query = ""
+                                            closeSearch()
                                             nav.push(Page.Hosts(target))
                                         }
                                     } else {

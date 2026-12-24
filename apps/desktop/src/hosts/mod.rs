@@ -1389,95 +1389,108 @@ impl HostsScreen {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        use crate::language::tr;
+        use crate::new_tab::workspace_dialog::{self, Draft};
+        use shellpp_core::model::workspace::{MAX_TABS, host_links};
         use shellpp_core::service::last_session::{SavedPane, SavedSession, SavedTab};
-        let (core, vault_id, tabs) = {
-            let state = self.state.read(cx);
-            let (Some(core), Some(vault_id)) = (state.core().cloned(), state.vault_id()) else {
-                return;
-            };
-            let tabs: Vec<SavedTab> = hosts
-                .iter()
-                .filter_map(|id| {
-                    let host = state.host(*id)?;
-                    Some(SavedTab {
-                        title: None,
-                        root: SavedPane::Leaf {
-                            session: SavedSession::Host(shellpp_core::service::dto::RecordRef {
-                                vault_id: host.vault_id,
-                                record_id: *id,
-                            }),
-                        },
-                    })
-                })
-                .collect();
-            (core, vault_id, tabs)
-        };
-        if tabs.is_empty() {
+
+        let state = self.state.read(cx);
+        let (Some(core), Some(vault_id)) = (state.core().cloned(), state.vault_id()) else {
             return;
-        }
-        let save = move |record_id: Option<Uuid>, name: String, tabs: Vec<SavedTab>| {
-            let mut data = serde_json::Map::new();
-            data.insert("name".into(), serde_json::Value::String(name));
-            data.insert(
-                "tabs".into(),
-                serde_json::to_value(&tabs).unwrap_or(serde_json::Value::Null),
-            );
-            core.workspace_save(shellpp_core::service::snippets::RecordInput {
-                vault_id,
-                record_id,
-                data,
-            })
         };
-        match workspace {
-            Some(id) => {
-                let state = self.state.read(cx);
-                let Some(existing) = state
-                    .core()
-                    .and_then(|core| core.workspaces_list(vault_id).ok())
-                    .and_then(|list| list.into_iter().find(|view| view.record.record_id == id))
-                else {
+        let existing = match workspace {
+            Some(record_id) => {
+                let Ok(view) = core.workspace_get(shellpp_core::service::dto::RecordRef {
+                    vault_id,
+                    record_id,
+                }) else {
+                    cx.emit(HostsEvent::Toast(
+                        crate::language::label(strings::FAILED).into(),
+                    ));
                     return;
                 };
-                let mut all = existing.tabs;
-                all.extend(tabs);
-                all.truncate(shellpp_core::model::workspace::MAX_TABS);
-                let message = match save(Some(id), existing.name.clone(), all) {
-                    Ok(view) => strings::added_to_workspace(&view.name),
-                    Err(error) => {
-                        tracing::info!(code = error.code(), "workspace not saved");
-                        crate::language::label(strings::FAILED).to_owned()
-                    }
+                Some(view)
+            }
+            None => None,
+        };
+        // A linked host also counts when it's nested in a split.
+        let mut linked: HashSet<_> = existing
+            .as_ref()
+            .map(|view| {
+                host_links(&view.tabs)
+                    .into_iter()
+                    .map(|link| link.record_id)
+                    .collect()
+            })
+            .unwrap_or_default();
+        let tabs: Vec<_> = hosts
+            .into_iter()
+            .filter_map(|record_id| {
+                let host = state.host(record_id)?;
+                if !linked.insert(record_id) {
+                    return None;
+                }
+                let link = shellpp_core::service::dto::RecordRef {
+                    vault_id: host.vault_id,
+                    record_id,
                 };
-                cx.emit(HostsEvent::Toast(message.into()));
-            }
-            None => {
-                let screen = cx.entity().downgrade();
-                crate::new_tab::workspace_dialog::open(
-                    String::new(),
-                    false,
-                    window,
-                    cx,
-                    move |name: String, _: &mut Window, cx: &mut App| match save(
-                        None,
-                        name,
-                        tabs.clone(),
-                    ) {
-                        Ok(view) => {
-                            let message = strings::added_to_workspace(&view.name);
-                            let _ = screen.update(cx, |_, cx| {
-                                cx.emit(HostsEvent::Toast(message.into()));
-                            });
-                            true
-                        }
-                        // A name is needed: the dialog stays.
-                        Err(shellpp_core::CoreError::Validation(_)) => false,
-                        Err(error) => {
-                            tracing::info!(code = error.code(), "workspace not saved");
-                            true
-                        }
-                    },
-                );
-            }
+                let session = if host.primary_telnet() {
+                    SavedSession::Telnet(link)
+                } else {
+                    SavedSession::Host(link)
+                };
+                Some(SavedTab {
+                    title: None,
+                    root: SavedPane::Leaf { session },
+                })
+            })
+            .collect();
+        if tabs.is_empty() {
+            cx.emit(HostsEvent::Toast(
+                tr("No new hosts to add", "Нет новых хостов для добавления").into(),
+            ));
+            return;
+        }
+        if tabs.len() + existing.as_ref().map_or(0, |view| view.tabs.len()) > MAX_TABS {
+            cx.emit(HostsEvent::Toast(
+                tr(
+                    "A workspace can hold up to 32 tabs.",
+                    "В рабочем пространстве может быть до 32 вкладок.",
+                )
+                .into(),
+            ));
+            return;
+        }
+        if let Some(view) = existing {
+            let mut all = view.tabs.clone();
+            all.extend(tabs);
+            let message = match core.workspace_edit(
+                &view,
+                Map::from_iter([
+                    ("name".to_owned(), json!(view.name)),
+                    ("tabs".to_owned(), json!(all)),
+                ]),
+            ) {
+                Ok(view) => strings::added_to_workspace(&view.name),
+                Err(error) => {
+                    tracing::info!(code = error.code(), "workspace not saved");
+                    crate::language::label(strings::FAILED).to_owned()
+                }
+            };
+            cx.emit(HostsEvent::Toast(message.into()));
+        } else {
+            let screen = cx.weak_entity();
+            workspace_dialog::edit(
+                self.state.clone(),
+                Draft::New(tabs),
+                window,
+                cx,
+                move |name, cx| {
+                    let _ = screen.update(cx, |_, cx| {
+                        cx.emit(HostsEvent::Toast(strings::added_to_workspace(name).into()));
+                    });
+                },
+            );
         }
     }
 

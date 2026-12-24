@@ -7,7 +7,9 @@
   server (`shellpp-test-sshd`), then measures, one app launch each:
 
   1. RSS idle: `shellpp --demo` (300 hosts), no session;
-  2. RSS with 1 SSH session and with 10 SSH sessions:
+  2. RSS with 1 SSH session and with 10 SSH sessions. Use -Only
+     sessions25,sessions50,sessions100 for larger runs. The idle CPU figure
+     is the main process CPU time as a percentage of one logical core:
      `shellpp --demo --bench-sessions N` opens N session tabs in the main
      window (as Connect does) to the test server, waits until all are
      connected and at their prompt, prints `bench: ready` and idles until
@@ -151,7 +153,7 @@ $sshdExe = Join-Path $targetDir "$BuildProfile\shellpp-test-sshd.exe"
 if (-not $FloodCsv) { $FloodCsv = Join-Path $targetDir 'measure-flood-rss.csv' }
 $Only = @($Only | ForEach-Object { $_ -split ',' } | ForEach-Object { $_.Trim() } | Where-Object { $_ })
 foreach ($name in $Only) {
-    if ($name -notin @('idle', 'memory', 'sessions1', 'sessions10', 'splits', 'flood', 'output', 'latency', 'latency-loaded')) { throw "unknown measurement '$name'" }
+    if ($name -notin @('idle', 'memory', 'sessions1', 'sessions10', 'sessions25', 'sessions50', 'sessions100', 'splits', 'flood', 'output', 'latency', 'latency-loaded')) { throw "unknown measurement '$name'" }
 }
 
 function Fail([string] $message) {
@@ -275,6 +277,7 @@ function Invoke-App([string] $label, [string[]] $appArgs, [switch] $WaitReady, [
     $lines = New-Object System.Collections.Generic.List[string]
     $samples = New-Object System.Collections.Generic.List[object]
     $memory = $null
+    $cpu = 'n/a'
     $before = $null
     $appCpu = 0.0
     $appPeak = 0L
@@ -325,8 +328,15 @@ function Invoke-App([string] $label, [string[]] $appArgs, [switch] $WaitReady, [
                 if ($process.MainWindowHandle -ne [IntPtr]::Zero) { $ready = $true }
             }
             if (($WaitReady -or $WaitWindow) -and $ready) {
+                $process.Refresh()
+                $cpuStart = $process.TotalProcessorTime.TotalMilliseconds
+                $idleClock = [Diagnostics.Stopwatch]::StartNew()
                 Start-Sleep -Seconds $IdleSeconds
                 if ($process.HasExited) { $problem = "the app exited while idle (code $($process.ExitCode))"; break }
+                $process.Refresh()
+                if ($IdleSeconds -gt 0) {
+                    $cpu = ([math]::Round(100 * ($process.TotalProcessorTime.TotalMilliseconds - $cpuStart) / [math]::Max(1, $idleClock.Elapsed.TotalMilliseconds), 2)).ToString($invariant) + '%'
+                }
                 $memory = Get-AppMemory $process
                 break
             }
@@ -374,7 +384,7 @@ function Invoke-App([string] $label, [string[]] $appArgs, [switch] $WaitReady, [
     if ($appPeak -gt 0) {
         $results.Add([pscustomobject]@{ Measurement = "$label launch, app only"; Value = "peak RSS $(MB $appPeak)"; Detail = "CPU $($appCpu.ToString('0.00', $invariant)) s through last sample, wake $WakeMs ms, batch $BatchKiB KiB, bare first $BareFirst" })
     }
-    return @{ Lines = $lines; Memory = $memory; Before = $before; Samples = $samples }
+    return @{ Lines = $lines; Cpu = $cpu; Memory = $memory; Before = $before; Samples = $samples }
 }
 
 try {
@@ -423,11 +433,11 @@ try {
             $results.Add([pscustomobject]@{ Measurement = "RSS $kind, +1 test host, 1 SSH session"; Value = (MB $run.Memory.Set); Detail = "private $(MB $run.Memory.Private), children $($run.Memory.Children), delta $(MB ($run.Memory.Set - $run.Before.Set))" })
         }
     }
-    foreach ($count in @(1, 10)) {
+    foreach ($count in @(1, 10, 25, 50, 100)) {
         if ("sessions$count" -notin $Only) { continue }
         Write-Host "measure-terminal: $count SSH session(s)"
         $run = Invoke-App "sessions$count" (@('--demo', '--theme', 'dark', '--bench-sessions', "$count") + $serverArgs) -WaitReady
-        if ($run.Memory) { $results.Add([pscustomobject]@{ Measurement = "RSS, 300 hosts, $count SSH session(s)"; Value = (MB $run.Memory.Set); Detail = "private $(MB $run.Memory.Private), children $($run.Memory.Children)" }) }
+        if ($run.Memory) { $results.Add([pscustomobject]@{ Measurement = "RSS, 300 hosts, $count SSH session(s)"; Value = (MB $run.Memory.Set); Detail = "CPU $($run.Cpu) of one core, private $(MB $run.Memory.Private), children $($run.Memory.Children)" }) }
     }
     if ('splits' -in $Only) {
         Write-Host 'measure-terminal: 4 tabs x 4 panes (16 SSH sessions)'

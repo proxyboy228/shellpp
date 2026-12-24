@@ -286,7 +286,9 @@ pub fn panel_menu(
                 true,
                 false,
                 on(Rc::new(|panel, _, cx| {
-                    panel.update(cx, |panel, cx| panel.close(cx))
+                    panel.update(cx, |_, cx| {
+                        cx.emit(PanelEvent::ChangeSource(super::panel::SourceChange::Close))
+                    })
                 })),
             ));
         }

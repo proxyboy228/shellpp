@@ -70,7 +70,7 @@ pub const SEQ_LINES: u64 = 3_000_000;
 /// Keystrokes per terminal of the latency benchmark.
 pub const LATENCY_KEYS: usize = 200;
 /// The most sessions `--bench-sessions` opens.
-pub const MAX_SESSIONS: usize = 50;
+pub const MAX_SESSIONS: usize = 100;
 /// The most numbers `--seq-lines` takes.
 pub const MAX_SEQ_LINES: u64 = 10_000_000;
 /// The most keystrokes `--keys` takes.
@@ -768,6 +768,13 @@ mod tests {
     #[test]
     fn parses_the_benchmark_flags() {
         assert_eq!(parse(&args(&["--demo"])), None);
+        assert!(matches!(
+            parse(&args(&["--bench-sessions", "100"])),
+            Some(Ok(BenchArgs {
+                mode: BenchMode::Sessions(100),
+                ..
+            }))
+        ));
         assert_eq!(parse(&args(&[])), None);
         assert_eq!(
             parse(&args(&[
@@ -837,7 +844,7 @@ mod tests {
         for bad in [
             &["--bench-sessions"][..],
             &["--bench-sessions", "0"],
-            &["--bench-sessions", "51"],
+            &["--bench-sessions", "101"],
             &["--bench-output", "--bench-latency"],
             &["--bench-output", "--test-server"],
             &["--bench-output", "--bogus"],

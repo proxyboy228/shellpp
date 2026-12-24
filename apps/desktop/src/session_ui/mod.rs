@@ -413,6 +413,19 @@ impl SessionPane {
         self.terminal.is_some()
     }
 
+    pub(crate) fn linux_snapshot(
+        &self,
+    ) -> Option<tokio::task::JoinHandle<Option<crate::sessions::LinuxSnapshot>>> {
+        self.control.as_ref()?.linux_snapshot()
+    }
+
+    pub(crate) fn ssh_stats(&self) -> (Option<std::time::Duration>, u64) {
+        self.control
+            .as_ref()
+            .map(|control| control.ssh_stats())
+            .unwrap_or_default()
+    }
+
     pub fn info(&self) -> &TabInfo {
         &self.info
     }

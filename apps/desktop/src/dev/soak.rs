@@ -82,7 +82,7 @@ pub async fn run(
     let tabs = std::env::var("SHELLPP_SOAK_TABS")
         .ok()
         .and_then(|n| n.parse::<usize>().ok())
-        .filter(|n| (HTOP_TABS..=50).contains(n))
+        .filter(|n| (HTOP_TABS..=super::bench::MAX_SESSIONS).contains(n))
         .unwrap_or(TABS);
     let mut handles = Vec::with_capacity(tabs);
     for _ in 0..tabs {

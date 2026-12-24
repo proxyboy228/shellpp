@@ -112,6 +112,8 @@ impl Side {
 pub enum PanelEvent {
     /// The folder, the source or the selection changed.
     Changed,
+    /// Ask the queue before dropping this panel's connection.
+    ChangeSource(SourceChange),
     Link(bool),
     /// A successful step into a real child folder, or up one level.
     Step(Option<String>),
@@ -121,6 +123,13 @@ pub enum PanelEvent {
     Open(Entry),
     /// Open with…: the program is chosen first.
     OpenWith(Entry),
+}
+
+#[derive(Clone, Copy, Debug)]
+pub enum SourceChange {
+    Close,
+    Local,
+    ChooseHost,
 }
 
 /// A connected (or connecting) host.
@@ -1935,9 +1944,9 @@ impl FilePanel {
                             .child(
                                 ControlButton::new(self.id("failure-close"), ControlKind::Neutral)
                                     .label(crate::language::label(strings::CLOSE))
-                                    .on_click(
-                                        cx.listener(|this, _: &ClickEvent, _, cx| this.close(cx)),
-                                    ),
+                                    .on_click(cx.listener(|_, _: &ClickEvent, _, cx| {
+                                        cx.emit(PanelEvent::ChangeSource(SourceChange::Close))
+                                    })),
                             )
                             .child(
                                 ControlButton::new(self.id("failure-retry"), ControlKind::Accent)
@@ -1973,18 +1982,18 @@ impl FilePanel {
                         false,
                         false,
                         move |_, cx| {
-                            let _ =
-                                local.update(cx, |panel, cx| panel.open_local(local_start(), cx));
+                            let _ = local.update(cx, |_, cx| {
+                                cx.emit(PanelEvent::ChangeSource(SourceChange::Local))
+                            });
                         },
                     ))
                     .item(menus::menu_item(
                         crate::language::label(strings::SOURCE_HOST),
                         false,
                         false,
-                        move |window, cx| {
-                            let _ = host.update(cx, |panel, cx| {
-                                panel.close(cx);
-                                panel.open_picker(window, cx);
+                        move |_, cx| {
+                            let _ = host.update(cx, |_, cx| {
+                                cx.emit(PanelEvent::ChangeSource(SourceChange::ChooseHost))
                             });
                         },
                     ))

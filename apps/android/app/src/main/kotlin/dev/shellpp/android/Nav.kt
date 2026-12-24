@@ -52,7 +52,13 @@ sealed interface Page {
      * before (its search and scroll start afresh).
      */
     data class Hosts(val path: List<Record>, val opened: Long = System.nanoTime()) : Page {
-        override val withBar get() = true
+        // The back stack lives only while unlocked. Restore a search across tab changes
+        // without serializing vault queries or filter contents in saved instance state.
+        internal val searching = mutableStateOf(false)
+        internal val query = mutableStateOf("")
+        internal val filter = mutableStateOf<VaultFilter?>(null)
+        internal val managingFilters = mutableStateOf(false)
+        override val withBar get() = !managingFilters.value
     }
 
     data object Keychain : Page {
@@ -154,7 +160,7 @@ fun MainScreen(app: App, activity: MainActivity) {
 private fun PageContent(app: App, activity: MainActivity, nav: Nav, page: Page) {
     when (page) {
         Page.VaultHome -> VaultHome(app, nav)
-        is Page.Hosts -> HostsScreen(app, activity, nav, page.path)
+        is Page.Hosts -> HostsScreen(app, activity, nav, page)
         Page.Keychain -> KeychainScreen(app, activity, nav)
         Page.KnownHosts -> KnownHostsScreen(app, nav)
         Page.RecentlyDeleted -> RecentlyDeletedScreen(app, onClose = { nav.pop() })

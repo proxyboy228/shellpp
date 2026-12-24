@@ -8,7 +8,7 @@ use gpui::{
 use gpui_kit::assets::IconName as Lucide;
 use gpui_kit::component::{
     WindowExt as _,
-    input::Input,
+    input::{Input, Textarea, TextareaState},
     menu::{DropdownMenu as _, PopupMenu, PopupMenuItem},
     v_flex,
 };
@@ -52,6 +52,23 @@ impl Filter {
             && self.tags.iter().map(String::len).sum::<usize>() <= 1024
             && (!self.text.is_empty() || !self.tags.is_empty())
     }
+}
+
+fn filter_tags(value: &str) -> Vec<String> {
+    value
+        .lines()
+        .filter(|s| !s.trim().is_empty())
+        .map(str::to_owned)
+        .collect()
+}
+
+#[cfg(test)]
+#[test]
+fn filter_tags_keep_commas_spaces_and_order() {
+    assert_eq!(
+        filter_tags("db, eu\r\n\n internal net \n  \nМосква"),
+        ["db, eu", " internal net ", "Москва"]
+    );
 }
 
 fn read_filters(state: &AppState, key: &str) -> Option<Vec<Filter>> {
@@ -419,54 +436,99 @@ impl HostsScreen {
     }
 
     fn save_filter(&self, in_vault: bool, window: &mut Window, cx: &mut Context<Self>) {
+        self.filter_dialog(in_vault, None, window, cx);
+    }
+
+    fn filter_dialog(
+        &self,
+        in_vault: bool,
+        editing: Option<(Uuid, shellpp_core::service::snippets::HostFilter)>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let initial = editing.as_ref().map(|(_, f)| f.clone()).unwrap_or_else(|| {
+            shellpp_core::service::snippets::HostFilter {
+                name: String::new(),
+                text: self.filter.text().trim().to_owned(),
+                tags: self.filter.tags().to_vec(),
+            }
+        });
         let name = cx.new(|cx| {
-            InputState::new(window, cx).placeholder(tr("Filter name", "Название фильтра"))
+            InputState::new(window, cx)
+                .placeholder(tr("Filter name", "Название фильтра"))
+                .default_value(initial.name)
+        });
+        let query = cx.new(|cx| {
+            InputState::new(window, cx)
+                .placeholder(tr("Search query", "Поисковый запрос"))
+                .default_value(initial.text)
+        });
+        let tags = cx.new(|cx| {
+            TextareaState::new(window, cx)
+                .auto_grow(2, 4)
+                .placeholder(tr("One tag per line", "Одна метка на строку"))
+                .default_value(initial.tags.join("\n"))
         });
         let screen = cx.entity().downgrade();
-        let snapshot = self.filter.clone();
         let vault = self.activity_vault;
+        let snapshot = self.filter.clone();
         window.open_alert_dialog(cx, move |dialog, _, _| {
-            let name = name.clone();
+            let (name, query, tags) = (name.clone(), query.clone(), tags.clone());
             let screen = screen.clone();
             let snapshot = snapshot.clone();
-            let preview = format!("{} · {}", snapshot.text(), snapshot.tags().join(", "));
+            let editing = editing.clone();
             let mut description = v_flex().gap_2().child(Input::new(&name));
             if in_vault {
-                description = description.child(tr("The name, query and tags will be included in vault exports and may sync with Hosts.", "Название, запрос и метки попадут в экспорт и могут синхронизироваться вместе с серверами.")).child(preview);
+                description = description.child(Input::new(&query)).child(Textarea::new(&tags))
+                    .child(tr("The name, query and tags will be included in vault exports and may sync with Hosts.", "Название, запрос и метки попадут в экспорт и могут синхронизироваться вместе с серверами."));
             }
             dialog
-                .title(if in_vault { tr("Save in personal vault", "Сохранить в личном хранилище") } else {tr(
-                    "Save filter on this device",
-                    "Сохранить фильтр на устройстве",
-                )})
+                .title(if editing.is_some() {
+                    tr("Edit vault filter", "Изменить фильтр хранилища")
+                } else if in_vault {
+                    tr("Save in personal vault", "Сохранить в личном хранилище")
+                } else {
+                    tr("Save filter on this device", "Сохранить фильтр на устройстве")
+                })
                 .description(description)
                 .show_cancel(true)
                 .ok_text(tr("Save", "Сохранить"))
                 .on_ok(move |_, window, cx| {
-                    let item = Filter::new(name.read(cx).value().trim().to_owned(), &snapshot);
-                    screen
-                        .update(cx, |this, cx| {
-                            if this.activity_vault != vault || vault.is_none() {
-                                return false;
-                            }
-                            if in_vault {
-                                let state = this.state.read(cx);
-                                if state.vault_id() != vault || !state.is_unlocked() {return false;}
-                                let Some(core) = state.core() else {return false;};
-                                let Some(vault_id) = vault else {return false;};
-                                let input = shellpp_core::service::snippets::RecordInput {
-                                    vault_id, record_id: None, data: json!(item).as_object().cloned().unwrap_or_default(),
-                                };
-                                if core.host_filter_save(input).is_err() {
-                                    crate::shell::show_toast(tr("Could not save filter. Check the name and query.", "Не удалось сохранить фильтр. Проверьте имя и запрос."),window,cx);
-                                    return false;
-                                }
-                                this.state.update(cx,|state,cx| state.reload_records(cx));
-                                return true;
-                            }
-                            this.store_named_filter(item, window, cx)
-                        })
-                        .unwrap_or(true)
+                    let name = name.read(cx).value().to_string();
+                    screen.update(cx, |this, cx| {
+                        if this.activity_vault != vault || vault.is_none() {
+                            return false;
+                        }
+                        if !in_vault {
+                            return this.store_named_filter(Filter::new(name.trim().to_owned(), &snapshot), window, cx);
+                        }
+                        let state = this.state.read(cx);
+                        if state.vault_id() != vault || !state.is_unlocked() {return false;}
+                        let Some(core) = state.core() else {return false;};
+                        let Some(vault_id) = vault else {return false;};
+                        let item = Filter {
+                            name,
+                            text: query.read(cx).value().to_string(),
+                            tags: filter_tags(&tags.read(cx).value()),
+                        };
+                        let data = json!(item).as_object().cloned().unwrap_or_default();
+                        let result = match &editing {
+                            Some((id, expected)) => core.host_filter_edit(vault_id,*id,expected,data),
+                            None => core.host_filter_save(shellpp_core::service::snippets::RecordInput {
+                                vault_id, record_id: None, data,
+                            }),
+                        };
+                        if let Err(error) = result {
+                            let message = match error {
+                                shellpp_core::CoreError::NotFound => tr("Filter changed or was deleted. Reopen it to edit the latest version.", "Фильтр изменён или удалён. Откройте его заново для правки актуальной версии."),
+                                _ => tr("Check the name, query and tags. Tags must be unique.", "Проверьте имя, запрос и метки. Метки не должны повторяться."),
+                            };
+                            crate::shell::show_toast(message,window,cx);
+                            return false;
+                        }
+                        this.state.update(cx,|state,cx| state.reload_records(cx));
+                        true
+                    }).unwrap_or(true)
                 })
         });
     }
@@ -607,11 +669,21 @@ fn filter_popup(
         && let Some(entries) = state.core().and_then(|core| core.host_filters(vault).ok())
         && !entries.is_empty()
     {
-        for (title, remove) in [
-            (tr("Vault filters", "Фильтры хранилища"), false),
+        #[derive(Clone, Copy)]
+        enum Choice {
+            Apply,
+            Edit,
+            Remove,
+        }
+        for (title, choice) in [
+            (tr("Vault filters", "Фильтры хранилища"), Choice::Apply),
+            (
+                tr("Edit vault filter…", "Изменить фильтр хранилища…"),
+                Choice::Edit,
+            ),
             (
                 tr("Delete vault filter…", "Удалить фильтр из хранилища…"),
-                true,
+                Choice::Remove,
             ),
         ] {
             let entries = entries.clone();
@@ -624,7 +696,9 @@ fn filter_popup(
                         if !state.is_unlocked() || state.vault_id() != Some(vault) {
                             return;
                         }
-                        if remove {
+                        if matches!(choice, Choice::Edit) {
+                            this.filter_dialog(true, Some((id, filter.clone())), w, cx);
+                        } else if matches!(choice, Choice::Remove) {
                             let state = this.state.clone();
                             let filter = filter.clone();
                             w.open_alert_dialog(cx, move |dialog, _, _| {
@@ -635,7 +709,13 @@ fn filter_popup(
                                         "Delete from personal vault?",
                                         "Удалить из личного хранилища?",
                                     ))
-                                    .description(filter.name.clone())
+                                    .description(format!(
+                                        "{} · {}\n{}\n{}",
+                                        filter.name,
+                                        &id.to_string()[24..],
+                                        filter.text,
+                                        filter.tags.join(", ")
+                                    ))
                                     .show_cancel(true)
                                     .ok_text(tr("Delete", "Удалить"))
                                     .on_ok(move |_, w, cx| {

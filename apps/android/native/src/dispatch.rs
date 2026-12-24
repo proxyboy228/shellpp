@@ -22,6 +22,7 @@ use shellpp_core::service::dto::{
     SettingsSetInput,
 };
 use shellpp_core::service::keychain::KeyLabelInput;
+use shellpp_core::service::snippets::{HostFilter, RecordInput};
 use shellpp_core::service::{ServerCheck, SignInInput, SignInOutcome, SyncReport, TrustChoice};
 use shellpp_core::sync::{CertInfo, TlsProblem, fingerprint_text, tls};
 use shellpp_core::{Core, CoreError};
@@ -51,6 +52,29 @@ impl From<CoreError> for Failure {
     fn from(error: CoreError) -> Self {
         Self::Core(error)
     }
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct FilterVault {
+    vault_id: Uuid,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct FilterWrite {
+    vault_id: Uuid,
+    record_id: Option<Uuid>,
+    expected: Option<HostFilter>,
+    data: serde_json::Map<String, Value>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct FilterDelete {
+    vault_id: Uuid,
+    record_id: Uuid,
+    expected: HostFilter,
 }
 
 /// The input of `recently_deleted_restore`.
@@ -384,6 +408,39 @@ fn run(core: &Core, command: &str, input: &[u8]) -> Result<Value, Failure> {
         }
         // Hosts and groups (UI spec 6).
         "vaults" => out(core.vaults()),
+        "host_filters" => {
+            let FilterVault { vault_id } = parse(input)?;
+            Ok(Value::Array(core.host_filters(vault_id)?.into_iter().map(|(record_id, filter)| {
+                json!({"record_id": record_id, "name": filter.name, "text": filter.text, "tags": filter.tags})
+            }).collect()))
+        }
+        "host_filter_save" => {
+            let FilterWrite {
+                vault_id,
+                record_id,
+                expected,
+                data,
+            } = parse(input)?;
+            match (record_id, expected) {
+                (None, None) => out(core.host_filter_save(RecordInput {
+                    vault_id,
+                    record_id: None,
+                    data,
+                })),
+                (Some(id), Some(original)) => {
+                    out(core.host_filter_edit(vault_id, id, &original, data))
+                }
+                _ => Err(Failure::Input),
+            }
+        }
+        "host_filter_delete" => {
+            let FilterDelete {
+                vault_id,
+                record_id,
+                expected,
+            } = parse(input)?;
+            out(core.host_filter_delete_if_unchanged(vault_id, record_id, &expected))
+        }
         "records_query" => {
             let input: RecordsQuery = parse(input)?;
             out(core.records_query(input))

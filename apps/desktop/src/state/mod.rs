@@ -102,6 +102,7 @@ pub enum AppStateEvent {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct WorkspaceItem {
     pub id: Uuid,
+    pub version: shellpp_core::service::snippets::WorkspaceVersion,
     pub name: SharedString,
     /// The hosts it links to that do not exist here, by the names the
     /// workspace keeps; an empty name for one it has no name of (D94).
@@ -282,13 +283,27 @@ impl AppState {
         };
         self.start_retention(cx);
         self.tick_task = Some(cx.spawn(async move |this, cx| {
+            let mut last_tick = std::time::SystemTime::now();
             loop {
                 cx.background_executor().timer(Duration::from_secs(1)).await;
                 // Checked here, on the app's thread, before the core's tick:
                 // the windows save their edits and lock while handling the
                 // event, so the tick never locks ahead of them.
                 if this
-                    .update(cx, |state, cx| state.check_auto_lock(cx))
+                    .update(cx, |state, cx| {
+                        let now = std::time::SystemTime::now();
+                        let resumed = now
+                            .duration_since(last_tick)
+                            .is_ok_and(|gap| gap >= Duration::from_secs(10));
+                        last_tick = now;
+                        if !state.check_auto_lock(cx)
+                            && resumed
+                            && state.is_unlocked()
+                            && let Some(manager) = crate::sessions::ui::manager(cx)
+                        {
+                            manager.network_resumed();
+                        }
+                    })
                     .is_err()
                 {
                     break;
@@ -694,6 +709,19 @@ impl AppState {
         Ok(saved)
     }
 
+    pub(crate) fn remove_workspace(
+        &mut self,
+        item: &WorkspaceItem,
+        cx: &mut Context<Self>,
+    ) -> Result<RecordDeleteResult, CoreError> {
+        let result = self
+            .require_core()?
+            .workspace_delete_if_unchanged(item.version)?;
+        self.remember_removal(result.deleted.clone(), Vec::new(), cx);
+        self.records_written(cx);
+        Ok(result)
+    }
+
     /// Deletes hosts and groups (a removed group's children move one level
     /// up). [`AppState::restore_records`] undoes it for
     /// [`undo::UNDO_WINDOW`]; after that the removal is final.
@@ -1003,6 +1031,7 @@ impl AppState {
                 .into_iter()
                 .map(|summary| WorkspaceItem {
                     id: summary.record_id,
+                    version: summary.version,
                     name: SharedString::from(summary.name),
                     missing: summary
                         .missing_hosts

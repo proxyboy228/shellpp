@@ -657,6 +657,30 @@ fn changed_host_key_blocks_until_replaced() {
     after.handle.close();
 }
 
+/// A read-only exec request keeps the original shell available.
+#[test]
+fn linux_snapshot_uses_an_independent_channel() {
+    let harness = Harness::new();
+    if harness.server.kind == ServerKind::Russh {
+        return;
+    }
+    let mut session = harness.open(harness.password_host());
+    session.accept_host_key();
+    session.wait_state(SessionState::Connected);
+    let read = session.handle.linux_snapshot().expect("connected SSH");
+    let snapshot = tokio::runtime::Builder::new_current_thread()
+        .build()
+        .unwrap()
+        .block_on(read)
+        .unwrap()
+        .expect("Linux metrics");
+    assert!(snapshot.memory_total_kib > 0 && snapshot.root_total_kib > 0);
+    session.run_marker(&harness.server);
+    session.handle.close();
+    session.wait_state(SessionState::Closed);
+    assert!(session.handle.linux_snapshot().is_none());
+}
+
 /// A dropped connection with Autoreconnect on (the default): the session
 /// shows the reason and the countdown, keeps its output and connects again
 /// by itself; the new shell works.
@@ -683,8 +707,9 @@ fn dropped_connection_reconnects_automatically() {
         .reconnect
         .expect("automatic reconnection is on by default");
     assert_eq!(reconnect.attempt, 1);
-
+    assert_eq!(session.handle.successful_reconnections(), 0);
     let view = session.wait_state(SessionState::Connected).clone();
+    assert_eq!(session.handle.successful_reconnections(), 1);
     assert!(view.error.is_none() && view.reconnect.is_none());
     assert!(
         session.terminal.len() >= output_before,

@@ -23,17 +23,14 @@ pub const WORKSPACES: &str = "Workspaces";
 pub const WORKSPACE_NAME: &str = "Name";
 pub const WORKSPACE_NAME_PLACEHOLDER: &str = "Production";
 pub const WORKSPACE_NAME_NEEDED: &str = "Enter a name";
-pub const WORKSPACE_HINT: &str = "The tabs and splits of this window to saved hosts and local terminals; quick connections are left out.";
 pub const CANCEL: &str = "Cancel";
 pub const CREATE: &str = "Create";
-pub const RENAME: &str = "Rename";
-pub const RENAME_WORKSPACE: &str = "Rename workspace";
-/// The rename button of a workspace (its tooltip).
-pub fn rename_workspace(name: &str) -> String {
+/// The workspace editor also supports renaming.
+pub fn edit_workspace(name: &str) -> String {
     if crate::language::russian_ui() {
-        return format!("Переименовать «{name}»");
+        return format!("Изменить «{name}»…");
     }
-    format!("Rename \"{name}\"")
+    format!("Edit \"{name}\"…")
 }
 pub const WORKSPACE_SAVED: &str = "Workspace saved";
 pub const WORKSPACE_NOT_SAVED: &str = "The workspace was not saved";

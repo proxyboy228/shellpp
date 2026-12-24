@@ -127,7 +127,7 @@ impl NewTabPage {
     }
 
     /// The block of saved workspaces (UI 4.5: a block of its own on the
-    /// page): open one with a click, remove it with its ×.
+    /// page): preview one with a click, remove it with its ×.
     fn render_workspaces(&self, cx: &mut Context<Self>) -> Option<impl IntoElement + use<>> {
         if self.workspaces.is_empty() {
             return None;
@@ -135,6 +135,7 @@ impl NewTabPage {
         let theme = cx.theme();
         let items = self.workspaces.iter().map(|workspace| {
             let id = workspace.id;
+            let displayed = workspace.clone();
             let name = &workspace.name;
             // Hosts it links to that are gone (D94): "N hosts not found",
             // the tooltip names them.
@@ -176,7 +177,7 @@ impl NewTabPage {
                         ControlKind::Ghost,
                     )
                     .icon(IconName::Pencil)
-                    .tooltip(SharedString::from(strings::rename_workspace(name)))
+                    .tooltip(SharedString::from(strings::edit_workspace(name)))
                     .on_click(cx.listener(move |_, _: &ClickEvent, _, cx| {
                         cx.emit(NewTabEvent::RenameWorkspace(id))
                     })),
@@ -189,7 +190,7 @@ impl NewTabPage {
                     .icon(IconName::Close)
                     .tooltip(SharedString::from(strings::remove_workspace(name)))
                     .on_click(cx.listener(move |_, _: &ClickEvent, _, cx| {
-                        cx.emit(NewTabEvent::RemoveWorkspace(id))
+                        cx.emit(NewTabEvent::RemoveWorkspace(displayed.clone()))
                     })),
                 )
         });

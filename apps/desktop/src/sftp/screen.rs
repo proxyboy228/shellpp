@@ -14,14 +14,17 @@ use gpui::{
     Subscription, Window, div,
 };
 use gpui_kit::TestSupportExt as _;
-use gpui_kit::component::{ActiveTheme as _, h_flex, v_flex};
+use gpui_kit::component::{
+    ActiveTheme as _, WindowExt as _, button::ButtonVariant, h_flex, v_flex,
+};
 use shellpp_core::service::dto::RecordRef;
 
 use super::listing::Entry;
 use super::open::Opened;
-use super::panel::{FilePanel, PanelEvent, Side, Source};
+use super::panel::{FilePanel, PanelEvent, Side, Source, SourceChange};
 use super::queue::{Place, Transfers, TransfersEvent};
 use super::{DragLabel, DraggedFiles};
+use crate::language::tr;
 use crate::state::AppState;
 
 /// The SFTP tab.
@@ -95,6 +98,15 @@ impl SftpScreen {
         &self.transfers
     }
 
+    pub(crate) fn shutdown(&mut self, cx: &mut Context<Self>) {
+        self.watch = None;
+        self._subscriptions.clear();
+        self.transfers.update(cx, |queue, cx| queue.shutdown(cx));
+        for panel in [&self.left, &self.right] {
+            panel.update(cx, |panel, cx| panel.close(cx));
+        }
+    }
+
     fn other(side: Side) -> Side {
         match side {
             Side::Left => Side::Right,
@@ -139,6 +151,77 @@ impl SftpScreen {
         }
     }
 
+    fn change_source(
+        &self,
+        side: Side,
+        change: SourceChange,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if !self.state.read(cx).is_unlocked() {
+            return;
+        }
+        let panel = self.panel(side);
+        let apply =
+            move |panel: &mut FilePanel, window: &mut Window, cx: &mut Context<FilePanel>| {
+                match change {
+                    SourceChange::Close => panel.close(cx),
+                    SourceChange::Local => panel.open_local(super::panel::local_start(), cx),
+                    SourceChange::ChooseHost => {
+                        panel.close(cx);
+                        panel.open_picker(window, cx);
+                    }
+                }
+            };
+        let Some((session, jobs)) = panel
+            .read(cx)
+            .handle()
+            .map(|handle| {
+                (
+                    handle.id(),
+                    self.transfers.read(cx).using_session(handle.id()),
+                )
+            })
+            .filter(|(_, jobs)| !jobs.is_empty())
+        else {
+            panel.update(cx, |p, cx| apply(p, window, cx));
+            return;
+        };
+        let name = super::display_name(&panel.read(cx).title());
+        let owner = cx.weak_entity();
+        window.open_alert_dialog(cx, move |alert, _, _| {
+            let owner = owner.clone();
+            let jobs = jobs.clone();
+            alert
+                .title(div().id("sftp-disconnect-confirm").test_support().truncate()
+                    .child(format!("{} · {name}", tr("Disconnect panel?", "Отключить панель?"))))
+                .description(tr(
+                    "Disconnecting stops {n} transfers using this connection. To keep them running, cancel and switch tabs.",
+                    "Отключение остановит передачи через это соединение ({n}). Чтобы продолжить их в фоне, отмените действие и переключитесь на другую вкладку.",
+                ).replace("{n}", &jobs.len().to_string()))
+                .show_cancel(true)
+                .ok_text(tr("Stop and disconnect", "Остановить и отключить"))
+                .ok_variant(ButtonVariant::Danger)
+                .on_ok(move |_, window, cx| {
+                    let _ = owner.update(cx, |screen, cx| {
+                        let panel = screen.panel(side);
+                        if !screen.state.read(cx).is_unlocked()
+                            || panel.read(cx).handle().is_none_or(|h| h.id() != session)
+                        {
+                            return;
+                        }
+                        let current = screen.transfers.read(cx).using_session(session);
+                        if current.iter().any(|id| !jobs.contains(id)) {
+                            return;
+                        }
+                        screen.transfers.update(cx, |queue, cx| queue.disconnect(&current, window, cx));
+                        panel.update(cx, |p, cx| apply(p, window, cx));
+                    });
+                    true
+                })
+        });
+    }
+
     fn on_panel(
         &mut self,
         side: Side,
@@ -148,6 +231,7 @@ impl SftpScreen {
     ) {
         match event {
             PanelEvent::Changed => cx.notify(),
+            PanelEvent::ChangeSource(change) => self.change_source(side, *change, window, cx),
             PanelEvent::Link(enabled) => self.link(*enabled, window, cx),
             PanelEvent::Step(step) => {
                 if !self

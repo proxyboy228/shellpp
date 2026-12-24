@@ -33,6 +33,7 @@ fn layout(title: &str) -> Vec<SavedWindow> {
             pinned: true,
             selected: true,
             color: None,
+            dormant: true,
         }],
     }]
 }

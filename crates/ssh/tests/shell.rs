@@ -230,6 +230,9 @@ async fn idle_upstream_bytes(keepalive: Option<Duration>) -> (u64, bool) {
     let mut shell = connection.open_shell(shell_request()).await.expect("shell");
     read_until(&mut shell, PROMPT, SHORT).await;
     let before = proxy.upstream_bytes();
+    if keepalive.is_none() {
+        connection.network_resumed();
+    }
     tokio::time::sleep(Duration::from_millis(1500)).await;
     let sent = proxy.upstream_bytes() - before;
     // Answered keepalives keep the connection.
@@ -252,6 +255,28 @@ async fn keepalive_requests_are_sent_and_answered() {
     // a few dozen bytes).
     assert!(sent >= 100, "keepalive traffic: {sent} bytes");
     assert!(alive);
+}
+
+#[tokio::test]
+async fn resume_advances_keepalive_without_waiting_for_the_interval() {
+    let password = random_secret("pw");
+    let server = start_server(vec![password_user("alice", &password)]).await;
+    let mut spec = spec(server.addr(), Some("alice"), password_plan(&password));
+    spec.keepalive = Some(Duration::from_secs(60));
+    let connection = connect(spec, TestInteraction::accepting().as_dyn())
+        .await
+        .expect("connects");
+    assert_eq!(connection.keepalive_rtt(), None);
+    connection.network_resumed();
+    tokio::time::timeout(SHORT, async {
+        while connection.keepalive_rtt().is_none() {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .expect("SSH answered before the first scheduled ping");
+    connection.disconnect().await;
+    server.shutdown().await;
 }
 
 /// One keepalive per interval (not one per two intervals).
