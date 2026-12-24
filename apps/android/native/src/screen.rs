@@ -149,7 +149,7 @@ pub fn snapshot(handle: &TerminalHandle, take_bell: bool) -> Vec<u8> {
     let colors = content.colors;
     let cursor = content.cursor;
 
-    let mut out = Vec::with_capacity(HEADER_BYTES + rows + rows * cols * CELL_BYTES + 16);
+    let mut out = Vec::with_capacity(HEADER_BYTES + rows * 3 + rows * cols + 12);
     let u16_of = |value: usize| u16::try_from(value).unwrap_or(u16::MAX);
     let cursor_row = cursor.point.line.0 + offset as i32;
     let cursor_visible = mode.contains(TermMode::SHOW_CURSOR)
@@ -188,89 +188,120 @@ pub fn snapshot(handle: &TerminalHandle, take_bell: bool) -> Vec<u8> {
     out.resize(wraps_at + rows, 0);
     let count = rows * cols;
     let chars_at = out.len();
-    let fg_at = chars_at + count * 4;
-    let bg_at = fg_at + count * 4;
-    let flags_at = bg_at + count * 4;
-    out.resize(chars_at + count * CELL_BYTES, 0);
-    let mut combined: Vec<(u16, u16, String)> = Vec::new();
-    // A row of plain output resolves its palette once. Local to this
-    // snapshot because both palette and dynamic terminal colors can change.
-    let mut previous = None;
-    let mut plain = true;
-    handle.with_lines(&term, |lines| {
+    // Most interactive shells display ordinary ASCII in the default colors.
+    // Write those cells straight into the wire format, without allocating,
+    // filling and then discarding four full planes. Fall back while the
+    // same grid is still locked so both encodings observe a single frame.
+    let plain = handle.with_lines(&term, |lines| {
         let top = lines.view_top();
+        let mut previous = None;
         for row in 0..rows {
             let line = lines.row(top + row);
             for col in 0..cols {
                 let cell = &line[alacritty_terminal::index::Column(col)];
+                if !(cell.flags - Flags::WRAPLINE).is_empty()
+                    || cell.zerowidth().is_some()
+                    || !(' '..='~').contains(&cell.c)
+                {
+                    return false;
+                }
+                let style = (cell.fg, cell.bg);
+                if previous != Some(style) {
+                    let (fg, bg) = palette.cell_colors(cell.fg, cell.bg, cell.flags, true, colors);
+                    if fg != palette.foreground()
+                        || bg.unwrap_or(palette.background()) != palette.background()
+                    {
+                        return false;
+                    }
+                    previous = Some(style);
+                }
                 if col + 1 == cols && cell.flags.contains(Flags::WRAPLINE) {
                     out[wraps_at + row] = 1;
                 }
-                let style = (cell.fg, cell.bg, cell.flags);
-                let (fg, bg) = match previous {
-                    Some((last, pair)) if last == style => pair,
-                    _ => {
-                        let pair = palette.cell_colors(cell.fg, cell.bg, cell.flags, true, colors);
-                        previous = Some((style, pair));
-                        pair
-                    }
-                };
-                let mut flags = 0u16;
-                for (flag, bit) in [
-                    (Flags::BOLD, FLAG_BOLD),
-                    (Flags::ITALIC, FLAG_ITALIC),
-                    (Flags::ALL_UNDERLINES, FLAG_UNDERLINE),
-                    (Flags::STRIKEOUT, FLAG_STRIKEOUT),
-                    (Flags::WIDE_CHAR, FLAG_WIDE),
-                    (Flags::WIDE_CHAR_SPACER, FLAG_WIDE_SPACER),
-                ] {
-                    if cell.flags.intersects(flag) {
-                        flags |= bit;
-                    }
-                }
-                // Concealed text must not reach JNI, accessibility, copy or previews.
-                let hidden = cell.flags.contains(Flags::HIDDEN);
-                if !hidden && let Some(marks) = cell.zerowidth() {
-                    flags |= FLAG_COMBINED;
-                    let mut text = String::from(cell.c);
-                    text.extend(marks.iter());
-                    combined.push((u16_of(col), u16_of(row), text));
-                }
-                let c = if hidden || cell.flags.contains(Flags::WIDE_CHAR_SPACER) || cell.c == ' ' {
-                    0
-                } else {
-                    u32::from(cell.c)
-                };
-                let i = row * cols + col;
-                let bg = bg.unwrap_or(palette.background());
-                // Compare resolved colors, including dynamic palette changes.
-                // The compact form omits all four planes and combining marks.
-                plain &= flags == 0
-                    && (c == 0 || (33..=126).contains(&c))
-                    && fg == palette.foreground()
-                    && bg == palette.background();
-                out[chars_at + i * 4..][..4].copy_from_slice(&c.to_le_bytes());
-                out[fg_at + i * 4..][..4].copy_from_slice(&rgb(fg).to_le_bytes());
-                out[bg_at + i * 4..][..4].copy_from_slice(&rgb(bg).to_le_bytes());
-                out[flags_at + i * 2..][..2].copy_from_slice(&flags.to_le_bytes());
+                out.push(cell.c as u8);
             }
         }
+        true
     });
-    drop(term);
     if plain {
+        drop(term);
         out[10] |= MODE_PLAIN_ASCII;
-        // Pack in place after releasing the model. The destination never
-        // passes the source, including for the first cell.
-        for i in 0..count {
-            out[chars_at + i] = out[chars_at + 4 * i].max(b' ');
-        }
-        out.truncate(chars_at + count);
         for row in 0..rows {
             let start = chars_at + row * cols;
             let width = out[start..start + cols].trim_ascii_end().len();
             out.extend_from_slice(&u16_of(width).to_le_bytes());
         }
     } else {
+        out.truncate(chars_at);
+        // Include the combining count and trailer so a rich frame without
+        // marks does not need another allocation after filling the planes.
+        out.reserve_exact(count * CELL_BYTES + 16);
+        let fg_at = chars_at + count * 4;
+        let bg_at = fg_at + count * 4;
+        let flags_at = bg_at + count * 4;
+        out.resize(chars_at + count * CELL_BYTES, 0);
+        let mut combined: Vec<(u16, u16, String)> = Vec::new();
+        // A row of plain output resolves its palette once. Local to this
+        // snapshot because both palette and dynamic terminal colors can change.
+        let mut previous = None;
+        handle.with_lines(&term, |lines| {
+            let top = lines.view_top();
+            for row in 0..rows {
+                let line = lines.row(top + row);
+                for col in 0..cols {
+                    let cell = &line[alacritty_terminal::index::Column(col)];
+                    if col + 1 == cols && cell.flags.contains(Flags::WRAPLINE) {
+                        out[wraps_at + row] = 1;
+                    }
+                    let style = (cell.fg, cell.bg, cell.flags);
+                    let (fg, bg) = match previous {
+                        Some((last, pair)) if last == style => pair,
+                        _ => {
+                            let pair =
+                                palette.cell_colors(cell.fg, cell.bg, cell.flags, true, colors);
+                            previous = Some((style, pair));
+                            pair
+                        }
+                    };
+                    let mut flags = 0u16;
+                    for (flag, bit) in [
+                        (Flags::BOLD, FLAG_BOLD),
+                        (Flags::ITALIC, FLAG_ITALIC),
+                        (Flags::ALL_UNDERLINES, FLAG_UNDERLINE),
+                        (Flags::STRIKEOUT, FLAG_STRIKEOUT),
+                        (Flags::WIDE_CHAR, FLAG_WIDE),
+                        (Flags::WIDE_CHAR_SPACER, FLAG_WIDE_SPACER),
+                    ] {
+                        if cell.flags.intersects(flag) {
+                            flags |= bit;
+                        }
+                    }
+                    // Concealed text must not reach JNI, accessibility, copy or previews.
+                    let hidden = cell.flags.contains(Flags::HIDDEN);
+                    if !hidden && let Some(marks) = cell.zerowidth() {
+                        flags |= FLAG_COMBINED;
+                        let mut text = String::from(cell.c);
+                        text.extend(marks.iter());
+                        combined.push((u16_of(col), u16_of(row), text));
+                    }
+                    let c = if hidden
+                        || cell.flags.contains(Flags::WIDE_CHAR_SPACER)
+                        || cell.c == ' '
+                    {
+                        0
+                    } else {
+                        u32::from(cell.c)
+                    };
+                    let i = row * cols + col;
+                    let bg = bg.unwrap_or(palette.background());
+                    out[chars_at + i * 4..][..4].copy_from_slice(&c.to_le_bytes());
+                    out[fg_at + i * 4..][..4].copy_from_slice(&rgb(fg).to_le_bytes());
+                    out[bg_at + i * 4..][..4].copy_from_slice(&rgb(bg).to_le_bytes());
+                    out[flags_at + i * 2..][..2].copy_from_slice(&flags.to_le_bytes());
+                }
+            }
+        });
+        drop(term);
         out.extend_from_slice(&u32::try_from(combined.len()).unwrap_or(0).to_le_bytes());
         for (col, row, text) in combined {
             let bytes = text.as_bytes();

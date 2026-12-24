@@ -258,8 +258,8 @@ clears a copied password when it can, instead of taking an empty read for
 
 - The model runs on its parser thread exactly as on the desktop (the
   journal, the limits, VS16 and emoji widths, D85, D206).
-- `snapshot(handle)` copies the visible rows in one pass under the
-  terminal's lock: per cell the character (a cell with combining marks or an
+- `snapshot(handle)` reads the visible grid under the terminal lock.
+  A full snapshot records each character (a cell with combining marks or an
   emoji sequence also gets its whole text in a side table), the resolved
   foreground and background (the palette, dim, bold-bright and inverse rules
   applied in Rust), and flags; then the cursor, which rows wrap, the scroll
@@ -283,8 +283,11 @@ clears a copied password when it can, instead of taking an empty read for
   `MODE_PLAIN_ASCII` marks this layout. After the header and wrap bytes
   come one ASCII byte per cell in row-major order (spaces for blanks),
   one little-endian u16 per row giving its width without trailing spaces,
-  and the timing and eviction trailer. Rust writes the compact grid in
-  place after releasing the terminal lock. Kotlin decodes it as one
+  and the timing and eviction trailer. Rust writes ASCII cells directly
+  into the output buffer. A cell requiring the full layout causes Rust
+  to discard the partial grid and read the rows again under the same lock.
+  For compact grids it calculates widths after releasing the lock.
+  Kotlin checks the exact frame length and row widths, decodes a single
   string and draws the visible part of each row with a single text call.
   Styled cells, non-ASCII text and wide or combining cells use the full
   grid of code-point, color and flag arrays with the combining table.

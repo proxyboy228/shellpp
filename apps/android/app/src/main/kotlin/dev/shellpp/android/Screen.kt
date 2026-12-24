@@ -150,37 +150,57 @@ class Screen private constructor(
         /** The desktop's word ends (crates/terminal/src/selection.rs). */
         const val SEMANTIC_ESCAPE_CHARS = ",│`|:\"' ()[]{}<>\t"
 
+        // The native wire header has fixed offsets. Keep compact frames off
+        // the ByteBuffer path, including the two unsigned counters at the end.
+        private fun ByteArray.u16(at: Int): Int =
+            (this[at].toInt() and 255) or ((this[at + 1].toInt() and 255) shl 8)
+
+        private fun ByteArray.i32(at: Int): Int = u16(at) or (u16(at + 2) shl 16)
+        private fun ByteArray.u32(at: Int): Long = i32(at).toLong() and 0xFFFF_FFFFL
+
         fun parse(bytes: ByteArray): Screen {
-            val b = ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN)
-            val cols = b.short.toInt() and 0xFFFF
-            val rows = b.short.toInt() and 0xFFFF
-            val cursorCol = b.short.toInt() and 0xFFFF
-            val cursorRow = b.short.toInt() and 0xFFFF
-            val cursorVisible = b.get().toInt() != 0
-            val cursorShape = b.get().toInt()
-            val modes = b.get().toInt()
-            val bell = b.get().toInt() != 0
-            val background = b.int
-            val foreground = b.int
-            val cursorColor = b.int
-            val cursorText = b.int
-            val selection = b.int
-            val offset = b.int
-            val history = b.int
-            val waitNanos = b.int.toLong() and 0xFFFF_FFFFL
-            val wraps = BooleanArray(rows) { b.get().toInt() != 0 }
+            require(bytes.size >= HEADER_BYTES) { "Incomplete screen header" }
+            val cols = bytes.u16(0)
+            val rows = bytes.u16(2)
+            val cursorCol = bytes.u16(4)
+            val cursorRow = bytes.u16(6)
+            val cursorVisible = bytes[8].toInt() != 0
+            val cursorShape = bytes[9].toInt()
+            val modes = bytes[10].toInt()
+            val bell = bytes[11].toInt() != 0
+            val background = bytes.i32(12)
+            val foreground = bytes.i32(16)
+            val cursorColor = bytes.i32(20)
+            val cursorText = bytes.i32(24)
+            val selection = bytes.i32(28)
+            val offset = bytes.i32(32)
+            val history = bytes.i32(36)
+            val waitNanos = bytes.u32(40)
+            val start = HEADER_BYTES + rows
+            require(start <= bytes.size) { "Incomplete wrap flags" }
+            val wraps = BooleanArray(rows) { bytes[HEADER_BYTES + it].toInt() != 0 }
             val cells = rows.toLong() * cols
             if (modes and MODE_PLAIN_ASCII != 0) {
-                require(cells + rows * 2 + 12 == b.remaining().toLong()) { "Invalid plain screen size" }
-                val plain = String(bytes, b.position(), cells.toInt(), Charsets.US_ASCII)
-                b.position(b.position() + cells.toInt())
-                val widths = CharArray(rows) { b.char.also { require(it.code <= cols) } }
+                require(start + cells + rows * 2 + 12 == bytes.size.toLong()) { "Invalid plain screen size" }
+                val plain = String(bytes, start, cells.toInt(), Charsets.US_ASCII)
+                // The exact size check above covers the two-byte little-endian
+                // widths and the fixed trailer. Avoid per-row buffer calls.
+                val widthStart = start + cells.toInt()
+                val widths = CharArray(rows) { row ->
+                    val width = bytes.u16(widthStart + row * 2)
+                    require(width <= cols) { "Invalid plain row width" }
+                    width.toChar()
+                }
+                val trailer = widthStart + rows * 2
+                val evicted = bytes.u32(trailer + 4) or (bytes.u32(trailer + 8) shl 32)
                 return Screen(
                     cols, rows, cursorCol, cursorRow, cursorVisible, cursorShape, modes and MODE_PLAIN_ASCII.inv(), bell,
                     background, foreground, cursorColor, cursorText, selection, offset, history,
-                    wraps, null, plain, widths, emptyMap(), waitNanos, b.int.toLong() and 0xFFFF_FFFFL, b.long,
+                    wraps, null, plain, widths, emptyMap(), waitNanos, bytes.u32(trailer), evicted,
                 )
             }
+            val b = ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN)
+            b.position(start)
             // The four planes precede the combining table, whose count is mandatory.
             require(cells * CELL_BYTES + 4 <= b.remaining()) { "Incomplete screen grid" }
             val count = cells.toInt()

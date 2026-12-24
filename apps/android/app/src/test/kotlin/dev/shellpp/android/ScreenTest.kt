@@ -59,6 +59,23 @@ object Snapshots {
 
 class ScreenTest {
     @Test
+    fun compactWidthsUseBothBytesAndRejectOversizedRows() {
+        val cols = 300
+        val start = Screen.HEADER_BYTES + 1
+        val bytes = ByteBuffer.allocate(start + cols + 2 + 12).order(ByteOrder.LITTLE_ENDIAN)
+        bytes.put(Snapshots.of(listOf(""), cols, modes = Screen.MODE_PLAIN_ASCII), 0, start)
+        bytes.put(ByteArray(cols) { 65 }).putShort(cols.toShort()).putInt(-1).putLong(0x1234_5678_89AB_CDEFL)
+        val frame = Screen.parse(bytes.array())
+        assertEquals(cols, frame.textColumns(0))
+        assertEquals(0xFFFF_FFFFL, frame.rustNanos)
+        assertEquals(0x1234_5678_89AB_CDEFL, frame.evicted)
+        assertThrows(IllegalArgumentException::class.java) { Screen.parse(ByteArray(Screen.HEADER_BYTES - 1)) }
+        assertThrows(IllegalArgumentException::class.java) { Screen.parse(bytes.array().copyOf(Screen.HEADER_BYTES)) }
+        bytes.putShort(start + cols, (cols + 1).toShort())
+        assertThrows(IllegalArgumentException::class.java) { Screen.parse(bytes.array()) }
+    }
+
+    @Test
     fun plainScreenMatchesTheFullGridForCopyCursorColorsAndWrappedRows() {
         val lines = listOf("!a ~ ", "8    ", "     ")
         val reference = Snapshots.of(lines, 5, listOf(true, false, false), 1 to 1, Screen.MODE_MOUSE)
