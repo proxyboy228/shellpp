@@ -42,7 +42,8 @@ object Native {
     @JvmStatic external fun initTls(context: android.content.Context): Boolean
     @JvmStatic external fun keyDir(): String
     @JvmStatic external fun open(address: String, port: Int, username: String, cols: Int, rows: Int, dark: Boolean): Long
-    @JvmStatic external fun openHost(vaultId: String, recordId: String, cols: Int, rows: Int, dark: Boolean): Long
+    @JvmStatic external fun openHost(vaultId: String, recordId: String, cols: Int, rows: Int, dark: Boolean, reviewed: String): Long
+    @JvmStatic external fun linuxSnapshot(session: Long, login: Long, first: Boolean): String?
 
     // SFTP (UI spec 10; apps/android/native/src/sftp.rs): a session to a saved
     // host, the remote panel's requests as JSON, transfers through cache files.

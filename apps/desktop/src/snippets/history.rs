@@ -329,14 +329,24 @@ impl Render for ShellHistory {
                     window,
                     cx,
                 ));
-        let entries = std::mem::take(&mut self.entries);
-        let rows: Vec<AnyElement> = entries
-            .iter()
-            .map(|entry| self.render_row(entry, cx))
-            .collect();
-        self.entries = entries;
-        let empty = (rows.is_empty() && self.loading.is_none()).then_some(if self.failed {
+        let loading = self.loading.is_some();
+        let rows: Vec<AnyElement> = if loading {
+            Vec::new()
+        } else {
+            let entries = std::mem::take(&mut self.entries);
+            let rows = entries
+                .iter()
+                .map(|entry| self.render_row(entry, cx))
+                .collect();
+            self.entries = entries;
+            rows
+        };
+        let message = rows.is_empty().then_some(if loading {
+            crate::language::label(strings::HISTORY_LOADING)
+        } else if self.failed {
             crate::language::label(strings::HISTORY_FAILED)
+        } else if self.host.is_some() || !self.search.read(cx).value().trim().is_empty() {
+            crate::language::label(strings::HISTORY_NO_MATCHES)
         } else {
             crate::language::label(strings::HISTORY_EMPTY)
         });
@@ -358,7 +368,7 @@ impl Render for ShellHistory {
                 crate::language::label(strings::HISTORY_NOTE),
                 cx,
             ))
-            .when_some(empty, |this, message| {
+            .when_some(message, |this, message| {
                 this.child(
                     div()
                         .id("shell-history-empty")

@@ -204,6 +204,40 @@ fn wide_binds_and_ports_are_read_from_the_fields() {
 }
 
 #[gpui_kit::test]
+fn traffic_is_shown_only_for_the_running_listener(cx: &mut TestAppContext) {
+    let ui = Screen::open(cx, &[json!({"address": "web.example.com"})]);
+    let web = ui.host_id(cx, "web.example.com");
+    let rule = ui.save_rule(
+        cx,
+        json!({"type": "dynamic", "host_id": web, "bind_port": 1080}),
+    );
+    let id = rule.record.record_id;
+    ui.click(cx, card_id(id));
+    assert!(!ui.visible(cx, "fwd-panel-traffic"));
+    ui.screen.update(cx, |screen, cx| {
+        let bound = Bound::Local("127.0.0.1:1080".parse().unwrap());
+        screen.show_statuses(vec![(id, RuleStatus::Running(bound))], cx);
+        screen.traffic.insert(id, ForwardTraffic::default());
+        assert_eq!(screen.traffic(id).unwrap().active_connections(), 0);
+    });
+    assert_eq!(
+        strings::running_with_connections(0),
+        "Running · 0 connections"
+    );
+    assert_eq!(
+        strings::running_with_connections(1),
+        "Running · 1 connection"
+    );
+    assert!(ui.visible(cx, "fwd-panel-traffic"));
+    assert!(ui.visible(cx, "fwd-panel-stop"));
+    ui.screen.update(cx, |screen, cx| {
+        screen.show_statuses(vec![(id, RuleStatus::Reconnecting { attempt: 1 })], cx);
+    });
+    assert!(!ui.visible(cx, "fwd-panel-traffic"));
+    ui.finish(cx);
+}
+
+#[gpui_kit::test]
 fn the_empty_screen_offers_a_new_rule(cx: &mut TestAppContext) {
     let ui = Screen::open(cx, &[json!({"address": "web.example.com"})]);
     assert!(ui.visible(cx, "fwd-empty"));

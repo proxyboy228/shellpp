@@ -78,21 +78,36 @@ pub enum FillError {
     /// A variable has no value (the form was not complete).
     #[error("variable {0} has no value")]
     Missing(String),
+    #[error("expanded snippet exceeds the script size limit")]
+    TooLarge,
 }
 
 /// `script` with every placeholder replaced by its value. Values are
 /// inserted as they are (the user typed them for this run); a value never
 /// expands further, so a value containing `{{x}}` stays literal.
 pub fn fill(script: &str, values: &HashMap<String, String>) -> Result<String, FillError> {
+    use crate::model::snippet::MAX_SCRIPT_BYTES;
+    if script.len() > MAX_SCRIPT_BYTES {
+        return Err(FillError::TooLarge);
+    }
     let mut out = String::with_capacity(script.len());
     let mut last = 0;
     for placeholder in placeholders(script) {
         let value = values
             .get(&placeholder.name)
             .ok_or_else(|| FillError::Missing(placeholder.name.clone()))?;
-        out.push_str(&script[last..placeholder.range.start]);
+        let literal = &script[last..placeholder.range.start];
+        if out.len() + literal.len() > MAX_SCRIPT_BYTES
+            || value.len() > MAX_SCRIPT_BYTES - out.len() - literal.len()
+        {
+            return Err(FillError::TooLarge);
+        }
+        out.push_str(literal);
         out.push_str(value);
         last = placeholder.range.end;
+    }
+    if out.len() + script[last..].len() > MAX_SCRIPT_BYTES {
+        return Err(FillError::TooLarge);
     }
     out.push_str(&script[last..]);
     Ok(out)
@@ -151,4 +166,15 @@ mod tests {
             "echo «привет»"
         );
     }
+}
+
+#[test]
+fn repeated_values_respect_the_encoded_script_limit_before_expanding() {
+    let values = HashMap::from([("x".into(), "ю".repeat(16384))]);
+    assert_eq!(fill("{{x}}{{x}}", &values).unwrap().len(), 65536);
+    assert_eq!(fill("{{x}}{{x}}!", &values), Err(FillError::TooLarge));
+    assert_eq!(
+        fill(&"{{x}}".repeat(10000), &values),
+        Err(FillError::TooLarge)
+    );
 }

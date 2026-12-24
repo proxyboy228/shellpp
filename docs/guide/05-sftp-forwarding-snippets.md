@@ -37,6 +37,25 @@ from visible child folders, bookmarks and recent folders. **Alt+Home**
 opens the home folder, **Alt+Up** goes up, **Alt+Left** and **Alt+Right**
 go back and forward. **F5** refreshes the list.
 
+Choose **… > New folder tab**, or right-click a directory and choose
+**Open in new folder tab**. Each panel supports up to 12 folder tabs
+on its current connection. Each tab keeps its own history and filter.
+Switching sources closes the panel’s folder tabs. Switching folder tabs
+stops linked navigation.
+
+Press **Ctrl+Shift+F** in the list or click the magnifying glass to
+search the current folder. You can include subfolders, match part of
+a name, set minimum and maximum sizes in bytes, and limit results to
+files modified in the last few days. Hidden files follow the panel
+setting. Search skips symbolic links. Select a result to open its
+parent folder and select the file. **Stop** cancels the search.
+
+The search checks up to 50,000 entries in 2,048 directories, descends
+up to 32 levels and returns up to 500 matches. It has a two-minute
+time limit. Remote search needs a separate SFTP channel on the same
+connection. If the server refuses another channel, use **Filter** in
+the current folder.
+
 The star saves the first bookmark. Click it elsewhere to return, or at
 the bookmark to remove it. In **… > Folders and bookmarks**, name and
 manage up to 24 bookmarks per host or local computer. Sort order and
@@ -51,7 +70,10 @@ manual jumps, missing folders and connection changes stop linked browsing.
 
 ### Copying files
 
-Files are always copied into the folder the **other** panel shows:
+To make a copy beside a regular file, choose **Duplicate file**. Shell++
+chooses a free name such as `report (2).txt`. The original stays in place.
+
+To copy to the folder the **other** panel shows:
 
 - drag them from one panel onto the other;
 - right-click > **Copy to target directory**;
@@ -69,9 +91,19 @@ to the front. Pause, resume, cancel, **Retry failed** and **Clear finished**
 are available in the queue. Check unfinished transfers before closing the
 tab or quitting.
 
+Choose **All transfers…** to see queues in this window, including tabs
+kept in the background. Click a tab name to return to its queue and
+resolve any waiting conflict. The controls beside each name pause,
+resume or retry jobs in that tab. Drag a waiting job onto another
+waiting job in the same queue to reorder them. Hover over the file name
+to see the route. For a completed copy, the folder button opens its
+destination if the original panel is still connected.
+
 The queue keeps recovery entries on this device for up to seven days for
 eligible files and folders transferred between the computer and one SFTP
-server. Closing the tab stops its transfers. After an interruption or app
+server. When closing a tab with unfinished work, choose **Keep in
+background** to continue in this window or **Stop and close** to stop it.
+After an interruption or app
 restart, unlock Shell++ and reconnect to the same saved host with the same
 SSH username and server key. In the queue, select **Resume…**, check the
 source and destination, then confirm **Continue**. You can also choose
@@ -96,18 +128,25 @@ the rest of the transfer. Settings > **SFTP** can make it always replace,
 skip or rename instead. Only the item you copy is checked: copying a folder
 onto a folder of the same name with **Replace** merges them, and files
 inside that have the same names are replaced without asking. While
-Shell++ is locked, transfers go on, and such a question waits until you
-unlock.
+Shell++ is locked, transfers with recovery entries are interrupted.
+Other transfers can continue, and questions wait until you unlock.
 
 ### Editing a remote file
 
 Select a regular file and press **F4** or choose **Edit as text…**.
 The editor keeps its draft in memory. It recognizes UTF-8 with or without
 a BOM, and UTF-16 LE or BE with a BOM. It preserves the encoding and LF or
-CRLF endings. Mixed endings are read-only. Files over 1 MiB show only the
-first 64 KiB. Binary files are rejected. Shell scripts and common
-configuration files use basic syntax coloring. **Ctrl+F** finds text and
-**Ctrl+H** replaces it.
+CRLF endings. Mixed endings are read-only. Files over 1 MiB open in
+read-only pages of 64 KiB. Search and line numbers refer to the current
+page. Shell++ checks size, timestamp, owner and permissions before loading a
+new page. This is a live view, so an edit that leaves those fields unchanged
+may appear between pages. Binary files are rejected.
+
+**Ctrl+G** jumps to a line. **Ctrl+F** finds text and **Ctrl+H** replaces it.
+Toggle **Aa** for case sensitivity or **.*** for a regular expression.
+Replacement text is literal. Empty regex matches and partial result sets
+cannot be replaced. Basic coloring covers shell scripts, Dockerfiles,
+JSON and common configuration formats up to 256 KiB.
 
 Press **Ctrl+S** to review differences by line number and **Save** to
 confirm. The preview shows excerpts from up to 80 differing lines.
@@ -124,6 +163,12 @@ these matter. On an interrupted save, check the original and the hidden
 `.shellpp-*.old` and `.shellpp-*.new` files before retrying.
 
 ### Other file actions
+
+In the local panel, choose **Open local terminal here** on a folder or on
+the current directory. The working directory is passed to the shell when
+it starts. Reconnecting that terminal keeps the location. Workspaces omit
+this path. **Duplicate** creates a free sibling name and never overwrites
+an earlier copy. After reconnecting, request the duplicate again.
 
 **… > Select area** lets you drag a rectangle over rows. **Esc** exits.
 With 2–500 regular files selected, **Batch rename…** previews a pattern.
@@ -234,6 +279,11 @@ hosts at once.
 5. Click **Create**.
 
 ![A snippet](images/snippet-panel.png)
+
+Use the button beside a variable to select Text, Integer, Port (1–65535)
+or IP address validation for this run. Check the command preview before
+continuing. Values are substituted literally, including shell punctuation.
+The expanded script must fit within 64 KiB.
 
 ### Generating a script from a description (beta)
 

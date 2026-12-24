@@ -5,6 +5,14 @@ use crate::new_tab::model::{Choice, Row};
 use shellpp_core::service::dto::TagColor;
 use tab_menu::TabCommand;
 
+pub(super) fn vertical_tabs_label() -> &'static str {
+    tr("Vertical session tabs", "Вертикальные вкладки сессий")
+}
+
+pub(super) fn group_tabs_label() -> &'static str {
+    tr("Group tabs by color", "Сгруппировать вкладки по цвету")
+}
+
 fn history(core: &shellpp_core::Core) -> Vec<String> {
     core.device_preference("command_history")
         .ok()
@@ -14,11 +22,12 @@ fn history(core: &shellpp_core::Core) -> Vec<String> {
 }
 impl Shell {
     pub(super) fn open_palette(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.search.is_some() {
-            return;
-        }
+        self.open_picker(true, window, cx);
+    }
+
+    pub(super) fn command_rows(&self, commands_only: bool, cx: &mut Context<Self>) -> Vec<Row> {
         let Some(core) = self.state.read(cx).core().cloned() else {
-            return;
+            return Vec::new();
         };
         let recent = history(&core);
         let settings = core
@@ -37,7 +46,7 @@ impl Shell {
             ("new_local_terminal", "Open local terminal"),
             ("show_sftp", "Open SFTP"),
             ("session_recovery", recovery::command()),
-            ("open_search", "Find hosts and tabs"),
+            ("vertical_tabs", vertical_tabs_label()),
             ("hosts", "Hosts"),
             ("keys", "Keychain"),
             ("snippets", "Snippets"),
@@ -57,6 +66,12 @@ impl Shell {
                 .iter()
                 .map(|&(id, _, en, ru)| (id, tr(en, ru))),
         );
+        if commands_only {
+            cmds.push(("open_search", "Find hosts and tabs"));
+        }
+        if self.sessions.len() > 1 {
+            cmds.push(("group_tabs", group_tabs_label()));
+        }
         if !self.recently_closed.is_empty() {
             cmds.push(("reopen", "Reopen closed tab"));
         }
@@ -72,12 +87,48 @@ impl Shell {
                 ("close_tab", "Close tab"),
             ]);
             if self.group(id).is_some() && !self.sleeping.contains(&id) {
-                cmds.extend([
-                    ("duplicate", "Duplicate session"),
-                    ("split_right", "Split right"),
-                    ("split_down", "Split down"),
-                    ("broadcast", "Toggle broadcast input"),
-                ]);
+                let facts = self.tab_facts(id, cx);
+                if facts.can_duplicate {
+                    cmds.push(("duplicate", "Duplicate session"));
+                }
+                if facts.can_split_right {
+                    cmds.push(("split_right", "Split right"));
+                }
+                if facts.can_split_down {
+                    cmds.push(("split_down", "Split down"));
+                }
+                if facts.has_splits || facts.other_tabs || facts.broadcasting {
+                    cmds.push(("broadcast_input", "Toggle broadcast input"));
+                }
+                if facts.has_splits {
+                    if !facts.broadcasting {
+                        cmds.push((
+                            "zoom_pane",
+                            if facts.zoomed {
+                                tr("Show all panes", "Показать все панели")
+                            } else {
+                                tr("Maximize active pane", "Развернуть активную панель")
+                            },
+                        ));
+                    }
+                    cmds.extend([
+                        (
+                            "next_pane",
+                            tr("Focus next pane", "Перейти к следующей панели"),
+                        ),
+                        (
+                            "swap_pane",
+                            tr("Swap with next pane", "Поменять со следующей панелью"),
+                        ),
+                        ("equalize", tr("Equalize panes", "Выровнять панели")),
+                    ]);
+                    if self.transferable(id, cx).is_some() {
+                        cmds.push((
+                            "extract_pane",
+                            tr("Move pane to tab", "Перенести панель во вкладку"),
+                        ));
+                    }
+                }
             }
         }
         if self.top_tab == TopTab::Vaults
@@ -102,8 +153,24 @@ impl Shell {
             .sidebar_target(cx)
             .and_then(|t| t.terminal())
             .map(|t| t.entity_id());
-        if source.is_some_and(|id| self.terminal_actions(id, cx).reconnect) {
-            cmds.push(("reconnect", tr("Reconnect session", "Переподключиться")));
+        if let Some(source) = source {
+            let flags = self.terminal_actions(source, cx);
+            if flags.active {
+                cmds.push((
+                    "session_info",
+                    tr("Session information", "Сведения о сессии"),
+                ));
+                cmds.push(("find", tr("Search in the terminal", "Поиск в терминале")));
+            }
+            if flags.sftp {
+                cmds.push((
+                    "current_sftp",
+                    tr("Open SFTP for current host", "Открыть SFTP текущего хоста"),
+                ));
+            }
+            if flags.reconnect {
+                cmds.push(("reconnect", tr("Reconnect session", "Переподключиться")));
+            }
         }
         cmds.sort_by_key(|(id, _)| recent.iter().position(|v| v == id).unwrap_or(usize::MAX));
         let mut rows: Vec<Row> = cmds
@@ -128,31 +195,36 @@ impl Shell {
                 }
             })
             .collect();
+        // The global picker never indexes script bodies, including the
+        // fallback title of an unnamed snippet.
         if let Some(source) = source.filter(|source| self.snippet_connection(*source, cx).is_some())
         {
             let tab = self.terminal_sidebar.read(cx).snippets().clone();
             tab.update(cx, |v, cx| v.reload(cx));
-            rows.extend(tab.read(cx).snippets().iter().map(|snippet| {
-                let id = snippet.record.record_id;
-                Row {
-                    key: format!("snippet-{id}").into(),
-                    choice: Choice::RunSnippet(id, source),
-                    icon: Lucide::LayoutDashboard,
-                    color: TagColor::Ocean,
-                    title: format!(
-                        "{} · {}",
-                        tr("Run snippet", "Выполнить сниппет"),
-                        crate::snippets::card_title(snippet)
-                    )
-                    .into(),
-                    detail: None,
-                }
-            }));
+            rows.extend(
+                tab.read(cx)
+                    .snippets()
+                    .iter()
+                    .filter(|snippet| commands_only || snippet.label.is_some())
+                    .map(|snippet| {
+                        let id = snippet.record.record_id;
+                        Row {
+                            key: format!("snippet-{id}").into(),
+                            choice: Choice::RunSnippet(id, source),
+                            icon: Lucide::LayoutDashboard,
+                            color: TagColor::Ocean,
+                            title: format!(
+                                "{} · {}",
+                                tr("Run snippet", "Выполнить сниппет"),
+                                crate::snippets::card_title(snippet)
+                            )
+                            .into(),
+                            detail: None,
+                        }
+                    }),
+            );
         }
-        self.open_search(window, cx);
-        if let Some((overlay, _)) = &self.search {
-            overlay.update(cx, |v, cx| v.commands(rows, cx));
-        }
+        rows
     }
     fn snippet_connection(&self, source: gpui::EntityId, cx: &App) -> Option<std::time::Instant> {
         let TopTab::Session(id) = self.top_tab else {
@@ -267,7 +339,11 @@ impl Shell {
             "duplicate" => TabCommand::Duplicate,
             "split_right" => TabCommand::SplitVertically,
             "split_down" => TabCommand::SplitHorizontally,
-            "broadcast" => TabCommand::BroadcastInput,
+            "broadcast_input" => TabCommand::BroadcastInput,
+            "zoom_pane" => TabCommand::Zoom,
+            "swap_pane" => TabCommand::Swap,
+            "equalize" => TabCommand::Equalize,
+            "extract_pane" => TabCommand::Extract,
             "close_tab" => TabCommand::Close,
             "pin" => TabCommand::Pin,
             "rename" => TabCommand::Rename,
@@ -288,14 +364,23 @@ impl Shell {
                             }
                         });
                     }
-                    "reconnect" => {
-                        if let Some(terminal) = self.sidebar_target(cx).and_then(|t| t.terminal()) {
-                            self.terminal_action(
-                                terminal.entity_id(),
-                                crate::terminal::view::actions::Action::Reconnect,
-                                window,
-                                cx,
-                            );
+                    "vertical_tabs" => self.toggle_vertical_tabs(cx),
+                    "group_tabs" => self.group_tabs_by_color(cx),
+                    "next_pane" => {
+                        if let Some(group) = self.group(id) {
+                            group.update(cx, |group, cx| group.focus_next(cx));
+                        }
+                    }
+                    "reconnect" | "current_sftp" | "session_info" | "find" => {
+                        use crate::terminal::view::actions::Action;
+                        if let Some(target) = self.sidebar_target(cx) {
+                            let action = match name {
+                                "reconnect" => Action::Reconnect,
+                                "current_sftp" => Action::Sftp,
+                                "session_info" => Action::Info,
+                                _ => Action::Search,
+                            };
+                            self.terminal_action(target.terminal_id(), action, window, cx);
                         }
                     }
                     "new_tab" => {

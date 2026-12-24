@@ -254,8 +254,10 @@ account in this version.
 
 Shell++ syncs right after you unlock, every minute while it is unlocked,
 and a couple of seconds after each change. Settings > **Account & Sync**
-shows the account, when the device last synced and what is still waiting,
-with **Sync now**.
+shows the last successful sync, pending changes and records rejected by
+the server. A rejected record may also be pending. **Sync now** starts a
+manual sync. After an error or rejection, **Retry sync** also retries
+the rejected records.
 
 ![The account](images/sync-account.png)
 

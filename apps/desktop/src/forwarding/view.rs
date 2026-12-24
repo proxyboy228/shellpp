@@ -381,6 +381,16 @@ impl ForwardingScreen {
 
     // -- Content -------------------------------------------------------------------
 
+    fn rule_status_text(&self, id: Uuid) -> (StatusTone, String) {
+        match self.traffic(id) {
+            Some(sample) => (
+                StatusTone::Running,
+                strings::running_with_connections(sample.active_connections()),
+            ),
+            None => status_text(self.status(id)),
+        }
+    }
+
     fn render_card(
         &self,
         rule: &ForwardingRuleView,
@@ -395,14 +405,7 @@ impl ForwardingScreen {
             selected && self.focus.is_focused(window) && window.last_input_was_keyboard();
         let hover = theme.secondary_hover;
         let pressed = theme.secondary_active;
-        let (tone, text) = if self.is_starting(id) {
-            (
-                StatusTone::Busy,
-                crate::language::label(strings::STARTING).to_owned(),
-            )
-        } else {
-            status_text(self.status(id))
-        };
+        let (tone, text) = self.rule_status_text(id);
         let screen = cx.entity().downgrade();
         div()
             .id(card_id(id))
@@ -638,13 +641,16 @@ impl ForwardingScreen {
         // The rule's status with Start or Stop.
         let status = edited.map(|id| {
             let started = self.is_running(id);
-            let (tone, text) = if self.is_starting(id) {
-                (
-                    StatusTone::Busy,
-                    crate::language::label(strings::STARTING).to_owned(),
-                )
-            } else {
-                status_text(self.status(id))
+            let status = self.status(id);
+            let (tone, text) = self.rule_status_text(id);
+            let bound = match status {
+                Some(shellpp_ssh::RuleStatus::Running(shellpp_ssh::Bound::Local(address))) => {
+                    Some(address.to_string())
+                }
+                Some(shellpp_ssh::RuleStatus::Running(shellpp_ssh::Bound::Remote(port))) => {
+                    Some(port.to_string())
+                }
+                _ => None,
             };
             let button = if started {
                 ControlButton::new("fwd-panel-stop", ControlKind::Neutral)
@@ -655,22 +661,52 @@ impl ForwardingScreen {
                     .icon(Lucide::Play)
                     .label(crate::language::label(strings::START))
             };
-            crate::panels::widgets::block("fwd-panel-status", None, cx).child(
-                h_flex()
-                    .w_full()
-                    .gap(metrics::SPACE_3)
-                    .items_center()
-                    .child(div().flex_1().min_w_0().child(status_line(
-                        "fwd-panel-status-line".into(),
-                        tone,
-                        text,
-                        true,
-                        cx,
-                    )))
-                    .child(button.on_click(cx.listener(
-                        move |this, _: &ClickEvent, window, cx| this.toggle(id, window, cx),
-                    ))),
-            )
+            crate::panels::widgets::block("fwd-panel-status", None, cx)
+                .child(
+                    h_flex()
+                        .w_full()
+                        .gap(metrics::SPACE_3)
+                        .items_center()
+                        .child(
+                            v_flex()
+                                .flex_1()
+                                .min_w_0()
+                                .child(status_line(
+                                    "fwd-panel-status-line".into(),
+                                    tone,
+                                    text,
+                                    true,
+                                    cx,
+                                ))
+                                .when_some(bound, |column, endpoint| {
+                                    column.child(crate::panels::widgets::caption(endpoint, cx))
+                                }),
+                        )
+                        .child(button.on_click(cx.listener(
+                            move |this, _: &ClickEvent, window, cx| this.toggle(id, window, cx),
+                        ))),
+                )
+                .when_some(self.traffic(id), |block, sample| {
+                    let totals = [sample.bytes_to_host(), sample.bytes_from_host()];
+                    block.child(
+                        v_flex()
+                            .id("fwd-panel-traffic")
+                            .test_support()
+                            .gap(metrics::SPACE_1)
+                            .children(strings::traffic_labels().into_iter().zip(totals).map(
+                                |(label, bytes)| {
+                                    h_flex()
+                                        .justify_between()
+                                        .gap(metrics::SPACE_2)
+                                        .child(crate::panels::widgets::caption(label, cx))
+                                        .child(crate::panels::widgets::caption(
+                                            crate::sftp::listing::human_size(bytes),
+                                            cx,
+                                        ))
+                                },
+                            )),
+                    )
+                })
         });
         let danger = theme.danger;
         let danger_hover = theme.danger_hover;

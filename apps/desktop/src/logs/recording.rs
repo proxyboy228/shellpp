@@ -12,8 +12,8 @@ use std::sync::Arc;
 
 use gpui::prelude::*;
 use gpui::{
-    App, Context, Entity, FontWeight, IntoElement, Render, SharedString, Subscription, Window, div,
-    uniform_list,
+    App, Context, Entity, FontWeight, IntoElement, Render, ScrollStrategy, SharedString,
+    Subscription, UniformListScrollHandle, Window, div, uniform_list,
 };
 use gpui_kit::TestSupportExt as _;
 use gpui_kit::component::input::{InputEvent, InputState};
@@ -40,6 +40,7 @@ pub struct RecordingViewer {
     /// Longer than [`MAX_LINES`]: only the first lines are shown.
     cut: bool,
     search: Entity<InputState>,
+    scroll: UniformListScrollHandle,
     state: Entity<AppState>,
     _subscription: Subscription,
 }
@@ -87,6 +88,7 @@ impl RecordingViewer {
             complete,
             cut,
             search,
+            scroll: UniformListScrollHandle::new(),
             state,
             _subscription: subscription,
         }
@@ -113,6 +115,9 @@ impl RecordingViewer {
                 })
                 .collect(),
         );
+        if !self.shown.is_empty() {
+            self.scroll.scroll_to_item(0, ScrollStrategy::Top);
+        }
         cx.notify();
     }
 
@@ -228,6 +233,7 @@ impl Render for RecordingViewer {
                 })
                 .collect()
         })
+        .track_scroll(&self.scroll)
         .flex_1()
         .min_h_0();
         let searching = !self.search.read(cx).value().trim().is_empty();
@@ -243,13 +249,29 @@ impl Render for RecordingViewer {
                     .text_color(theme.muted_foreground)
                     .child(self.title.clone()),
             )
-            .child(widgets::text_input(
-                &self.search,
-                "recording-search",
-                false,
-                window,
-                cx,
-            ))
+            .child(
+                h_flex()
+                    .gap(metrics::SPACE_2)
+                    .child(div().flex_1().min_w_0().child(widgets::text_input(
+                        &self.search,
+                        "recording-search",
+                        false,
+                        window,
+                        cx,
+                    )))
+                    .when(count > 0, |row| {
+                        row.child(
+                            ControlButton::new("recording-jump-end", ControlKind::Ghost)
+                                .label(crate::language::label(strings::RECORDING_JUMP_END))
+                                .on_click(cx.listener(move |this, _, _, cx| {
+                                    if let Some(last) = this.shown.len().checked_sub(1) {
+                                        this.scroll.scroll_to_item(last, ScrollStrategy::Nearest);
+                                        cx.notify();
+                                    }
+                                })),
+                        )
+                    }),
+            )
             .when(searching, |this| {
                 this.child(widgets::caption(strings::matching_lines(count), cx))
             })

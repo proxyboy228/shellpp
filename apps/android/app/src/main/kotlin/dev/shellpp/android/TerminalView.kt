@@ -754,6 +754,7 @@ class TerminalView(context: Context, private val modifiers: Modifiers) : View(co
                 return true
             }
             showKeyboard()
+            if (!TerminalPrefs.of(context).getBoolean(TerminalPrefs.TAP_CURSOR, true)) return true
             val cell = cellAt(e.x, e.y) ?: return true
             putCursor(cell)
             cursorHandleUntil = System.currentTimeMillis() + 4000
@@ -851,7 +852,7 @@ class TerminalView(context: Context, private val modifiers: Modifiers) : View(co
             MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> if (dragging != Drag.None) {
                 magnifier?.dismiss()
                 if (dragging == Drag.Cursor) {
-                    cursorMark?.let { putCursor(it) }
+                    if (event.actionMasked == MotionEvent.ACTION_UP) cursorMark?.let { putCursor(it) }
                     cursorMark = null
                     main.postDelayed({ invalidate() }, 4100)
                 } else {

@@ -649,6 +649,26 @@ The same form is used for creating and editing; it opens in the details panel.
   without the application's own banners.
 - Input focus is in the terminal immediately.
 
+#### Linux monitor
+
+- In a connected SSH terminal, choose **Linux monitor** from the context menu
+  or press Ctrl+Shift+M. The inspector belongs to that pane and login.
+  Ctrl+Shift+M toggles it. Esc closes it while it has focus.
+- Sampling starts on opening. Choose a 1, 2, 5, 10 or 30 second delay between
+  reads (default 5), pause automatic reads or refresh manually. A failed
+  request pauses sampling. Closing the inspector, disconnecting or moving
+  the pane to another window drops the monitor. Inactive windows, hidden
+  tabs, inactive splits and locked sessions make no new metric requests.
+- Each sample uses a bounded SSH exec channel on the existing connection.
+  The command reads aggregate Linux counters from `/proc` and runs `df -Pk /`.
+  It needs no agent or elevated access. SSH RTT uses the last keepalive.
+  CPU utilization and non-loopback receive/send rates require two readings.
+- History lives in memory for up to 15 minutes and 900 samples. The 1, 5
+  and 15 minute charts show peaks in 60 equal time buckets. Receive and
+  send share a scale. **SSH sessions** lists other SSH tabs and splits in
+  this window using existing connection status. Selecting a row focuses
+  its pane and leaves its sampling preference unchanged.
+
 ### 4.2 Terminal sidebar
 
 - Opened and hidden with a button in the top bar (see 1.1). The sidebar is on the right;
@@ -843,11 +863,26 @@ The split shortcuts (Ctrl+Shift+E, Ctrl+Shift+D) do nothing in those cases eithe
 
 ### 4.5 Workspaces
 
-- Workspace: a saved set of tabs and splits with linked hosts.
-  Opening a workspace restores the tabs and layout and connects
-  to the hosts.
+- Opening a workspace shows its tabs, split layouts, linked hosts and
+  configured SSH startup snippets. Select individual tabs or all available
+  tabs, choose which to pin and focus, and optionally open the selection
+  in a new window. Preview choices apply to this launch. Save lasting
+  preferences in the workspace editor.
+- **Layout only** (Enter) leaves sessions dormant until explicitly started.
+  **Connect** starts the selected sessions and can run configured SSH startup
+  snippets. Tabs marked **Manual start** remain dormant. Missing hosts are
+  skipped. A changed record requires a new preview before launch.
+  Queued connections recheck the effective route, inherited settings and
+  startup script when a slot opens and again on the SSH or Telnet configuration
+  used to connect. A changed destination or script leaves that pane paused
+  until the workspace is reviewed again.
+- **Cancel** dismisses the preview. After launch, **Tabs and restore** →
+  **Cancel pending connections** pauses queued connections across windows.
+  Running sessions stay connected. If a split contains a paused pane, the
+  next checkpoint and Reopen preserve the whole tab as a manual start.
 - Add a host: host context menu → Add to Workspace ▸ → a list of
   existing workspaces and a New Workspace item (create it and immediately add the host).
+  Existing tabs retain their manual start, pin, color and focus settings.
   [decision on the list of existing ones]
 - The current set of tabs can be saved as a workspace with a button on the
   new tab page (see section 6).
@@ -1121,8 +1156,7 @@ In the local panel on Windows, the Edit Permissions item is hidden. [decision]
     connect. While the log is empty, the block says that the hosts you connect to appear
     there. [decision]
 - The block header has two buttons:
-  - Create a workspace: save the currently open tabs as a workspace;
-    until stage 9 it is shown disabled, with a tooltip (section 0); [decision]
+  - Create a workspace saves eligible tabs from the current window (4.5).
   - Restore: restore the tabs from the previous app launch. Disabled
     if there is nothing to restore. [decision based on meaning]
     - Restore brings back the windows of the previous launch with their tabs, panes

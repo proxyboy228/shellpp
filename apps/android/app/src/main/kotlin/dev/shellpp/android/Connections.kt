@@ -4,6 +4,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.lifecycle.repeatOnLifecycle
 
 import android.content.Intent
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -26,7 +27,11 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Dashboard
 import androidx.compose.material.icons.filled.Folder
+import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.ViewAgenda
+import androidx.compose.material.icons.filled.ViewList
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -145,6 +150,14 @@ fun lastTransfer(transfers: Collection<JSONObject>, empty: String = "No transfer
 /** When a session card's x last closed one (a double tap closes only one). */
 private var lastCardClose = 0L
 
+/** Search open sessions by their visible identifiers only, never terminal output. */
+internal fun matchesSession(query: String, title: String, id: Long, sftp: Boolean): Boolean {
+    val protocol = if (sftp) "SFTP" else "SSH"
+    return query.trim().split(Regex("\\s+")).all { term ->
+        title.contains(term, ignoreCase = true) || term.equals(protocol, ignoreCase = true) || term == "#$id"
+    }
+}
+
 /** The equivalent command of a recent connection (reference-2 11.4). */
 fun sshCommand(user: String?, address: String, port: Int): String =
     "ssh " + (if (user.isNullOrEmpty()) "" else "$user@") + address + " -p " + port
@@ -166,6 +179,10 @@ private fun quickConnect(activity: MainActivity, target: QuickTarget) {
 @Composable
 fun ConnectionsScreen(app: App, activity: MainActivity, nav: Nav) {
     val views by app.sessionViews.collectAsState()
+    val prefs = remember { TerminalPrefs.of(activity) }
+    var compact by remember { mutableStateOf(prefs.getBoolean(TerminalPrefs.COMPACT_SESSIONS, false)) }
+    var sessionSearch by remember(views.isEmpty()) { mutableStateOf<String?>(null) }
+    BackHandler(enabled = sessionSearch != null) { sessionSearch = null }
     var query by rememberSaveable { mutableStateOf("") }
     var pickingSftp by remember { mutableStateOf(false) }
     val command = parseSsh(query)
@@ -192,8 +209,32 @@ fun ConnectionsScreen(app: App, activity: MainActivity, nav: Nav) {
     // `ssh <word>` looks for the saved host first: Connect waits for the
     // answer, so it never connects to the word as an address too early.
     val looking = single != null && found.first != query
-    Page(top = { TopBar(stringResource(R.string.connections)) }) {
-        QuickConnectField(query, { query = it }, enabled = !looking && (command != null || matches.isNotEmpty() || exact.isNotEmpty())) {
+    Page(top = {
+        if (sessionSearch != null) {
+            SearchBar(sessionSearch.orEmpty(), { sessionSearch = it }, stringResource(R.string.session_search), onClose = { sessionSearch = null })
+        } else {
+            TopBar(
+                stringResource(R.string.connections),
+                left = {
+                    BarIcon(Icons.Filled.Dashboard, stringResource(R.string.workspaces), "workspaces") { nav.push(Page.Workspaces) }
+                },
+                actions = {
+                    if (views.isNotEmpty()) {
+                        BarIcon(Icons.Filled.Search, stringResource(R.string.session_search), "session_search") { sessionSearch = "" }
+                        BarIcon(
+                            if (compact) Icons.Filled.ViewAgenda else Icons.Filled.ViewList,
+                            stringResource(if (compact) R.string.session_previews else R.string.session_compact),
+                            "session_view",
+                        ) {
+                            compact = !compact
+                            prefs.edit().putBoolean(TerminalPrefs.COMPACT_SESSIONS, compact).apply()
+                        }
+                    }
+                },
+            )
+        }
+    }) {
+        if (sessionSearch == null) QuickConnectField(query, { query = it }, enabled = !looking && (command != null || matches.isNotEmpty() || exact.isNotEmpty())) {
             when {
                 // The saved host of that name, with its settings; several
                 // stay listed below to choose from.
@@ -210,7 +251,7 @@ fun ConnectionsScreen(app: App, activity: MainActivity, nav: Nav) {
             }
         }
         when {
-            exact.size > 1 -> LazyColumn(Modifier.fillMaxSize()) {
+            sessionSearch == null && exact.size > 1 -> LazyColumn(Modifier.fillMaxSize()) {
                 item { Text(stringResource(R.string.choose_existing, single.orEmpty()), color = Tokens.textSecondary, modifier = Modifier.padding(20.dp)) }
                 items(exact, key = { it.id }) { host ->
                     ListCard(
@@ -220,7 +261,7 @@ fun ConnectionsScreen(app: App, activity: MainActivity, nav: Nav) {
                     )
                 }
             }
-            query.isNotBlank() && command == null -> LazyColumn(Modifier.fillMaxSize()) {
+            sessionSearch == null && query.isNotBlank() && command == null -> LazyColumn(Modifier.fillMaxSize()) {
                 if (matches.isEmpty()) {
                     item { Text(stringResource(R.string.search_empty), color = Tokens.textSecondary, modifier = Modifier.padding(20.dp)) }
                 }
@@ -233,8 +274,15 @@ fun ConnectionsScreen(app: App, activity: MainActivity, nav: Nav) {
                 }
             }
             views.isNotEmpty() -> LazyColumn(Modifier.fillMaxSize()) {
-                items(views.values.sortedBy { it.optLong("id") }, key = { it.optLong("id") }) { view ->
-                    SessionCard(app, activity, view)
+                val sessions = views.values.filter { view ->
+                    val id = view.optLong("id")
+                    sessionSearch == null || matchesSession(sessionSearch.orEmpty(), view.optString("title"), id, id in app.sftpSessions)
+                }.sortedBy { it.optLong("id") }
+                if (sessions.isEmpty()) {
+                    item { Text(stringResource(R.string.session_no_match), color = Tokens.textSecondary, modifier = Modifier.padding(20.dp)) }
+                }
+                items(sessions, key = { it.optLong("id") }) { view ->
+                    SessionCard(app, activity, view, compact)
                 }
             }
             else -> Recents(activity, onSftp = { pickingSftp = true })
@@ -278,7 +326,7 @@ private fun QuickConnectField(query: String, onQuery: (String) -> Unit, enabled:
  * output in the terminal's colors, then its tile, name, protocol and ×.
  */
 @Composable
-private fun SessionCard(app: App, activity: MainActivity, view: JSONObject) {
+private fun SessionCard(app: App, activity: MainActivity, view: JSONObject, compact: Boolean) {
     val id = view.optLong("id")
     val sftp = id in app.sftpSessions
     val settingsTheme = TerminalPrefs.theme(androidx.compose.ui.platform.LocalContext.current, androidx.compose.foundation.isSystemInDarkTheme())
@@ -291,8 +339,11 @@ private fun SessionCard(app: App, activity: MainActivity, view: JSONObject) {
     val recordId = view.optString("recordId").ifBlank { null }
     val mark by produceState(OsMark(null, null), recordId) { value = withContext(Dispatchers.IO) { hostMark(recordId) } }
     // A live preview: read again every second while the card shows.
-    val lines by produceState(listOf<String>(), id) {
-        if (sftp) return@produceState
+    val lines by produceState(listOf<String>(), id, compact) {
+        if (sftp || compact) {
+            value = emptyList()
+            return@produceState
+        }
         activity.lifecycle.repeatOnLifecycle(androidx.lifecycle.Lifecycle.State.STARTED) {
             while (true) {
                 value = withContext(Dispatchers.IO) {
@@ -306,7 +357,7 @@ private fun SessionCard(app: App, activity: MainActivity, view: JSONObject) {
         Modifier.padding(horizontal = 16.dp, vertical = 6.dp).fillMaxWidth().clip(CardShape)
             .background(if (sftp) Tokens.bgRaised else theme.bg).testTag("session_card_" + view.optString("title")),
     ) {
-        Column(
+        if (!compact) Column(
             Modifier.fillMaxWidth().height(120.dp).clickable { openSession(activity, id) }.padding(12.dp).testTag("session_preview_$id"),
         ) {
             if (sftp) {
@@ -339,11 +390,11 @@ private fun SessionCard(app: App, activity: MainActivity, view: JSONObject) {
             verticalAlignment = Alignment.CenterVertically,
         ) {
             OsTile(mark, 40.dp, sftp = sftp, active = view.optString("state") == "connected")
-            Column(Modifier.weight(1f).clickable { openSession(activity, id) }.padding(horizontal = 12.dp)) {
+            Column(Modifier.weight(1f).heightIn(min = 48.dp).clickable { openSession(activity, id) }.padding(horizontal = 12.dp)) {
                 Text(view.optString("title"), color = if (sftp) Tokens.text else Tokens.accent, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                val state = view.sessionState()
+                val status = RecoveryRow.from(view).status
                 Text(
-                    (if (sftp) "sftp" else "ssh") + if (state.isNotEmpty() && state != "connected") " · ${stateText(state)}" else "",
+                    (if (sftp) "SFTP" else "SSH") + " #$id · " + stringResource(status.label),
                     color = if (sftp) Tokens.textSecondary else Tokens.accent.copy(alpha = 0.7f), style = MaterialTheme.typography.bodyMedium,
                 )
             }

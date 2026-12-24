@@ -170,13 +170,18 @@ async fn import_summary(
             dialog
         })
         .map_err(|_| ScreenshotError::WindowClosed)?;
-    let reached = wait_for(cx, handle, shot, "the import summary", |cx| {
-        matches!(dialog.read(cx).step(), ImportStep::Summary(_))
+    let reached = wait_for(cx, handle, shot, "the import preview", |cx| {
+        matches!(dialog.read(cx).step(), ImportStep::Contents(_))
     })
     .await;
     // The file holds the demo's secrets in clear text: gone right away.
     drop(folder);
     reached?;
+    click(cx, handle, "data-import-confirm")?;
+    wait_for(cx, handle, shot, "the import summary", |cx| {
+        matches!(dialog.read(cx).step(), ImportStep::Summary(_))
+    })
+    .await?;
     let summary = cx.update(|cx| match dialog.read(cx).step() {
         ImportStep::Summary(summary) => Some(summary.clone()),
         _ => None,

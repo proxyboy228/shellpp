@@ -201,7 +201,7 @@ pub extern "system" fn Java_dev_shellpp_android_Native_open<'caller>(
         .resolve::<ThrowRuntimeExAndDefault>()
 }
 
-/// `openHost(vaultId, recordId, cols, rows, dark)`: a session to a saved
+/// `openHost(vaultId, recordId, cols, rows, dark, reviewed)`: a session to a saved
 /// host with its effective settings; returns the session's handle.
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_dev_shellpp_android_Native_openHost<'caller>(
@@ -212,6 +212,7 @@ pub extern "system" fn Java_dev_shellpp_android_Native_openHost<'caller>(
     cols: jint,
     rows: jint,
     dark: jboolean,
+    reviewed: JString<'caller>,
 ) -> jlong {
     unowned
         .with_env(|env| -> Result<jlong, NativeError> {
@@ -225,8 +226,35 @@ pub extern "system" fn Java_dev_shellpp_android_Native_openHost<'caller>(
             };
             let cols = u16::try_from(cols).unwrap_or(80).max(1);
             let rows = u16::try_from(rows).unwrap_or(24).max(1);
-            let opened = engine()?.open_target(target, cols, rows, dark)?;
+            let reviewed = reviewed.try_to_string(env)?;
+            let expected = if reviewed.is_empty() {
+                None
+            } else {
+                Some(serde_json::from_str(&reviewed).map_err(|_| {
+                    NativeError::Engine(EngineError("workspace_changed".to_owned()))
+                })?)
+            };
+            let opened = engine()?.open_shell(target, cols, rows, dark, expected)?;
             Ok(jlong::try_from(opened).unwrap_or(0))
+        })
+        .resolve::<ThrowRuntimeExAndDefault>()
+}
+
+/// One bounded Linux read for the login whose monitor the user started.
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_dev_shellpp_android_Native_linuxSnapshot<'caller>(
+    mut unowned: EnvUnowned<'caller>,
+    _class: JClass<'caller>,
+    session: jlong,
+    login: jlong,
+    first: jboolean,
+) -> JString<'caller> {
+    unowned
+        .with_env(|env| -> Result<JString<'caller>, NativeError> {
+            match engine()?.linux_snapshot(id(session), id(login), first) {
+                Some(value) => Ok(JString::from_str(env, value.to_string())?),
+                None => Ok(JString::default()),
+            }
         })
         .resolve::<ThrowRuntimeExAndDefault>()
 }

@@ -244,6 +244,125 @@ fn host_picker_follows_keyboard_selection_beyond_the_viewport(cx: &mut TestAppCo
 }
 
 #[gpui_kit::test]
+fn folder_tabs_keep_separate_history_and_reset_when_source_changes(cx: &mut TestAppContext) {
+    let ui = Ui::open(cx, &[]);
+    let dir = folder();
+    ui.open_local(cx, Side::Left, dir.path());
+    ui.update_panel(cx, Side::Left, |panel, window, cx| {
+        panel.new_folder_tab(Some("docs"), window, cx)
+    });
+    ui.until(cx, "second folder", |cx| {
+        ui.names(cx, Side::Left) == ["inside.md"]
+    });
+    ui.click(cx, "sftp-left-folder-tab-0");
+    ui.until(cx, "first folder", |cx| ui.names(cx, Side::Left).len() == 4);
+    ui.click(cx, "sftp-left-folder-tab-1");
+    ui.until(cx, "second folder again", |cx| {
+        ui.names(cx, Side::Left) == ["inside.md"]
+    });
+    ui.update_panel(cx, Side::Left, |panel, _, cx| panel.up(cx));
+    ui.click(cx, "sftp-left-folder-tab-0");
+    ui.click(cx, "sftp-left-folder-tab-1");
+    ui.click(cx, "sftp-left-back");
+    ui.until(cx, "history restored", |cx| {
+        ui.names(cx, Side::Left) == ["inside.md"]
+    });
+    ui.click(cx, "sftp-left-close-folder-tab");
+    ui.until(cx, "first folder after close", |cx| {
+        ui.names(cx, Side::Left).len() == 4
+    });
+    assert!(!ui.visible(cx, "sftp-left-folder-tabs"));
+    ui.update_panel(cx, Side::Left, |panel, window, cx| {
+        panel.new_folder_tab(None, window, cx)
+    });
+    ui.open_local(cx, Side::Left, dir.path());
+    assert!(!ui.visible(cx, "sftp-left-folder-tabs"));
+}
+
+#[gpui_kit::test]
+fn duplicate_uses_a_free_sibling_and_keeps_source_and_prior_copy(cx: &mut TestAppContext) {
+    let ui = Ui::open(cx, &[]);
+    let dir = folder();
+    std::fs::write(dir.path().join("b (2).txt"), b"keep").unwrap();
+    ui.open_local(cx, Side::Left, dir.path());
+    ui.update_panel(cx, Side::Left, |panel, _, cx| {
+        let entry = panel
+            .rows()
+            .iter()
+            .find(|row| row.name == "b.txt")
+            .unwrap()
+            .clone();
+        cx.emit(super::panel::PanelEvent::Duplicate {
+            generation: panel.generation(),
+            entry,
+        });
+    });
+    ui.until(cx, "duplicate created", |_| {
+        dir.path().join("b (3).txt").is_file()
+    });
+    assert_eq!(
+        std::fs::read(dir.path().join("b (3).txt")).unwrap(),
+        b"0123456789"
+    );
+    assert_eq!(
+        std::fs::read(dir.path().join("b.txt")).unwrap(),
+        b"0123456789"
+    );
+    assert_eq!(
+        std::fs::read(dir.path().join("b (2).txt")).unwrap(),
+        b"keep"
+    );
+    assert!(!ui.visible(cx, "sftp-conflict"));
+}
+
+#[gpui_kit::test]
+fn recursive_search_reveals_a_file_without_launching_it(cx: &mut TestAppContext) {
+    let ui = Ui::open(cx, &[]);
+    let dir = folder();
+    ui.open_local(cx, Side::Left, dir.path());
+    ui.click(cx, "sftp-left-find-files");
+    assert!(ui.visible(cx, "sftp-search"));
+    ui.click(cx, "sftp-search-start");
+    let result = format!(
+        "sftp-search-result-{}",
+        dir.path().join("docs").join("inside.md").display()
+    );
+    ui.until(cx, "nested file in search results", |cx| {
+        ui.visible(cx, &result)
+    });
+    ui.click(cx, &result);
+    ui.until(cx, "result selected in its parent folder", |cx| {
+        ui.panel(cx, Side::Left).read_with(cx, |panel, _| {
+            panel.is_selected("inside.md") && panel.path().ends_with("docs")
+        })
+    });
+    assert!(!ui.visible(cx, "sftp-search"));
+}
+
+#[gpui_kit::test]
+fn hidden_only_folder_offers_to_reveal_its_files(cx: &mut TestAppContext) {
+    let ui = Ui::open(cx, &[]);
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join(".hidden");
+    std::fs::write(&path, "data").unwrap();
+    #[cfg(windows)]
+    assert!(
+        std::process::Command::new("attrib")
+            .arg("+h")
+            .arg(&path)
+            .status()
+            .unwrap()
+            .success()
+    );
+    ui.open_local(cx, Side::Left, dir.path());
+    assert!(ui.names(cx, Side::Left).is_empty());
+    assert!(ui.visible(cx, "sftp-left-reveal-hidden"));
+    ui.click(cx, "sftp-left-reveal-hidden");
+    assert_eq!(ui.names(cx, Side::Left), [".hidden"]);
+    assert!(!ui.visible(cx, "sftp-left-note"));
+}
+
+#[gpui_kit::test]
 fn a_local_panel_sorts_filters_and_navigates(cx: &mut TestAppContext) {
     let ui = Ui::open(cx, &[]);
     let dir = folder();
@@ -721,6 +840,7 @@ fn names_modes_and_dates() {
         assert_eq!(parse_octal(bad), None, "{bad:?}");
     }
     assert_eq!(date_text(None), "—");
+    assert_eq!(date_text(Some(u64::MAX)), "—");
     crate::dates::set_fixed_display(Some(crate::dates::FixedDisplay {
         offset_minutes: 120,
     }));
@@ -909,9 +1029,26 @@ fn remote_editor_against_openssh(cx: &mut TestAppContext) {
         ui.visible(cx, "sftp-editor-save")
     });
     let text = "key=42";
-    cx.update_window(ui.handle, |_, w, cx| w.input(text, cx))
+    cx.update_window(ui.handle, |_, w, cx| w.input("key=12345", cx))
         .unwrap();
     ui.settle(cx);
+    ui.click(cx, "sftp-editor-goto");
+    ui.click(cx, "sftp-line-go");
+    ui.click(cx, "sftp-editor-replace");
+    ui.click(cx, "sftp-find-regex");
+    ui.click(cx, "sftp-find-query");
+    cx.update_window(ui.handle, |_, w, cx| w.input("[0-9]+", cx))
+        .unwrap();
+    ui.settle(cx);
+    cx.executor()
+        .advance_clock(std::time::Duration::from_millis(150));
+    ui.settle(cx);
+    ui.click(cx, "sftp-replacement");
+    cx.update_window(ui.handle, |_, w, cx| w.input("42", cx))
+        .unwrap();
+    ui.settle(cx);
+    ui.click(cx, "sftp-replace-all");
+    ui.click(cx, "sftp-find-close");
     cx.update_window(ui.handle, |_, w, cx| w.press("ctrl-s", cx))
         .unwrap();
     ui.settle(cx);

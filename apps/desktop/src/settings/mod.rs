@@ -259,7 +259,7 @@ pub struct SettingsView {
     target: Option<&'static str>,
     nav_scroll: ScrollHandle,
     section_scroll: ScrollHandle,
-    diagnosis: Option<String>,
+    diagnosis: Option<diagnostics::Snapshot>,
     diagnostic_job: Option<gpui::Task<()>>,
     state: Entity<AppState>,
     section: Section,

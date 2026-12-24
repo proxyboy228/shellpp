@@ -230,6 +230,108 @@ fn generated() -> String {
     format!("v-{}", uuid::Uuid::new_v4().simple())
 }
 
+#[gpui_kit::test]
+fn linux_monitor_refuses_a_mismatched_login(cx: &mut TestAppContext) {
+    let ui = Ui::open(cx);
+    let host = ui.save_host(cx);
+    let (_, pane) = ui.open_session(SessionRequest::new(SessionKind::Ssh).host(host), cx);
+    set_phase(&ui, &pane, Phase::Running, None, cx);
+    cx.update_window(ui.handle, |_, window, cx| {
+        pane.update(cx, |pane, cx| {
+            pane.displayed_generation = 1;
+            pane.toggle_linux_monitor(window, cx);
+            assert!(pane.monitor.is_none());
+        })
+    })
+    .unwrap();
+    ui.frame(cx);
+    assert!(
+        !ui.record
+            .calls()
+            .iter()
+            .any(|call| matches!(call, Call::LinuxSnapshot(_)))
+    );
+    ui.finish(cx);
+}
+
+#[gpui_kit::test]
+fn linux_monitor_requires_an_explicit_action_and_stops_on_failure(cx: &mut TestAppContext) {
+    let ui = Ui::open(cx);
+    let host = ui.save_host(cx);
+    let (_, pane) = ui.open_session(SessionRequest::new(SessionKind::Ssh).host(host), cx);
+    cx.update_window(ui.handle, |_, window, _| window.activate_window())
+        .unwrap();
+    set_phase(&ui, &pane, Phase::Running, None, cx);
+    let calls = || {
+        ui.record
+            .calls()
+            .iter()
+            .filter(|call| matches!(call, Call::LinuxSnapshot(0)))
+            .count()
+    };
+    assert_eq!(calls(), 0);
+    assert!(!ui.visible("linux-monitor", cx));
+    ui.press("ctrl-shift-m", cx);
+    assert!(ui.visible("linux-monitor", cx));
+    assert!(ui.visible("linux-monitor-error", cx));
+    assert_eq!(calls(), 1);
+    cx.executor().advance_clock(Duration::from_secs(30));
+    ui.frame(cx);
+    assert_eq!(calls(), 1);
+    ui.click("linux-monitor-refresh", cx);
+    assert_eq!(calls(), 2);
+    ui.press("escape", cx);
+    assert!(!ui.visible("linux-monitor", cx));
+    assert!(ui.focused("terminal", cx));
+    ui.press("ctrl-shift-m", cx);
+    assert_eq!(calls(), 3);
+    set_phase(
+        &ui,
+        &pane,
+        Phase::Dropped(Failure::ClosedByServer),
+        None,
+        cx,
+    );
+    set_phase(&ui, &pane, Phase::Running, None, cx);
+    assert!(!ui.visible("linux-monitor", cx));
+    assert_eq!(calls(), 3);
+    ui.finish(cx);
+}
+
+#[gpui_kit::test]
+fn linux_monitor_does_not_read_in_background_or_after_lock(cx: &mut TestAppContext) {
+    let ui = Ui::open(cx);
+    let host = ui.save_host(cx);
+    let (id, pane) = ui.open_session(SessionRequest::new(SessionKind::Ssh).host(host), cx);
+    set_phase(&ui, &pane, Phase::Running, None, cx);
+    gpui::VisualTestContext::from_window(ui.handle, cx).deactivate_window();
+    cx.update_window(ui.handle, |_, window, cx| {
+        pane.update(cx, |pane, cx| pane.toggle_linux_monitor(window, cx))
+    })
+    .unwrap();
+    let tick = |cx: &mut TestAppContext| {
+        ui.frame(cx);
+        cx.executor().advance_clock(Duration::from_secs(6));
+        ui.frame(cx);
+        assert!(
+            !ui.record
+                .calls()
+                .iter()
+                .any(|call| matches!(call, Call::LinuxSnapshot(_)))
+        );
+    };
+    tick(cx);
+    let shell = ui.shell(cx);
+    shell.update(cx, |shell, cx| shell.set_top_tab(TopTab::Vaults, cx));
+    cx.update_window(ui.handle, |_, window, _| window.activate_window())
+        .unwrap();
+    tick(cx);
+    shell.update(cx, |shell, cx| shell.set_top_tab(TopTab::Session(id), cx));
+    ui.state.update(cx, |state, cx| state.lock(cx).unwrap());
+    tick(cx);
+    ui.finish(cx);
+}
+
 /// UI 4.8: the connection screen shows the host, the address, the steps
 /// with the current one, and Cancel, which stops the attempt; the failure
 /// state shows the reason with Retry and Close.

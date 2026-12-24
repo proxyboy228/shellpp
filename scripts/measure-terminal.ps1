@@ -31,7 +31,7 @@
      rows: local-direct minus bare-direct, local-shell minus bare-shell;
   4. input latency: `shellpp --demo --bench-latency` sends 200 keystrokes
      (-LatencyKeys) each to a local terminal and to an SSH session and prints
-     p50/p95 from the key event to the first painted frame that shows the
+     p50/p95/p99 from the key event to the first painted frame that shows the
      echoed glyph, then quits;
   5. splits (stage 2b, step 4): `shellpp --demo --bench-splits` opens 4
      session tabs in the main window and splits each into 4 panes (2 x 2),
@@ -529,10 +529,11 @@ try {
         if ($mode -eq 'latency-loaded') { $latencyArgs += '--background-output' }
         $run = Invoke-App $mode $latencyArgs
         foreach ($line in $run.Lines) {
-            if ($line -match '^bench: latency (\S+) p50=([0-9.]+) ms p95=([0-9.]+) ms(.*)$') {
+            if ($line -match '^bench: latency (\S+) p50=([0-9.]+) ms p95=([0-9.]+) ms(?: p99=([0-9.]+) ms)?(.*)$') {
                 $name = $Matches[1]
                 $value = "p50 $($Matches[2]) ms, p95 $($Matches[3]) ms"
-                $detail = $Matches[4].Trim()
+                if ($Matches[4]) { $value += ", p99 $($Matches[4]) ms" }
+                $detail = $Matches[5].Trim()
                 if ($detail -match 'invalid:') { $value = "invalid ($value)" }
                 $results.Add([pscustomobject]@{ Measurement = "input latency, $name"; Value = $value; Detail = $detail })
             }

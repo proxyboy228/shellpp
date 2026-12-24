@@ -1,8 +1,7 @@
 //! The Account & Sync, SFTP and Logs sections of the Settings window
 //! (UI 12.2, 12.6; stage 6, D67).
 //!
-//! - Account & Sync without a server: "Connect sync server" (disabled until
-//!   sync arrives, stage 7) and Export Data / Import Data.
+//! - Account & Sync: connection status, encrypted backups and data transfer.
 //! - SFTP: hidden files, delete confirmation, the answer to name
 //!   conflicts, parallel transfers and the program for Open.
 //! - Logs: the retention period, session output recording (off by
@@ -264,6 +263,7 @@ impl SettingsView {
     }
 
     pub(super) fn render_account(&self, cx: &mut Context<Self>) -> AnyElement {
+        let backup_state = self.state.clone();
         let state = self.state.clone();
         let import_state = self.state.clone();
         v_flex()
@@ -279,12 +279,28 @@ impl SettingsView {
                     .gap(metrics::SPACE_2)
                     .child(label(crate::language::label(strings::DATA), cx))
                     .child(widgets::caption(
-                        crate::language::label(strings::DATA_HINT),
+                        crate::language::tr(
+                            "Save an encrypted backup to a new file. Import lets you review it before making changes.",
+                            "Сохраните зашифрованную копию в новый файл. При импорте можно проверить её до внесения изменений.",
+                        ),
                         cx,
                     ))
                     .child(
                         h_flex()
+                            .flex_wrap()
                             .gap(metrics::SPACE_2)
+                            .child(
+                                ControlButton::new("settings-backup", ControlKind::Neutral)
+                                    .label(crate::language::tr("Back up…", "Создать копию…"))
+                                    .on_click(move |_, window, cx| {
+                                        window.close_dialog(cx);
+                                        crate::data_transfer::open_backup(
+                                            backup_state.clone(),
+                                            window,
+                                            cx,
+                                        );
+                                    }),
+                            )
                             .child(
                                 ControlButton::new("settings-export-data", ControlKind::Neutral)
                                     .label(crate::language::label(strings::EXPORT_DATA))

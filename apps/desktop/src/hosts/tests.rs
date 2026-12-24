@@ -2387,6 +2387,19 @@ fn hosts_are_added_to_workspaces(cx: &mut TestAppContext) {
     assert_eq!(saved[0].name, "Lab");
     assert_eq!(saved[0].tabs.len(), 1);
     let lab = saved[0].record.record_id;
+    use crate::new_tab::workspace_dialog::styles;
+    use shellpp_core::service::last_session::TabStyle;
+    let manual = TabStyle {
+        pinned: true,
+        selected: true,
+        dormant: true,
+        ..Default::default()
+    };
+    styles::write(&core, &saved[0], vec![manual]).unwrap();
+    let before_append = core
+        .device_preference("workspace_layouts")
+        .unwrap()
+        .unwrap();
 
     // The menu offers it; adding the second host appends a tab.
     let menu = ui
@@ -2431,6 +2444,32 @@ fn hosts_are_added_to_workspaces(cx: &mut TestAppContext) {
     cx.run_until_parked();
     let saved = core.workspaces_list(vault).unwrap();
     assert_eq!(saved[0].tabs.len(), 2);
+    assert_eq!(
+        styles::read(&core, &saved[0]),
+        [manual, TabStyle::default()]
+    );
+    // Simulate interruption between the two writes. The old prefix is
+    // still valid, but a reorder must never apply a stale launch policy.
+    core.save_device_preference("workspace_layouts", before_append)
+        .unwrap();
+    assert_eq!(
+        styles::read(&core, &saved[0]),
+        [manual, TabStyle::default()]
+    );
+    let mut reordered = saved[0].clone();
+    reordered.tabs.reverse();
+    assert!(
+        styles::read(&core, &reordered)
+            .iter()
+            .all(|style| style.dormant)
+    );
+    core.save_device_preference("workspace_layouts", json!({"invalid": true}))
+        .unwrap();
+    assert!(
+        styles::read(&core, &saved[0])
+            .iter()
+            .all(|style| style.dormant)
+    );
     drop(core);
     ui.finish(cx);
 }

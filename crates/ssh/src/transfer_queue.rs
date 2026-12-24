@@ -233,20 +233,38 @@ impl TransferQueue {
 
     /// Move to the first waiting slot without interrupting active transfers.
     pub fn prioritize(&mut self, id: TransferId) {
-        let Some(index) = self
-            .transfers
-            .iter()
-            .position(|t| t.id == id && t.state == State::Queued)
-        else {
+        if let Some(first) = self.transfers.iter().find(|t| t.state == State::Queued) {
+            self.move_queued(id, first.id);
+        }
+    }
+
+    /// Move a waiting transfer to another waiting slot. Other states keep
+    /// their positions. A worker may have started during a drag.
+    pub fn move_queued(&mut self, id: TransferId, target: TransferId) {
+        let slot = |key| {
+            self.transfers
+                .iter()
+                .position(|t| t.id == key && t.state == State::Queued)
+        };
+        let (Some(from), Some(to)) = (slot(id), slot(target)) else {
             return;
         };
-        let Some(first) = self.transfers[..index]
-            .iter()
-            .position(|t| t.state == State::Queued)
-        else {
-            return;
+        let mut current = from;
+        let mut step = |next: usize| {
+            if self.transfers[next].state == State::Queued {
+                self.transfers.swap(current, next);
+                current = next;
+            }
         };
-        self.transfers[first..=index].rotate_right(1);
+        if from < to {
+            for next in from + 1..=to {
+                step(next);
+            }
+        } else {
+            for next in (to..from).rev() {
+                step(next);
+            }
+        }
     }
 
     /// The queued transfers that start now, in queue order, marked running.
@@ -480,6 +498,27 @@ mod tests {
         assert_eq!(q.start_next(), [ids[4]]);
         assert_eq!(TransferQueue::new(0, ConflictPolicy::Ask).parallel(), 1);
         assert_eq!(TransferQueue::new(99, ConflictPolicy::Ask).parallel(), 10);
+    }
+
+    #[test]
+    fn reordering_uses_only_waiting_slots_and_rechecks_stale_drops() {
+        let mut q = queue(1);
+        let ids = (0..5)
+            .map(|_| q.add("a", Direction::Download, Some(1)))
+            .collect::<Vec<_>>();
+        assert_eq!(q.start_next(), [ids[0]]);
+        q.pause(ids[2]);
+        let order = |q: &TransferQueue| q.transfers().iter().map(|t| t.id).collect::<Vec<_>>();
+        q.move_queued(ids[1], ids[4]);
+        assert_eq!(order(&q), [ids[0], ids[3], ids[2], ids[4], ids[1]]);
+        q.move_queued(ids[1], ids[3]);
+        q.move_queued(ids[4], ids[2]);
+        q.move_queued(ids[0], ids[4]);
+        assert_eq!(order(&q), ids);
+        q.finish(ids[0]);
+        assert_eq!(q.start_next(), [ids[1]]);
+        q.move_queued(ids[4], ids[1]);
+        assert_eq!(order(&q), ids);
     }
 
     #[test]

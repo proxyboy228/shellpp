@@ -639,16 +639,18 @@ impl HostsScreen {
     fn card_height(&self) -> gpui::Rems {
         if self.comfortable {
             metrics::HEIGHT_HOST_CARD + metrics::rpx(10.)
+        } else if self.compact {
+            metrics::HEIGHT_HOST_CARD - metrics::rpx(12.)
         } else {
             metrics::HEIGHT_HOST_CARD
         }
     }
 
     fn row_height(&self) -> gpui::Rems {
-        if self.compact {
-            metrics::rpx(36.)
-        } else if self.comfortable {
+        if self.comfortable {
             metrics::HEIGHT_ROW + metrics::rpx(8.)
+        } else if self.compact {
+            metrics::rpx(36.)
         } else {
             metrics::HEIGHT_ROW
         }
@@ -1028,6 +1030,7 @@ impl HostsScreen {
 
     fn tile_size(&self) -> gpui::Rems {
         match self.layout {
+            HostsLayout::Tiles if self.compact && !self.comfortable => LIST_TILE_SIZE,
             HostsLayout::Tiles => metrics::HOST_TILE_SIZE,
             HostsLayout::List => LIST_TILE_SIZE,
         }
@@ -1101,7 +1104,7 @@ impl HostsScreen {
                 host_tile,
                 title,
                 host.address.clone(),
-                host.username.clone().unwrap_or_default(),
+                host.primary_username().unwrap_or_default().to_owned(),
                 self.host_last_cell(host, cx),
                 cx,
             ),

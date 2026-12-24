@@ -89,6 +89,7 @@ class TerminalActivity : ComponentActivity(), TerminalView.Modifiers, KeySink {
 
     /** An SFTP session opening for this host (its screen connects it). */
     private var openingSftp by mutableStateOf<Record?>(null)
+    private var monitor by mutableStateOf<MonitorTarget?>(null)
     private var keyboardShown by mutableStateOf(false)
     private var modifiersVersion by mutableIntStateOf(0)
     private val shiftKey = StickyModifier()
@@ -122,7 +123,10 @@ class TerminalActivity : ComponentActivity(), TerminalView.Modifiers, KeySink {
     private var testAcceptHostKey = false
 
     /** Where a terminal session goes: a saved host or a quick connect. */
-    data class Target(val vaultId: String?, val recordId: String?, val address: String, val port: Int, val username: String, val title: String)
+    data class Target(
+        val vaultId: String?, val recordId: String?, val address: String, val port: Int,
+        val username: String, val title: String, val reviewed: String = "",
+    )
 
     /** The session shown (0 while one opens). */
     val session: Long get() = active
@@ -244,9 +248,19 @@ class TerminalActivity : ComponentActivity(), TerminalView.Modifiers, KeySink {
             return
         }
         val many = intent.getStringArrayListExtra(EXTRA_RECORD_IDS)
-        if (many != null && vaultId != null) {
+        val ticket = intent.getStringExtra(EXTRA_WORKSPACE)
+        if (ticket != null) {
+            val hosts = app.workspaceHandoff.take(ticket) ?: return finish()
+            if (!app.lock.value.unlocked || hosts.isEmpty()) return finish()
+            for (host in hosts) {
+                val reviewed = host.json.getJSONObject("review").toString()
+                queue.addLast(Target(host.vaultId, host.id, "", 22, "", host.title, reviewed))
+            }
+        } else if (many != null && vaultId != null) {
             val titles = intent.getStringArrayListExtra(EXTRA_TITLES) ?: arrayListOf()
-            many.forEachIndexed { index, id -> queue.addLast(Target(vaultId, id, "", 22, "", titles.getOrElse(index) { "" })) }
+            many.forEachIndexed { index, id ->
+                queue.addLast(Target(vaultId, id, "", 22, "", titles.getOrElse(index) { "" }))
+            }
         } else {
             val address = intent.getStringExtra(EXTRA_ADDRESS) ?: return finish()
             val username = intent.getStringExtra(EXTRA_USERNAME) ?: ""
@@ -282,7 +296,7 @@ class TerminalActivity : ComponentActivity(), TerminalView.Modifiers, KeySink {
 
     /** Opens the next queued terminal session once the screen has a size. */
     private fun openNext() {
-        if (!permissionsSettled || opening != null) return
+        if (!permissionsSettled || opening != null || isDestroyed || isFinishing) return
         val target = queue.removeFirstOrNull() ?: return
         val view = TerminalView(this, this)
         opening = view
@@ -302,13 +316,16 @@ class TerminalActivity : ComponentActivity(), TerminalView.Modifiers, KeySink {
         worker.execute {
             val id = try {
                 if (target.vaultId != null && target.recordId != null) {
-                    Native.openHost(target.vaultId, target.recordId, cols, rows, isDark)
+                    Native.openHost(target.vaultId, target.recordId, cols, rows, isDark, target.reviewed)
                 } else {
                     Native.open(target.address, target.port, target.username, cols, rows, isDark)
                 }
             } catch (error: RuntimeException) {
                 runOnUiThread {
-                    Toast.makeText(this, error.message ?: getString(R.string.connecting), Toast.LENGTH_LONG).show()
+                    val reason = if (target.reviewed.isNotEmpty() && error.message?.endsWith("workspace_changed") == true) {
+                        getString(R.string.workspace_changed, target.title)
+                    } else error.message ?: getString(R.string.connecting)
+                    Toast.makeText(this, reason, Toast.LENGTH_LONG).show()
                     if (opening == view) opening = null
                     view.release()
                     afterOpen()
@@ -369,6 +386,7 @@ class TerminalActivity : ComponentActivity(), TerminalView.Modifiers, KeySink {
     }
 
     private fun showView(view: View) {
+        monitor = null
         if (content.getChildAt(0) == view) return
         (content.getChildAt(0) as? TerminalView)?.scrollback?.onChange = null
         content.removeAllViews()
@@ -587,6 +605,9 @@ class TerminalActivity : ComponentActivity(), TerminalView.Modifiers, KeySink {
             modifiersVersion += 1
         }
         val onTerminal = openingSftp == null && active !in app.sftpSessions
+        val lock by app.lock.collectAsState()
+        val target = MonitorTarget.forSession(active, sessionViews[active], onTerminal, lock.unlocked)
+        LaunchedEffect(target) { if (monitor != target) monitor = null }
         val theme = TerminalPrefs.theme(this, isDark)
         val shown = TerminalView.colors[active]
         val colors = if (onTerminal) {
@@ -607,6 +628,7 @@ class TerminalActivity : ComponentActivity(), TerminalView.Modifiers, KeySink {
                     onSftp = { sftpAgain() },
                     onKeyboard = { terminal.toggleKeyboard() },
                     onSearch = { searching = active },
+                    onMonitor = if (target == null) null else ({ monitor = target }),
                     recoveryLabel = label, onRecovery = details,
                 )
             }
@@ -630,6 +652,12 @@ class TerminalActivity : ComponentActivity(), TerminalView.Modifiers, KeySink {
                     }
                 }
             }
+        }
+        if (target != null && target == monitor) {
+            LinuxMonitor(target, sessionViews.getValue(active).optString("title"), current = {
+                monitor == target && lifecycle.currentState == androidx.lifecycle.Lifecycle.State.RESUMED &&
+                    target == MonitorTarget.forSession(active, app.sessionViews.value[active], onTerminal, app.lock.value.unlocked)
+            }, onClose = { monitor = null })
         }
         confirmingPassword?.let { session ->
             // Another session came to the front: the confirmation goes, it
@@ -899,7 +927,11 @@ class TerminalActivity : ComponentActivity(), TerminalView.Modifiers, KeySink {
 
     /** Locked while shown (auto-lock, Lock): the terminal goes and the unlock screen comes (UI spec 5). */
     private val onLock: (LockStatus) -> Unit = { status ->
-        if (!status.unlocked && !isFinishing) leaveForUnlock()
+        if (!status.unlocked) {
+            monitor = null
+            queue.clear()
+            if (!isFinishing) leaveForUnlock()
+        }
     }
 
     private fun leaveForUnlock() {
@@ -925,6 +957,11 @@ class TerminalActivity : ComponentActivity(), TerminalView.Modifiers, KeySink {
         } else {
             window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         }
+    }
+
+    override fun onPause() {
+        monitor = null
+        super.onPause()
     }
 
     override fun onStop() {
@@ -953,6 +990,10 @@ class TerminalActivity : ComponentActivity(), TerminalView.Modifiers, KeySink {
             }
         }
         if (event.action == KeyEvent.ACTION_DOWN && active in views) {
+            if (event.keyCode == KeyEvent.KEYCODE_M && event.isShiftPressed && event.isCtrlPressed && !event.isAltPressed) {
+                monitor = MonitorTarget.forSession(active, app.sessionViews.value[active], true, app.lock.value.unlocked)
+                return true
+            }
             if (event.keyCode == KeyEvent.KEYCODE_F && event.isShiftPressed && event.isCtrlPressed) {
                 searching = active
                 return true
@@ -989,6 +1030,7 @@ class TerminalActivity : ComponentActivity(), TerminalView.Modifiers, KeySink {
         const val EXTRA_VAULT_ID = "vaultId"
         const val EXTRA_RECORD_ID = "recordId"
         const val EXTRA_RECORD_IDS = "recordIds"
+        const val EXTRA_WORKSPACE = "workspaceTicket"
         const val EXTRA_TITLES = "titles"
         const val EXTRA_TITLE = "title"
         const val EXTRA_SESSION = "session"

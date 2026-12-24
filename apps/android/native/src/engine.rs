@@ -148,6 +148,8 @@ impl PasswordAnswer {
 struct Live {
     session: SessionHandle,
     terminal: TerminalHandle,
+    /// One in-memory baseline for CPU and network deltas of this login.
+    monitor: Option<(u64, shellpp_sessions::LinuxSnapshot)>,
     /// The terminal's own sender, for [`Engine::wake`].
     wake: async_channel::Sender<()>,
     woken: async_channel::Receiver<()>,
@@ -353,6 +355,19 @@ impl Engine {
         rows: u16,
         dark: bool,
     ) -> Result<u64, EngineError> {
+        self.open_shell(target, cols, rows, dark, None)
+    }
+
+    /// A workspace connection carries the destination selected on screen.
+    /// Reject changes even while an Android permission prompt was open.
+    pub fn open_shell(
+        &self,
+        target: SessionTarget,
+        cols: u16,
+        rows: u16,
+        dark: bool,
+        reviewed: Option<Value>,
+    ) -> Result<u64, EngineError> {
         let (wake, woken) = async_channel::bounded(1);
         let terminal = TerminalHandle::spawn(
             ModelOptions {
@@ -365,14 +380,22 @@ impl Engine {
         );
         // An unlock just now may not have reached the follower thread yet.
         self.sync_lock_state();
-        let opened = self
-            .manager
-            .open(
-                OpenRequest::Ssh(target),
-                (cols, rows),
-                Arc::new(PhoneTerminal(terminal.clone())),
-            )
-            .map_err(|e| error(e.message()))?;
+        let phone = Arc::new(PhoneTerminal(terminal.clone()));
+        let opened = if let Some(expected) = reviewed {
+            self.manager
+                .open_ssh_without_scripts(target, (cols, rows), phone, move |config| {
+                    crate::dispatch::workspace_destination(config) == expected
+                })
+                .map_err(|e| match e {
+                    shellpp_sessions::SessionError::InvalidTarget
+                    | shellpp_sessions::SessionError::HostMissing => error("workspace_changed"),
+                    _ => error(e.message()),
+                })?
+        } else {
+            self.manager
+                .open(OpenRequest::Ssh(target), (cols, rows), phone)
+                .map_err(|e| error(e.message()))?
+        };
         let id = self.next.fetch_add(1, Ordering::Relaxed);
         if self.forward(id, opened.events).is_err() {
             opened.handle.close();
@@ -383,6 +406,7 @@ impl Engine {
             Live {
                 session: opened.handle,
                 terminal,
+                monitor: None,
                 wake,
                 woken,
             },
@@ -414,6 +438,44 @@ impl Engine {
                     }
                 });
             })
+    }
+
+    /// A single foreground request, called from Kotlin's IO dispatcher.
+    /// Never hold the session map while waiting for the SSH channel.
+    pub fn linux_snapshot(&self, id: u64, login: u64, first: bool) -> Option<Value> {
+        let session = self.with(id, |live| live.session.clone()).ok()?;
+        let generation = session.successful_reconnections();
+        let current = || {
+            let view = session.view();
+            view.state == SessionState::Connected && view.login == login && self.core.is_unlocked()
+        };
+        if !current() {
+            return None;
+        }
+        let request = session.linux_snapshot_for(generation)?;
+        let sample = futures::executor::block_on(request).ok()??;
+        if !current() {
+            return None;
+        }
+        let previous = self
+            .sessions()
+            .get_mut(&id)?
+            .monitor
+            .replace((login, sample))
+            .filter(|(old, _)| !first && *old == login);
+        let cpu = previous.and_then(|(_, old)| sample.cpu_percent_since(&old));
+        let network = previous.and_then(|(_, old)| sample.network_bytes_per_second_since(&old));
+        Some(json!({
+            "uptime": sample.uptime_seconds,
+            "load": sample.load,
+            "cpu": cpu,
+            "network": network,
+            "memory": [sample.memory_total_kib - sample.memory_available_kib, sample.memory_total_kib],
+            "swap": [sample.swap_total_kib - sample.swap_free_kib, sample.swap_total_kib],
+            "root": [sample.root_used_kib, sample.root_total_kib],
+            "rtt": session.keepalive_rtt().map(|delay| delay.as_secs_f64() * 1000.0),
+            "reconnects": generation,
+        }))
     }
 
     /// The session layer's lock state from the core's, as the follower sets it.
@@ -830,6 +892,7 @@ pub fn view_json(id: u64, view: &SessionView) -> Value {
     json!({
         "kind": "session",
         "id": id,
+        "login": view.login,
         "state": state_name(view.state),
         "title": view.title,
         "prompt": prompt,

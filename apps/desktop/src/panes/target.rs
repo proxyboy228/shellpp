@@ -28,14 +28,23 @@ use crate::state::AppState;
 #[serde(try_from = "WireSession", into = "WireSession")]
 pub enum PaneTarget {
     /// A saved host.
-    Host { vault_id: Uuid, record_id: Uuid },
+    Host {
+        vault_id: Uuid,
+        record_id: Uuid,
+    },
     /// A quick connect without a saved host (UI 2.1).
     Quick(QuickTarget),
     /// A local terminal; `None` = the default shell (`terminal.local_shell`
     /// or the detected default, UI 12.4).
-    Local { shell_id: Option<String> },
+    Local {
+        shell_id: Option<String>,
+    },
+    LocalIn(crate::sessions::LocalDirectory),
     /// Telnet to a saved host's Telnet block (D87).
-    Telnet { vault_id: Uuid, record_id: Uuid },
+    Telnet {
+        vault_id: Uuid,
+        record_id: Uuid,
+    },
     /// A serial port with its settings (D88).
     Serial(SerialConfig),
 }
@@ -60,6 +69,7 @@ impl PaneTarget {
                 host: address.clone(),
                 port: *port,
             }),
+            OpenRequest::LocalIn(_) => PaneTarget::Local { shell_id: None },
             OpenRequest::Local { shell_id } => PaneTarget::Local {
                 shell_id: shell_id.clone(),
             },
@@ -134,7 +144,10 @@ impl PaneTarget {
             PaneTarget::Host { record_id, .. } | PaneTarget::Telnet { record_id, .. } => {
                 Some(*record_id)
             }
-            PaneTarget::Quick(_) | PaneTarget::Local { .. } | PaneTarget::Serial(_) => None,
+            PaneTarget::Quick(_)
+            | PaneTarget::Local { .. }
+            | PaneTarget::LocalIn(_)
+            | PaneTarget::Serial(_) => None,
         }
     }
 
@@ -143,7 +156,7 @@ impl PaneTarget {
     }
 
     pub fn is_local(&self) -> bool {
-        matches!(self, PaneTarget::Local { .. })
+        matches!(self, PaneTarget::Local { .. } | PaneTarget::LocalIn(_))
     }
 
     /// The request that opens a session to this target.
@@ -161,6 +174,7 @@ impl PaneTarget {
                 port: quick.port,
                 username: quick.username.clone(),
             }),
+            PaneTarget::LocalIn(dir) => OpenRequest::LocalIn(dir.clone()),
             PaneTarget::Local { shell_id } => OpenRequest::Local {
                 shell_id: shell_id.clone(),
             },
@@ -198,7 +212,7 @@ impl PaneTarget {
                 display_address(quick.username.as_deref(), &quick.host, quick.port),
                 initial_icon(None, false),
             ),
-            PaneTarget::Local { .. } => TabInfo::local(
+            PaneTarget::Local { .. } | PaneTarget::LocalIn(_) => TabInfo::local(
                 SessionKind::Local.default_title(),
                 SessionKind::Local.default_icon(),
             ),
@@ -228,7 +242,7 @@ impl std::fmt::Display for PaneTarget {
         f.write_str(match self {
             PaneTarget::Host { .. } => "host",
             PaneTarget::Quick(_) => "quick connect",
-            PaneTarget::Local { .. } => "local terminal",
+            PaneTarget::Local { .. } | PaneTarget::LocalIn(_) => "local terminal",
             PaneTarget::Telnet { .. } => "telnet",
             PaneTarget::Serial(_) => "serial",
         })
@@ -281,6 +295,7 @@ impl From<PaneTarget> for WireSession {
                 username: quick.username,
                 ..Default::default()
             },
+            PaneTarget::LocalIn(_) => PaneTarget::Local { shell_id: None }.into(),
             PaneTarget::Local { shell_id } => WireSession {
                 kind: "local".into(),
                 shell: shell_id,
@@ -347,6 +362,14 @@ mod tests {
     use serde_json::json;
 
     use super::*;
+
+    #[test]
+    fn local_directory_is_ephemeral_and_redacted() {
+        let target = PaneTarget::LocalIn(crate::sessions::LocalDirectory("private-folder".into()));
+        let wire = serde_json::to_value(&target).unwrap();
+        assert_eq!(wire, json!({"kind":"local"}));
+        assert!(!format!("{target:?} {:?}", target.open_request()).contains("private-folder"));
+    }
 
     #[test]
     fn targets_round_trip_on_disk() {

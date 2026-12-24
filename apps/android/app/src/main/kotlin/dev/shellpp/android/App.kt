@@ -55,6 +55,7 @@ class App : Application() {
     /** The last view of each open session (title, state), for the Sessions screen. */
     val sessionViews = MutableStateFlow<Map<Long, JSONObject>>(emptyMap())
     internal val recovery = SessionRecovery()
+    internal val workspaceHandoff = WorkspaceHandoff()
 
     /** The session shown last in the terminal screen (its host's mark is on the Connections tab). */
     val activeSessionId = MutableStateFlow<Long?>(null)
@@ -210,6 +211,7 @@ class App : Application() {
             lockFlow.value = status
             previous
         }
+        if (!status.unlocked) workspaceHandoff.clear()
         if (!was.unlocked && status.unlocked) syncSoon()
         // The first run ended (a new vault, or Restore from sync, whose
         // wizard is gone by then): the phone's own defaults (UI spec 5).

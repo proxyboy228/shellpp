@@ -1462,8 +1462,10 @@ impl HostsScreen {
             return;
         }
         if let Some(view) = existing {
+            let mut styles = workspace_dialog::styles::read(&core, &view);
             let mut all = view.tabs.clone();
             all.extend(tabs);
+            styles.resize(all.len(), Default::default());
             let message = match core.workspace_edit(
                 &view,
                 Map::from_iter([
@@ -1471,7 +1473,17 @@ impl HostsScreen {
                     ("tabs".to_owned(), json!(all)),
                 ]),
             ) {
-                Ok(view) => strings::added_to_workspace(&view.name),
+                Ok(view) => {
+                    if workspace_dialog::styles::write(&core, &view, styles).is_ok() {
+                        strings::added_to_workspace(&view.name)
+                    } else {
+                        tr(
+                            "Hosts added. Could not update local tab settings.",
+                            "Хосты добавлены. Не удалось обновить локальные настройки вкладок.",
+                        )
+                        .to_owned()
+                    }
+                }
                 Err(error) => {
                     tracing::info!(code = error.code(), "workspace not saved");
                     crate::language::label(strings::FAILED).to_owned()

@@ -19,7 +19,7 @@ use super::listing::{Entry, Kind};
 #[cfg(windows)]
 const HIDDEN_OR_SYSTEM: u32 = 0x2 | 0x4;
 
-fn hidden(name: &str, meta: &std::fs::Metadata) -> bool {
+pub(super) fn hidden(name: &str, meta: &std::fs::Metadata) -> bool {
     #[cfg(windows)]
     {
         use std::os::windows::fs::MetadataExt as _;

@@ -34,7 +34,18 @@ fn random_bytes(len: usize) -> Vec<u8> {
 }
 
 fn sha256_file(path: &Path) -> Vec<u8> {
-    Sha256::digest(std::fs::read(path).expect("read")).to_vec()
+    use std::io::Read as _;
+    let mut source = std::fs::File::open(path).expect("open fixture");
+    let mut digest = Sha256::new();
+    let mut block = vec![0u8; 1024 * 1024];
+    loop {
+        let n = source.read(&mut block).expect("read fixture");
+        if n == 0 {
+            break;
+        }
+        digest.update(&block[..n]);
+    }
+    digest.finalize().to_vec()
 }
 
 async fn key_connection(server: &OpenSshServer) -> Connection {
@@ -177,6 +188,21 @@ async fn names_and_many_small_files(sftp: &Sftp, dir: &str, local: &Path) {
     let files = sftp.list(&tree).await.unwrap();
     assert_eq!(files.len(), SMALL_FILES);
     assert!(files.iter().all(|entry| entry.kind == EntryKind::File));
+    let mut reader = sftp.directory_reader().await.expect("open search channel");
+    for limit in [1, SMALL_FILES] {
+        let mut count = 0;
+        reader
+            .visit(&tree, |entry| {
+                assert_eq!(entry.kind, EntryKind::File);
+                count += 1;
+                count < limit
+            })
+            .await
+            .expect("walk stops at the requested limit");
+        assert_eq!(count, limit);
+    }
+    drop(reader);
+    assert_eq!(sftp.list(&tree).await.unwrap().len(), SMALL_FILES);
 }
 
 async fn permissions_rename_and_errors(sftp: &Sftp, dir: &str) {
@@ -265,6 +291,13 @@ async fn a_recursive_delete_leaves_link_targets_alone(
         .expect("exec");
     assert_eq!(output.exit_status, Some(0));
     let listed = sftp.list(&doomed).await.unwrap();
+    let mut reader = sftp.directory_reader().await.unwrap();
+    assert_eq!(
+        reader
+            .visit(&format!("{doomed}/link/"), |_| panic!("followed a link"))
+            .await,
+        Err(SftpError::NotAFile)
+    );
     let link = listed.iter().find(|entry| entry.name == "link").unwrap();
     assert_eq!(
         link.kind,
@@ -491,6 +524,19 @@ async fn queued_publication(sftp: &Sftp, dir: &str, local: &Path) {
     let preview = sftp.read_document(&remote).await.unwrap();
     assert!(preview.truncated() && !preview.writable());
     assert_eq!(preview.bytes().len(), 64 * 1024);
+    let last = preview.page_count() - 1;
+    for page in [1, last] {
+        let start = page as usize * 65536;
+        assert_eq!(
+            sftp.preview_page(&remote, &preview, page).await.unwrap(),
+            payload[start - 4..payload.len().min(start + 65536)]
+        );
+    }
+    assert!(
+        sftp.preview_page(&remote, &preview, u64::MAX)
+            .await
+            .is_err()
+    );
     let download = options.child();
     let mut damaged = payload[..100_000].to_vec();
     damaged[0] ^= 1;
@@ -623,6 +669,21 @@ async fn in_memory_edits(sftp: &Sftp, dir: &str) {
         .await
         .unwrap();
     assert!(sftp.create_empty(&path).await.is_err());
+    let duplicate = shellpp_ssh::sftp::join(dir, "private duplicate.ini");
+    let options =
+        shellpp_ssh::sftp::options::CopyOptions::queued(std::sync::Arc::default()).duplicate_file();
+    shellpp_ssh::transfer::copy_between_with(sftp, &path, sftp, &duplicate, &options, &mut |_| {})
+        .await
+        .unwrap();
+    assert_eq!(
+        sftp.stat(&duplicate).await.unwrap().permissions,
+        Some(0o600)
+    );
+    assert_eq!(
+        sftp.read_document(&duplicate).await.unwrap().bytes(),
+        first.bytes()
+    );
+    sftp.remove_file(&duplicate).await.unwrap();
     let (second, backup) = sftp
         .save_document_with_backup(&path, &first, b"a=2\r\n", true)
         .await
@@ -1018,7 +1079,7 @@ async fn sftp_scale() {
 /// Force a fresh client and a fresh CopyOptions at every cut. This exercises
 /// the transport and persisted identifiers independently of the desktop UI.
 #[tokio::test(flavor = "multi_thread", worker_threads = 3)]
-#[ignore = "isolated OpenSSH, disconnects every session, requires 3 GiB scratch"]
+#[ignore = "isolated OpenSSH, disconnects fixture sessions, needs 3x SHELLPP_SFTP_GIB free GiB"]
 #[allow(clippy::print_stderr)]
 async fn resume_gib_at_three_checkpoints() {
     use shellpp_ssh::sftp::options::CopyOptions;
@@ -1040,7 +1101,14 @@ async fn resume_gib_at_three_checkpoints() {
     let target = local.path().join("output.bin");
     let mut file = std::fs::File::create(&source).unwrap();
     let mut block = random_bytes(1024 * 1024);
-    for index in 0u64..1024 {
+    let gib = match std::env::var("SHELLPP_SFTP_GIB").as_deref() {
+        Err(std::env::VarError::NotPresent) | Ok("1") => 1u64,
+        Ok("5") => 5,
+        Ok("10") => 10,
+        _ => panic!("SHELLPP_SFTP_GIB must be 1, 5 or 10"),
+    };
+    eprintln!("isolated SFTP resume fixture {gib} GiB");
+    for index in 0u64..1024 * gib {
         block[..8].copy_from_slice(&index.to_le_bytes());
         file.write_all(&block).unwrap();
     }
@@ -1056,7 +1124,7 @@ async fn resume_gib_at_three_checkpoints() {
             let channel = client.open_sftp().await.unwrap();
             assert_eq!(channel.server_fingerprint().as_ref(), Some(&expected_key));
             let options = CopyOptions::recover(Arc::default(), id).source_identity(identity);
-            let stop = (1u64 << 30) * percent / 100;
+            let stop = (gib << 30) * percent / 100;
             let (tx, rx) = tokio::sync::oneshot::channel::<()>();
             let done = Arc::new(AtomicBool::new(false));
             let signal = done.clone();

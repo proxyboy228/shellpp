@@ -24,6 +24,7 @@ pub struct CopyOptions {
     nonce: Option<u128>,
     tree_nonce: Option<u128>,
     replace: bool,
+    duplicate: bool,
     resume_tree: bool,
     pub(super) identity: Option<[u8; 32]>,
     expected: Option<(u64, Option<u64>)>,
@@ -40,6 +41,7 @@ impl CopyOptions {
             nonce: Some(rand::random()),
             tree_nonce: None,
             replace: false,
+            duplicate: false,
             expected: None,
             resume_tree: false,
             identity: None,
@@ -56,6 +58,7 @@ impl CopyOptions {
             nonce: None,
             tree_nonce: None,
             replace: true,
+            duplicate: false,
             expected: None,
             resume_tree: false,
             identity: None,
@@ -138,7 +141,7 @@ impl CopyOptions {
     }
 
     pub fn replace(mut self, allowed: bool) -> Self {
-        self.replace = allowed;
+        self.replace = allowed && !self.duplicate;
         self
     }
     /// Guard a user-confirmed replacement against a second writer.
@@ -161,6 +164,15 @@ impl CopyOptions {
             return Err(SftpError::Changed);
         }
         Ok(())
+    }
+    /// A user-requested duplicate of one regular file, never a tree.
+    pub fn duplicate_file(mut self) -> Self {
+        self.duplicate = true;
+        self.replace = false;
+        self
+    }
+    pub fn is_duplicate(&self) -> bool {
+        self.duplicate
     }
     pub fn may_replace(&self) -> bool {
         self.replace

@@ -64,7 +64,8 @@ pub(crate) struct Picker {
     prefix: &'static str,
     state: Entity<AppState>,
     search: Entity<InputState>,
-    commands: Option<Vec<Row>>,
+    commands: Vec<Row>,
+    commands_only: bool,
     query: String,
     tabs: Vec<OpenTab>,
     /// The saved workspaces the search finds (UI 4.5).
@@ -156,7 +157,8 @@ impl Picker {
             prefix,
             state,
             search,
-            commands: None,
+            commands: Vec::new(),
+            commands_only: false,
             query: String::new(),
             tabs: Vec::new(),
             workspaces: Vec::new(),
@@ -274,13 +276,26 @@ impl Picker {
         }
     }
 
+    pub(super) fn commands(&mut self, rows: Vec<Row>, commands_only: bool, cx: &App) {
+        self.commands = rows;
+        self.commands_only = commands_only;
+        self.rebuild(true, cx);
+    }
+
+    fn command_query(&self) -> Option<&str> {
+        let query = self.query.trim();
+        if self.kind != PickerKind::Overlay {
+            return None;
+        }
+        query
+            .strip_prefix('>')
+            .map(str::trim_start)
+            .or(self.commands_only.then_some(query))
+    }
+
     /// Rebuilds the list from the sources. `reset` (a new search text)
     /// selects the first row and scrolls to the top; otherwise a row the
     /// user selected stays selected while it is still listed.
-    pub(super) fn commands(&mut self, rows: Vec<Row>, cx: &App) {
-        self.commands = Some(rows);
-        self.rebuild(true, cx);
-    }
     fn rebuild(&mut self, reset: bool, cx: &App) {
         let state = self.state.read(cx);
         let unlocked = state.is_unlocked();
@@ -303,30 +318,43 @@ impl Picker {
             .moved
             .then(|| self.selected_row().map(|row| row.key.clone()))
             .flatten();
-        self.items = if let Some(commands) = &self.commands {
-            let query = self.query.trim().to_lowercase();
-            commands
+        let commands = self.command_query();
+        let mut items = if commands.is_some() {
+            Vec::new()
+        } else {
+            model::items(self.kind, &self.query, &sources)
+        };
+        // Keep tab, workspace, host and explicit address precedence. Only
+        // the command palette and a leading > use fuzzy matching.
+        if unlocked && !self.commands.is_empty() && (commands.is_some() || self.is_searching()) {
+            let query = commands.unwrap_or(self.query.trim()).to_lowercase();
+            let mut results = self
+                .commands
                 .iter()
                 .filter(|row| {
                     let title = crate::settings::TARGETS
                         .iter()
                         .find(|t| t.0 == row.key.as_ref())
                         .map_or_else(
-                            || row.title.to_string(),
-                            |&(_, _, en, ru)| format!("{en} {ru}"),
+                            || row.title.to_lowercase(),
+                            |&(_, _, en, ru)| format!("{en} {ru}").to_lowercase(),
                         );
-                    let mut title = title.to_lowercase().chars().collect::<Vec<_>>().into_iter();
+                    if commands.is_none() {
+                        return title.contains(&query);
+                    }
+                    let mut title = title.chars();
                     query
                         .chars()
                         .filter(|c| !c.is_whitespace())
                         .all(|ch| title.any(|c| c == ch))
                 })
-                .cloned()
-                .map(Item::Row)
-                .collect()
-        } else {
-            model::items(self.kind, &self.query, &sources)
-        };
+                .peekable();
+            if commands.is_none() && results.peek().is_some() {
+                items.push(Item::Heading(crate::language::tr("Commands", "Команды")));
+            }
+            items.extend(results.cloned().map(Item::Row));
+        }
+        self.items = items;
         self.sizes = Rc::new(
             self.items
                 .iter()
@@ -462,11 +490,13 @@ impl Picker {
         let theme = cx.theme();
         if self.items.is_empty() {
             let text = match (self.is_searching(), self.kind) {
+                _ if self.command_query().is_some() => {
+                    crate::language::label("No matching commands")
+                }
+                (true, PickerKind::Overlay) => crate::language::tr("No matches", "Совпадений нет"),
                 (false, _) => crate::language::label(strings::NO_RECENT),
                 (true, PickerKind::Compact) => crate::language::label(strings::PANE_NO_MATCHES),
-                (true, PickerKind::Page | PickerKind::Overlay) => {
-                    crate::language::label(strings::NO_MATCHES)
-                }
+                (true, PickerKind::Page) => crate::language::label(strings::NO_MATCHES),
             };
             return div()
                 .id(SharedString::from(format!("{}-empty", self.prefix)))

@@ -14,7 +14,7 @@ pub(crate) enum Action {
     Save,
     Settings,
     Info,
-    LinuxSnapshot,
+    LinuxMonitor,
     Notifications,
     RightClick,
 }
@@ -26,6 +26,7 @@ pub(crate) struct Availability {
     pub split: bool,
     pub sftp: bool,
     pub snapshot: bool,
+    pub monitoring: bool,
 }
 #[derive(Default, Clone, Copy, Serialize, Deserialize)]
 #[serde(default)]
@@ -140,8 +141,11 @@ pub(super) fn menu(
             status.active,
         ),
         (
-            LinuxSnapshot,
-            tr("Read Linux metrics", "Получить показатели Linux"),
+            LinuxMonitor,
+            tr(
+                "Linux monitor  ·  Ctrl+Shift+M",
+                "Мониторинг Linux  ·  Ctrl+Shift+M",
+            ),
             status.snapshot,
         ),
         (
@@ -165,6 +169,7 @@ pub(super) fn menu(
         }
         let owner = owner.clone();
         let checked = match action {
+            LinuxMonitor => status.monitoring,
             Notifications => settings.notifications,
             RightClick => settings.menu,
             _ => false,

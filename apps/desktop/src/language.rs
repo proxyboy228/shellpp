@@ -2065,6 +2065,14 @@ fn russian(en: &str) -> &str {
         "Open a session to a saved host to see its command history." => {
             "Подключитесь к сохранённому хосту, чтобы увидеть его историю команд."
         }
+        "Jump to end" => "Перейти в конец",
+        "Loading command history…" => "Загрузка истории команд…",
+        "No commands match the current filters." => "Нет команд, подходящих под выбранные фильтры.",
+        "Values are inserted as typed. Check spaces, quotes, and shell operators before running." => {
+            "Значения вставляются как есть. Перед запуском проверьте пробелы, кавычки и операторы оболочки."
+        }
+        "Command preview" => "Предпросмотр команды",
+        "The command has an unresolved variable." => "В команде осталась переменная без значения.",
         "Command history is kept for saved hosts only. Save this host to keep the commands you run." => {
             "История команд ведётся только для сохранённых хостов. Сохраните хост, чтобы запоминать команды."
         }

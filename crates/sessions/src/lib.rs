@@ -83,9 +83,9 @@ pub use local::{LocalBackend, PtyBackend};
 pub use serial::{PortBackend, SerialBackend};
 pub use transport::{BoxFuture, Connector, SshConnector};
 pub use types::{
-    ConnectStep, HostKeyChoice, HostKeyInfo, OpenRequest, PromptKind, PromptReply, ReconnectView,
-    SaveOption, SessionError, SessionEvent, SessionId, SessionKind, SessionPrompt, SessionState,
-    SessionTarget, SessionView, StartupAsk, WriteError,
+    ConnectStep, HostKeyChoice, HostKeyInfo, LocalDirectory, OpenRequest, PromptKind, PromptReply,
+    ReconnectView, SaveOption, SessionError, SessionEvent, SessionId, SessionKind, SessionPrompt,
+    SessionState, SessionTarget, SessionView, StartupAsk, WriteError,
 };
 
 use charset::InputEncoder;
@@ -144,9 +144,9 @@ impl SessionTerminal for NoTerminal {
 }
 
 /// The `kind` of the "session opened" log line.
-fn view_kind(purpose: ssh::Purpose) -> &'static str {
+fn view_kind(purpose: &ssh::Purpose) -> &'static str {
     match purpose {
-        ssh::Purpose::Shell => "ssh",
+        ssh::Purpose::ReviewedShell(_) | ssh::Purpose::ShellWithoutScripts(_) => "ssh",
         ssh::Purpose::Sftp => "sftp",
     }
 }
@@ -739,6 +739,16 @@ impl SessionHandle {
         self.session.lock().sftp.clone()
     }
 
+    /// Only the connection whose listing the user is looking at.
+    pub fn sftp_for(&self, login: u64) -> Option<Arc<shellpp_ssh::Sftp>> {
+        let state = self.session.lock();
+        if state.view.login == login && state.view.state == SessionState::Connected {
+            state.sftp.clone()
+        } else {
+            None
+        }
+    }
+
     /// Runs `work` on the session layer's runtime (the requests of an SFTP
     /// channel); the result arrives through the returned handle.
     pub fn spawn<F>(&self, work: F) -> tokio::task::JoinHandle<F::Output>
@@ -1083,6 +1093,14 @@ impl SessionManager {
         self.shared.forwarding.status(rule)
     }
 
+    /// Samples a running rule, skipping updates while its host is busy.
+    pub fn forward_traffic(
+        &self,
+        rule: uuid::Uuid,
+    ) -> Option<shellpp_ssh::forward::ForwardTraffic> {
+        self.shared.forwarding.traffic(rule)
+    }
+
     /// Runs `script` (its variables filled in) on the saved hosts `hosts`
     /// through exec channels, at most 8 at a time, each with `timeout`
     /// (UI 9.4, more than 4 targets; the table and the confirmation are the
@@ -1171,18 +1189,41 @@ impl SessionManager {
         size: (u16, u16),
         terminal: Arc<dyn SessionTerminal>,
     ) -> Result<Opened, SessionError> {
+        self.open_checked(request, size, terminal, |_| true)
+    }
+
+    /// Validate the SSH or Telnet configuration, including SSH retries,
+    /// after resolving it and before passing that same value to the task.
+    /// Local and serial sessions have no remote configuration to validate.
+    pub fn open_checked(
+        &self,
+        request: OpenRequest,
+        size: (u16, u16),
+        terminal: Arc<dyn SessionTerminal>,
+        accept: impl Fn(&shellpp_core::service::host_api::SessionConfig) -> bool + Send + Sync + 'static,
+    ) -> Result<Opened, SessionError> {
         if self.shared.shut_down.load(Ordering::SeqCst) || !self.shared.is_unlocked() {
             return Err(SessionError::Locked);
         }
         let size = (clamp_size(size.0), clamp_size(size.1));
         match request {
-            OpenRequest::Ssh(target) => self.open_ssh(target, size, terminal, ssh::Purpose::Shell),
+            OpenRequest::Ssh(target) => self.open_ssh(
+                target,
+                size,
+                terminal,
+                ssh::Purpose::ReviewedShell(Arc::new(accept)),
+            ),
             OpenRequest::Telnet {
                 vault_id,
                 record_id,
-            } => self.open_telnet(vault_id, record_id, size, terminal),
+            } => self.open_telnet(vault_id, record_id, size, terminal, &accept),
             OpenRequest::Serial(config) => Ok(self.open_serial(config, size, terminal)),
-            OpenRequest::Local { shell_id } => {
+            OpenRequest::Local { .. } | OpenRequest::LocalIn(_) => {
+                let (shell_id, cwd) = match request {
+                    OpenRequest::Local { shell_id } => (shell_id, None),
+                    OpenRequest::LocalIn(dir) => (None, Some(dir.0)),
+                    _ => unreachable!(),
+                };
                 let settings = SessionSettings::read(&*self.shared.core);
                 let view = SessionView {
                     id: self.next_id(),
@@ -1218,10 +1259,33 @@ impl SessionManager {
                     session,
                     ctrl,
                     shell_id,
+                    cwd,
                 )));
                 Ok(opened)
             }
         }
+    }
+
+    /// An SSH shell without startup snippets or OS detection scripts.
+    /// The restriction and the caller's destination check apply on every
+    /// reconnect. The check runs on the resolved configuration before use.
+    pub fn open_ssh_without_scripts(
+        &self,
+        target: SessionTarget,
+        size: (u16, u16),
+        terminal: Arc<dyn SessionTerminal>,
+        accept: impl Fn(&shellpp_core::service::host_api::SessionConfig) -> bool + Send + Sync + 'static,
+    ) -> Result<Opened, SessionError> {
+        if self.shared.shut_down.load(Ordering::SeqCst) || !self.shared.is_unlocked() {
+            return Err(SessionError::Locked);
+        }
+        let size = (clamp_size(size.0), clamp_size(size.1));
+        self.open_ssh(
+            target,
+            size,
+            terminal,
+            ssh::Purpose::ShellWithoutScripts(Arc::new(accept)),
+        )
     }
 
     /// An SFTP session to `target` (the SFTP tab, stage 4, item 1): the
@@ -1295,6 +1359,7 @@ impl SessionManager {
         record_id: Uuid,
         size: (u16, u16),
         terminal: Arc<dyn SessionTerminal>,
+        accept: &dyn Fn(&shellpp_core::service::host_api::SessionConfig) -> bool,
     ) -> Result<Opened, SessionError> {
         let config = self
             .shared
@@ -1304,6 +1369,9 @@ impl SessionManager {
                 record_id,
             })
             .map_err(|error| core_error(&error))?;
+        if !accept(&config) {
+            return Err(SessionError::InvalidTarget);
+        }
         let port = config.telnet_port.ok_or(SessionError::InvalidTarget)?;
         let settings = SessionSettings::read(&*self.shared.core);
         let encoding = charset::encoding_for(&config.charset);
@@ -1364,13 +1432,15 @@ impl SessionManager {
             .core
             .session_config(&target)
             .map_err(|error| core_error(&error))?;
-        check_route(&config)?;
+        purpose.check_target(&config)?;
         let settings = SessionSettings::read(&*self.shared.core);
         let view = SessionView {
             id: self.next_id(),
             login: 0,
             kind: match purpose {
-                ssh::Purpose::Shell => SessionKind::Ssh,
+                ssh::Purpose::ReviewedShell(_) | ssh::Purpose::ShellWithoutScripts(_) => {
+                    SessionKind::Ssh
+                }
                 ssh::Purpose::Sftp => SessionKind::Sftp,
             },
             state: SessionState::Connecting,
@@ -1401,7 +1471,7 @@ impl SessionManager {
             self.register(view, size, terminal, InputEncoder::new(encoding));
         tracing::info!(
             session = session.id,
-            kind = view_kind(purpose),
+            kind = view_kind(&purpose),
             "session opened"
         );
         let task = ssh::SshTask::new(

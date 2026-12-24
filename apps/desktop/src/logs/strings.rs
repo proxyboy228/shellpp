@@ -1,5 +1,7 @@
 //! The texts of the Logs screen (UI 11).
 
+pub const RECORDING_JUMP_END: &str = "Jump to end";
+
 pub const DATE: &str = "Date";
 pub const USER: &str = "User";
 pub const HOST: &str = "Host";

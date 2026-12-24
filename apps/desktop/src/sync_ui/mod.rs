@@ -997,22 +997,28 @@ pub const TOGGLES: [(&str, &str, bool); 10] = [
 ];
 
 fn status_line(status: &SyncStatus) -> String {
+    use crate::language::tr;
     let mut parts = Vec::new();
-    match &status.last_sync_at {
-        Some(at) => parts.push(format!(
-            "{} {}",
-            crate::language::label(strings::STATUS_SYNCED),
-            when(at)
-        )),
-        None => parts.push(crate::language::label(strings::STATUS_NEVER).to_owned()),
+    if !status.signed_in {
+        parts.push(crate::language::label(strings::STATUS_SIGNED_OUT).to_owned());
     }
-    if status.pending > 0 {
-        parts.push(format!(
-            "{} {}",
-            status.pending,
-            crate::language::label(strings::STATUS_PENDING)
-        ));
-    }
+    parts.push(
+        match status.last_sync_at.as_deref().and_then(crate::dates::parse) {
+            Some(at) => format!(
+                "{} {}",
+                tr("Last successful sync", "Последняя успешная синхронизация"),
+                crate::dates::date_time(at)
+            ),
+            None => crate::language::label(strings::STATUS_NEVER).to_owned(),
+        },
+    );
+    // Refused changes can also be pending. Do not add these counts together.
+    parts.push(format!(
+        "{} {}",
+        tr("Pending", "Ожидают отправки"),
+        status.pending
+    ));
+    parts.push(format!("{} {}", tr("Rejected", "Отклонено"), status.failed));
     if status.integrity_warnings > 0 {
         parts.push(format!(
             "{} {}",
@@ -1029,8 +1035,13 @@ pub fn account_block(state: &Entity<AppState>, cx: &App) -> AnyElement {
     let notice = (status.unsupported_records > 0).then(|| {
         widgets::caption(
             format!(
-                "Records requiring a newer version: {}. Update Shell++ to view them.",
-                status.unsupported_records
+                "{} {}. {}",
+                crate::language::tr("Unreadable records", "Недоступные записи"),
+                status.unsupported_records,
+                crate::language::tr(
+                    "Update Shell++ to view them.",
+                    "Обновите Shell++, чтобы их увидеть."
+                )
             ),
             cx,
         )
@@ -1103,12 +1114,14 @@ pub fn account_block(state: &Entity<AppState>, cx: &App) -> AnyElement {
                 .id("sync-status")
                 .test_support()
                 .text_size(metrics::FONT_SIZE_CAPTION)
-                .text_color(theme.muted_foreground)
-                .child(if status.signed_in {
-                    status_line(&status)
-                } else {
-                    crate::language::label(strings::STATUS_SIGNED_OUT).to_owned()
-                }),
+                .text_color(
+                    if status.failed > 0 || !status.signed_in || status.integrity_warnings > 0 {
+                        theme.warning
+                    } else {
+                        theme.muted_foreground
+                    },
+                )
+                .child(status_line(&status)),
         );
     let warning = |id: &'static str, text: &'static str, cx: &App| {
         div()
@@ -1226,7 +1239,11 @@ pub fn account_block(state: &Entity<AppState>, cx: &App) -> AnyElement {
     buttons = if status.signed_in {
         buttons.child(
             ControlButton::new("sync-now", ControlKind::Accent)
-                .label(crate::language::label(strings::SYNC_NOW))
+                .label(if status.failed > 0 || status.last_error.is_some() {
+                    crate::language::tr("Retry sync", "Повторить синхронизацию")
+                } else {
+                    crate::language::label(strings::SYNC_NOW)
+                })
                 .on_click(move |_, _, cx| now.update(cx, |state, cx| state.sync_now(cx))),
         )
     } else {

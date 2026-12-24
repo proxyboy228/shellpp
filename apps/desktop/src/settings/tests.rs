@@ -739,6 +739,41 @@ fn the_set_of_keys_and_the_terminal_keys(cx: &mut TestAppContext) {
     ui.finish(cx);
 }
 
+#[gpui::test]
+fn copy_uses_the_shown_diagnostics_snapshot(cx: &mut TestAppContext) {
+    use gpui::ParentElement as _;
+    use gpui_kit::component::WindowExt as _;
+
+    let ui = Ui::open(cx, TestProfile::new().into_unlocked());
+    let expected = cx
+        .update_window(ui.handle, |_, window, cx| {
+            let snapshot = super::diagnostics::Snapshot::default();
+            let expected = snapshot.preview(window, cx);
+            let view = cx.new(|cx| {
+                let mut view = super::SettingsView::new(ui.state.clone(), window, cx);
+                view.section = super::Section::Diagnostics;
+                view.diagnosis = Some(snapshot);
+                view
+            });
+            window.open_dialog(cx, move |dialog, _, cx| {
+                dialog
+                    .w(crate::theme::metrics::to_px(super::WINDOW_WIDTH, cx))
+                    .child(view.clone())
+            });
+            expected
+        })
+        .unwrap();
+    ui.settle(cx);
+    assert!(ui.visible("diagnostics-preview", cx));
+    assert!(reveal(&ui, "diagnostics-copy", cx));
+    ui.click("diagnostics-copy", cx);
+    assert_eq!(
+        cx.read_from_clipboard().and_then(|item| item.text()),
+        Some(expected)
+    );
+    ui.finish(cx);
+}
+
 /// Stage 7 (UI 12.2, 13.5): without an account the section offers the
 /// connect wizard; it opens on the server step.
 #[gpui::test]

@@ -8,7 +8,9 @@ use std::time::Duration;
 
 const GEOMETRY: &str = "workspace.geometry";
 type Rect = (f32, f32, f32, f32, bool);
-type Navigation = (String, bool, f32);
+/// Older local checkpoints omit the trailing tab orientation.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub(super) struct Navigation(String, bool, f32, #[serde(default)] bool);
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub(super) struct Geometry {
@@ -131,15 +133,17 @@ pub(super) struct SavedPlacement {
     pub(super) windows: Vec<WindowState>,
 }
 
-fn navigation((id, visible, width): Navigation) -> (Section, bool, Pixels) {
+fn navigation(
+    Navigation(id, visible, width, vertical): Navigation,
+) -> (Section, bool, Pixels, bool) {
     let section = Section::ITEMS
         .into_iter()
         .find(|s| s.element_id().as_ref() == id)
         .unwrap_or_default();
-    (section, visible, details::clamp_width(px(width)))
+    (section, visible, details::clamp_width(px(width)), vertical)
 }
 
-pub(super) fn layout(state: &Entity<AppState>, cx: &App) -> (Section, bool, Pixels) {
+pub(super) fn layout(state: &Entity<AppState>, cx: &App) -> (Section, bool, Pixels, bool) {
     let stored = state
         .read(cx)
         .core()
@@ -150,16 +154,18 @@ pub(super) fn layout(state: &Entity<AppState>, cx: &App) -> (Section, bool, Pixe
             Section::Hosts,
             true,
             metrics::at_100(metrics::WIDTH_DETAILS),
+            false,
         )
     })
 }
 
 impl Shell {
     pub(super) fn navigation(&self) -> Navigation {
-        (
+        Navigation(
             self.section.element_id().to_string(),
             self.sidebar_visible,
             self.details_width.into(),
+            self.vertical_tabs,
         )
     }
 
@@ -171,7 +177,12 @@ impl Shell {
     }
 
     pub(super) fn apply_window_state(&mut self, saved: WindowState) {
-        (self.section, self.sidebar_visible, self.details_width) = navigation(saved.navigation);
+        (
+            self.section,
+            self.sidebar_visible,
+            self.details_width,
+            self.vertical_tabs,
+        ) = navigation(saved.navigation);
     }
 
     pub(super) fn persist_layout(&self, cx: &mut Context<Self>) {

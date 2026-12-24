@@ -614,6 +614,9 @@ impl Transfers {
         self.jobs.insert(
             id,
             Job {
+                original_channel: None,
+                destination_channel: None,
+                route: format!("{} → {}", from.location(), to.location()),
                 options: CopyOptions::recover(self.bandwidth.clone(), ticket.id.as_u128()),
                 name: ticket.target.clone(),
                 entry,

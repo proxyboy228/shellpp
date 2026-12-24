@@ -2,7 +2,7 @@
 //! SFTP v3 has no compare-and-swap. Recheck the bytes after renaming aside,
 //! keep a recovery file on an ambiguous error, and never retry a lost rename.
 use super::{FileAttributes, OpenFlags, RemoteFile, Sftp, SftpError};
-use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
+use tokio::io::{AsyncReadExt as _, AsyncSeekExt as _, AsyncWriteExt as _};
 
 pub const EDIT_LIMIT: usize = 1024 * 1024;
 const PREVIEW_LIMIT: usize = 64 * 1024;
@@ -31,6 +31,13 @@ impl Document {
     }
     pub fn truncated(&self) -> bool {
         self.size > self.bytes.len() as u64
+    }
+    pub fn page_count(&self) -> u64 {
+        if self.truncated() {
+            self.size.div_ceil(PREVIEW_LIMIT as u64)
+        } else {
+            1
+        }
     }
     pub fn writable(&self) -> bool {
         !self.truncated() && self.mode & 0o7000 == 0 && self.mode & 0o222 != 0
@@ -65,7 +72,7 @@ fn attrs_match(a: &FileAttributes, b: &FileAttributes) -> bool {
 
 impl Sftp {
     /// Exclusive creation even when another client creates the same name.
-    async fn private_new(&self, path: &str) -> Result<RemoteFile, SftpError> {
+    pub(crate) async fn private_new(&self, path: &str) -> Result<RemoteFile, SftpError> {
         self.session
             .open_with_flags_and_attributes(
                 path,
@@ -89,6 +96,29 @@ impl Sftp {
 
     /// Larger files are previewed without downloading the full file.
     pub async fn read_document(&self, path: &str) -> Result<Document, EditError> {
+        self.document_chunk(path, None, 0).await
+    }
+
+    /// Preview only. Return up to four bytes of context from the previous
+    /// chunk so a UTF-8 scalar or surrogate pair can be reconstructed.
+    pub async fn preview_page(
+        &self,
+        path: &str,
+        original: &Document,
+        page: u64,
+    ) -> Result<Vec<u8>, EditError> {
+        if !original.truncated() || page >= original.page_count() {
+            return Err(EditError::Attributes);
+        }
+        Ok(self.document_chunk(path, Some(original), page).await?.bytes)
+    }
+
+    async fn document_chunk(
+        &self,
+        path: &str,
+        original: Option<&Document>,
+        page: u64,
+    ) -> Result<Document, EditError> {
         let attrs = self
             .session
             .symlink_metadata(path)
@@ -102,9 +132,17 @@ impl Sftp {
         else {
             return Err(EditError::Attributes);
         };
+        if let Some(base) = original
+            && (size, uid, gid, mode & 0o7777, attrs.mtime)
+                != (base.size, base.uid, base.gid, base.mode, base.modified)
+        {
+            return Err(EditError::Conflict);
+        }
+        let offset = (page * PREVIEW_LIMIT as u64).saturating_sub(4);
+        let remaining = size - offset;
         let mut file = self.open_read(path).await?;
         let limit = if size > EDIT_LIMIT as u64 {
-            PREVIEW_LIMIT as u64
+            remaining.min(PREVIEW_LIMIT as u64 + if page > 0 { 4 } else { 0 })
         } else {
             size
         };
@@ -114,13 +152,18 @@ impl Sftp {
             if !attrs_match(&attrs, &opened) {
                 return Err(EditError::Conflict);
             }
+            if offset > 0 {
+                file.seek(std::io::SeekFrom::Start(offset))
+                    .await
+                    .map_err(|e| self.fail_io(e))?;
+            }
             (&mut file)
                 .take(limit + 1)
                 .read_to_end(&mut bytes)
                 .await
                 .map_err(|e| self.fail_io(e))?;
             let end = file.metadata().await.map_err(|e| self.fail(e))?;
-            if !attrs_match(&attrs, &end) || bytes.len() as u64 != size.min(limit + 1) {
+            if !attrs_match(&attrs, &end) || bytes.len() as u64 != remaining.min(limit + 1) {
                 return Err(EditError::Conflict);
             }
             bytes.truncate(limit as usize);

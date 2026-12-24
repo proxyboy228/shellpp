@@ -14,11 +14,11 @@ use std::time::Duration;
 
 use gpui::prelude::*;
 use gpui::{
-    App, ClickEvent, Context, Entity, FontWeight, IntoElement, Render, SharedString, Task, Window,
-    div,
+    App, ClickEvent, Context, Entity, FontWeight, IntoElement, Render, SharedString, Subscription,
+    Task, Window, div,
 };
 use gpui_kit::TestSupportExt as _;
-use gpui_kit::component::input::InputState;
+use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::component::{ActiveTheme as _, WindowExt as _, h_flex, v_flex};
 use shellpp_core::service::dto::RecordRef;
 use shellpp_core::service::snippets::SnippetView;
@@ -52,6 +52,102 @@ pub fn output_text(bytes: &[u8]) -> String {
         .collect()
 }
 
+#[derive(Clone, Copy, PartialEq)]
+enum ValueType {
+    Text,
+    Number,
+    Port,
+    Ip,
+}
+impl ValueType {
+    fn next(self) -> Self {
+        match self {
+            Self::Text => Self::Number,
+            Self::Number => Self::Port,
+            Self::Port => Self::Ip,
+            Self::Ip => Self::Text,
+        }
+    }
+    fn label(self) -> &'static str {
+        use crate::language::tr;
+        match self {
+            Self::Text => tr("Text", "Текст"),
+            Self::Number => tr("Integer", "Целое"),
+            Self::Port => tr("Port", "Порт"),
+            Self::Ip => "IP",
+        }
+    }
+    fn accepts(self, value: &str) -> bool {
+        match self {
+            Self::Text => true,
+            Self::Number => value.parse::<i64>().is_ok(),
+            Self::Port => {
+                value.bytes().all(|b| b.is_ascii_digit())
+                    && value.parse::<std::num::NonZeroU16>().is_ok()
+            }
+            Self::Ip => value.parse::<std::net::IpAddr>().is_ok(),
+        }
+    }
+}
+
+type VariableInputs = Rc<Vec<(String, Entity<InputState>, std::cell::Cell<ValueType>)>>;
+
+fn filled_script(
+    script: &str,
+    inputs: &VariableInputs,
+    cx: &App,
+) -> Result<String, shellpp_core::snippet::FillError> {
+    for (name, input, kind) in inputs.iter() {
+        if !kind.get().accepts(&input.read(cx).value()) {
+            return Err(shellpp_core::snippet::FillError::Missing(name.clone()));
+        }
+    }
+    let values: HashMap<String, String> = inputs
+        .iter()
+        .map(|(name, input, _)| (name.clone(), input.read(cx).value().to_string()))
+        .collect();
+    shellpp_core::snippet::fill(script, &values)
+}
+
+struct ScriptPreview {
+    script: Rc<str>,
+    inputs: VariableInputs,
+    _subscriptions: Vec<Subscription>,
+}
+
+impl Render for ScriptPreview {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let text = match filled_script(&self.script, &self.inputs, cx) {
+            Ok(script) => output_text(script.as_bytes()),
+            Err(shellpp_core::snippet::FillError::TooLarge) => crate::language::tr(
+                "The expanded script exceeds 64 KiB",
+                "После подстановки размер скрипта превышает 64 КиБ",
+            )
+            .to_owned(),
+            Err(shellpp_core::snippet::FillError::Missing(name)) => format!(
+                "{} · {}",
+                name,
+                crate::language::label(strings::VARIABLES_INVALID)
+            ),
+        };
+        v_flex()
+            .gap(metrics::SPACE_1)
+            .child(widgets::caption(
+                crate::language::label(strings::VARIABLES_PREVIEW),
+                cx,
+            ))
+            .child(
+                div()
+                    .id("snippet-command-preview")
+                    .test_support()
+                    .max_h(metrics::rpx(100.))
+                    .overflow_y_scroll()
+                    .text_size(metrics::FONT_SIZE_BODY)
+                    .child(text),
+            )
+    }
+}
+
 /// Asks the values of the snippet's variables and hands the filled script
 /// to `then` (a snippet without variables: at once; the screen does not
 /// call this then, as `then` updates the screen).
@@ -77,35 +173,44 @@ pub fn ask_script_values(
     cx: &mut App,
     then: impl Fn(String, &mut Window, &mut App) + 'static,
 ) {
-    let inputs: Vec<(String, Entity<InputState>)> = variables
+    let inputs: Vec<_> = variables
         .iter()
         .map(|name| {
             let input = cx.new(|cx| InputState::new(window, cx).placeholder(name.clone()));
-            (name.clone(), input)
+            (name.clone(), input, std::cell::Cell::new(ValueType::Text))
         })
         .collect();
-    if let Some((_, first)) = inputs.first() {
+    if let Some((_, first, _)) = inputs.first() {
         first.update(cx, |input, cx| input.focus(window, cx));
     }
     let inputs = Rc::new(inputs);
+    let script: Rc<str> = script.into();
+    let preview = cx.new(|cx| ScriptPreview {
+        script: script.clone(),
+        inputs: inputs.clone(),
+        _subscriptions: inputs
+            .iter()
+            .map(|(_, input, _)| {
+                cx.subscribe(input, |_: &mut ScriptPreview, _, event: &InputEvent, cx| {
+                    if matches!(event, InputEvent::Change) {
+                        cx.notify();
+                    }
+                })
+            })
+            .collect(),
+    });
     let then = Rc::new(then);
     window.open_dialog(cx, move |dialog, window, cx| {
         let submit = {
             let inputs = inputs.clone();
             let script = script.clone();
             let then = then.clone();
-            move |window: &mut Window, cx: &mut App| {
-                let values: HashMap<String, String> = inputs
-                    .iter()
-                    .map(|(name, input)| (name.clone(), input.read(cx).value().to_string()))
-                    .collect();
-                match shellpp_core::snippet::fill(&script, &values) {
-                    Ok(filled) => {
-                        window.close_dialog(cx);
-                        then(filled, window, cx);
-                    }
-                    Err(_) => tracing::warn!("snippet variables could not be filled"),
+            move |window: &mut Window, cx: &mut App| match filled_script(&script, &inputs, cx) {
+                Ok(filled) => {
+                    window.close_dialog(cx);
+                    then(filled, window, cx);
                 }
+                Err(_) => tracing::warn!("snippet variables could not be filled"),
             }
         };
         let submit = Rc::new(submit);
@@ -130,20 +235,35 @@ pub fn ask_script_values(
                         crate::language::label(strings::VARIABLES_NOTE),
                         cx,
                     ))
-                    .children(inputs.iter().map(|(name, input)| {
+                    .max_h(metrics::rpx(390.)).overflow_y_scroll()
+                    .children(inputs.iter().enumerate().map(|(ix,(name, input,kind))| {
+                        let kinds=inputs.clone();
+                        let refresh=preview.clone();
+                        let invalid=!kind.get().accepts(&input.read(cx).value());
                         widgets::field(
                             name.clone(),
-                            widgets::text_input(
-                                input,
-                                SharedString::from(format!("snippet-variable-{name}")),
-                                false,
-                                window,
-                                cx,
-                            ),
+                            h_flex().gap(metrics::SPACE_2)
+                                .child(div().min_w_0().flex_1().child(widgets::text_input(
+                                    input,
+                                    SharedString::from(format!("snippet-variable-{name}")),
+                                    invalid,
+                                    window,
+                                    cx,
+                                )))
+                                .child(ControlButton::new(SharedString::from(format!("snippet-type-{name}")),ControlKind::Neutral)
+                                    .label(kind.get().label())
+                                    .tooltip(crate::language::tr("Change validation for this run · Text / Integer / Port / IP","Проверка на этот запуск · Текст / Целое / Порт / IP"))
+                                    .on_click(move|_:&ClickEvent,window,cx|{
+                                        let cell=&kinds[ix].2;
+                                        cell.set(cell.get().next());
+                                        refresh.update(cx,|_,cx|cx.notify());
+                                        window.refresh();
+                                    })),
                             None,
                             cx,
                         )
-                    })),
+                    }))
+                    .child(preview.clone()),
             )
             .on_ok(move |_, window, cx| {
                 on_ok(window, cx);
@@ -754,4 +874,18 @@ pub fn open_results(results: Entity<RunResults>, window: &mut Window, cx: &mut A
                 ),
             )
     });
+}
+
+#[test]
+fn variable_validation_is_opt_in_and_does_not_rewrite_values() {
+    assert!(ValueType::Text.accepts("raw value"));
+    assert!(ValueType::Number.accepts("-123"));
+    assert!(!ValueType::Number.accepts("1.2"));
+    assert!(ValueType::Port.accepts("65535"));
+    for s in ["0", "65536", "22;echo", "-1", ""] {
+        assert!(!ValueType::Port.accepts(s));
+    }
+    assert!(ValueType::Ip.accepts("2001:db8::1"));
+    assert!(ValueType::Ip.accepts("192.0.2.1"));
+    assert!(!ValueType::Ip.accepts("192.0.2.256"));
 }

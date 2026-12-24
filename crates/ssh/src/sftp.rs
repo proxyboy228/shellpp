@@ -445,6 +445,62 @@ pub struct Sftp {
     ended: Arc<AtomicBool>,
 }
 
+/// A separate channel for a cancellable directory walk. Dropping the
+/// reader also releases any in-flight directory handle on the server.
+pub struct DirectoryReader {
+    session: russh_sftp::client::RawSftpSession,
+    _link: Arc<ConnCore>,
+}
+
+impl std::fmt::Debug for DirectoryReader {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("DirectoryReader").finish_non_exhaustive()
+    }
+}
+
+impl DirectoryReader {
+    /// Stream one directory a packet at a time. Never resolve a link.
+    /// Return false from the visitor to stop reading and close the handle.
+    pub async fn visit(
+        &mut self,
+        path: &str,
+        mut visitor: impl FnMut(RemoteEntry) -> bool + Send,
+    ) -> Result<(), SftpError> {
+        let path = trimmed(path);
+        if !self.session.lstat(path).await?.attrs.file_type().is_dir() {
+            return Err(SftpError::NotAFile);
+        }
+        let handle = self.session.opendir(path).await?.handle;
+        let mut dots = 0;
+        let result = 'pages: loop {
+            let page = match self.session.readdir(handle.as_str()).await {
+                Ok(page) if page.files.is_empty() => break Err(SftpError::NotAFile),
+                Ok(page) => page,
+                Err(LibError::Status(status)) if status.status_code == StatusCode::Eof => {
+                    break Ok(());
+                }
+                Err(error) => break Err(error.into()),
+            };
+            for file in page.files {
+                if matches!(file.filename.as_str(), "." | "..") {
+                    dots += 1;
+                    if dots > 2 {
+                        break 'pages Err(SftpError::NotAFile);
+                    }
+                    continue;
+                }
+                if !visitor(entry(file.filename, &file.attrs)) {
+                    break 'pages Ok(());
+                }
+            }
+        };
+        let closed = self.session.close(handle).await;
+        result?;
+        closed?;
+        Ok(())
+    }
+}
+
 impl std::fmt::Debug for Sftp {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("Sftp").finish_non_exhaustive()
@@ -452,6 +508,30 @@ impl std::fmt::Debug for Sftp {
 }
 
 impl Sftp {
+    /// Use the authenticated connection of this panel without sharing the
+    /// directory walk's cancellation or buffering with normal transfers.
+    pub async fn directory_reader(&self) -> Result<DirectoryReader, SftpError> {
+        // An aborted search must not drop a raw SSH channel before it
+        // acquires ChannelStream's close-on-drop guard. Let the bounded
+        // handshake finish independently, even when its waiter is gone.
+        let link = self.link.clone();
+        let stream =
+            tokio::spawn(async move { link.open_sftp_channel().await.map(|c| c.into_stream()) })
+                .await
+                .map_err(|_| SftpError::ConnectionLost)?
+                .map_err(|error| match error.kind {
+                    crate::FailureKind::Timeout => SftpError::Timeout,
+                    crate::FailureKind::Disconnected => SftpError::ConnectionLost,
+                    _ => SftpError::Failure(error.to_string()),
+                })?;
+        let session = russh_sftp::client::RawSftpSession::new_with_config(stream, session_config());
+        session.init().await?;
+        Ok(DirectoryReader {
+            session,
+            _link: self.link.clone(),
+        })
+    }
+
     /// Keep the exact session (including its serialization gate) alive
     /// for the whole commit, even if the UI drops its caller.
     fn for_publication(&self) -> Self {

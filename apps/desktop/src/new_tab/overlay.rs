@@ -114,11 +114,34 @@ impl SearchOverlay {
         cx.emit(NewTabEvent::Dismissed);
     }
 
-    /// The search text.
-    pub(crate) fn commands(&mut self, rows: Vec<Row>, cx: &mut Context<Self>) {
-        self.picker.commands(rows, cx);
-        cx.notify();
+    pub(crate) fn restore_focus(&self, window: &mut Window, cx: &mut App) {
+        if let Some(previous) = &self.previous_focus {
+            window.focus(previous, cx);
+        }
     }
+
+    pub(crate) fn commands(
+        &mut self,
+        rows: Vec<Row>,
+        commands_only: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let prompt = if commands_only {
+            crate::language::tr("Search commands", "Поиск команд")
+        } else {
+            crate::language::tr(
+                "Hosts, tabs, workspaces or > commands",
+                "Хосты, вкладки, рабочие пространства или > команды",
+            )
+        };
+        self.picker
+            .search()
+            .update(cx, |input, cx| input.set_placeholder(prompt, window, cx));
+        self.picker.commands(rows, commands_only, cx);
+    }
+
+    /// The search text.
     pub fn query(&self) -> &str {
         self.picker.query()
     }

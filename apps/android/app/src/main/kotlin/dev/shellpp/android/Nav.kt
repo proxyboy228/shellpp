@@ -81,6 +81,9 @@ sealed interface Page {
         override val withBar get() = true
     }
 
+    data object Workspaces : Page
+    data class Workspace(val vaultId: String, val id: String) : Page
+
     data object SettingsHome : Page {
         override val withBar get() = true
     }
@@ -168,6 +171,8 @@ private fun PageContent(app: App, activity: MainActivity, nav: Nav, page: Page) 
         is Page.EditGroup -> GroupEditor(app, nav, page.record, page.parentId, onClose = { nav.pop() })
         Page.Account -> AccountScreen(app, activity, onClose = { nav.pop() })
         Page.Connections -> ConnectionsScreen(app, activity, nav)
+        Page.Workspaces -> WorkspacesScreen(app, nav)
+        is Page.Workspace -> WorkspaceScreen(app, activity, nav, page)
         Page.SettingsHome -> SettingsScreen(app, activity, nav)
         Page.CustomizeKeyboard -> CustomizeKeyboardScreen(app, onClose = { nav.pop() })
         Page.FontColours -> FontColoursScreen(app, onClose = { nav.pop() })

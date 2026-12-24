@@ -7,6 +7,13 @@ without a sync server, in open formats.
 
 ## Export Data
 
+For an encrypted backup, open **Settings** > **Account & Sync** >
+**Your data** > **Back up…**. Choose whether to include history and the
+connection log, enter a password twice and save to a new file. This command
+keeps existing files intact and checks the 64 MiB import limit. Store the
+password separately. You can open the file in **Import Data…** to check
+the password, then choose **Cancel** at the preview.
+
 Open the app menu (the button with three bars, left in the top bar) >
 **Export Data…**, or Settings (Ctrl+,) > **Account & Sync** >
 **Your data** > **Export Data...**. Choose one of two formats.
@@ -68,14 +75,15 @@ App menu > **Import Data…** reads a Shell++ export (`.json` or
 
 ![Import Data, the summary](images/import-data.png)
 
-1. Choose the file. An encrypted file asks for the password chosen at
-   export.
-2. If the file holds command history or a connection log, choose whether
-   to import them.
+1. Choose the file and select **Preview…**. For an encrypted file, enter
+   the export password and select **Preview…** again.
+2. Review the encryption status and settings options. If the file holds
+   command history or a connection log, review the counts and select
+   which to include. **Cancel** leaves the vault unchanged.
 3. Click **Import**. The summary lists what was added, what was here
    already, what was imported as a copy, and what was skipped.
 
-Importing never overwrites anything:
+Import keeps existing records.
 
 - records that are here already (the same record, a key with the same
   fingerprint, the same known host) are kept as they are;

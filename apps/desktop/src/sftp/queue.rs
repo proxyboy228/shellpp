@@ -61,9 +61,33 @@ use crate::theme::metrics;
 /// How often running transfers report their progress to the panel.
 const TICK: Duration = Duration::from_millis(250);
 /// Height of a row of the queue.
-const ROW_HEIGHT: gpui::Rems = metrics::rpx(36.);
+pub(crate) const ROW_HEIGHT: gpui::Rems = metrics::rpx(40.);
 /// Rows shown before the queue scrolls.
 const VISIBLE_ROWS: f32 = 5.;
+
+#[derive(Clone, Copy)]
+struct QueueDrag {
+    owner: gpui::EntityId,
+    id: TransferId,
+}
+
+#[derive(Clone, Copy)]
+enum GroupAction {
+    Pause,
+    Resume,
+    Retry,
+}
+
+impl GroupAction {
+    fn applies(self, state: &State) -> bool {
+        matches!(
+            (self, state),
+            (Self::Pause, State::Running | State::Queued)
+                | (Self::Resume, State::Paused)
+                | (Self::Retry, State::Failed(_))
+        )
+    }
+}
 
 /// One side of a transfer: a local folder, or a folder of a host.
 #[derive(Clone)]
@@ -96,6 +120,22 @@ impl std::fmt::Debug for Transfers {
 }
 
 impl Place {
+    fn location(&self) -> String {
+        let text = match self {
+            Place::Local(dir) => dir.to_string_lossy().into_owned(),
+            Place::Remote { handle, dir } => {
+                let view = handle.view();
+                let address = crate::shell::display_address(
+                    view.username.as_deref(),
+                    view.address.as_deref().unwrap_or(&view.title),
+                    view.port,
+                );
+                format!("{address} · {dir}")
+            }
+        };
+        super::display_name(&text)
+    }
+
     fn is_remote(&self) -> bool {
         matches!(self, Place::Remote { .. })
     }
@@ -128,6 +168,11 @@ enum Spot {
 
 /// What a queued transfer does.
 struct Job {
+    // A duplicate is only meaningful on the exact connection where the
+    // user selected its source. Never keep the transport alive for a row.
+    original_channel: Option<std::sync::Weak<Sftp>>,
+    destination_channel: Option<std::sync::Weak<Sftp>>,
+    route: String,
     ticket: Option<Ticket>,
     checked: bool,
     fresh: bool,
@@ -352,6 +397,32 @@ impl Transfers {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        self.enqueue(entries, from, Some(to), to_side, window, cx);
+    }
+
+    pub(super) fn duplicate(
+        &mut self,
+        entry: Entry,
+        place: Place,
+        side: Side,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.enqueue(vec![entry], place, None, side, window, cx);
+    }
+
+    fn enqueue(
+        &mut self,
+        entries: Vec<Entry>,
+        from: Place,
+        destination: Option<Place>,
+        to_side: Side,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        // A duplicate must choose a free sibling even under Always replace.
+        let choice = destination.is_none().then_some(ConflictChoice::Rename);
+        let to = destination.unwrap_or_else(|| from.clone());
         let (parallel, _) = settings(&self.state, cx);
         self.queue
             .set_parallel(self.parallel_override.unwrap_or(parallel));
@@ -375,17 +446,37 @@ impl Transfers {
                 _ => entry.name.clone(),
             };
             let mut job = Job {
+                route: format!("{} → {}", from.location(), to.location()),
+                destination_channel: None,
+                original_channel: if choice.is_some() && from.is_remote() {
+                    Some(
+                        self.panels[usize::from(to_side == Side::Right)]
+                            .upgrade()
+                            .and_then(|panel| panel.read(cx).sftp())
+                            .map(|s| Arc::downgrade(&s))
+                            .unwrap_or_default(),
+                    )
+                } else {
+                    None
+                },
                 ticket: None,
                 checked: false,
                 fresh: false,
                 named: false,
-                options: CopyOptions::queued(self.bandwidth.clone()),
+                options: {
+                    let queued = CopyOptions::queued(self.bandwidth.clone());
+                    if choice.is_some() {
+                        queued.duplicate_file()
+                    } else {
+                        queued
+                    }
+                },
                 name,
                 entry,
                 from: from.clone(),
                 to: to.clone(),
                 to_side,
-                choice: None,
+                choice,
                 resume: false,
                 skipped: Vec::new(),
                 existing: None,
@@ -466,7 +557,7 @@ impl Transfers {
 
     /// Checks the target name, then copies.
     fn start(&mut self, id: TransferId, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(job) = self.jobs.get(&id) else {
+        let Some(job) = self.jobs.get_mut(&id) else {
             return;
         };
         let (Some(target), Some(source)) =
@@ -477,6 +568,19 @@ impl Transfers {
             cx.notify();
             return;
         };
+        if let Some(original) = &job.original_channel
+            && !matches!((&source,&target),(Spot::Remote(a,_),Spot::Remote(b,_)) if Arc::ptr_eq(a,b) && original.ptr_eq(&Arc::downgrade(a)))
+        {
+            self.queue.fail(
+                id,
+                tr(
+                    "Connection changed. Duplicate again.",
+                    "Подключение изменилось. Создайте копию заново.",
+                ),
+            );
+            cx.notify();
+            return;
+        }
         if let Some(ticket) = &job.ticket
             && !job
                 .from
@@ -488,6 +592,10 @@ impl Transfers {
                 .fail(id, tr("Host or key changed", "Хост или ключ изменился"));
             return;
         }
+        job.destination_channel = match &target {
+            Spot::Remote(sftp, _) => Some(Arc::downgrade(sftp)),
+            Spot::Local(_) => None,
+        };
         let folder = job.entry.is_folder_like();
         let choice = job.choice;
         let resume = job.resume;
@@ -782,6 +890,10 @@ impl Transfers {
         if let Some(running) = self.running.remove(&id) {
             let before_publication = running.options.stop_before_publication();
             running.stop.store(true, Ordering::Relaxed);
+            if let Some(done) = running.done.get() {
+                self.queue
+                    .progress(id, done.load(Ordering::Relaxed), Instant::now());
+            }
             if let Some(abort) = running.abort {
                 abort.abort();
             }
@@ -814,6 +926,9 @@ impl Transfers {
     }
 
     pub fn pause(&mut self, id: TransferId, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.state.read(cx).is_unlocked() {
+            return;
+        }
         if self.stop_requested(id, window, cx) {
             self.queue.pause(id);
         }
@@ -824,6 +939,15 @@ impl Transfers {
 
     /// Resume a paused transfer, or Retry a failed one.
     pub fn resume(&mut self, id: TransferId, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.state.read(cx).is_unlocked() {
+            return;
+        }
+        self.requeue(id);
+        self.pump(window, cx);
+        cx.notify();
+    }
+
+    fn requeue(&mut self, id: TransferId) {
         if self
             .queue
             .get(id)
@@ -843,11 +967,37 @@ impl Transfers {
             }
         }
         self.queue.resume(id);
+    }
+
+    /// Do not release slots to queued work halfway through a group action.
+    fn change_group(&mut self, action: GroupAction, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.state.read(cx).is_unlocked() {
+            return;
+        }
+        let ids = self
+            .transfers()
+            .iter()
+            .filter(|row| action.applies(&row.state))
+            .map(|row| row.id)
+            .collect::<Vec<_>>();
+        for id in ids {
+            match action {
+                GroupAction::Pause => {
+                    if self.stop_requested(id, window, cx) {
+                        self.queue.pause(id);
+                    }
+                }
+                GroupAction::Resume | GroupAction::Retry => self.requeue(id),
+            }
+        }
         self.pump(window, cx);
         cx.notify();
     }
 
     pub fn cancel(&mut self, id: TransferId, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.state.read(cx).is_unlocked() {
+            return;
+        }
         if self.stop_requested(id, window, cx) {
             self.queue.cancel(id);
         }
@@ -938,22 +1088,10 @@ impl Transfers {
         let allow_all = !job.resume;
         let merge = job.resume && job.ticket.is_some() && job.entry.is_folder_like();
         let name: SharedString = super::display_name(&job.name).into();
-        let destination = match &job.to {
-            Place::Local(dir) => dir.to_string_lossy().into_owned(),
-            Place::Remote { handle, dir } => {
-                let view = handle.view();
-                let address = crate::shell::display_address(
-                    view.username.as_deref(),
-                    view.address.as_deref().unwrap_or(&view.title),
-                    view.port,
-                );
-                format!("{address} · {dir}")
-            }
-        };
         let destination = format!(
             "{} · {}",
             tr("Destination", "Назначение"),
-            super::display_name(&destination)
+            job.to.location()
         );
         let copied = format!(
             "{}, {}",
@@ -1311,7 +1449,22 @@ fn local_copy(
     if stop.load(Ordering::Relaxed) {
         return Err(crate::language::label(strings::CANCELLED).to_owned());
     }
-    let meta = std::fs::metadata(from).map_err(io)?;
+    let meta = if options.is_duplicate() {
+        let meta = std::fs::symlink_metadata(from).map_err(io)?;
+        if !meta.is_file() {
+            return Err(reason(SftpError::NotAFile));
+        }
+        #[cfg(windows)]
+        {
+            use std::os::windows::fs::MetadataExt as _;
+            if meta.file_attributes() & 0x400 != 0 {
+                return Err(reason(SftpError::NotAFile));
+            }
+        }
+        meta
+    } else {
+        std::fs::metadata(from).map_err(io)?
+    };
     if meta.is_dir() {
         if options.may_replace() {
             std::fs::create_dir_all(to).map_err(io)?;
@@ -1351,10 +1504,42 @@ fn local_copy(
     }
     options.add_file(meta.len());
     let part = options.child().local_part(to);
-    let mut source = std::fs::File::open(from).map_err(io)?;
+    let mut open = std::fs::OpenOptions::new();
+    open.read(true);
+    if options.is_duplicate() {
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt as _;
+            open.custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK);
+        }
+        #[cfg(windows)]
+        {
+            use std::os::windows::fs::OpenOptionsExt as _;
+            open.custom_flags(
+                windows_sys::Win32::Storage::FileSystem::FILE_FLAG_OPEN_REPARSE_POINT,
+            );
+        }
+    }
+    let mut source = open.open(from).map_err(io)?;
     let before = source.metadata().map_err(io)?;
+    if !before.is_file() {
+        return Err(reason(SftpError::NotAFile));
+    }
+    #[cfg(windows)]
+    if options.is_duplicate() {
+        use std::os::windows::fs::MetadataExt as _;
+        if before.file_attributes() & 0x400 != 0 {
+            return Err(reason(SftpError::NotAFile));
+        }
+    }
     let start_bytes = *done;
-    let created = std::fs::OpenOptions::new()
+    let mut output = std::fs::OpenOptions::new();
+    #[cfg(unix)]
+    if options.is_duplicate() {
+        use std::os::unix::fs::OpenOptionsExt as _;
+        output.mode(0o600);
+    }
+    let created = output
         .create_new(true)
         .write(true)
         .open(&part)
@@ -1437,7 +1622,23 @@ fn state_text(state: &State) -> SharedString {
     }
 }
 
-/// "1.5 MB/s · 12 s left".
+fn eta(left: Duration) -> String {
+    // Round up so an unfinished transfer never promises zero seconds.
+    let seconds = left
+        .as_secs()
+        .saturating_add(u64::from(left.subsec_nanos() > 0));
+    if seconds >= 3600 {
+        format!(
+            "{}:{:02}:{:02}",
+            seconds / 3600,
+            seconds / 60 % 60,
+            seconds % 60
+        )
+    } else {
+        format!("{}:{:02}", seconds / 60, seconds % 60)
+    }
+}
+
 fn speed_text(transfer: &shellpp_ssh::transfer_queue::Transfer) -> String {
     let Some(speed) = transfer.speed() else {
         return listing::human_size(transfer.done);
@@ -1450,16 +1651,62 @@ fn speed_text(transfer: &shellpp_ssh::transfer_queue::Transfer) -> String {
         listing::human_size(avg as u64)
     );
     match transfer.time_left() {
-        Some(left) => format!(
-            "{speed} · {} {} {second}",
-            tr("ETA", "осталось"),
-            left.as_secs()
-        ),
+        Some(left) => format!("{speed} · {} {}", tr("ETA", "осталось"), eta(left)),
         None => speed,
     }
 }
 
 impl Transfers {
+    pub(crate) fn group_controls(&self, cx: &Context<Self>) -> gpui::Div {
+        let owner = cx.entity_id().as_u64();
+        let mut controls = h_flex().flex_none().gap(metrics::SPACE_1);
+        for (action, suffix, title, icon) in [
+            (
+                GroupAction::Pause,
+                "pause",
+                tr("Pause all in this tab", "Приостановить все во вкладке"),
+                Lucide::Pause,
+            ),
+            (
+                GroupAction::Resume,
+                "resume",
+                tr(
+                    "Resume paused in this tab",
+                    "Продолжить приостановленные во вкладке",
+                ),
+                Lucide::Play,
+            ),
+            (
+                GroupAction::Retry,
+                "retry",
+                tr("Retry failed in this tab", "Повторить неудачные во вкладке"),
+                Lucide::RotateCw,
+            ),
+        ] {
+            if self
+                .transfers()
+                .iter()
+                .any(|row| action.applies(&row.state))
+            {
+                controls = controls.child(
+                    ControlButton::new(
+                        SharedString::from(format!("sftp-group-{owner}-{suffix}")),
+                        ControlKind::Ghost,
+                    )
+                    .icon(icon)
+                    .tooltip(title)
+                    .height(metrics::rpx(28.))
+                    .on_click(cx.listener(
+                        move |this, _: &ClickEvent, window, cx| {
+                            this.change_group(action, window, cx);
+                        },
+                    )),
+                );
+            }
+        }
+        controls
+    }
+
     pub(crate) fn background_status(&self) -> String {
         let rows = self.transfers();
         let count = self.active();
@@ -1521,7 +1768,20 @@ impl Transfers {
                 (done as f64 / total as f64 * 100.).min(100.) as u64
             )
         };
-        format!("{complete}/{files} {} · {bytes}", tr("files", "файлов"))
+        let mut summary = format!("{complete}/{files} {} · {bytes}", tr("files", "файлов"));
+        let rate = self
+            .transfers()
+            .iter()
+            .filter_map(|row| row.speed())
+            .sum::<f64>();
+        if rate > 0. {
+            summary.push_str(&format!(
+                " · {}/{}",
+                listing::human_size(rate as u64),
+                tr("s", "с")
+            ));
+        }
+        summary
     }
 
     fn limits(&self, cx: &Context<Self>) -> impl IntoElement {
@@ -1633,11 +1893,12 @@ impl Render for Transfers {
                     })),
             )
             .child(
-                div()
-                    .text_size(metrics::FONT_SIZE_BODY)
-                    .font_weight(FontWeight::MEDIUM)
-                    .text_color(theme.foreground)
-                    .child(crate::language::label(strings::QUEUE_TITLE)),
+                ControlButton::new("sftp-transfer-center", ControlKind::Ghost)
+                    .label(tr("All transfers…", "Все передачи…"))
+                    .height(metrics::rpx(28.))
+                    .on_click(|_, window, cx| {
+                        crate::shell::Shell::open_transfer_center(window, cx)
+                    }),
             )
             .child(
                 div()
@@ -1665,16 +1926,7 @@ impl Render for Transfers {
                             .label(crate::language::label("Retry failed"))
                             .height(metrics::rpx(28.))
                             .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
-                                let ids: Vec<_> = this
-                                    .queue
-                                    .transfers()
-                                    .iter()
-                                    .filter(|t| matches!(t.state, State::Failed(_)))
-                                    .map(|t| t.id)
-                                    .collect();
-                                for id in ids {
-                                    this.resume(id, window, cx);
-                                }
+                                this.change_group(GroupAction::Retry, window, cx);
                             })),
                     )
                 },
@@ -1698,8 +1950,8 @@ impl Render for Transfers {
             .child(header)
             .when(!collapsed && (!self.shared.is_empty() || self.jobs.values().any(|j| j.ticket.is_some())), |view| {
                 view.child(div().px(metrics::SPACE_3).text_size(metrics::FONT_SIZE_CAPTION).text_color(theme.muted_foreground)
-                    .child(tr("Closing a tab stops its transfers. Interrupted files and folders stay here for 7 days. Removing a row leaves partial files on disk.",
-                              "При закрытии вкладки передачи остановятся. Прерванные файлы и папки останутся здесь на 7 дней. Удаление строки сохраняет частичные файлы.")))
+                    .child(tr("Interrupted transfers stay here for 7 days. Removing a row leaves partial files on disk.",
+                              "Прерванные передачи останутся здесь на 7 дней. При удалении строки частичные файлы сохраняются на диске.")))
             })
             .when(!collapsed && count > 0, |this| {
                 let height = metrics::scaled(metrics::at_100(crate::theme::list_height(ROW_HEIGHT, cx)).as_f32(), cx);
@@ -1710,7 +1962,7 @@ impl Render for Transfers {
                     |this, range, _, cx| {
                         range.filter_map(|index| {
                             if let Some(transfer) = this.transfers().get(index) {
-                                Some(this.render_row(transfer, cx))
+                                Some(this.render_row(transfer, false, cx))
                             } else {
                                 this.shared.get(index - this.transfers().len()).map(|row| row.render(this.state.read(cx), cx))
                             }
@@ -1734,9 +1986,58 @@ impl Render for Transfers {
 }
 
 impl Transfers {
-    fn render_row(
+    fn destination_panel(&self, job: &Job, cx: &App) -> Option<(Entity<panel::FilePanel>, String)> {
+        let index = usize::from(job.to_side == Side::Right);
+        let panel = self.panels[index].upgrade()?;
+        let read = panel.read(cx);
+        let path = match &job.to {
+            Place::Local(path) if read.is_local() => path.to_str()?.to_owned(),
+            Place::Remote { handle, dir }
+                if read.is_ready()
+                    && read.handle().is_some_and(|h| h.id() == handle.id())
+                    && job
+                        .destination_channel
+                        .as_ref()?
+                        .ptr_eq(&Arc::downgrade(&read.sftp()?)) =>
+            {
+                dir.clone()
+            }
+            _ => return None,
+        };
+        Some((panel, path))
+    }
+
+    fn show_destination(
+        &self,
+        id: TransferId,
+        center: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if !self.state.read(cx).is_unlocked()
+            || !self.queue.get(id).is_some_and(|t| t.state == State::Done)
+        {
+            return;
+        }
+        let Some((panel, path)) = self
+            .jobs
+            .get(&id)
+            .and_then(|job| self.destination_panel(job, cx))
+        else {
+            return;
+        };
+        let owner = cx.entity_id();
+        panel.update(cx, |panel, cx| panel.go(&path, cx));
+        if center {
+            window.close_dialog(cx);
+            crate::shell::Shell::focus_transfer_queue(owner, window, cx);
+        }
+    }
+
+    pub(crate) fn render_row(
         &self,
         transfer: &shellpp_ssh::transfer_queue::Transfer,
+        center: bool,
         cx: &Context<Self>,
     ) -> gpui::AnyElement {
         let theme = cx.theme();
@@ -1756,7 +2057,23 @@ impl Transfers {
             .jobs
             .get(&id)
             .is_some_and(|job| matches!((&job.from, &job.to), (Place::Local(_), Place::Local(_))));
-        let row_id = SharedString::from(format!("sftp-transfer-{id:?}"));
+        let owner = cx.entity_id();
+        let row_id = if center {
+            format!("sftp-center-{}-{id:?}", owner.as_u64())
+        } else {
+            format!("sftp-transfer-{id:?}")
+        };
+        let job = self.jobs.get(&id);
+        let name = super::display_name(job.map_or(&transfer.name, |job| &job.name));
+        let route = job.map(|job| job.route.clone()).unwrap_or_default();
+        let direction = if local_copy {
+            crate::language::label(strings::COPY_LOCAL)
+        } else {
+            direction_text(transfer.direction)
+        };
+        let route_label = format!("{direction} · {route}");
+        let title = format!("{}\n{}", name, route_label);
+        let drop_bg = theme.drop_target;
         let progress = if let Some(value) = transfer.fraction() {
             format!("{}%", (value * 100.) as u64)
         } else {
@@ -1773,7 +2090,7 @@ impl Transfers {
         };
         let button = |suffix: &str, icon: Lucide, tooltip: &'static str| {
             ControlButton::new(
-                SharedString::from(format!("sftp-transfer-{id:?}-{suffix}")),
+                SharedString::from(format!("{row_id}-{suffix}")),
                 ControlKind::Ghost,
             )
             .icon(icon)
@@ -1781,12 +2098,31 @@ impl Transfers {
             .tooltip(tooltip)
         };
         h_flex()
-            .id(row_id)
+            .id(SharedString::from(row_id.clone()))
             .test_support()
             .w_full()
             .h(crate::theme::list_height(ROW_HEIGHT, cx))
             .px(metrics::SPACE_3)
             .gap(metrics::SPACE_3)
+            .when(state == State::Queued, |this| {
+                let label = name.clone();
+                this.on_drag(QueueDrag { owner, id }, move |_, _, _, cx| {
+                    cx.new(|_| super::DragLabel::new(label.clone()))
+                })
+                .drag_over::<QueueDrag>(move |style, drag, _, _| {
+                    if drag.owner == owner && drag.id != id {
+                        style.bg(drop_bg)
+                    } else {
+                        style
+                    }
+                })
+                .on_drop(cx.listener(move |this, drag: &QueueDrag, _, cx| {
+                    if drag.owner == cx.entity_id() && this.state.read(cx).is_unlocked() {
+                        this.queue.move_queued(drag.id, id);
+                        cx.notify();
+                    }
+                }))
+            })
             .child(
                 Icon::new(match transfer.direction {
                     Direction::Upload => Lucide::Upload,
@@ -1797,25 +2133,27 @@ impl Transfers {
                 .text_color(theme.muted_foreground),
             )
             .child(
-                div()
-                    .w(metrics::rpx(155.))
-                    .flex_none()
-                    .truncate()
-                    .text_size(metrics::FONT_SIZE_BODY)
-                    .text_color(theme.foreground)
-                    .child(super::display_name(&transfer.name)),
-            )
-            .child(
-                div()
-                    .w(metrics::rpx(90.))
-                    .flex_none()
-                    .text_size(metrics::FONT_SIZE_CAPTION)
-                    .text_color(theme.muted_foreground)
-                    .child(if local_copy {
-                        crate::language::label(strings::COPY_LOCAL)
-                    } else {
-                        direction_text(transfer.direction)
-                    }),
+                v_flex()
+                    .id(SharedString::from(format!("{row_id}-route")))
+                    .w(gpui::relative(0.35))
+                    .min_w_0()
+                    .tooltip(move |window, cx| {
+                        gpui_kit::component::tooltip::Tooltip::new(title.clone()).build(window, cx)
+                    })
+                    .child(
+                        div()
+                            .truncate()
+                            .text_size(metrics::FONT_SIZE_BODY)
+                            .text_color(theme.foreground)
+                            .child(name),
+                    )
+                    .child(
+                        div()
+                            .truncate()
+                            .text_size(metrics::FONT_SIZE_CAPTION)
+                            .text_color(theme.muted_foreground)
+                            .child(route_label),
+                    ),
             )
             .child(
                 div()
@@ -1826,7 +2164,7 @@ impl Transfers {
             .child(
                 div()
                     .flex_1()
-                    .min_w(metrics::rpx(48.))
+                    .min_w_0()
                     .h(metrics::rpx(6.))
                     .rounded(metrics::rpx(3.))
                     .bg(theme.muted)
@@ -1843,10 +2181,11 @@ impl Transfers {
             )
             .child(
                 div()
-                    .id(SharedString::from(format!("sftp-transfer-{id:?}-state")))
+                    .id(SharedString::from(format!("{row_id}-state")))
                     .test_support()
-                    .w(metrics::rpx(252.))
-                    .flex_none()
+                    .w(metrics::rpx(284.))
+                    .max_w(gpui::relative(0.34))
+                    .min_w_0()
                     .truncate()
                     .text_size(metrics::FONT_SIZE_CAPTION)
                     .text_color(match state {
@@ -1882,6 +2221,31 @@ impl Transfers {
                     .w(metrics::rpx(90.))
                     .justify_end()
                     .gap(metrics::rpx(2.))
+                    .when(state == State::Done, |this| {
+                        let available = job
+                            .and_then(|job| self.destination_panel(job, cx))
+                            .is_some();
+                        this.child(
+                            button(
+                                "destination",
+                                Lucide::FolderOpen,
+                                if available {
+                                    tr("Show destination folder", "Открыть папку назначения")
+                                } else {
+                                    tr(
+                                        "Destination panel disconnected",
+                                        "Панель назначения отключена",
+                                    )
+                                },
+                            )
+                            .disabled(!available)
+                            .on_click(cx.listener(
+                                move |this, _: &ClickEvent, window, cx| {
+                                    this.show_destination(id, center, window, cx)
+                                },
+                            )),
+                        )
+                    })
                     .when(state == State::Queued, |this| {
                         this.child(
                             button(
@@ -1891,6 +2255,9 @@ impl Transfers {
                             )
                             .on_click(cx.listener(
                                 move |this, _: &ClickEvent, _, cx| {
+                                    if !this.state.read(cx).is_unlocked() {
+                                        return;
+                                    }
                                     this.queue.prioritize(id);
                                     if let Some(index) =
                                         this.transfers().iter().position(|row| row.id == id)
@@ -1920,7 +2287,14 @@ impl Transfers {
                             button(
                                 "resume",
                                 Lucide::Play,
-                                crate::language::label(strings::RESUME),
+                                if job.is_some_and(|job| job.ticket.is_some()) {
+                                    crate::language::label(strings::RESUME)
+                                } else {
+                                    tr(
+                                        "Restart copy from the beginning",
+                                        "Начать копирование заново",
+                                    )
+                                },
                             )
                             .on_click(cx.listener(
                                 move |this, _: &ClickEvent, window, cx| this.resume(id, window, cx),
@@ -1955,6 +2329,67 @@ impl Transfers {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn long_estimates_are_compact_and_partial_seconds_round_up() {
+        assert_eq!(eta(Duration::from_millis(1)), "0:01");
+        assert_eq!(eta(Duration::from_secs(90)), "1:30");
+        assert_eq!(eta(Duration::from_secs(3723)), "1:02:03");
+    }
+
+    #[test]
+    fn duplicate_rechecks_type_and_creates_private_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let source = dir.path().join("source");
+        let target = dir.path().join("target");
+        let options = CopyOptions::queued(Arc::default())
+            .duplicate_file()
+            .replace(true);
+        assert!(!options.may_replace());
+        let copy = || {
+            local_copy(
+                &source,
+                &target,
+                &options,
+                &AtomicBool::default(),
+                &mut 0,
+                &mut |_| {
+                    #[cfg(unix)]
+                    {
+                        use std::os::unix::fs::PermissionsExt as _;
+                        for entry in std::fs::read_dir(dir.path()).unwrap().flatten() {
+                            if entry.path() != source {
+                                assert_eq!(
+                                    entry.metadata().unwrap().permissions().mode() & 0o077,
+                                    0
+                                );
+                            }
+                        }
+                    }
+                },
+            )
+        };
+        std::fs::create_dir(&source).unwrap();
+        assert!(copy().is_err() && !target.exists());
+        std::fs::remove_dir(&source).unwrap();
+        #[cfg(unix)]
+        {
+            std::os::unix::fs::symlink(dir.path(), &source).unwrap();
+            assert!(copy().is_err() && !target.exists());
+            std::fs::remove_file(&source).unwrap();
+        }
+        std::fs::write(&source, b"private").unwrap();
+        copy().unwrap();
+        assert_eq!(std::fs::read(&target).unwrap(), b"private");
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt as _;
+            assert_eq!(
+                std::fs::metadata(&target).unwrap().permissions().mode() & 0o077,
+                0
+            );
+        }
+    }
 
     #[test]
     fn interrupted_or_truncated_local_copy_preserves_the_original() {

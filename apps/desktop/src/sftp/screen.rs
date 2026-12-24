@@ -250,6 +250,19 @@ impl SftpScreen {
                 }
             }
             PanelEvent::Copy(entries) => self.copy(side, entries.clone(), window, cx),
+            PanelEvent::Duplicate { generation, entry } => {
+                let panel = self.panel(side).read(cx);
+                if self.state.read(cx).is_unlocked()
+                    && panel.generation() == *generation
+                    && panel.rows().contains(entry)
+                    && entry.kind == super::listing::Kind::File
+                    && let Some(place) = self.place(side, cx)
+                {
+                    self.transfers.update(cx, |queue, cx| {
+                        queue.duplicate(entry.clone(), place, side, window, cx)
+                    });
+                }
+            }
             PanelEvent::Open(entry) => self.open(side, entry.clone(), None, window, cx),
             PanelEvent::OpenWith(entry) => {
                 let entry = entry.clone();

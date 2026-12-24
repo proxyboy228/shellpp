@@ -18,7 +18,8 @@
 //!   Windows, D42) and a toast says how many records it holds.
 //!   "Include command history" and "Include the connection log" are off by
 //!   default (D50).
-//! - Import: a file (typed or chosen), "Apply the settings in the file"
+//! - Back up: a password-encrypted JSON export to a new file only.
+//! - Import: a file (typed or chosen), a preview, "Apply the settings in the file"
 //!   (on) and "Full restore from my backup" (off; D50: every setting, with
 //!   the warning that the file may hold a script that then runs on the
 //!   servers); an encrypted file asks for its password; a file that holds
@@ -62,6 +63,7 @@ use shellpp_core::service::ssh_export::SshFilesExportInput;
 use shellpp_core::{CoreError, ValidationReason};
 
 use crate::hosts::controls::{ControlButton, ControlKind};
+use crate::language::tr;
 use crate::panels::widgets;
 use crate::state::AppState;
 use crate::theme::metrics;
@@ -102,6 +104,7 @@ pub enum ExportFormat {
 
 pub struct ExportDialog {
     state: Entity<AppState>,
+    backup: bool,
     format: ExportFormat,
     /// OpenSSH files: the key files too.
     include_keys: bool,
@@ -159,6 +162,7 @@ impl ExportDialog {
         password.update(cx, |input, cx| input.focus(window, cx));
         Self {
             state,
+            backup: false,
             format: ExportFormat::Data,
             include_keys: true,
             folder: None,
@@ -187,7 +191,7 @@ impl ExportDialog {
     }
 
     pub fn set_format(&mut self, format: ExportFormat, cx: &mut Context<Self>) {
-        if self.step != ExportStep::Form {
+        if self.backup || self.step != ExportStep::Form {
             return;
         }
         // Recently deleted exports its entries as JSON only (UI 14): the
@@ -230,6 +234,9 @@ impl ExportDialog {
     }
 
     pub fn set_encrypt(&mut self, encrypt: bool, cx: &mut Context<Self>) {
+        if self.backup {
+            return;
+        }
         self.encrypt = encrypt;
         self.understood = false;
         self.error = None;
@@ -259,6 +266,12 @@ impl ExportDialog {
     /// Export is enabled: not running, and "I understand" for a plain file
     /// (or plain key files).
     pub fn can_run(&self) -> bool {
+        if self.backup {
+            return self.step == ExportStep::Form
+                && self.format == ExportFormat::Data
+                && self.encrypt
+                && self.recently_deleted.is_empty();
+        }
         match self.step {
             ExportStep::Form => !self.secret_asked() || self.encrypt || self.understood,
             ExportStep::Replace => true,
@@ -310,6 +323,7 @@ impl ExportDialog {
         self.error = None;
         cx.notify();
         let trash = !self.recently_deleted.is_empty();
+        let backup = self.backup;
         let input = DataExportInput {
             password,
             include_history: self.include_history && !trash,
@@ -328,6 +342,15 @@ impl ExportDialog {
                     return;
                 }
             };
+            if backup && export.text.expose_secret().len() as u64 > MAX_FILE_BYTES {
+                let _ = this.update(cx, |dialog, cx| {
+                    dialog.fail(tr(
+                        "This backup exceeds the 64 MiB import limit. Try excluding history and logs.",
+                        "Копия превышает лимит импорта в 64 МиБ. Попробуйте исключить историю и журнал.",
+                    ), cx);
+                });
+                return;
+            }
             let directory = ::dirs::document_dir()
                 .or_else(::dirs::home_dir)
                 .unwrap_or_default();
@@ -343,14 +366,22 @@ impl ExportDialog {
             };
             let records: usize = export.counts.values().sum();
             let written = cx
-                .background_spawn(async move { write_private(&path, export.text.expose_secret()) })
+                .background_spawn(async move { write_private(&path, export.text.expose_secret(), backup) })
                 .await;
             let _ = this.update_in(cx, |dialog, window, cx| match written {
                 Ok(()) => {
                     window.close_dialog(cx);
-                    crate::shell::show_toast(strings::exported(records), window, cx);
+                    let message = if backup {
+                        tr("Encrypted backup saved.", "Зашифрованная копия сохранена.").to_owned()
+                    } else {
+                        strings::exported(records)
+                    };
+                    crate::shell::show_toast(message, window, cx);
                 }
-                Err(()) => dialog.fail(crate::language::label(strings::EXPORT_WRITE_FAILED), cx),
+                Err(error) if backup && error.kind() == std::io::ErrorKind::AlreadyExists => {
+                    dialog.fail(tr("File already exists. Choose a new name.", "Файл уже существует. Выберите другое имя."), cx)
+                }
+                Err(_) => dialog.fail(crate::language::label(strings::EXPORT_WRITE_FAILED), cx),
             });
         }));
     }
@@ -445,13 +476,14 @@ impl ExportDialog {
 /// Writes `text` to `path`, readable by the user only before a byte of it
 /// is written (Unix mode 0600, Windows a protected DACL for the user, also
 /// when the save dialog replaces an existing file; D42).
-fn write_private(path: &Path, text: &str) -> Result<(), ()> {
-    shellpp_private_file::write(
-        path,
-        text.as_bytes(),
-        shellpp_private_file::Existing::Replace,
-    )
-    .map_err(|_| ())
+fn write_private(path: &Path, text: &str, backup: bool) -> std::io::Result<()> {
+    use shellpp_private_file::Existing;
+    let existing = if backup {
+        Existing::Refuse
+    } else {
+        Existing::Replace
+    };
+    shellpp_private_file::write(path, text.as_bytes(), existing)
 }
 
 impl Render for ExportDialog {
@@ -498,7 +530,15 @@ impl Render for ExportDialog {
                             })),
                     )
                 });
-        let mut body = v_flex().w_full().gap(metrics::SPACE_3).child(format);
+        let mut body = v_flex().w_full().gap(metrics::SPACE_3);
+        if self.backup {
+            body = body.child(widgets::caption(tr(
+                "Vault records and settings go into a new encrypted JSON file. Keep the password separately. You’ll need it to import the backup.",
+                "Записи хранилища и настройки сохранятся в новом зашифрованном файле JSON. Сохраните пароль отдельно. Он понадобится для импорта.",
+            ), cx));
+        } else {
+            body = body.child(format);
+        }
         if openssh {
             body = body
                 .child(widgets::caption(
@@ -540,7 +580,7 @@ impl Render for ExportDialog {
                     ),
             );
         }
-        if self.secret_asked() {
+        if self.secret_asked() && !self.backup {
             let (label, hint) = if openssh {
                 (crate::language::label(strings::OPENSSH_PROTECT), None)
             } else {
@@ -667,6 +707,8 @@ fn export_footer(dialog: &Entity<ExportDialog>, cx: &App) -> impl IntoElement {
         ControlButton::new("data-export-run", ControlKind::Accent)
             .label(if running {
                 crate::language::label(strings::EXPORT_RUNNING)
+            } else if dialog.read(cx).backup {
+                tr("Save backup…", "Сохранить копию…")
             } else {
                 crate::language::label(strings::EXPORT_RUN)
             })
@@ -675,6 +717,20 @@ fn export_footer(dialog: &Entity<ExportDialog>, cx: &App) -> impl IntoElement {
                 let _ = run.update(cx, |dialog, cx| dialog.run(window, cx));
             }),
     )
+}
+
+/// A separate entry point that cannot switch to plain JSON or overwrite an earlier backup.
+pub(crate) fn open_backup(
+    state: Entity<AppState>,
+    window: &mut Window,
+    cx: &mut App,
+) -> Entity<ExportDialog> {
+    let dialog = open_export(state, window, cx);
+    dialog.update(cx, |dialog, cx| {
+        dialog.backup = true;
+        cx.notify();
+    });
+    dialog
 }
 
 /// Opens Export Data over the current window. Returns its entity.
@@ -691,7 +747,11 @@ pub fn open_export(
             .bg(cx.theme().popover)
             .rounded(metrics::RADIUS_OVERLAY)
             .close_button(false)
-            .title(title(crate::language::label(strings::EXPORT_TITLE)))
+            .title(title(if shown.read(cx).backup {
+                tr("Encrypted backup", "Зашифрованная резервная копия")
+            } else {
+                crate::language::label(strings::EXPORT_TITLE)
+            }))
             .child(shown.clone())
             .footer(export_footer(&shown, cx))
     });
@@ -718,7 +778,8 @@ pub enum ImportStep {
     Password {
         error: Option<&'static str>,
     },
-    /// The file holds command history or a connection log: import them?
+    Checking,
+    /// The opened snapshot is read-only until the user confirms the merge.
     Contents(DataImportContents),
     Running,
     Summary(DataImportSummary),
@@ -739,6 +800,7 @@ pub struct ImportDialog {
     text: Option<SecretString>,
     /// The password the file opened with.
     opened_with: Option<SecretString>,
+    cancel_focus: gpui::FocusHandle,
     step: ImportStep,
     task: Option<Task<()>>,
     _subscriptions: Vec<Subscription>,
@@ -757,7 +819,7 @@ impl std::fmt::Debug for ImportDialog {
 /// growing buffer) and become the secret without another copy; a file that
 /// is not UTF-8 is wiped before it is dropped.
 fn read_file(path: &Path) -> Result<SecretString, &'static str> {
-    let file = std::fs::File::open(path).map_err(|error| match error.kind() {
+    let mut file = std::fs::File::open(path).map_err(|error| match error.kind() {
         std::io::ErrorKind::NotFound => crate::language::label(strings::FILE_NOT_FOUND),
         _ => crate::language::label(strings::FILE_UNREADABLE),
     })?;
@@ -775,10 +837,14 @@ fn read_file(path: &Path) -> Result<SecretString, &'static str> {
     // shrinks a buffer to its length) moves it and leaves a copy behind.
     let size = usize::try_from(metadata.len())
         .map_err(|_| crate::language::label(strings::FILE_TOO_LARGE))?;
-    let mut bytes = Zeroizing::new(Vec::with_capacity(size));
-    file.take(MAX_FILE_BYTES + 1)
-        .read_to_end(&mut bytes)
+    let mut bytes = Zeroizing::new(vec![0; size]);
+    file.read_exact(&mut bytes)
         .map_err(|_| crate::language::label(strings::FILE_NOT_EXPORT))?;
+    // Reject a growing file instead of resizing a buffer containing secrets.
+    let mut probe = Zeroizing::new([0u8; 1]);
+    if !matches!(file.read(&mut probe[..]), Ok(0)) {
+        return Err(crate::language::label(strings::FILE_UNREADABLE));
+    }
     match String::from_utf8(std::mem::take(&mut *bytes)) {
         Ok(text) => Ok(SecretString::from(text)),
         Err(error) => {
@@ -817,7 +883,14 @@ impl ImportDialog {
                 input,
                 window,
                 |this: &mut Self, _, event: &InputEvent, window, cx| match event {
-                    InputEvent::PressEnter { .. } => this.run(window, cx),
+                    InputEvent::PressEnter { .. } => {
+                        if matches!(
+                            this.step,
+                            ImportStep::File { .. } | ImportStep::Password { .. }
+                        ) {
+                            this.run(window, cx);
+                        }
+                    }
                     InputEvent::Change => {
                         match &mut this.step {
                             ImportStep::File { error } | ImportStep::Password { error } => {
@@ -842,6 +915,7 @@ impl ImportDialog {
             import_connection_log: true,
             text: None,
             opened_with: None,
+            cancel_focus: cx.focus_handle().tab_stop(true),
             step: ImportStep::File { error: None },
             task: None,
             _subscriptions: subscriptions,
@@ -853,6 +927,9 @@ impl ImportDialog {
     }
 
     pub fn set_path(&mut self, path: &Path, window: &mut Window, cx: &mut Context<Self>) {
+        if !matches!(self.step, ImportStep::File { .. }) {
+            return;
+        }
         let text = path.display().to_string();
         self.path
             .update(cx, |input, cx| input.set_value(text, window, cx));
@@ -927,7 +1004,7 @@ impl ImportDialog {
                     self.import(text, password, window, cx);
                 }
             }
-            ImportStep::Running | ImportStep::Summary(_) => {}
+            ImportStep::Checking | ImportStep::Running | ImportStep::Summary(_) => {}
         }
     }
 
@@ -941,7 +1018,7 @@ impl ImportDialog {
             return;
         }
         let path = PathBuf::from(typed);
-        self.step = ImportStep::Running;
+        self.step = ImportStep::Checking;
         cx.notify();
         let work = cx.background_spawn(async move {
             let text = read_file(&path)?;
@@ -963,7 +1040,9 @@ impl ImportDialog {
                 }
                 Ok((text, false)) => dialog.open(text, None, window, cx),
                 Err(error) => {
-                    dialog.step = ImportStep::File { error: Some(error) };
+                    dialog.step = ImportStep::File {
+                        error: Some(crate::language::label(error)),
+                    };
                     dialog.task = None;
                     cx.notify();
                 }
@@ -971,9 +1050,7 @@ impl ImportDialog {
         }));
     }
 
-    /// Opens the file (with its password when encrypted) to see whether it
-    /// holds command history or a connection log: then the Contents step
-    /// asks about them, else the import runs at once.
+    /// Inspect a snapshot without applying it, even when it contains no history.
     fn open(
         &mut self,
         text: SecretString,
@@ -985,7 +1062,7 @@ impl ImportDialog {
             return;
         };
         let encrypted_file = password.is_some();
-        self.step = ImportStep::Running;
+        self.step = ImportStep::Checking;
         cx.notify();
         let input = DataImportContentsInput {
             text: text.clone(),
@@ -995,14 +1072,16 @@ impl ImportDialog {
         self.task = Some(cx.spawn_in(window, async move |this, cx| {
             let result = work.await;
             let _ = this.update_in(cx, |dialog, window, cx| match result {
-                Ok(contents) if contents.history > 0 || contents.connection_log > 0 => {
+                Ok(contents) => {
                     dialog.task = None;
+                    // Consent to run programs from a file never carries over to another preview.
+                    dialog.full_restore = false;
                     dialog.text = Some(text);
                     dialog.opened_with = password;
                     dialog.step = ImportStep::Contents(contents);
+                    dialog.cancel_focus.focus(window, cx);
                     cx.notify();
                 }
-                Ok(_) => dialog.import(text, password, window, cx),
                 Err(error) => {
                     dialog.task = None;
                     dialog.step = dialog.failed(&error, encrypted_file);
@@ -1187,15 +1266,66 @@ impl ImportDialog {
         contents: DataImportContents,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
+        let theme = cx.theme();
         v_flex()
             .id("data-import-contents")
             .test_support()
             .w_full()
             .gap(metrics::SPACE_2)
             .child(widgets::caption(
-                crate::language::label(strings::IMPORT_CONTENTS_HINT),
+                if self.opened_with.is_some() {
+                    tr(
+                        "Encrypted file opened. Nothing has been imported yet.",
+                        "Зашифрованный файл открыт. Данные ещё не импортированы.",
+                    )
+                } else {
+                    tr(
+                        "This file is unencrypted. Nothing has been imported yet.",
+                        "Файл не зашифрован. Данные ещё не импортированы.",
+                    )
+                },
                 cx,
             ))
+            .child(widgets::caption(
+                tr(
+                    "Existing records stay. Conflicting versions are added as copies.",
+                    "Текущие записи сохранятся. При конфликтах добавятся копии.",
+                ),
+                cx,
+            ))
+            .child(
+                Switch::new("data-import-settings")
+                    .checked(self.apply_settings || self.full_restore)
+                    .disabled(self.full_restore)
+                    .label(crate::language::label(strings::IMPORT_SETTINGS))
+                    .on_click(cx.listener(|this, checked: &bool, _, cx| {
+                        this.set_apply_settings(*checked, cx)
+                    })),
+            )
+            .child(
+                v_flex()
+                    .gap(metrics::SPACE_1)
+                    .child(
+                        Switch::new("data-import-full-restore")
+                            .checked(self.full_restore)
+                            .label(crate::language::label(strings::IMPORT_FULL_RESTORE))
+                            .on_click(cx.listener(|this, checked: &bool, _, cx| {
+                                this.set_full_restore(*checked, cx)
+                            })),
+                    )
+                    .when(self.full_restore, |this| {
+                        this.child(
+                            div()
+                                .id("data-import-full-restore-warning")
+                                .test_support()
+                                .text_size(metrics::FONT_SIZE_BODY)
+                                .text_color(theme.danger)
+                                .child(crate::language::label(
+                                    strings::IMPORT_FULL_RESTORE_WARNING,
+                                )),
+                        )
+                    }),
+            )
             .when(contents.history > 0, |this| {
                 this.child(
                     Checkbox::new("data-import-history")
@@ -1254,39 +1384,6 @@ impl Render for ImportDialog {
                     cx,
                 ))
                 .child(
-                    Switch::new("data-import-settings")
-                        .checked(self.apply_settings || self.full_restore)
-                        .disabled(self.full_restore)
-                        .label(crate::language::label(strings::IMPORT_SETTINGS))
-                        .on_click(cx.listener(|this, checked: &bool, _, cx| {
-                            this.set_apply_settings(*checked, cx)
-                        })),
-                )
-                .child(
-                    v_flex()
-                        .gap(metrics::SPACE_1)
-                        .child(
-                            Switch::new("data-import-full-restore")
-                                .checked(self.full_restore)
-                                .label(crate::language::label(strings::IMPORT_FULL_RESTORE))
-                                .on_click(cx.listener(|this, checked: &bool, _, cx| {
-                                    this.set_full_restore(*checked, cx)
-                                })),
-                        )
-                        .when(self.full_restore, |this| {
-                            this.child(
-                                div()
-                                    .id("data-import-full-restore-warning")
-                                    .test_support()
-                                    .text_size(metrics::FONT_SIZE_BODY)
-                                    .text_color(theme.danger)
-                                    .child(crate::language::label(
-                                        strings::IMPORT_FULL_RESTORE_WARNING,
-                                    )),
-                            )
-                        }),
-                )
-                .child(
                     div()
                         .text_size(metrics::FONT_SIZE_CAPTION)
                         .text_color(theme.muted_foreground)
@@ -1313,12 +1410,12 @@ impl Render for ImportDialog {
                     this.child(widgets::error_text(error, cx))
                 })
                 .into_any_element(),
-            ImportStep::Running => div()
+            ImportStep::Checking | ImportStep::Running => div()
                 .id("data-import-running")
                 .test_support()
                 .text_size(metrics::FONT_SIZE_BODY)
                 .text_color(theme.muted_foreground)
-                .child(crate::language::label(strings::IMPORT_RUNNING))
+                .child(import_action(&self.step))
                 .into_any_element(),
         };
         div()
@@ -1326,6 +1423,16 @@ impl Render for ImportDialog {
             .test_support()
             .w_full()
             .child(body)
+    }
+}
+
+fn import_action(step: &ImportStep) -> &'static str {
+    match step {
+        ImportStep::File { .. } | ImportStep::Password { .. } => tr("Preview…", "Просмотреть…"),
+        ImportStep::Checking => tr("Reading file…", "Чтение файла…"),
+        ImportStep::Contents(_) => crate::language::label(strings::IMPORT_NEXT),
+        ImportStep::Running => crate::language::label(strings::IMPORT_RUNNING),
+        ImportStep::Summary(_) => crate::language::label(strings::CLOSE),
     }
 }
 
@@ -1340,23 +1447,33 @@ fn import_footer(dialog: &Entity<ImportDialog>, cx: &App) -> impl IntoElement {
                 .on_click(|_, window, cx| window.close_dialog(cx)),
         ),
         _ => {
-            let running = step == ImportStep::Running;
+            let running = matches!(step, ImportStep::Checking | ImportStep::Running);
+            let confirm = matches!(step, ImportStep::Contents(_));
             row.child(
                 ControlButton::new("data-import-cancel", ControlKind::Neutral)
+                    .focus_handle(dialog.read(cx).cancel_focus.clone())
+                    .disabled(step == ImportStep::Running)
                     .label(crate::language::label(strings::CANCEL))
                     .on_click(|_, window, cx| window.close_dialog(cx)),
             )
             .child(
-                ControlButton::new("data-import-run", ControlKind::Accent)
-                    .label(if running {
-                        crate::language::label(strings::IMPORT_RUNNING)
+                ControlButton::new(
+                    if confirm {
+                        "data-import-confirm"
                     } else {
-                        crate::language::label(strings::IMPORT_NEXT)
-                    })
-                    .disabled(running)
-                    .on_click(move |_, window, cx| {
-                        let _ = run.update(cx, |dialog, cx| dialog.run(window, cx));
-                    }),
+                        "data-import-run"
+                    },
+                    ControlKind::Accent,
+                )
+                .label(import_action(&step))
+                .disabled(running)
+                .on_click(move |_, window, cx| {
+                    let _ = run.update(cx, |dialog, cx| {
+                        if confirm == matches!(dialog.step, ImportStep::Contents(_)) {
+                            dialog.run(window, cx);
+                        }
+                    });
+                }),
             )
         }
     }
@@ -1373,6 +1490,7 @@ pub fn open_import(
     window.open_dialog(cx, move |modal, _, cx| {
         let heading = match shown.read(cx).step {
             ImportStep::Summary(_) => crate::language::label(strings::SUMMARY_TITLE),
+            ImportStep::Contents(_) => tr("Review import", "Проверка импорта"),
             _ => crate::language::label(strings::IMPORT_TITLE),
         };
         modal

@@ -142,3 +142,37 @@ async fn shells_are_detected_only_when_a_local_terminal_opens() {
     session.state(SessionState::Failed).await;
     assert_eq!(local.detections.load(Ordering::SeqCst), 1);
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn local_directory_is_a_pty_option_and_survives_reconnect() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("spaces & punctuation");
+    std::fs::create_dir(&path).unwrap();
+    std::fs::write(path.join("marker.txt"), "shellpp-cwd-marker").unwrap();
+    let harness = Harness::new();
+    let mut session = harness
+        .open_with(
+            OpenRequest::LocalIn(crate::sessions::LocalDirectory(path)),
+            Arc::new(TestTerminal::default()),
+        )
+        .unwrap();
+    for code in [3, 0] {
+        session.state(SessionState::Connected).await;
+        // A relative path succeeds only when the PTY started in our folder.
+        session.type_line(if cfg!(windows) {
+            "if (!(Test-Path -LiteralPath marker.txt)) { exit 7 }"
+        } else {
+            "test -f marker.txt || exit 7"
+        });
+        session.type_line(&format!("exit {code}"));
+        if code == 3 {
+            assert_eq!(
+                session.state(SessionState::Ended).await.exit_status,
+                Some(3)
+            );
+            session.handle.reconnect();
+        } else {
+            session.state(SessionState::Closed).await;
+        }
+    }
+}

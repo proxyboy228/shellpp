@@ -294,16 +294,25 @@ impl Harness {
     }
 
     fn open(&self, record_id: Uuid) -> Session {
+        self.open_guarded(record_id, || true)
+    }
+
+    fn open_guarded(
+        &self,
+        record_id: Uuid,
+        allowed: impl Fn() -> bool + Send + Sync + 'static,
+    ) -> Session {
         let terminal = Arc::new(RecordingTerminal::default());
         let opened = self
             .manager
-            .open(
+            .open_checked(
                 OpenRequest::Ssh(SessionTarget::Host {
                     vault_id: self.vault_id,
                     record_id,
                 }),
                 (100, 30),
                 terminal.clone(),
+                move |_| allowed(),
             )
             .expect("the session opens");
         let view = opened.handle.view();
@@ -558,6 +567,30 @@ fn wrong_passwords_fail_with_a_clear_reason() {
     assert!(view.reconnect.is_none(), "a first attempt is never retried");
 }
 
+#[test]
+fn reconnect_rechecks_workspace_approval_before_using_resolved_settings() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    let harness = Harness::new();
+    let checks = Arc::new(AtomicUsize::new(0));
+    let calls = checks.clone();
+    let mut session = harness.open_guarded(harness.password_host(), move || {
+        calls.fetch_add(1, Ordering::SeqCst) == 0
+    });
+    session.accept_host_key();
+    session.wait_state(SessionState::Connected);
+    // The transport can retry the same immutable ConnectSpec. A new
+    // resolution in the session manager must consult the guard again.
+    assert!(harness.server.drop_connections() > 0);
+    session.wait("rejected reconnect", |view| {
+        view.state == SessionState::Dropped
+            && view.reconnect.is_none()
+            && checks.load(Ordering::SeqCst) >= 2
+    });
+    assert_eq!(checks.load(Ordering::SeqCst), 2);
+    assert_eq!(session.prompts, ["host_key_unknown"]);
+    session.handle.close();
+}
+
 /// First connection (UI 10.2): "Connect once" does not save the key (the
 /// next connection asks again), "Cancel" fails the attempt and saves
 /// nothing, "Accept and save" saves it (the next connection does not ask).
@@ -667,14 +700,30 @@ fn linux_snapshot_uses_an_independent_channel() {
     let mut session = harness.open(harness.password_host());
     session.accept_host_key();
     session.wait_state(SessionState::Connected);
+    let generation = session.handle.successful_reconnections();
+    assert!(session.handle.linux_snapshot_for(generation + 1).is_none());
     let read = session.handle.linux_snapshot().expect("connected SSH");
-    let snapshot = tokio::runtime::Builder::new_current_thread()
+    let runtime = tokio::runtime::Builder::new_current_thread()
         .build()
-        .unwrap()
-        .block_on(read)
-        .unwrap()
-        .expect("Linux metrics");
+        .unwrap();
+    let snapshot = runtime.block_on(read).unwrap().expect("Linux metrics");
     assert!(snapshot.memory_total_kib > 0 && snapshot.root_total_kib > 0);
+    session.run_marker(&harness.server);
+    std::thread::sleep(std::time::Duration::from_millis(100));
+    let next = runtime
+        .block_on(
+            session
+                .handle
+                .linux_snapshot_for(generation)
+                .expect("same login"),
+        )
+        .unwrap()
+        .expect("second read");
+    assert!(
+        next.cpu_percent_since(&snapshot)
+            .is_some_and(|cpu| (0.0..=100.0).contains(&cpu))
+    );
+    assert!(next.network_bytes_per_second_since(&snapshot).is_some());
     session.run_marker(&harness.server);
     session.handle.close();
     session.wait_state(SessionState::Closed);
@@ -710,6 +759,7 @@ fn dropped_connection_reconnects_automatically() {
     assert_eq!(session.handle.successful_reconnections(), 0);
     let view = session.wait_state(SessionState::Connected).clone();
     assert_eq!(session.handle.successful_reconnections(), 1);
+    assert!(session.handle.linux_snapshot_for(0).is_none());
     assert!(view.error.is_none() && view.reconnect.is_none());
     assert!(
         session.terminal.len() >= output_before,
@@ -740,7 +790,12 @@ fn repeated_reconnect_soak() {
     let start = Instant::now();
     let mut rounds = 0;
     let mut minute = 0;
-    while start.elapsed() < Duration::from_secs(3600) {
+    let seconds = match std::env::var("SHELLPP_TEST_RECONNECT_HOURS").as_deref() {
+        Err(std::env::VarError::NotPresent) | Ok("1") => 3600,
+        Ok("2") => 7200,
+        _ => panic!("Use one or two hours for the isolated reconnect test"),
+    };
+    while start.elapsed() < Duration::from_secs(seconds) {
         let before = session.terminal.len();
         assert!(harness.server.drop_connections() > 0);
         session.wait("automatic reconnect", |view| {
@@ -848,7 +903,8 @@ fn sftp_session_lists_the_home_folder() {
         return;
     }
     session.wait_state(SessionState::Connected);
-    let sftp = session.handle.sftp().expect("the sftp channel");
+    assert_eq!(session.view.login, 1);
+    let sftp = session.handle.sftp_for(1).expect("the sftp channel");
     let listed = session.handle.spawn(async move {
         let home = sftp.canonicalize(".").await?;
         sftp.list(&home).await.map(|entries| (home, entries))
@@ -865,6 +921,14 @@ fn sftp_session_lists_the_home_folder() {
             .iter()
             .all(|entry| entry.name != "." && entry.name != "..")
     );
+    assert!(harness.server.drop_connections() > 0);
+    session.wait_state(SessionState::Dropped);
+    assert!(session.handle.sftp_for(1).is_none());
+    session.handle.reconnect();
+    session.wait_state(SessionState::Connected);
+    assert_eq!(session.view.login, 2);
+    assert!(session.handle.sftp_for(1).is_none());
+    assert!(session.handle.sftp_for(2).is_some());
     session.handle.close();
     session.wait_state(SessionState::Closed);
     assert!(session.handle.sftp().is_none());

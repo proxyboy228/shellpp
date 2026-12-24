@@ -83,6 +83,22 @@ adaptations [decision]:
 
 ### 3.2 Connections
 
+- **Workspaces** opens a read-only list of saved desktop workspaces in
+  the synced vault. A tap previews the hosts in tab and pane order. Each
+  SSH host appears once and starts unchecked. Missing hosts keep their
+  saved labels when available. They cannot be selected, nor can Telnet
+  and local sessions. A vault change clears the selection. **Connect**
+  opens only the selected host links as individual SSH sessions, without
+  startup snippets or OS detection scripts, including on reconnect.
+  The phone keeps the reviewed destinations in memory and passes a
+  one-use ticket to the terminal screen. After Android permissions and
+  at each retry, SSH checks the resolved address, port, user, key
+  reference, jump hosts, proxy and agent forwarding settings. If they
+  changed, the connection stops and the user can review the host again.
+- **Search sessions** matches a title, protocol or `#ID` among open
+  sessions. It never searches terminal output or initiates connections.
+  The compact view hides previews and stops reading their terminal
+  snapshots. This choice stays on the device.
 - **Quick connect**: a rounded field with **Connect** inside it. `ssh <word>`
   or `<word>` alone that is the label or the address of a saved host (the
   exact spelling first, then without case, as the desktop's UI 2.1)
@@ -179,6 +195,13 @@ As the desktop's 13.2:
 - **Search**: the bar becomes a field with × on its left, the keyboard up;
   an empty query lists every group and host of the vault, typing filters
   them, the matching part of each title in the accent.
+- **Saved search filters** use the shared Rust search engine. The query
+  and all selected tags must match. Supported flags include `is:all`,
+  `is:favorite`, `is:ungrouped`, `is:new`, `is:duplicate` and
+  `is:unconfigured`. Use `is:group` on its own. The phone can save
+  queries that need desktop data such as `since:` and `before:`, but
+  warns when it cannot evaluate them. The filter name, query and tags
+  sync with Hosts when enabled and can appear in exports.
 - **"+"**: a bottom sheet with New host and New group (inside the group
   shown). Import is not on the phone (the core has no import there).
 - **Delete** asks first, names what goes, and moves it to Recently deleted
@@ -305,6 +328,28 @@ prompts, the end and the reconnect policy, the lock) is the desktop's
 - The app draws edge to edge (Android 15+): the bars sit above the
   keyboard's and the navigation bar's insets.
 
+#### Linux monitor
+
+On a connected SSH terminal, **+ → Linux monitor** or **Ctrl+Shift+M**
+opens a dialog for the current host. Only **Start** begins reading Linux
+metrics. The shared session layer uses a bounded command on a separate
+SSH channel to read `/proc` and `df`. The command never enters the
+terminal. The delay between reads defaults to five seconds and can be
+set to 1, 2, 5, 10 or 30 seconds.
+
+The dialog charts CPU, memory, swap and root filesystem usage over 1, 5
+or 15 minutes. It shows network rates, load averages, uptime, SSH
+keepalive latency and the number of reconnects. CPU and network rates
+need two readings. Missing data leaves a gap. **Pause** freezes the
+display. A failed request stops the timer and offers **Retry**.
+
+Closing the dialog, leaving the foreground, locking, switching sessions
+or losing the SSH login stops polling. An outstanding read may finish
+within its deadline. Its result cannot update another login. Opening
+the monitor again requires a new **Start**. After a quick pause and
+resume, the next check waits for the previous read of this session
+to finish and verifies the current login and foreground state again.
+
 ### 9.2 Extra keys
 
 - **One row that scrolls sideways**, the groups of Settings → Customize
@@ -349,6 +394,10 @@ prompts, the end and the reconnect policy, the lock) is the desktop's
   60 ms).
 
 ### 9.3 Putting the cursor on a character (the owner's first pain)
+
+**Move cursor on tap** in Customize keyboard defaults to on. When it
+is off, tapping opens the keyboard without sending a click or arrows.
+Long press, scrolling and the cursor key's drag remain available.
 
 **The gestures on the terminal** [decision]:
 
@@ -560,9 +609,11 @@ reference-2 8, with the desktop's section 5 for one remote panel behind it:
   every time; the file goes through the app's cache to the chosen document
   (architecture 6.4); progress in the transfers sheet and in the
   notification; a name conflict asks as the desktop's 5.7.
-- The transfer queue of the desktop (5.6) as a bottom sheet: the current
-  transfer, waiting ones, cancel; a failed transfer says why and offers
-  Retry.
+- The scrollable transfer sheet shows this session's transfers newest
+  first, with counts and filters for active, failed and finished items.
+  Active includes queued transfers. Finished includes cancelled ones.
+  Cancel stops an active transfer. Failures show the reason and offer
+  Retry while the app still has the transfer target.
 - Errors of a listing or an action show their reason under the bar; names
   that are not UTF-8 on the server are the desktop's known limitation.
 
@@ -618,9 +669,9 @@ a sub-page. Only rows whose setting works on the phone:
   Mono; a grid of the built-in themes, "Graphite / Paper (system)" first;
   new terminals take it, a host's own theme wins; a device setting
   [decision]); Terminal type (`terminal.term`); Customize keyboard → (the
-  row's groups as cards: delete, drag by the handle, "+" adds a group of up
-  to four keys, the circular arrow puts back the default set; at once in the
-  row; a device setting [decision]); Pinch to zoom; Cursor speed (slow,
+  row's groups as cards, tap to edit, delete, drag by the handle, "+" adds
+  a group of up to four keys in tap order, the circular arrow puts back
+  the default set, stored on this device). Pinch to zoom, Cursor speed (slow,
   normal, fast); Keep the screen on while a terminal is shown; **Bell**
   (Off, Vibrate, Sound in turn; Off by default as on the desktop: the sound
   is `terminal.bell_sound`, the vibration a device setting; only the
@@ -650,7 +701,7 @@ a sub-page. Only rows whose setting works on the phone:
 
 Snippets, command history and autocomplete (the owner uses them: the next
 versions, D211), port forwarding, Mosh, the AI command key (with the
-desktop's command generation, D144, D220), workspaces and splits,
+desktop's command generation, D144, D220), editing workspaces and restoring splits,
 broadcast, the local terminal and serial ports, device discovery,
 certificates and FIDO2 or biometric keys, import from other apps,
 recordings and logs, export, team vaults (stage 8), volume keys and shake.

@@ -1,7 +1,7 @@
 //! Hand off live session entities only once the destination is available.
 use super::*;
 impl Shell {
-    fn transferable(&self, id: SessionId, cx: &App) -> Option<Entity<PaneGroup>> {
+    pub(super) fn transferable(&self, id: SessionId, cx: &App) -> Option<Entity<PaneGroup>> {
         let group = self.group(id)?;
         let model = group.read(cx);
         (!self.sleeping.contains(&id)

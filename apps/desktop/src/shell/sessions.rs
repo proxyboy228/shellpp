@@ -267,6 +267,21 @@ impl SessionTabs {
         self.tabs.sort_by_key(|t| !pinned.contains(&t.id));
     }
 
+    /// Arrange each side of the pin boundary independently. A stable sort
+    /// keeps manual ordering within a colour, with unmarked tabs last.
+    pub(super) fn group_colors(
+        &mut self,
+        pinned: &std::collections::HashSet<SessionId>,
+        colors: &std::collections::HashMap<SessionId, shellpp_core::service::dto::TagColor>,
+    ) {
+        self.tabs.sort_by_key(|tab| {
+            (
+                !pinned.contains(&tab.id),
+                colors.get(&tab.id).map_or(u8::MAX, |color| *color as u8),
+            )
+        });
+    }
+
     /// Adds a tab at the right end and returns its id.
     pub fn open(&mut self, request: SessionRequest) -> SessionId {
         self.open_at(self.tabs.len(), request)

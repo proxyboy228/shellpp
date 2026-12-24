@@ -297,6 +297,7 @@ fn a_run_asks_values_confirms_and_shows_results(cx: &mut TestAppContext) {
     // A double click runs: the values first.
     ui.frame(cx, |window, cx| window.double_click(card_id(id), cx));
     assert!(ui.visible(cx, "snippet-variables-form"));
+    assert!(ui.visible(cx, "snippet-command-preview"));
     ui.type_into(cx, "snippet-variable-path", "/var");
     ui.click(cx, "snippet-variables-run");
     // Two hosts: the confirmation lists them, and offers a split tab (D81).

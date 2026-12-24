@@ -933,16 +933,22 @@ impl PaneGroup {
         }
     }
 
-    pub fn swap_next(&mut self, cx: &mut Context<Self>) {
+    fn next_pane(&self) -> Option<PaneId> {
         let ids = self.pane_ids();
-        if ids.len() < 2 {
-            return;
+        let index = ids.iter().position(|id| *id == self.active)?;
+        (ids.len() > 1).then(|| ids[(index + 1) % ids.len()])
+    }
+
+    pub(crate) fn focus_next(&mut self, cx: &mut Context<Self>) {
+        if let Some(next) = self.next_pane() {
+            self.activate(next, cx);
         }
-        let Some(index) = ids.iter().position(|id| *id == self.active) else {
-            return;
-        };
-        let next = ids[(index + 1) % ids.len()];
-        self.swap_panes(self.active, next, cx);
+    }
+
+    pub fn swap_next(&mut self, cx: &mut Context<Self>) {
+        if let Some(next) = self.next_pane() {
+            self.swap_panes(self.active, next, cx);
+        }
     }
     fn swap_panes(&mut self, current: PaneId, next: PaneId, cx: &mut Context<Self>) {
         if current == next || self.pane(current).is_none() || self.pane(next).is_none() {
@@ -1018,7 +1024,16 @@ impl PaneGroup {
                     bounds.size.height * rect.h,
                 ))
             });
+            let group = cx.weak_entity();
+            let state = self.state.clone();
             window.defer(cx, move |window, cx| {
+                if !crate::shell::restore::validate_launch(&session, &state, cx) {
+                    let _ = group.update(cx, |group, cx| {
+                        group.unstarted.push(session);
+                        cx.notify();
+                    });
+                    return;
+                }
                 session.update(cx, |session, cx| {
                     if let Some(area) = area {
                         session.set_area_hint(area);
@@ -1092,6 +1107,21 @@ impl PaneGroup {
         };
         let tokens = theme::tokens(cx);
         let content = match &pane.content {
+            Content::Session(session) if crate::shell::restore::review_required(session.entity_id(), cx) => {
+                    div()
+                        .id(("workspace-review-required", session.entity_id().as_u64()))
+                        .test_support()
+                        .size_full()
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .p(metrics::SPACE_3)
+                        .child(crate::language::tr(
+                            "Connection settings changed. Close this pane and reopen the workspace to review them.",
+                            "Настройки подключения изменились. Закройте панель и снова откройте рабочее пространство для проверки.",
+                        ))
+                        .into_any_element()
+            }
             Content::Session(session) if self.unstarted.contains(session) => {
                 use crate::hosts::controls::{ControlButton, ControlKind};
                 use gpui_kit::component::Disableable as _;

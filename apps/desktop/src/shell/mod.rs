@@ -464,6 +464,16 @@ pub fn open_session_tab(request: SessionRequest, window: &mut Window, cx: &mut A
     });
 }
 
+pub(crate) fn local_directory(path: std::path::PathBuf, window: &mut Window, cx: &mut App) {
+    with_shell(window, cx, move |shell, _, cx| {
+        shell.open_target(
+            PaneTarget::LocalIn(crate::sessions::LocalDirectory(path)),
+            None,
+            cx,
+        );
+    });
+}
+
 /// What a session tab shows.
 enum TabContent {
     /// SSH and local terminal tabs: their panes (UI 4.1, 4.7).
@@ -541,7 +551,8 @@ pub struct Shell {
     sftp_focus: FocusHandle,
     nav_focus: [FocusHandle; 7],
     session_focus: Vec<(SessionId, FocusHandle)>,
-    /// The sideways scroll of the session tab strip (more tabs than fit).
+    vertical_tabs: bool,
+    /// Both tab strips have the same direct children in session order.
     tab_scroll: ScrollHandle,
     #[cfg(any(windows, test))]
     tab_drag: Option<(SessionId, WeakEntity<tab_drag::Preview>)>,
@@ -672,7 +683,8 @@ impl Shell {
         let focus = cx.focus_handle();
         window.focus(&focus, cx);
 
-        let (section, sidebar_visible, details_width) = placement::layout(&state, cx);
+        let (section, sidebar_visible, details_width, vertical_tabs) =
+            placement::layout(&state, cx);
         let placement =
             cx.observe_window_bounds(window, |this, window, cx| this.queue_geometry(window, cx));
         Self {
@@ -711,6 +723,7 @@ impl Shell {
             sftp_focus: cx.focus_handle().tab_stop(true),
             nav_focus: std::array::from_fn(|_| cx.focus_handle().tab_stop(true)),
             session_focus: Vec::new(),
+            vertical_tabs,
             tab_scroll: ScrollHandle::new(),
             #[cfg(any(windows, test))]
             tab_drag: None,
@@ -1324,7 +1337,7 @@ impl Shell {
     /// Closes a session tab and ends its sessions; when it was active, the
     /// neighbor of UI 4.6 becomes active (left, else right, else Vaults).
     pub fn close_session(&mut self, id: SessionId, cx: &mut Context<Self>) {
-        let style = self.tab_style(id);
+        let style = self.saved_tab_style(id, cx);
         self.unread_output.remove(&id);
         self.command_results.remove(&id);
         self.pinned.remove(&id);
@@ -1967,37 +1980,46 @@ impl Shell {
         }
     }
 
-    fn render_title_bar(&self, window: &Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let focus = self.focus.clone();
-        let menu = title_bar::icon_button("app-menu", IconName::Menu, cx)
-            .accessibility_label(i18n::top_bar::APP_MENU)
-            .tooltip(i18n::top_bar::APP_MENU)
-            .dropdown_menu(move |menu, window, cx| {
-                app_menu::build(menu, focus.clone(), window, cx)
-            });
-        let vaults_active = self.top_tab == TopTab::Vaults;
-        let vaults = title_bar::vaults_tab(
-            "tab-vaults",
-            &self.vaults_focus,
-            Lucide::Vault,
-            crate::language::label(i18n::top_bar::VAULTS),
-            vaults_active,
-            cx,
-        )
-        .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.set_top_tab(TopTab::Vaults, cx)));
-        let vault_switcher = title_bar::vault_switcher_button(cx).dropdown_menu(|menu, _, _| {
-            // Team vaults arrive with sync (later stage); Personal is the only one.
-            menu.item(PopupMenuItem::new(i18n::top_bar::PERSONAL_VAULT).checked(true))
-        });
-        let sftp = title_bar::top_tab(
-            "tab-sftp",
-            &self.sftp_focus,
-            Lucide::FolderOpen,
-            i18n::top_bar::SFTP,
-            self.top_tab == TopTab::Sftp,
-            cx,
-        )
-        .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.set_top_tab(TopTab::Sftp, cx)));
+    /// Keep the full width for the vault and file manager. Narrow session
+    /// windows also fall back to the top strip without losing the preference.
+    fn vertical_strip(&self, window: &Window, cx: &App) -> bool {
+        self.vertical_tabs
+            && matches!(self.top_tab, TopTab::Session(_))
+            && metrics::unscaled(window.viewport_size().width, cx) >= px(1024.)
+    }
+
+    fn tab_color(
+        &self,
+        tab: &SessionTab,
+        cx: &App,
+    ) -> Option<shellpp_core::service::dto::TagColor> {
+        self.marked.get(&tab.id()).copied().or_else(|| {
+            let color = self.state.read(cx).host(tab.host()?)?.color;
+            (color != shellpp_core::service::dto::TagColor::Graphite).then_some(color)
+        })
+    }
+
+    fn group_tabs_by_color(&mut self, cx: &mut Context<Self>) {
+        let colors = self
+            .sessions
+            .tabs()
+            .iter()
+            .filter_map(|tab| self.tab_color(tab, cx).map(|color| (tab.id(), color)))
+            .collect();
+        self.sessions.group_colors(&self.pinned, &colors);
+        self.reveal_active_tab();
+        self.queue_layout(cx);
+        cx.notify();
+    }
+
+    fn toggle_vertical_tabs(&mut self, cx: &mut Context<Self>) {
+        self.vertical_tabs = !self.vertical_tabs;
+        self.reveal_active_tab();
+        self.queue_layout(cx);
+        cx.notify();
+    }
+
+    fn render_tab_strip(&self, vertical: bool, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         // The tab being renamed shows its field in place of the title.
         let mut rename_field = self.renaming.as_ref().and_then(|rename| {
             let tab = self.sessions.get(rename.tab)?;
@@ -2033,14 +2055,7 @@ impl Shell {
                     title_bar::TabMarks {
                         unread: self.unread_output.contains(&id),
                         pinned: self.pinned.contains(&id),
-                        marked: self.marked.get(&id).copied().or_else(|| {
-                            let host = self.group(id)?.read(cx).active_target(cx)?.host_id()?;
-                            self.state
-                                .read(cx)
-                                .host(host)
-                                .map(|h| h.color)
-                                .filter(|c| *c != shellpp_core::service::dto::TagColor::Graphite)
-                        }),
+                        marked: self.tab_color(tab, cx),
                         command_result: self.command_results.get(&id).copied(),
                         countdown: self.group(id).and_then(|g| {
                             g.read(cx).active_session()?.read(cx).reconnect_countdown()
@@ -2055,12 +2070,20 @@ impl Shell {
                     close,
                     cx,
                 )
+                .when(vertical, |tab| tab.w_full().flex_none())
                 .on_drag(TabDrag(owner, id, tab.title().clone()), TabDrag::begin)
                 .can_drop(move |data, _, _| {
                     data.downcast_ref::<TabDrag>()
                         .is_some_and(|d| d.0 != owner || d.1 != id)
                 })
-                .drag_over::<TabDrag>(move |style, _, _, _| style.border_l_2().border_color(accent))
+                .drag_over::<TabDrag>(move |style, _, _, _| {
+                    let style = if vertical {
+                        style.border_t_2()
+                    } else {
+                        style.border_l_2()
+                    };
+                    style.border_color(accent)
+                })
                 .on_drop(cx.listener(move |this, d: &TabDrag, window, cx| {
                     if d.0 == cx.entity_id() {
                         this.move_tab(d.1, id, cx);
@@ -2099,6 +2122,92 @@ impl Shell {
                 .into_any_element()
             })
             .collect();
+        let strip = if vertical {
+            v_flex()
+                .id("vertical-session-tabs")
+                .h_full()
+                .min_h_0()
+                .w(metrics::rpx(216.))
+                .flex_none()
+                .p(metrics::SPACE_2)
+                .bg(cx.theme().title_bar)
+                .border_r_1()
+                .border_color(cx.theme().border)
+                .overflow_y_scroll()
+        } else {
+            h_flex()
+                .id("session-tabs")
+                .min_w_0()
+                .items_center()
+                .overflow_x_scroll()
+        };
+        strip
+            .test_support()
+            .occlude()
+            .gap(metrics::SPACE_1)
+            .track_scroll(&self.tab_scroll)
+            .on_drag_move(
+                cx.listener(move |this, event: &DragMoveEvent<TabDrag>, _, cx| {
+                    let p = event.event.position;
+                    let b = event.bounds;
+                    if !b.contains(&p) {
+                        return;
+                    }
+                    let edge = metrics::scaled(28., cx);
+                    let mut offset = this.tab_scroll.offset();
+                    let max = this.tab_scroll.max_offset();
+                    let (axis, pos, start, end, limit) = if vertical {
+                        (&mut offset.y, p.y, b.top(), b.bottom(), max.y)
+                    } else {
+                        (&mut offset.x, p.x, b.left(), b.right(), max.x)
+                    };
+                    let before = *axis;
+                    if pos < start + edge {
+                        *axis += edge;
+                    } else if pos > end - edge {
+                        *axis -= edge;
+                    }
+                    *axis = (*axis).clamp(-limit, px(0.));
+                    if *axis != before {
+                        this.tab_scroll.set_offset(offset);
+                        cx.notify();
+                    }
+                }),
+            )
+            .children(session_tabs)
+    }
+
+    fn render_title_bar(&self, window: &Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let focus = self.focus.clone();
+        let menu = title_bar::icon_button("app-menu", IconName::Menu, cx)
+            .accessibility_label(i18n::top_bar::APP_MENU)
+            .tooltip(i18n::top_bar::APP_MENU)
+            .dropdown_menu(move |menu, window, cx| {
+                app_menu::build(menu, focus.clone(), window, cx)
+            });
+        let vaults_active = self.top_tab == TopTab::Vaults;
+        let vaults = title_bar::vaults_tab(
+            "tab-vaults",
+            &self.vaults_focus,
+            Lucide::Vault,
+            crate::language::label(i18n::top_bar::VAULTS),
+            vaults_active,
+            cx,
+        )
+        .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.set_top_tab(TopTab::Vaults, cx)));
+        let vault_switcher = title_bar::vault_switcher_button(cx).dropdown_menu(|menu, _, _| {
+            // Team vaults arrive with sync (later stage); Personal is the only one.
+            menu.item(PopupMenuItem::new(i18n::top_bar::PERSONAL_VAULT).checked(true))
+        });
+        let sftp = title_bar::top_tab(
+            "tab-sftp",
+            &self.sftp_focus,
+            Lucide::FolderOpen,
+            i18n::top_bar::SFTP,
+            self.top_tab == TopTab::Sftp,
+            cx,
+        )
+        .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.set_top_tab(TopTab::Sftp, cx)));
         // "+": the new tab page (UI 1.1, 6).
         let new_tab = title_bar::icon_button("tab-new", IconName::Plus, cx)
             .accessibility_label(i18n::top_bar::NEW_TAB)
@@ -2125,6 +2234,23 @@ impl Shell {
                             let _ = handler.update(cx, |v, cx| v.open_palette(window, cx));
                         }),
                 );
+                let toggle = owner.clone();
+                let arrange = owner.clone();
+                menu = menu
+                    .item(
+                        PopupMenuItem::new(palette::vertical_tabs_label())
+                            .checked(view.vertical_tabs)
+                            .on_click(move |_, _, cx| {
+                                let _ = toggle.update(cx, |v, cx| v.toggle_vertical_tabs(cx));
+                            }),
+                    )
+                    .item(
+                        PopupMenuItem::new(palette::group_tabs_label())
+                            .disabled(view.sessions.len() < 2)
+                            .on_click(move |_, _, cx| {
+                                let _ = arrange.update(cx, |v, cx| v.group_tabs_by_color(cx));
+                            }),
+                    );
                 if restore::has_pending(cx) {
                     menu = menu.item(
                         PopupMenuItem::new(crate::language::tr(
@@ -2262,44 +2388,9 @@ impl Shell {
                             cx,
                         ))
                         .child(sftp)
-                        .child(
-                            // Tabs that do not fit scroll sideways (a vertical
-                            // wheel too). The strip occludes the drag area as
-                            // a whole; its tabs let the wheel through to it.
-                            h_flex()
-                                .id("session-tabs")
-                                .test_support()
-                                .occlude()
-                                .min_w_0()
-                                .gap(metrics::SPACE_1)
-                                .items_center()
-                                .overflow_x_scroll()
-                                .track_scroll(&self.tab_scroll)
-                                .on_drag_move(cx.listener(
-                                    |this, event: &DragMoveEvent<TabDrag>, _, cx| {
-                                        let p = event.event.position;
-                                        if !event.bounds.contains(&p) {
-                                            return;
-                                        }
-                                        let edge = metrics::scaled(28., cx);
-                                        let mut offset = this.tab_scroll.offset();
-                                        let before = offset.x;
-                                        if p.x < event.bounds.left() + edge {
-                                            offset.x += edge;
-                                        } else if p.x > event.bounds.right() - edge {
-                                            offset.x -= edge;
-                                        }
-                                        offset.x = offset
-                                            .x
-                                            .clamp(-this.tab_scroll.max_offset().x, gpui::px(0.));
-                                        if offset.x != before {
-                                            this.tab_scroll.set_offset(offset);
-                                            cx.notify();
-                                        }
-                                    },
-                                ))
-                                .children(session_tabs),
-                        )
+                        .when(!self.vertical_strip(window, cx), |bar| {
+                            bar.child(self.render_tab_strip(false, cx))
+                        })
                         .child(div().occlude().child(new_tab))
                         .child(div().occlude().child(tabs_menu)),
                 )
@@ -2440,7 +2531,7 @@ impl Shell {
     fn render_session(
         &self,
         id: SessionId,
-        _window: &mut Window,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
         let page = match self.content(id) {
@@ -2486,6 +2577,9 @@ impl Shell {
         let sidebar = self.terminal_sidebar.read(cx).is_visible();
         h_flex()
             .size_full()
+            .when(self.vertical_strip(window, cx), |area| {
+                area.child(self.render_tab_strip(true, cx))
+            })
             .child(
                 div()
                     .id("session-area")
@@ -2513,15 +2607,40 @@ impl Shell {
     /// as an overlay over this window; Esc closes it. Again while open:
     /// nothing.
     pub fn open_search(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.search.is_some() {
+        self.open_picker(false, window, cx);
+    }
+
+    fn open_picker(&mut self, commands_only: bool, window: &mut Window, cx: &mut Context<Self>) {
+        if self.search.is_some() || !self.state.read(cx).is_unlocked() {
             return;
         }
         let tabs = self.open_tabs(None, window, cx);
         let state = self.state.clone();
-        let overlay = cx.new(|cx| SearchOverlay::new(state, tabs, window, cx));
-        let subscription = cx.subscribe_in(&overlay, window, |this, _, event, window, cx| {
-            this.on_new_tab_event(None, event, window, cx)
+        let tab = self.top_tab;
+        let target = self.sidebar_target(cx);
+        let rows = self.command_rows(commands_only, cx);
+        let overlay = cx.new(|cx| {
+            let mut overlay = SearchOverlay::new(state, tabs, window, cx);
+            overlay.commands(rows, commands_only, window, cx);
+            overlay
         });
+        let subscription =
+            cx.subscribe_in(&overlay, window, move |this, overlay, event, window, cx| {
+                if this.search_overlay() != Some(overlay) {
+                    return;
+                }
+                if matches!(event, NewTabEvent::Command(_) | NewTabEvent::RunSnippet(..)) {
+                    // Never redirect an action to a different terminal if a
+                    // tab or pane changed behind the overlay.
+                    if this.top_tab != tab || this.sidebar_target(cx) != target {
+                        this.close_search(cx);
+                        this.focus_active_tab(cx);
+                        return;
+                    }
+                    overlay.update(cx, |overlay, cx| overlay.restore_focus(window, cx));
+                }
+                this.on_new_tab_event(None, event, window, cx)
+            });
         self.search = Some((overlay, subscription));
         cx.notify();
     }
@@ -2723,10 +2842,25 @@ impl Shell {
                         view,
                         window,
                         cx,
-                        move |tabs, dormant, cx| {
+                        move |tabs, dormant, new_window, window, cx| {
                             let _ = shell.update(cx, |shell, cx| {
+                                if new_window {
+                                    restore::workspace_in_new_window(
+                                        shell.state.clone(),
+                                        tabs,
+                                        dormant,
+                                        window,
+                                        cx,
+                                    );
+                                    return;
+                                }
                                 let opened = restore::open_workspace(shell, tabs, dormant, cx);
-                                if let Some(page) = page.filter(|_| opened > 0) {
+                                if let Some(page) = page.filter(|_| opened > 0)
+                                    && matches!(
+                                        shell.content(page),
+                                        Some(TabContent::NewTab { .. })
+                                    )
+                                {
                                     shell.close_session(page, cx);
                                 }
                             });
@@ -2836,11 +2970,11 @@ impl Shell {
     /// and local terminals, under the name the dialog asks.
     fn create_workspace(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let tabs = restore::workspace_tabs(self.snapshot(cx));
-        if tabs.is_empty() {
+        if tabs.tabs.is_empty() {
             return;
         }
         self.edit_workspace(
-            crate::new_tab::workspace_dialog::Draft::New(tabs),
+            crate::new_tab::workspace_dialog::Draft::Capture(tabs),
             window,
             cx,
         );
@@ -3281,10 +3415,33 @@ impl Shell {
             dormant: self.sleeping.contains(&id),
         }
     }
+    fn saved_tab_style(&self, id: SessionId, cx: &App) -> restore::TabStyle {
+        let mut style = self.tab_style(id);
+        // A cancelled queue can contain just one leaf of a split. The saved
+        // form has one launch policy per tab. Require a manual start for
+        // the entire split on restart or when reopening the closed tab.
+        style.dormant |= self.group(id).is_some_and(|group| {
+            group
+                .read(cx)
+                .sessions()
+                .iter()
+                .any(|pane| restore::paused(pane.entity_id(), cx))
+        });
+        style
+    }
     fn restore_tabs(
         &mut self,
         tabs: restore::WindowSnapshot,
         dormant: bool,
+        cx: &mut Context<Self>,
+    ) {
+        self.restore_reviewed_tabs(tabs, dormant, None, cx);
+    }
+    fn restore_reviewed_tabs(
+        &mut self,
+        tabs: restore::WindowSnapshot,
+        dormant: bool,
+        review: Option<&std::rc::Rc<restore::Review>>,
         cx: &mut Context<Self>,
     ) {
         let mut selected = None;
@@ -3293,7 +3450,7 @@ impl Shell {
             if dormant || style.dormant {
                 self.sleeping.insert(id);
             } else if let Some(group) = self.group(id) {
-                restore::enqueue(group, cx);
+                restore::enqueue(group, review, cx);
             }
             if style.pinned {
                 self.pinned.insert(id);
@@ -3320,7 +3477,7 @@ impl Shell {
                 Some((
                     layout,
                     tab.custom_title().map(|title| title.to_string()),
-                    self.tab_style(tab.id()),
+                    self.saved_tab_style(tab.id(), cx),
                 ))
             })
             .collect()
@@ -3362,7 +3519,7 @@ enum TabSeed {
 /// The kind of a tab whose (first) pane connects to `target`.
 fn target_kind(target: &PaneTarget) -> SessionKind {
     match target {
-        PaneTarget::Local { .. } => SessionKind::Local,
+        PaneTarget::Local { .. } | PaneTarget::LocalIn(_) => SessionKind::Local,
         PaneTarget::Telnet { .. } => SessionKind::Telnet,
         PaneTarget::Serial(_) => SessionKind::Serial,
         PaneTarget::Host { .. } | PaneTarget::Quick(_) => SessionKind::Ssh,

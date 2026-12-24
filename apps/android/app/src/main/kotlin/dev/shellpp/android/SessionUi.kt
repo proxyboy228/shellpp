@@ -94,6 +94,7 @@ fun SessionBar(
     onSftp: () -> Unit,
     onKeyboard: () -> Unit,
     onSearch: () -> Unit,
+    onMonitor: (() -> Unit)?,
     recoveryLabel: String?,
     onRecovery: () -> Unit,
 ) {
@@ -133,6 +134,12 @@ fun SessionBar(
                         text = { Text(stringResource(R.string.find_terminal)) },
                         onClick = { plus = false; onSearch() }, modifier = Modifier.testTag("plus_search"),
                     )
+                    if (onMonitor != null) {
+                        DropdownMenuItem(
+                            text = { Text(stringResource(R.string.linux_monitor)) },
+                            onClick = { plus = false; onMonitor() }, modifier = Modifier.testTag("plus_monitor"),
+                        )
+                    }
                 }
                 DropdownMenuItem(text = { Text(stringResource(R.string.connect)) }, onClick = { plus = false; onConnect() }, modifier = Modifier.testTag("plus_connect"))
                 DropdownMenuItem(text = { Text(stringResource(R.string.connect_sftp)) }, onClick = { plus = false; onSftp() }, modifier = Modifier.testTag("plus_sftp"))

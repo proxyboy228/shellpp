@@ -41,6 +41,8 @@ use super::listing::{self, Column, Entry, History, Kind, PathStyle, Sort};
 use super::local;
 mod area;
 mod operations;
+mod search;
+mod tabs;
 use super::places::Places;
 use super::strings;
 use crate::hosts::controls::{ControlButton, ControlKind, ICON_SIZE};
@@ -59,7 +61,8 @@ use crate::theme::metrics;
 /// Height of a row (a remote file's permissions sit under its name).
 pub const ROW_HEIGHT: gpui::Rems = metrics::rpx(40.);
 /// Widths of the fixed columns.
-const MODIFIED_COLUMN: gpui::Rems = metrics::rpx(150.);
+// Allow for a localized date and a 12-hour time including AM/PM.
+const MODIFIED_COLUMN: gpui::Rems = metrics::rpx(180.);
 const SIZE_COLUMN: gpui::Rems = metrics::rpx(80.);
 const KIND_COLUMN: gpui::Rems = metrics::rpx(80.);
 /// The filter field of the header.
@@ -76,8 +79,8 @@ impl Columns {
     fn for_width(width: f32) -> Self {
         Self {
             size: width >= 270.,
-            modified: width >= 420.,
-            kind: width >= 500.,
+            modified: width >= 440.,
+            kind: width >= 520.,
         }
     }
 
@@ -119,6 +122,11 @@ pub enum PanelEvent {
     Step(Option<String>),
     /// "Copy to target directory": these entries of the current folder.
     Copy(Vec<Entry>),
+    /// Create a new copy alongside this regular file, without replacing anything.
+    Duplicate {
+        generation: u64,
+        entry: Entry,
+    },
     /// A double click on a file, or Open (UI 5.4).
     Open(Entry),
     /// Open with…: the program is chosen first.
@@ -226,7 +234,7 @@ pub struct FilePanel {
     state: Entity<AppState>,
     source: Source,
     style: PathStyle,
-    history: History,
+    folders: tabs::FolderTabs,
     bookmark: Option<String>,
     home: String,
     pub(super) linked: bool,
@@ -244,6 +252,8 @@ pub struct FilePanel {
     anchor: Option<String>,
     /// The row the arrow keys move from: the last one clicked or reached.
     cursor: Option<String>,
+    /// Select a search result only in the directory that was requested.
+    reveal: Option<String>,
     load: Load,
     /// Counts the listings: a late result of an older one is dropped.
     generation: u64,
@@ -312,15 +322,17 @@ fn local_style() -> PathStyle {
 /// A modification time in local time and the locale's format (D68; the
 /// format of Known Hosts); "—" when the server gave none.
 pub fn date_text(modified: Option<u64>) -> String {
-    match modified {
-        Some(seconds) => crate::dates::date_time(UNIX_EPOCH + Duration::from_secs(seconds)),
+    match modified.and_then(|seconds| UNIX_EPOCH.checked_add(Duration::from_secs(seconds))) {
+        Some(moment) => crate::dates::date_time(moment),
         None => "—".to_owned(),
     }
 }
 
 /// The tooltip of a modification time: its full time in UTC.
 pub fn date_tooltip(modified: Option<u64>) -> Option<String> {
-    modified.map(|seconds| crate::dates::utc_text(UNIX_EPOCH + Duration::from_secs(seconds)))
+    modified
+        .and_then(|seconds| UNIX_EPOCH.checked_add(Duration::from_secs(seconds)))
+        .map(crate::dates::utc_text)
 }
 
 /// Whether `name` can be a new name in a folder (no separator, not `.` or
@@ -366,7 +378,7 @@ impl FilePanel {
             state,
             source: Source::Empty,
             style: PathStyle::Posix,
-            history: History::new(""),
+            folders: tabs::FolderTabs::new(""),
             bookmark: None,
             home: String::new(),
             linked: false,
@@ -381,6 +393,7 @@ impl FilePanel {
             area: None,
             anchor: None,
             cursor: None,
+            reveal: None,
             load: Load::Idle,
             generation: 0,
             listing: None,
@@ -416,7 +429,7 @@ impl FilePanel {
     pub fn sftp(&self) -> Option<Arc<Sftp>> {
         match &self.source {
             Source::Remote(remote) if remote.view.state == SessionState::Connected => {
-                remote.handle.sftp()
+                remote.handle.sftp_for(remote.view.login)
             }
             _ => None,
         }
@@ -441,7 +454,7 @@ impl FilePanel {
 
     /// The current folder ("" until a host's home folder is known).
     pub fn path(&self) -> &str {
-        self.history.current()
+        self.folders.active().current()
     }
 
     pub(super) fn generation(&self) -> u64 {
@@ -518,11 +531,11 @@ impl FilePanel {
         let start = start.to_string_lossy().into_owned();
         self.restore_preferences(cx);
         self.home = local_start().to_string_lossy().into_owned();
-        self.history = History::new(&start);
+        self.folders = tabs::FolderTabs::new(&start);
         if self.home == start {
             self.restore_folder(cx);
         }
-        self.list(cx);
+        self.enter_folder(cx);
     }
 
     /// Connects `host` (a saved host) and shows its home folder once the
@@ -569,7 +582,9 @@ impl FilePanel {
         self.style = PathStyle::Posix;
         self.restore_preferences(cx);
         self.home.clear();
-        self.history = History::new("");
+        self.folders = tabs::FolderTabs::new("");
+        self.generation += 1;
+        self.listing = None;
         self.entries.clear();
         self.selected.clear();
         self.load = Load::Idle;
@@ -585,7 +600,7 @@ impl FilePanel {
         self.picker = None;
         self.bookmark = None;
         self.home.clear();
-        self.history = History::new("");
+        self.folders = tabs::FolderTabs::new("");
         self.entries.clear();
         self.selected.clear();
         self.load = Load::Idle;
@@ -619,7 +634,7 @@ impl FilePanel {
             self.source = Source::Empty;
             self.bookmark = None;
             self.home.clear();
-            self.history = History::new("");
+            self.folders = tabs::FolderTabs::new("");
             self.entries.clear();
             self.selected.clear();
             self.load = Load::Idle;
@@ -663,12 +678,22 @@ impl FilePanel {
         }
         let connected = view.state == SessionState::Connected;
         let was_connected = remote.view.state == SessionState::Connected;
+        let login_changed = remote.view.login != view.login;
         remote.view = view;
-        if connected && !was_connected {
-            self.open_home(cx);
-        } else if !connected && was_connected {
+        // A dropped event may be coalesced with the following Connected.
+        // Invalidate the previous listing before opening any new channel.
+        if login_changed || connected != was_connected {
+            self.generation += 1;
             self.listing = None;
+            self.pending_step = None;
+            self.reveal = None;
             self.load = Load::Idle;
+            self.entries.clear();
+            self.selected.clear();
+            self.rebuild(cx);
+            if connected {
+                self.open_home(cx);
+            }
         }
         cx.notify();
         cx.emit(PanelEvent::Changed);
@@ -699,7 +724,7 @@ impl FilePanel {
                 }
                 match home {
                     Ok(Ok(home)) => {
-                        this.history = History::new(&home);
+                        this.folders = tabs::FolderTabs::new(&home);
                         this.home = home;
                         this.restore_folder(cx);
                         this.list(cx);
@@ -722,6 +747,7 @@ impl FilePanel {
     }
 
     fn list(&mut self, cx: &mut Context<Self>) {
+        self.reveal = None;
         self.generation += 1;
         let generation = self.generation;
         let path = self.path().to_owned();
@@ -740,7 +766,7 @@ impl FilePanel {
                 }));
             }
             Source::Remote(remote) => {
-                let Some(sftp) = remote.handle.sftp() else {
+                let Some(sftp) = remote.handle.sftp_for(remote.view.login) else {
                     self.load = Load::Idle;
                     cx.notify();
                     return;
@@ -810,6 +836,14 @@ impl FilePanel {
             Err(reason) => self.failed(reason, cx),
         }
         self.rebuild(cx);
+        if let Some(name) = self.reveal.take()
+            && let Some(index) = self.rows.iter().position(|row| row.name == name)
+        {
+            self.click(&name, SelectMode::Replace, cx);
+            let parent = usize::from(listing::parent(self.path(), self.style).is_some());
+            self.scroll
+                .scroll_to_item(index + parent, gpui::ScrollStrategy::Nearest);
+        }
         cx.emit(PanelEvent::Changed);
     }
 
@@ -872,7 +906,7 @@ impl FilePanel {
         if places.restore
             && let Some(path) = places.recent.first()
         {
-            self.history.go(path);
+            self.folders.active_mut().go(path);
         }
     }
 
@@ -981,31 +1015,33 @@ impl FilePanel {
         if !self.is_ready() {
             return;
         }
-        self.history.go(path);
+        self.folders.active_mut().go(path);
+        self.enter_folder(cx);
+    }
+
+    // Never leave rows from the previous directory actionable under the
+    // new path while a listing is in flight.
+    fn enter_folder(&mut self, cx: &mut Context<Self>) {
         self.selected.clear();
         self.anchor = None;
         self.cursor = None;
-        self.filter_reset(cx);
+        self.entries.clear();
+        self.rebuild(cx);
+        self.scroll.scroll_to_item(0, gpui::ScrollStrategy::Top);
         self.list(cx);
     }
 
     pub fn back(&mut self, cx: &mut Context<Self>) {
-        if self.history.back().is_some() {
+        if self.folders.active_mut().back().is_some() {
             self.unlink(cx);
-            self.selected.clear();
-            self.anchor = None;
-            self.cursor = None;
-            self.list(cx);
+            self.enter_folder(cx);
         }
     }
 
     pub fn forward(&mut self, cx: &mut Context<Self>) {
-        if self.history.forward().is_some() {
+        if self.folders.active_mut().forward().is_some() {
             self.unlink(cx);
-            self.selected.clear();
-            self.anchor = None;
-            self.cursor = None;
-            self.list(cx);
+            self.enter_folder(cx);
         }
     }
 
@@ -1015,10 +1051,6 @@ impl FilePanel {
             self.pending_step = self.linked.then_some(None);
             self.navigate(&parent, cx);
         }
-    }
-
-    fn filter_reset(&mut self, cx: &mut Context<Self>) {
-        let _ = cx;
     }
 
     /// A double click or Open on `entry`: a folder opens, a file is opened
@@ -1158,6 +1190,11 @@ impl FilePanel {
             "f" if modifiers.secondary() && !modifiers.shift && !modifiers.alt => {
                 cx.stop_propagation();
                 self.filter.update(cx, |field, cx| field.focus(window, cx));
+            }
+            "f" if modifiers.secondary() && modifiers.shift && !modifiers.alt => {
+                cx.stop_propagation();
+                let panel = cx.entity();
+                window.defer(cx, move |window, cx| Self::find_files(&panel, window, cx));
             }
             "l" if modifiers.secondary() && !modifiers.shift && !modifiers.alt => {
                 cx.stop_propagation();
@@ -2055,14 +2092,14 @@ impl FilePanel {
                 ControlButton::new(self.id("back"), ControlKind::Ghost)
                     .icon(Lucide::ArrowLeft)
                     .tooltip(crate::language::label(strings::BACK))
-                    .disabled(!self.history.can_back())
+                    .disabled(!self.folders.active().can_back())
                     .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.back(cx))),
             )
             .child(
                 ControlButton::new(self.id("forward"), ControlKind::Ghost)
                     .icon(Lucide::ArrowRight)
                     .tooltip(crate::language::label(strings::FORWARD))
-                    .disabled(!self.history.can_forward())
+                    .disabled(!self.folders.active().can_forward())
                     .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.forward(cx))),
             )
             .child(
@@ -2152,6 +2189,18 @@ impl FilePanel {
                     })),
             )
             .child(
+                ControlButton::new(self.id("find-files"), ControlKind::Ghost)
+                    .icon(IconName::Search)
+                    .tooltip(crate::language::tr(
+                        "Find files…   Ctrl+Shift+F",
+                        "Найти файлы…   Ctrl+Shift+F",
+                    ))
+                    .on_click(cx.listener(|_, _: &ClickEvent, window, cx| {
+                        let panel = cx.entity();
+                        window.defer(cx, move |window, cx| Self::find_files(&panel, window, cx));
+                    })),
+            )
+            .child(
                 ControlButton::new(self.id("refresh"), ControlKind::Ghost)
                     .icon(Lucide::RefreshCw)
                     .tooltip(crate::language::label(strings::REFRESH))
@@ -2226,7 +2275,12 @@ impl FilePanel {
                 .id(SharedString::from(format!(
                     "sftp-{}-column-{}",
                     self.side.name(),
-                    label.to_lowercase().replace(' ', "-")
+                    match column {
+                        Column::Name => "name",
+                        Column::Modified => "date-modified",
+                        Column::Size => "size",
+                        Column::Kind => "kind",
+                    }
                 )))
                 .test_support()
                 .gap(metrics::SPACE_1)
@@ -2236,7 +2290,7 @@ impl FilePanel {
                 .font_weight(FontWeight::MEDIUM)
                 .text_color(theme.muted_foreground)
                 .hover(|style| style.text_color(cx.theme().foreground))
-                .child(label)
+                .child(crate::language::label(label))
                 .children(arrow)
                 .on_click(
                     cx.listener(move |this, _: &ClickEvent, _, cx| this.set_sort(column, cx)),
@@ -2254,29 +2308,25 @@ impl FilePanel {
             .h(metrics::rpx(28.))
             .border_b_1()
             .border_color(theme.border)
-            .child(header(
-                Column::Name,
-                crate::language::label(strings::COLUMN_NAME),
-                None,
-            ))
+            .child(header(Column::Name, strings::COLUMN_NAME, None))
             .when(cols.modified, |this| {
                 this.child(header(
                     Column::Modified,
-                    crate::language::label(strings::COLUMN_MODIFIED),
+                    strings::COLUMN_MODIFIED,
                     Some(MODIFIED_COLUMN),
                 ))
             })
             .when(cols.size, |this| {
                 this.child(header(
                     Column::Size,
-                    crate::language::label(strings::COLUMN_SIZE),
+                    strings::COLUMN_SIZE,
                     Some(SIZE_COLUMN),
                 ))
             })
             .when(cols.kind, |this| {
                 this.child(header(
                     Column::Kind,
-                    crate::language::label(strings::COLUMN_KIND),
+                    strings::COLUMN_KIND,
                     Some(KIND_COLUMN),
                 ))
             })
@@ -2486,6 +2536,11 @@ impl FilePanel {
             self.row_sizes = Rc::new(vec![size(px(1.), row_height); self.row_sizes.len()]);
         }
         let theme = cx.theme();
+        let hidden_only = self.load == Load::Idle
+            && self.rows.is_empty()
+            && !self.show_hidden
+            && !self.entries.is_empty()
+            && self.filter.read(cx).value().trim().is_empty();
         let empty_text = match &self.load {
             Load::Loading if self.rows.is_empty() => {
                 Some(crate::language::label(strings::LOADING).into())
@@ -2494,6 +2549,14 @@ impl FilePanel {
             _ if self.rows.is_empty() && self.entries.is_empty() => {
                 Some(crate::language::label(strings::FOLDER_EMPTY).into())
             }
+            _ if hidden_only => Some(
+                format!(
+                    "{} · {}",
+                    crate::language::tr("Only hidden items", "Только скрытые объекты"),
+                    self.entries.len()
+                )
+                .into(),
+            ),
             _ if self.rows.is_empty() => {
                 Some(crate::language::label(strings::NOTHING_MATCHES).into())
             }
@@ -2535,19 +2598,28 @@ impl FilePanel {
             .when(self.selecting, |this| this.child(self.area_overlay(cx)))
             .when_some(empty_text, |this, text: SharedString| {
                 this.child(
-                    div()
+                    v_flex()
                         .id(self.id("note"))
                         .test_support()
                         .absolute()
                         .top(crate::theme::list_height(ROW_HEIGHT, cx) * 2.)
                         .left_0()
                         .right_0()
-                        .flex()
-                        .justify_center()
+                        .items_center()
+                        .gap(metrics::SPACE_2)
                         .px(metrics::SPACE_4)
                         .text_size(metrics::FONT_SIZE_BODY)
                         .text_color(theme.muted_foreground)
-                        .child(text),
+                        .child(text)
+                        .when(hidden_only, |note| {
+                            note.child(
+                                ControlButton::new(self.id("reveal-hidden"), ControlKind::Neutral)
+                                    .label(crate::language::label(strings::MENU_SHOW_HIDDEN))
+                                    .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
+                                        this.set_show_hidden(true, cx)
+                                    })),
+                            )
+                        }),
                 )
             })
             .into_any_element()
@@ -2577,6 +2649,7 @@ impl Render for FilePanel {
             _ => v_flex()
                 .size_full()
                 .gap(metrics::SPACE_2)
+                .children(self.render_folder_tabs(cx))
                 .child(self.render_nav(cx))
                 .children(self.render_drives(cx))
                 .child(self.render_columns(Columns::of(window), cx))
@@ -2612,7 +2685,7 @@ mod column_tests {
                 let width = window / zoom / 2.;
                 let cols = Columns::for_width(width);
                 let metadata = 80. * u8::from(cols.size) as f32
-                    + 150. * u8::from(cols.modified) as f32
+                    + 180. * u8::from(cols.modified) as f32
                     + 80. * u8::from(cols.kind) as f32;
                 assert!(width - metadata - 25. >= 140.);
             }

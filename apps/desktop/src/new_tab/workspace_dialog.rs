@@ -1,6 +1,7 @@
 //! Preview, launch and edit a named workspace. Opening the preview or saving
 //! an edit never starts a session. Only an explicit Connect requests it.
 
+pub(crate) mod styles;
 mod tabs;
 
 use std::cell::Cell;
@@ -9,11 +10,12 @@ use std::rc::Rc;
 use gpui::prelude::*;
 use gpui::{App, Entity, FontWeight, Window, div};
 use gpui_kit::TestSupportExt as _;
+use gpui_kit::component::checkbox::Checkbox;
 use gpui_kit::component::input::InputState;
 use gpui_kit::component::{ActiveTheme as _, Disableable as _, WindowExt as _, h_flex, v_flex};
 use serde_json::{Map, json};
 use shellpp_core::model::{text, workspace};
-use shellpp_core::service::last_session::SavedTab;
+use shellpp_core::service::last_session::{SavedTab, SavedWindow};
 use shellpp_core::service::snippets::{RecordInput, WorkspaceView};
 
 use self::tabs::Tabs;
@@ -21,6 +23,7 @@ use super::strings;
 use crate::hosts::controls::{ControlButton, ControlKind};
 use crate::language::{label, tr};
 use crate::panels::widgets;
+use crate::shell::restore::{Review, ReviewedWorkspace};
 use crate::state::AppState;
 use crate::theme::metrics;
 
@@ -28,6 +31,7 @@ const DIALOG_WIDTH: gpui::Rems = metrics::rpx(600.);
 
 pub(crate) enum Draft {
     New(Vec<SavedTab>),
+    Capture(SavedWindow),
     Edit(WorkspaceView),
     Duplicate(WorkspaceView),
 }
@@ -53,9 +57,16 @@ pub(crate) fn preview(
     view: WorkspaceView,
     window: &mut Window,
     cx: &mut App,
-    launch: impl Fn(Vec<SavedTab>, bool, &mut App) + 'static,
+    launch: impl Fn(ReviewedWorkspace, bool, bool, &mut Window, &mut App) + 'static,
 ) {
-    let tabs = Tabs::new(view.tabs.clone(), Some(&view));
+    let review = Review::capture(&view.tabs, state.read(cx));
+    let styles = state
+        .read(cx)
+        .core()
+        .map(|core| styles::read(core, &view))
+        .unwrap_or_default();
+    let tabs = Rc::new(Tabs::new(view.tabs.clone(), styles, Some(&view)));
+    let new_window = Rc::new(Cell::new(false));
     // A changed target, restored host or startup snippet can change the
     // effect of Connect without changing the saved workspace itself.
     let generation = state.read(cx).records_generation();
@@ -69,12 +80,16 @@ pub(crate) fn preview(
     window.open_dialog(cx, move |dialog, _, cx| {
         let changed_since_preview =
             stale.get() || state.read(cx).records_generation() != generation;
-        let available = tabs.available(state.read(cx)) && !changed_since_preview;
+        let (selected, total) = tabs.counts(state.read(cx));
+        let available = selected > 0 && !changed_since_preview;
         let start = {
             let launch = launch.clone();
+            let review = review.clone();
             let state = state.clone();
             let view = view.clone();
             let stale = stale.clone();
+            let tabs = tabs.clone();
+            let new_window = new_window.clone();
             Rc::new(move |dormant: bool, window: &mut Window, cx: &mut App| {
                 if !available {
                     return;
@@ -86,8 +101,21 @@ pub(crate) fn preview(
                     window.refresh();
                     return;
                 }
+                let saved = tabs.ordered(Some(state.read(cx)));
+                if saved.tabs.is_empty() {
+                    return;
+                }
                 window.close_dialog(cx);
-                launch(view.tabs.clone(), dormant, cx);
+                launch(
+                    ReviewedWorkspace {
+                        window: saved,
+                        review: review.clone(),
+                    },
+                    dormant,
+                    new_window.get(),
+                    window,
+                    cx,
+                );
             })
         };
         let on_ok = start.clone();
@@ -111,6 +139,8 @@ pub(crate) fn preview(
         } else {
             let reason = if changed_since_preview {
                 changed()
+            } else if total > 0 {
+                tr("Select at least one tab.", "Выберите хотя бы одну вкладку.")
             } else {
                 label(strings::WORKSPACE_EMPTY)
             };
@@ -144,6 +174,26 @@ pub(crate) fn preview(
                     .disabled(!available)
                     .on_click(move |_, window, cx| layout(true, window, cx)),
             );
+        let destination = new_window.clone();
+        let selection = h_flex()
+            .flex_wrap()
+            .gap(metrics::SPACE_3)
+            .child(tabs.select_all(selected, total))
+            .child(
+                div()
+                    .text_color(cx.theme().muted_foreground)
+                    .child(format!("{selected} / {total}")),
+            )
+            .child(div().flex_1())
+            .child(
+                Checkbox::new("workspace-new-window")
+                    .label(tr("New window", "Новое окно"))
+                    .checked(destination.get())
+                    .on_click(move |value: &bool, window, _| {
+                        destination.set(*value);
+                        window.refresh();
+                    }),
+            );
         dialog
             .w(metrics::to_px(DIALOG_WIDTH, cx))
             .bg(cx.theme().popover)
@@ -159,6 +209,7 @@ pub(crate) fn preview(
                     .id("workspace-preview")
                     .test_support()
                     .gap(metrics::SPACE_2)
+                    .child(selection)
                     .child(tabs.render(false, state.read(cx), cx))
                     .child(advice),
             )
@@ -186,7 +237,18 @@ pub(crate) fn edit(
     let Some(vault_id) = state.read(cx).vault_id() else {
         return;
     };
+    let mut styles = Vec::new();
     let (title, name, tabs, source, duplicate) = match draft {
+        Draft::Capture(snapshot) => {
+            styles = snapshot.styles;
+            (
+                label(strings::CREATE_WORKSPACE),
+                String::new(),
+                snapshot.tabs,
+                None,
+                false,
+            )
+        }
         Draft::New(tabs) => (
             label(strings::CREATE_WORKSPACE),
             String::new(),
@@ -214,7 +276,12 @@ pub(crate) fn edit(
     };
     let source_id = source.as_ref().map(|view| view.record.record_id);
     let record_id = source_id.filter(|_| !duplicate);
-    let tabs = Rc::new(Tabs::new(tabs, source.as_ref()));
+    if let Some(view) = &source
+        && let Some(core) = state.read(cx).core()
+    {
+        styles = styles::read(core, view);
+    }
+    let tabs = Rc::new(Tabs::new(tabs, styles, source.as_ref()));
     let input = cx.new(|cx| {
         InputState::new(window, cx)
             .default_value(name)
@@ -223,7 +290,7 @@ pub(crate) fn edit(
     let save = {
         let state = state.clone();
         let tabs = tabs.clone();
-        move |name: &str, cx: &mut App| -> Result<(), &'static str> {
+        move |name: &str, window: &mut Window, cx: &mut App| -> Result<(), &'static str> {
             let state = state.read(cx);
             let failure = label(strings::WORKSPACE_NOT_SAVED);
             let core = state.core().ok_or(failure)?;
@@ -252,11 +319,17 @@ pub(crate) fn edit(
                     "Рабочее пространство с таким названием уже есть.",
                 ));
             }
+            let ordered = tabs.ordered(None);
             let data = Map::from_iter([
                 ("name".to_owned(), json!(name)),
-                ("tabs".to_owned(), json!(tabs.ordered())),
+                ("tabs".to_owned(), json!(ordered.tabs)),
                 ("host_names".to_owned(), json!(tabs.saved_names())),
             ]);
+            // A new record only gets its ID on save. Reserve the manual
+            // launch policy first so a failed second write stays safe.
+            if record_id.is_none() {
+                styles::reserve_manual(core, &ordered).map_err(|_| failure)?;
+            }
             let view = match &source {
                 Some(view) if !duplicate => core.workspace_edit(view, data),
                 _ => core.workspace_save(RecordInput {
@@ -273,7 +346,18 @@ pub(crate) fn edit(
                     failure
                 }
             })?;
-            saved(&view.name, cx);
+            if styles::write(core, &view, ordered.styles).is_err() {
+                crate::shell::show_toast(
+                    tr(
+                        "Workspace saved. Local tab settings could not be saved.",
+                        "Рабочее пространство сохранено. Не удалось сохранить локальные настройки вкладок.",
+                    ),
+                    window,
+                    cx,
+                );
+            } else {
+                saved(&view.name, cx);
+            }
             Ok(())
         }
     };
@@ -283,7 +367,7 @@ pub(crate) fn edit(
         let input = input.clone();
         Rc::new(move |window: &mut Window, cx: &mut App| {
             let name = input.read(cx).value();
-            match save(&name, cx) {
+            match save(&name, window, cx) {
                 Ok(()) => window.close_dialog(cx),
                 Err(message) => {
                     error.set(Some(message));
@@ -332,7 +416,14 @@ pub(crate) fn edit(
                                 .child(widgets::error_text(message, cx)),
                         )
                     })
-                    .child(tabs.render(true, state.read(cx), cx)),
+                    .child(tabs.render(true, state.read(cx), cx))
+                    .child(widgets::caption(
+                        tr(
+                            "Pins, tab colors and the active tab are saved on this device.",
+                            "Закрепление, цвета и активная вкладка сохраняются на этом устройстве.",
+                        ),
+                        cx,
+                    )),
             )
             .on_ok(move |_, window, cx| {
                 on_ok(window, cx);

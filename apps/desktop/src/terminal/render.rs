@@ -19,6 +19,7 @@
 //! after it is released.
 
 use std::collections::HashMap;
+use std::ops::Range;
 use std::rc::Rc;
 #[cfg(feature = "dev-tools")]
 use std::time::{Duration, Instant};
@@ -188,15 +189,19 @@ impl std::fmt::Debug for Frame {
 #[derive(Clone, Debug)]
 struct CellOut {
     column: usize,
-    text: SmallText,
+    /// UTF-8 byte range in the row, including combining marks.
+    text: Range<usize>,
+    plain: bool,
     fg: Rgb,
     bg: Option<Rgb>,
     flags: Flags,
 }
 
-/// The character of a cell and its combining marks.
-#[derive(Clone, Debug)]
-struct SmallText(String);
+/// One buffer per row so the grid lock doesn't cover an allocation per cell.
+struct RowCells {
+    cells: Vec<CellOut>,
+    text: String,
+}
 
 /// A shaped row and the exact description of the cells it was shaped from.
 #[derive(Clone)]
@@ -208,7 +213,7 @@ struct CachedRow {
 /// A row read under the lock: cached already, or its description and cells.
 enum RowInput {
     Cached(u64),
-    Miss(u64, Rc<[u64]>, Vec<CellOut>),
+    Miss(u64, Rc<[u64]>, RowCells),
 }
 
 /// The cursor of a frame.
@@ -289,6 +294,7 @@ impl Words {
     /// Tags that keep the words of different kinds apart (a cell's first
     /// word is below 2^48: a char and 16 bits of flags).
     const SELECTION: u64 = 1 << 48;
+    const DEFAULT_COLORS: u64 = 2 << 48;
     const ZEROWIDTH: u64 = 3 << 48;
 
     fn write(&mut self, value: u64) {
@@ -303,13 +309,22 @@ impl Words {
         }
     }
 
-    /// Four words and the zero-width characters (at most
+    /// One word for a default-colored cell without combining marks.
+    /// Otherwise four words and the zero-width characters (at most
     /// [`MAX_ZEROWIDTH`], as many as are drawn).
     fn cell(&mut self, cell: &Cell) {
-        self.write(u64::from(cell.c) | (u64::from(cell.flags.bits()) << 32));
+        let value = u64::from(cell.c) | (u64::from(cell.flags.bits()) << 32);
+        let extra = cell.zerowidth().unwrap_or_default();
+        if extra.is_empty()
+            && cell.fg == Color::Named(NamedColor::Foreground)
+            && cell.bg == Color::Named(NamedColor::Background)
+        {
+            self.write(Self::DEFAULT_COLORS | value);
+            return;
+        }
+        self.write(value);
         self.color(cell.fg);
         self.color(cell.bg);
-        let extra = cell.zerowidth().unwrap_or_default();
         let extra = &extra[..extra.len().min(MAX_ZEROWIDTH)];
         self.write(Self::ZEROWIDTH | extra.len() as u64);
         for ch in extra {
@@ -336,13 +351,13 @@ fn style_words(
     colors: &Colors,
     highlight: bool,
 ) -> Vec<u64> {
-    let mut words = Words::default();
+    let family = style.fonts.family();
+    let mut words = Words(Vec::with_capacity(256 + COUNT + family.len() + 9));
     words.write(u64::from(highlight));
     if highlight {
         // Rows are laid out again under new rules (D77).
         words.write(super::highlight::current().generation());
     }
-    let family = style.fonts.family();
     words.write(family.len() as u64);
     for byte in family.bytes() {
         words.write(u64::from(byte));
@@ -358,6 +373,11 @@ fn style_words(
     for rgb in [palette.foreground(), palette.background()] {
         words.write(rgb_bits(rgb));
     }
+    words.write(
+        palette
+            .selection_foreground()
+            .map_or(0, |rgb| rgb_bits(rgb) | (1 << 24)),
+    );
     for index in 0..COUNT {
         match colors[index] {
             Some(rgb) => words.write(rgb_bits(rgb) | (1 << 24)),
@@ -438,7 +458,7 @@ pub fn prepaint(
 
     let term: &SharedTerm = handle.term();
     let mut inputs = Vec::with_capacity(rows);
-    let mut words = Words::default();
+    let mut words = Words(Vec::with_capacity(cols + 2));
     let selection;
     let matches;
     let cursor;
@@ -706,11 +726,9 @@ fn row_cells(
     selected: Option<(Rgb, (usize, usize))>,
     highlight: Option<bool>,
     contrast: &mut ContrastCache,
-) -> Vec<CellOut> {
+) -> RowCells {
     let mut cells = Vec::with_capacity(columns);
-    // Cells keyword highlighting may recolor: the default text color, not
-    // hidden, not selected.
-    let mut plain = Vec::with_capacity(columns);
+    let mut text = String::with_capacity(columns);
     for column in 0..columns {
         let cell = &row[Column(column)];
         if cell.flags.contains(Flags::WIDE_CHAR_SPACER) {
@@ -750,8 +768,7 @@ fn row_cells(
             fg = color;
             is_plain = false;
         }
-        plain.push(is_plain);
-        let mut text = String::new();
+        let start = text.len();
         text.push(
             if cell
                 .flags
@@ -767,7 +784,8 @@ fn row_cells(
         }
         cells.push(CellOut {
             column,
-            text: SmallText(text),
+            text: start..text.len(),
+            plain: is_plain,
             fg,
             bg,
             flags: cell.flags,
@@ -777,18 +795,20 @@ fn row_cells(
         // One character per cell (spacers are left out above).
         let line: String = cells
             .iter()
-            .map(|cell| cell.text.0.chars().next().unwrap_or(' '))
+            .map(|cell| text[cell.text.clone()].chars().next().unwrap_or(' '))
             .collect();
         let rules = super::highlight::current();
         for (range, color) in super::highlight::colored_spans(&line, &rules, dark) {
             for index in range {
-                if plain.get(index).copied().unwrap_or(false) {
-                    cells[index].fg = color;
+                if let Some(cell) = cells.get_mut(index)
+                    && cell.plain
+                {
+                    cell.fg = color;
                 }
             }
         }
     }
-    cells
+    RowCells { cells, text }
 }
 
 fn shape(
@@ -855,21 +875,23 @@ impl RunStyle {
 
 /// A run of narrow cells being collected.
 #[derive(Default)]
-struct NarrowSegment {
+struct NarrowSegment<'a> {
+    row: &'a str,
     column: usize,
-    text: String,
+    text: Range<usize>,
     runs: Vec<(RunStyle, usize)>,
 }
 
-impl NarrowSegment {
+impl NarrowSegment<'_> {
     fn push(&mut self, cell: &CellOut) {
         if self.text.is_empty() {
             self.column = cell.column;
+            self.text.start = cell.text.start;
         }
+        self.text.end = cell.text.end;
         let style = RunStyle::of(cell);
-        let blank = cell.text.0 == " ";
-        let len = cell.text.0.len();
-        self.text.push_str(&cell.text.0);
+        let blank = &self.row[cell.text.clone()] == " ";
+        let len = cell.text.len();
         match self.runs.last_mut() {
             // A blank without decoration looks the same in any run.
             Some((last, run_len))
@@ -889,20 +911,21 @@ impl NarrowSegment {
         window: &Window,
         segments: &mut Vec<Segment>,
     ) {
-        while self.text.ends_with(' ') {
+        let mut text = &self.row[self.text.clone()];
+        while text.ends_with(' ') {
             let Some((run_style, len)) = self.runs.last_mut() else {
                 break;
             };
             if run_style.decorated() {
                 break;
             }
-            self.text.pop();
+            text = &text[..text.len() - 1];
             *len -= 1;
             if *len == 0 {
                 self.runs.pop();
             }
         }
-        if !self.text.trim_start().is_empty() || self.runs.iter().any(|(s, _)| s.decorated()) {
+        if !text.trim_start().is_empty() || self.runs.iter().any(|(s, _)| s.decorated()) {
             let runs: Vec<TextRun> = self
                 .runs
                 .iter()
@@ -910,16 +933,10 @@ impl NarrowSegment {
                 .collect();
             segments.push(Segment {
                 column: self.column,
-                line: shape(
-                    window,
-                    &self.text,
-                    &runs,
-                    metrics.font_size,
-                    metrics.cell_width,
-                ),
+                line: shape(window, text, &runs, metrics.font_size, metrics.cell_width),
             });
         }
-        self.text.clear();
+        self.text = 0..0;
         self.runs.clear();
     }
 }
@@ -1007,15 +1024,14 @@ fn add_background(backgrounds: &mut Vec<BackgroundRun>, cell: &CellOut) {
     }
 }
 
-fn layout_row(
-    cells: &[CellOut],
-    style: &FrameStyle,
-    metrics: &Metrics,
-    window: &Window,
-) -> RowLayout {
+fn layout_row(row: &RowCells, style: &FrameStyle, metrics: &Metrics, window: &Window) -> RowLayout {
     let mut backgrounds: Vec<BackgroundRun> = Vec::new();
     let mut segments = Vec::new();
-    let mut narrow = NarrowSegment::default();
+    let cells = &row.cells;
+    let mut narrow = NarrowSegment {
+        row: &row.text,
+        ..Default::default()
+    };
     let mut index = 0;
     while index < cells.len() {
         let cell = &cells[index];
@@ -1023,9 +1039,9 @@ fn layout_row(
         // An emoji sequence over several cells: one glyph at its first cell.
         let mut end = index + 1;
         if !cell.flags.contains(Flags::HIDDEN) {
-            let mut text = cell.text.0.clone();
-            while end < cells.len() && continues_emoji(&text, &cells[end].text.0) {
-                text.push_str(&cells[end].text.0);
+            let mut text = &row.text[cell.text.clone()];
+            while end < cells.len() && continues_emoji(text, &row.text[cells[end].text.clone()]) {
+                text = &row.text[cell.text.start..cells[end].text.end];
                 add_background(&mut backgrounds, &cells[end]);
                 end += 1;
             }
@@ -1036,7 +1052,7 @@ fn layout_row(
                 let columns = last.column + cell_columns(last) - cell.column;
                 segments.push(Segment {
                     column: cell.column,
-                    line: shape_sequence(window, &text, &runs, metrics, columns),
+                    line: shape_sequence(window, text, &runs, metrics, columns),
                 });
                 index = end;
                 continue;
@@ -1046,12 +1062,12 @@ fn layout_row(
         if cell.flags.contains(Flags::WIDE_CHAR) {
             narrow.finish(style, metrics, window, &mut segments);
             let run_style = RunStyle::of(cell);
-            let runs = [run_style.run(cell.text.0.len(), &style.fonts)];
+            let runs = [run_style.run(cell.text.len(), &style.fonts)];
             segments.push(Segment {
                 column: cell.column,
                 line: shape(
                     window,
-                    &cell.text.0,
+                    &row.text[cell.text.clone()],
                     &runs,
                     metrics.font_size,
                     metrics.cell_width * 2.,
@@ -1300,8 +1316,53 @@ mod tests {
         term
     }
 
-    fn fg_of(cells: &[CellOut]) -> Vec<(usize, Rgb)> {
-        cells.iter().map(|cell| (cell.column, cell.fg)).collect()
+    fn fg_of(row: &RowCells) -> Vec<(usize, Rgb)> {
+        row.cells
+            .iter()
+            .map(|cell| (cell.column, cell.fg))
+            .collect()
+    }
+
+    #[test]
+    fn default_cells_use_one_word_and_keep_distinct_cache_keys() {
+        let key = |text| {
+            let term = term(text);
+            let mut words = Words::default();
+            for column in 0..12 {
+                words.cell(&term.grid()[Line(0)][Column(column)]);
+            }
+            words.0
+        };
+        let plain = key("a");
+        assert_eq!(plain.len(), 12);
+        assert_ne!(plain, key("b"));
+        assert_ne!(plain, key("\x1b[1ma"));
+        assert_ne!(plain, key("\x1b[31ma"));
+        assert_ne!(plain, key("\x1b[41ma"));
+        assert_ne!(plain, key("a\u{301}"));
+        assert_ne!(key("a\u{301}"), key("a\u{302}"));
+        assert_ne!(key("\x1b[31ma"), key("\x1b[41ma"));
+    }
+
+    #[test]
+    fn row_text_ranges_keep_combining_marks_and_skip_wide_spacers() {
+        let term = term("йa\u{301}你\x1b[8mx\x1b[0mZ");
+        let row = row_cells(
+            &term.grid()[Line(0)],
+            12,
+            &style(false),
+            term.colors(),
+            None,
+            None,
+            &mut ContrastCache::default(),
+        );
+        assert_eq!(row.text, "йa\u{301}你 Z      ");
+        let mut start = 0;
+        for (cell, expected) in row.cells.iter().zip(["й", "a\u{301}", "你", " ", "Z"]) {
+            assert_eq!(cell.text.start, start);
+            assert_eq!(&row.text[cell.text.clone()], expected);
+            start = cell.text.end;
+        }
     }
 
     /// An emoji sequence keeps the placement of its font's glyphs when they
@@ -1321,7 +1382,7 @@ mod tests {
     fn row_cells_skip_spacers_and_resolve_colors() {
         let term = term("a你\x1b[8mz\x1b[0m\x1b[31mr");
         let style = style(false);
-        let cells = row_cells(
+        let RowCells { cells, text } = row_cells(
             &term.grid()[Line(0)],
             12,
             &style,
@@ -1332,7 +1393,7 @@ mod tests {
         );
         let texts: Vec<(usize, &str)> = cells[..4]
             .iter()
-            .map(|cell| (cell.column, cell.text.0.as_str()))
+            .map(|cell| (cell.column, &text[cell.text.clone()]))
             .collect();
         assert_eq!(texts, [(0, "a"), (1, "你"), (3, " "), (4, "r")]);
         assert_eq!(cells.len(), 11, "12 columns minus one spacer");
@@ -1349,7 +1410,7 @@ mod tests {
 
         let term = term("ok \x1b[31merror\x1b[0m");
         let style = style(false);
-        let cells = row_cells(
+        let RowCells { cells, .. } = row_cells(
             &term.grid()[Line(0)],
             12,
             &style,
@@ -1375,12 +1436,28 @@ mod tests {
             None,
             &mut ContrastCache::default(),
         );
-        assert_eq!(off[0].fg, style.palette.foreground());
+        assert_eq!(off.cells[0].fg, style.palette.foreground());
     }
 
     /// design-system 7.2: `selectionForeground` recolors selected text (a
     /// wide character when either of its cells is selected); without it the
     /// text keeps its colors.
+    #[test]
+    fn selection_foreground_invalidates_the_row_cache() {
+        let term = term("ab");
+        let metrics = Metrics {
+            cell_width: px(9.),
+            line_height: px(18.),
+            font_size: px(14.),
+        };
+        let mut style = style(true);
+        let before = style_words(&style, &metrics, term.colors(), false);
+        let mut theme = builtin()[0].clone();
+        theme.selection_foreground = Some(theme.ansi.0[1]);
+        style.palette = Palette::from_theme(&theme);
+        assert_ne!(before, style_words(&style, &metrics, term.colors(), false));
+    }
+
     #[test]
     fn selection_foreground_recolors_selected_cells() {
         let term = term("ab你cd");
@@ -1445,7 +1522,7 @@ mod tests {
         let colors = |mode: MinContrast| {
             let mut style = style.clone();
             style.min_contrast = mode;
-            let cells = row_cells(
+            let RowCells { cells, .. } = row_cells(
                 &term.grid()[Line(0)],
                 12,
                 &style,
@@ -1476,7 +1553,7 @@ mod tests {
         for mode in MinContrast::ALL {
             let mut style = style.clone();
             style.min_contrast = mode;
-            let cells = row_cells(
+            let RowCells { cells, .. } = row_cells(
                 &term.grid()[Line(0)],
                 12,
                 &style,

@@ -57,6 +57,7 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -725,43 +726,74 @@ fun SftpScreen(
     }
 
     if (queueShown) {
+        var group by remember(session) { mutableStateOf(TransferGroup.All) }
         ModalBottomSheet(onDismissRequest = { queueShown = false }, containerColor = Tokens.bgRaised) {
             Column(Modifier.padding(16.dp).semantics { testTagsAsResourceId = true }, verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 Text(stringResource(R.string.transfers), style = MaterialTheme.typography.titleMedium)
-                val mine = transfers.values.filter { it.optLong("session") == session }.sortedBy { it.optLong("id") }
-                if (mine.isEmpty()) Text(stringResource(R.string.no_transfers), color = Tokens.textSecondary)
-                for (transfer in mine) {
-                    val id = transfer.optLong("id")
-                    val transferState = transfer.optString("state")
-                    Column(Modifier.fillMaxWidth().testTag("transfer_$transferState")) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Text(
-                                (if (transfer.optString("direction") == "upload") "↑ " else "↓ ") + transfer.optString("name"),
-                                Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis,
-                            )
-                            when (transferState) {
-                                "queued", "running" -> TextButton(onClick = {
-                                    scope.launch(Dispatchers.IO) { runCatching { Native.transferCancel(id) } }
-                                }) { Text(stringResource(R.string.cancel)) }
-                                "failed" -> TextButton(onClick = {
-                                    // Retry: queued again from the start.
-                                    app.retryTransfer(id, transfer.optString("path"))
-                                }) { Text(stringResource(R.string.retry)) }
-                            }
-                        }
-                        when (transferState) {
-                            "running" -> {
-                                Text(humanSize(transfer.optLong("done")), color = Tokens.textSecondary, style = MaterialTheme.typography.bodySmall)
-                                LinearProgressIndicator(Modifier.fillMaxWidth())
-                            }
-                            "queued" -> Text(stringResource(R.string.waiting), color = Tokens.textSecondary, style = MaterialTheme.typography.bodySmall)
-                            "done" -> Text(stringResource(R.string.done), color = Tokens.textSecondary, style = MaterialTheme.typography.bodySmall)
-                            "cancelled" -> Text(stringResource(R.string.cancelled), color = Tokens.textSecondary, style = MaterialTheme.typography.bodySmall)
-                            "failed" -> Text(stringResource(R.string.transfer_failed, transfer.optString("error")), color = Tokens.danger, style = MaterialTheme.typography.bodySmall)
+                val mine = transfers.values.filter { it.optLong("session") == session }
+                Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    for (choice in TransferGroup.entries) {
+                        FilterChip(
+                            selected = group == choice, onClick = { group = choice },
+                            label = { Text(stringResource(choice.label, mine.count(choice::includes))) },
+                            modifier = Modifier.testTag("transfer_filter_${choice.name}"),
+                        )
+                    }
+                }
+                val visible = mine.filter(group::includes).sortedByDescending { it.optLong("id") }
+                if (visible.isEmpty()) Text(stringResource(R.string.no_transfers), color = Tokens.textSecondary)
+                LazyColumn(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    items(visible, key = { it.getLong("id") }) { transfer ->
+                        TransferRow(app, transfer) { id ->
+                            scope.launch(Dispatchers.IO) { runCatching { Native.transferCancel(id) } }
                         }
                     }
                 }
             }
+        }
+    }
+}
+
+internal enum class TransferGroup(val label: Int) {
+    All(R.string.queue_all), Active(R.string.queue_active), Failed(R.string.queue_failed), Finished(R.string.queue_finished);
+
+    fun includes(transfer: JSONObject): Boolean = when (this) {
+        All -> true
+        Active -> transfer.optString("state") in setOf("queued", "running")
+        Failed -> transfer.optString("state") == "failed"
+        Finished -> transfer.optString("state") in setOf("done", "cancelled")
+    }
+}
+
+@Composable
+private fun TransferRow(app: App, transfer: JSONObject, cancel: (Long) -> Unit) {
+    val id = transfer.optLong("id")
+    val transferState = transfer.optString("state")
+    Column(Modifier.fillMaxWidth().testTag("transfer_$transferState")) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(
+                (if (transfer.optString("direction") == "upload") "↑ " else "↓ ") + transfer.optString("name"),
+                Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis,
+            )
+            when (transferState) {
+                "queued", "running" -> TextButton(onClick = {
+                    cancel(id)
+                }) { Text(stringResource(R.string.cancel)) }
+                "failed" -> if (app.transferTargets.containsKey(id)) TextButton(onClick = {
+                    // Retry: queued again from the start.
+                    app.retryTransfer(id, transfer.optString("path"))
+                }) { Text(stringResource(R.string.retry)) }
+            }
+        }
+        when (transferState) {
+            "running" -> {
+                Text(humanSize(transfer.optLong("done")), color = Tokens.textSecondary, style = MaterialTheme.typography.bodySmall)
+                LinearProgressIndicator(Modifier.fillMaxWidth())
+            }
+            "queued" -> Text(stringResource(R.string.waiting), color = Tokens.textSecondary, style = MaterialTheme.typography.bodySmall)
+            "done" -> Text(stringResource(R.string.done), color = Tokens.textSecondary, style = MaterialTheme.typography.bodySmall)
+            "cancelled" -> Text(stringResource(R.string.cancelled), color = Tokens.textSecondary, style = MaterialTheme.typography.bodySmall)
+            "failed" -> Text(stringResource(R.string.transfer_failed, transfer.optString("error")), color = Tokens.danger, style = MaterialTheme.typography.bodySmall)
         }
     }
 }

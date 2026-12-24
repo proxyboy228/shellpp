@@ -83,6 +83,8 @@ object TerminalPrefs {
     const val CURSOR_SPEED = "cursor_speed"
     const val KEEP_ON = "keep_screen_on"
     const val DOUBLE_ROW = "double_key_row"
+    const val TAP_CURSOR = "tap_cursor"
+    const val COMPACT_SESSIONS = "compact_sessions"
     const val KEYS = "extra_keys"
     const val FONT = "font_size"
     /** The bell vibrates (a setting of this device; the sound is the core's, D223). */
@@ -301,12 +303,13 @@ fun CustomizeKeyboardScreen(app: App, onClose: () -> Unit) {
     val context = LocalContext.current
     val prefs = remember { TerminalPrefs.of(context) }
     var twoRows by remember { mutableStateOf(prefs.getBoolean(TerminalPrefs.DOUBLE_ROW, false)) }
+    var tapCursor by remember { mutableStateOf(prefs.getBoolean(TerminalPrefs.TAP_CURSOR, true)) }
     // Each group with an id of this screen, so its card (and a drag on its
     // handle) stays while the group moves (review of 3.4).
     val made = remember { intArrayOf(0) }
     fun numbered(list: List<List<String>>): List<Pair<Int, List<String>>> = list.map { made[0] += 1; made[0] to it }
     var groups by remember { mutableStateOf(numbered(XKey.groups(context).map { group -> group.map { it.id } })) }
-    var adding by remember { mutableStateOf(false) }
+    var editing by remember { mutableStateOf<Pair<Int, List<String>>?>(null) }
     var resetting by remember { mutableStateOf(false) }
     fun store(next: List<Pair<Int, List<String>>>) {
         groups = next
@@ -321,20 +324,27 @@ fun CustomizeKeyboardScreen(app: App, onClose: () -> Unit) {
                 actions = { BarIcon(Icons.Filled.RestartAlt, stringResource(R.string.default_keys), "keys_reset") { resetting = true } },
             )
         }) {
-            SettingsRow(stringResource(R.string.key_rows), stringResource(R.string.key_rows_info), "key_rows", toggle = twoRows) {
-                twoRows = !twoRows
-                prefs.edit().putBoolean(TerminalPrefs.DOUBLE_ROW, twoRows).apply()
-            }
-            Text(
-                stringResource(R.string.key_groups_help),
-                color = Tokens.textSecondary, style = MaterialTheme.typography.bodyMedium,
-                modifier = Modifier.padding(horizontal = 20.dp, vertical = 4.dp),
-            )
             LazyColumn(Modifier.fillMaxSize()) {
+                item {
+                    SettingsRow(stringResource(R.string.key_rows), stringResource(R.string.key_rows_info), "key_rows", toggle = twoRows) {
+                        twoRows = !twoRows
+                        prefs.edit().putBoolean(TerminalPrefs.DOUBLE_ROW, twoRows).apply()
+                    }
+                    SettingsRow(stringResource(R.string.tap_cursor), stringResource(R.string.tap_cursor_info), "tap_cursor", toggle = tapCursor) {
+                        tapCursor = !tapCursor
+                        prefs.edit().putBoolean(TerminalPrefs.TAP_CURSOR, tapCursor).apply()
+                    }
+                    Text(
+                        stringResource(R.string.key_groups_help),
+                        color = Tokens.textSecondary, style = MaterialTheme.typography.bodyMedium,
+                        modifier = Modifier.padding(horizontal = 20.dp, vertical = 4.dp),
+                    )
+                }
                 itemsIndexed(groups, key = { _, group -> group.first }) { index, group ->
                     KeyGroupCard(
                         group.second,
                         tag = "keys_group_$index",
+                        onEdit = { editing = group },
                         onDelete = { store(groups.filter { it.first != group.first }) },
                         onMove = { step ->
                             val at = groups.indexOfFirst { it.first == group.first }
@@ -351,29 +361,42 @@ fun CustomizeKeyboardScreen(app: App, onClose: () -> Unit) {
             }
         }
         FloatingActionButton(
-            onClick = { adding = true }, containerColor = Tokens.accent, contentColor = Tokens.onAccent,
+            onClick = { editing = 0 to emptyList() }, containerColor = Tokens.accent, contentColor = Tokens.onAccent,
             shape = RoundedCornerShape(16.dp), modifier = Modifier.align(Alignment.BottomEnd).padding(24.dp).testTag("keys_add"),
         ) { Icon(Icons.Filled.Add, contentDescription = stringResource(R.string.add_group)) }
     }
-    if (adding) {
-        var chosen by remember { mutableStateOf(listOf<String>()) }
+    editing?.let { group ->
+        val adding = group.first == 0
+        var chosen by remember(group) { mutableStateOf(group.second) }
         AlertDialog(
-            onDismissRequest = { adding = false },
-            title = { Text(stringResource(R.string.key_group_new)) },
+            onDismissRequest = { editing = null },
+            title = {
+                Column {
+                    Text(stringResource(if (adding) R.string.key_group_new else R.string.key_group_edit))
+                    Text(
+                        stringResource(R.string.key_group_order, chosen.joinToString("  ") { XKey.ALL[it]?.label?.ifEmpty { it } ?: it }),
+                        style = MaterialTheme.typography.bodySmall, color = Tokens.textSecondary,
+                    )
+                }
+            },
             text = {
                 FlowRow(Modifier.verticalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     for (key in XKey.ALL.values) {
                         val on = key.id in chosen
                         KeyLabel(key, selected = on, modifier = Modifier.clickable {
-                            chosen = if (on) chosen - key.id else if (chosen.size < 4) chosen + key.id else chosen
+                            chosen = XKey.toggle(chosen, key.id)
                         }.testTag("keys_pick_" + key.id))
                     }
                 }
             },
             confirmButton = {
-                TextButton(enabled = chosen.isNotEmpty(), onClick = { adding = false; store(groups + numbered(listOf(chosen))) }, modifier = Modifier.testTag("keys_add_ok")) { Text(stringResource(R.string.add)) }
+                TextButton(enabled = chosen.isNotEmpty(), onClick = {
+                    editing = null
+                    if (adding) store(groups + numbered(listOf(chosen)))
+                    else store(groups.map { if (it.first == group.first) it.first to chosen else it })
+                }, modifier = Modifier.testTag("keys_add_ok")) { Text(stringResource(if (adding) R.string.add else R.string.save)) }
             },
-            dismissButton = { TextButton(onClick = { adding = false }) { Text(stringResource(R.string.cancel)) } },
+            dismissButton = { TextButton(onClick = { editing = null }) { Text(stringResource(R.string.cancel)) } },
         )
     }
     if (resetting) {
@@ -416,7 +439,7 @@ private fun KeyLabel(key: XKey, selected: Boolean = false, modifier: Modifier = 
 /** A group's card: delete, its keys, and a handle that moves it one place per drag step. */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun KeyGroupCard(group: List<String>, tag: String, onDelete: () -> Unit, onMove: (Int) -> Unit) {
+private fun KeyGroupCard(group: List<String>, tag: String, onEdit: () -> Unit, onDelete: () -> Unit, onMove: (Int) -> Unit) {
     val density = LocalDensity.current
     val step = with(density) { 64.dp.toPx() }
     var dragged by remember { mutableStateOf(0f) }
@@ -428,7 +451,10 @@ private fun KeyGroupCard(group: List<String>, tag: String, onDelete: () -> Unit,
         verticalAlignment = Alignment.CenterVertically,
     ) {
         BarIcon(Icons.Filled.DeleteOutline, stringResource(R.string.remove_group), tag + "_delete", onClick = onDelete)
-        FlowRow(Modifier.weight(1f), horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally)) {
+        FlowRow(
+            Modifier.weight(1f).clickable(onClickLabel = stringResource(R.string.key_group_edit), onClick = onEdit).testTag(tag + "_edit"),
+            horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally),
+        ) {
             for (id in group) XKey.ALL[id]?.let { KeyLabel(it) }
         }
         Box(

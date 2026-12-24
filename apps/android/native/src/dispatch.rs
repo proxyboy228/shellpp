@@ -62,6 +62,46 @@ struct FilterVault {
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
+struct HostSearch {
+    vault_id: Uuid,
+    text: String,
+    tags: Vec<String>,
+}
+
+impl HostSearch {
+    fn supported(&self) -> bool {
+        let q = self.text.trim().to_lowercase();
+        self.text.len() <= 1024
+            && !self.text.chars().any(char::is_control)
+            && self.tags.len() <= 32
+            && self.tags.iter().map(String::len).sum::<usize>() <= 1024
+            && self
+                .tags
+                .iter()
+                .all(|t| !t.trim().is_empty() && !t.chars().any(char::is_control))
+            && (q == "is:group"
+                || q.split_whitespace().all(|token| {
+                    match token.strip_prefix('-').unwrap_or(token).split_once(':') {
+                        Some(("since" | "before", _)) => false,
+                        Some(("is", flags)) => flags.split(',').all(|f| {
+                            matches!(
+                                f,
+                                "all"
+                                    | "new"
+                                    | "favorite"
+                                    | "ungrouped"
+                                    | "duplicate"
+                                    | "unconfigured"
+                            )
+                        }),
+                        _ => true,
+                    }
+                }))
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 struct FilterWrite {
     vault_id: Uuid,
     record_id: Option<Uuid>,
@@ -355,6 +395,89 @@ pub fn call(core: &Core, command: &str, input: &[u8]) -> String {
     answer.to_string()
 }
 
+/// The non-secret fields that identify the route the user reviewed. The
+/// same projection is compared on the exact config used to start SSH.
+pub(crate) fn workspace_destination(
+    config: &shellpp_core::service::host_api::SessionConfig,
+) -> Value {
+    use shellpp_core::service::host_api::{ProxyType, SessionConfig};
+
+    fn endpoint(config: &SessionConfig) -> Value {
+        json!({
+            "host": config.host, "address": config.address, "port": config.port,
+            "username": config.username, "key": config.key.as_ref().map(|key| key.key),
+        })
+    }
+
+    let proxy = config.proxy.as_ref().map(|proxy| {
+        let kind = match proxy.kind {
+            ProxyType::Http => "http",
+            ProxyType::Socks5 => "socks5",
+        };
+        json!({
+            "kind": kind, "address": proxy.address, "port": proxy.port,
+            "username": proxy.username,
+        })
+    });
+    json!({
+        "target": endpoint(config),
+        "hops": config.jump_hosts.iter().map(endpoint).collect::<Vec<_>>(),
+        "proxy": proxy,
+        "agent": [config.agent_forwarding, config.agent_forward_system, config.agent_confirm],
+    })
+}
+
+/// Flatten a desktop layout in tab/pane order. Names are display hints only.
+/// A missing link must never turn into a quick connection to its old name.
+fn workspace_preview(core: &Core, record: RecordRef) -> Result<Value, Failure> {
+    use shellpp_core::service::dto::SessionTarget;
+    use shellpp_core::service::last_session::SavedSession;
+
+    let workspace = core.workspace_get(record)?;
+    let mut rows = Vec::new();
+    let mut seen = std::collections::BTreeSet::new();
+    for (index, tab) in workspace.tabs.iter().enumerate() {
+        for session in tab.root.sessions() {
+            let (kind, link) = match session {
+                SavedSession::Host(link) => ("ssh", link),
+                SavedSession::Telnet(link) => ("telnet", link),
+                SavedSession::Local { .. } | SavedSession::Quick { .. } => {
+                    rows.push(json!({"tab": index + 1, "kind": "desktop"}));
+                    continue;
+                }
+            };
+            if !seen.insert((kind, link.vault_id, link.record_id)) {
+                continue;
+            }
+            let name = workspace
+                .host_names
+                .iter()
+                .find(|(saved, _)| saved == link)
+                .map(|(_, name)| name);
+            let mut row = json!({"tab": index + 1, "kind": kind, "name": name, "link": link});
+            if link.vault_id == record.vault_id {
+                match core.session_config(&SessionTarget::Host {
+                    vault_id: link.vault_id,
+                    record_id: link.record_id,
+                }) {
+                    Ok(config) => {
+                        row["host"] = json!({
+                            "type": "host", "vault_id": link.vault_id, "record_id": link.record_id,
+                            "data": {"label": config.title, "address": config.address},
+                            "port": config.port, "username": config.username,
+                            "review": workspace_destination(&config),
+                        });
+                    }
+                    Err(CoreError::NotFound) => {}
+                    Err(error) => return Err(error.into()),
+                }
+            }
+            rows.push(row);
+        }
+    }
+    Ok(json!({"name": workspace.name, "rows": rows}))
+}
+
 fn run(core: &Core, command: &str, input: &[u8]) -> Result<Value, Failure> {
     let syncs = command.starts_with("sync_") || command == "recovery_unlock_server";
     if syncs && !TLS_READY.load(std::sync::atomic::Ordering::SeqCst) {
@@ -441,6 +564,27 @@ fn run(core: &Core, command: &str, input: &[u8]) -> Result<Value, Failure> {
             } = parse(input)?;
             out(core.host_filter_delete_if_unchanged(vault_id, record_id, &expected))
         }
+        "host_search" => {
+            use shellpp_core::service::{dto::RecordType, host_search::matching_records};
+            let search: HostSearch = parse(input)?;
+            if !search.supported() {
+                return Err(Failure::Input);
+            }
+            let views = core.records_query(RecordsQuery {
+                vault_id: Some(search.vault_id),
+                types: vec![RecordType::Host, RecordType::Group],
+                scope: Default::default(),
+                text: None,
+                tags: Vec::new(),
+                sort: Default::default(),
+            })?;
+            out(Ok(matching_records(
+                views,
+                &search.text,
+                &search.tags,
+                &Default::default(),
+            )))
+        }
         "records_query" => {
             let input: RecordsQuery = parse(input)?;
             out(core.records_query(input))
@@ -501,6 +645,18 @@ fn run(core: &Core, command: &str, input: &[u8]) -> Result<Value, Failure> {
         }
         // Recent connections (the Connections tab, run 15).
         "recent_connections" => out(core.recent_connections()),
+        "workspace_names" => {
+            let mut names = Vec::new();
+            for vault in core.vaults()? {
+                for (id, name) in core.workspace_names(vault.vault_id)? {
+                    names.push(json!({
+                        "vault_id": vault.vault_id, "record_id": id, "name": name,
+                    }));
+                }
+            }
+            Ok(Value::Array(names))
+        }
+        "workspace_preview" => workspace_preview(core, parse(input)?),
         // Identities (the editors' identity picker and the Keychain, run 15).
         "identities_list" => {
             let list = core.identities_list()?;

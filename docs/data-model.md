@@ -828,6 +828,19 @@ A saved set of tabs and splits with linked hosts (UI 4.5, 6; Ctrl+K search, D23)
 
 - Opening a named workspace shows a preview. Connect starts sessions and may run configured SSH startup snippets. Layout only creates dormant tabs that require explicit activation. Missing hosts are marked in the preview. If the underlying records change, the user must reopen the preview before connecting.
 - Editing a workspace compares the saved layout and linked names with the viewed version. Deletion checks the displayed record revision. Duplicating creates an independent workspace.
+- The desktop client keeps local pin, color, active-tab and manual-start
+  settings in the encrypted `workspace_layouts` device preference (16.3).
+  Each entry contains a workspace ID, a cache key derived from the ordered
+  tab trees, and the parallel tab styles. The cache key only detects stale
+  presentation data. The workspace record supplies every target.
+  An unchanged prefix retains its settings when new tabs are appended.
+  An invalid entry or unreadable preference requires manual starts.
+  New workspaces with manual starts reserve a fallback entry before saving
+  the workspace record, so an interrupted save leaves those tabs dormant.
+  Workspaces without an entry use the legacy defaults. Only entries without
+  manual starts can be evicted to stay within 64 KiB.
+  Preview selections and the new-window
+  choice last for one launch. This preference never syncs.
 - "Add to Workspace ▸" appends a new tab with one `ssh` session for each selected host.
 
 ## 13. History, connection log and recordings

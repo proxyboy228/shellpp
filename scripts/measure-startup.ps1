@@ -17,7 +17,7 @@
     and 5 groups (a new vault: one Argon2id derivation, 305 encrypted
     records) and starts unlocked; an upper bound that includes the data
     generation.
-  - reopen-300, reopen-1000, reopen-10000: create a demo fixture, drop the
+  - reopen-300, reopen-1000, reopen-10000, reopen-50000: create a demo fixture, drop the
     core, open the same database with its in-memory device key and present
     the first frame. Only Reopen excludes setup. This is a warm in-process
     measurement without the OS keychain. Increase -TimeoutSeconds for large fixtures.
@@ -52,7 +52,7 @@ $targetDir = if ($env:CARGO_TARGET_DIR) { $env:CARGO_TARGET_DIR } else { Join-Pa
 $exe = Join-Path $targetDir "$BuildProfile\shellpp.exe"
 $Scenario = @($Scenario | ForEach-Object { $_ -split ',' } | ForEach-Object { $_.Trim() } | Where-Object { $_ })
 foreach ($name in $Scenario) {
-    if ($name -notin @('first-run', 'demo', 'reopen-300', 'reopen-1000', 'reopen-10000')) { throw "unknown scenario '$name'" }
+    if ($name -notin @('first-run', 'demo', 'reopen-300', 'reopen-1000', 'reopen-10000', 'reopen-50000')) { throw "unknown scenario '$name'" }
 }
 
 # Culture-invariant numbers ("1234 ms" also in a ru-RU console).

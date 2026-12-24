@@ -77,102 +77,37 @@ internal class FilterDraft(val vaultId: String, val original: VaultFilter?) {
         (original?.reference() ?: JSONObject().put("vault_id", vaultId)).put("data", fields.json())
 }
 
-/** Static clauses from desktop state/hosts_view.rs. Never treat unavailable predicates as literals. */
+/** Gate filters that require desktop session or log data. Rust evaluates the query. */
 internal class VaultQuery(text: String) {
-    private class Clause(token: String, ssh: Boolean) {
-        val excluded = token.startsWith('-')
-        private val raw = token.removePrefix("-")
-        val key = raw.substringBefore(':', "").takeIf { it in keys }.orEmpty()
-        val values = if (key.isEmpty()) listOf(raw) else raw.substringAfter(':').split(',').filter { it.isNotEmpty() }
-        val structured = key.isNotEmpty() || (excluded && !(ssh && (raw.startsWith('p') || raw.startsWith('l'))))
-    }
-
     private val query = text.trim().lowercase()
-    private val clauses = query.split(space).filter { it.isNotEmpty() }.let { tokens ->
-        val ssh = tokens.firstOrNull() == "ssh"
-        tokens.map { Clause(it, ssh) }
-    }
-    // Groups match the complete phrase, whereas host fields may match separate words.
-    val onlyGroups = query == "is:group"
-    val showGroups = onlyGroups || (query.isNotEmpty() && clauses.none { it.structured })
-    val needsGroups = clauses.any { it.key == "group" }
-    val unsupported = !onlyGroups && clauses.any { clause ->
-        clause.key == "since" || clause.key == "before" ||
-            (clause.key == "is" && clause.values.any { it !in supportedFlags })
-    }
-    val literal = clauses.isEmpty() || clauses.singleOrNull()?.let { it.key.isEmpty() && !it.excluded } == true
-
-    fun matches(host: Record, groupNames: Map<String, String>): Boolean {
-        if (unsupported) return false
-        if (host.isGroup) return onlyGroups || (showGroups && host.title.lowercase().contains(query))
-        if (onlyGroups) return false
-        val tags = host.data.optJSONArray("tags")
-        val path = host.json.optJSONArray("path")
-        fun String?.containsWord(value: String) = value.isNotEmpty() && this?.lowercase()?.contains(value) == true
-        fun tagMatches(value: String, exact: Boolean) = (0 until (tags?.length() ?: 0)).any {
-            val tag = tags?.optString(it)
-            if (exact) tag?.lowercase() == value else tag.containsWord(value)
-        }
-        fun term(key: String, value: String): Boolean = when (key) {
-            "tag" -> tagMatches(value, true)
-            "port" -> {
-                val port = host.data.optJSONObject("ssh")?.optInt("port", -1)?.takeIf { it >= 0 }
-                    ?: host.inherited.optJSONObject("port")?.optInt("value", 22) ?: 22
-                value.toIntOrNull() == port
-            }
-            "group" -> path != null && (0 until path.length()).any { groupNames[path.optString(it)].containsWord(value) }
-            "user" -> host.username.containsWord(value)
-            "address" -> host.address.containsWord(value)
-            "protocol" -> value == if (host.protocol == "telnet" && host.data.optJSONObject("telnet") != null) "telnet" else "ssh"
-            "note" -> host.data.text("notes").containsWord(value)
-            "os" -> host.os?.text("family").containsWord(value) || host.os?.text("distro").containsWord(value)
-            "is" -> when (value) {
-                "all" -> true
-                "favorite" -> host.favorite
-                "ungrouped" -> (path?.length() ?: 0) == 0
-                else -> false
-            }
-            else -> host.title.containsWord(value) || host.address.containsWord(value) ||
-                host.username.containsWord(value) || tagMatches(value, false)
-        }
-        return clauses.all { clause ->
-            clause.values.isNotEmpty() && clause.excluded != clause.values.any { term(clause.key, it) }
+    val unsupported = query != "is:group" && query.split(space).any { token ->
+        val term = token.removePrefix("-")
+        when (term.substringBefore(':', "")) {
+            "since", "before" -> true
+            "is" -> term.substringAfter(':').split(',').any { it !in supportedFlags }
+            else -> false
         }
     }
 
     private companion object {
-        val keys = setOf("tag", "port", "group", "user", "address", "protocol", "note", "os", "is", "since", "before")
-        val supportedFlags = setOf("all", "favorite", "ungrouped")
+        val supportedFlags = setOf("all", "favorite", "ungrouped", "duplicate", "new", "unconfigured")
         val space = Regex("[\\s\\p{Z}]+")
     }
 }
 
-/** The core applies selected tags and single literal searches. Structured text is matched separately. */
-internal fun hostSearch(text: String, filter: VaultFilter?, parsed: VaultQuery? = filter?.let { VaultQuery(text) }): JSONObject {
-    val types = JSONArray()
-    val input = JSONObject().put("types", types).put("scope", JSONObject().put("kind", "all"))
-    if (filter == null) {
-        types.put("host").put("group")
-        if (text.isNotBlank()) input.put("text", text.trim())
-    } else {
-        if (parsed?.onlyGroups != true) types.put("host")
-        if (filter.fields.tags.isEmpty() && parsed?.showGroups == true) types.put("group")
-        input.put("vault_id", filter.vaultId).put("tags", JSONArray(filter.fields.tags))
-        if (parsed?.literal == true && text.isNotBlank()) input.put("text", text)
-    }
+internal fun hostSearch(text: String, filter: VaultFilter?): JSONObject {
+    if (filter != null) return JSONObject().put("vault_id", filter.vaultId)
+        .put("text", text).put("tags", JSONArray(filter.fields.tags))
+    val input = JSONObject().put("types", JSONArray().put("host").put("group"))
+        .put("scope", JSONObject().put("kind", "all"))
+    if (text.isNotBlank()) input.put("text", text.trim())
     return input
 }
 
 internal fun findHosts(text: String, filter: VaultFilter?, parsed: VaultQuery?): List<Record> {
     if (parsed?.unsupported == true) return emptyList()
-    if (parsed?.onlyGroups == true && !filter?.fields?.tags.isNullOrEmpty()) return emptyList()
-    val hosts = records(hostSearch(text, filter, parsed))
-    if (filter == null || parsed == null || parsed.literal) return hosts
-    val groups = if (parsed.needsGroups) {
-        records(
-            JSONObject().put("vault_id", filter.vaultId).put("types", JSONArray().put("group"))
-                .put("scope", JSONObject().put("kind", "all")),
-        ).associate { it.id to it.title }
-    } else emptyMap()
-    return hosts.filter { parsed.matches(it, groups) }
+    val request = hostSearch(text, filter)
+    if (filter == null) return records(request)
+    val rows = Core.array("host_search", request)
+    return List(rows.length()) { Record(rows.getJSONObject(it)) }
 }

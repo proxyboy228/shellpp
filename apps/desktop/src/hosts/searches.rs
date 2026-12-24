@@ -124,19 +124,13 @@ impl CardFields {
             );
         }
         let mut endpoint = String::new();
-        if self.has(USER) {
-            let user = if telnet {
-                host.data
-                    .pointer("/telnet/username")
-                    .and_then(serde_json::Value::as_str)
-            } else {
-                host.username.as_deref()
-            };
-            if let Some(user) = user {
-                endpoint.push_str(user);
-            }
+        if self.has(USER)
+            && let Some(user) = host.primary_username()
+        {
+            endpoint.push_str(user);
         }
-        if self.has(ADDRESS) && host.title() != host.address {
+        let show_address = self.has(ADDRESS) && (host.title() != host.address || self.has(PORT));
+        if show_address {
             if !endpoint.is_empty() {
                 endpoint.push('@');
             }
@@ -147,16 +141,11 @@ impl CardFields {
             }
         }
         if self.has(PORT) {
-            let port = if telnet {
-                host.data
-                    .pointer("/telnet/port")
-                    .and_then(serde_json::Value::as_u64)
-                    .unwrap_or(23)
-            } else {
-                u64::from(host.port.unwrap_or(22))
-            };
-            if !endpoint.is_empty() {
+            let port = host.primary_port();
+            if show_address {
                 endpoint.push(':');
+            } else if !endpoint.is_empty() {
+                parts.push(std::mem::take(&mut endpoint));
             }
             endpoint.push_str(&port.to_string());
         }
@@ -199,6 +188,37 @@ impl CardFields {
     pub(super) fn has(self, field: u16) -> bool {
         self.0 & field != 0
     }
+}
+
+#[cfg(test)]
+#[test]
+fn primary_telnet_endpoint_keeps_its_port_and_username() {
+    let host = super::HostItem {
+        record_id: Uuid::nil(),
+        vault_id: Uuid::nil(),
+        revision: 1,
+        label: None,
+        address: "2001:db8::1".to_owned(),
+        tags: Vec::new(),
+        color: Default::default(),
+        username: Some("root".to_owned()),
+        port: Some(2222),
+        os_family: None,
+        group_id: None,
+        path: Vec::new(),
+        created_at: String::new(),
+        modified_at: String::new(),
+        data: json!({"primary_protocol": "telnet", "telnet": {"username": "operator"}}),
+        secrets_set: Vec::new(),
+    };
+    assert_eq!(
+        CardFields(ADDRESS | PORT | USER).subtitle(&host, None, 0, None),
+        "operator@[2001:db8::1]:23 · Telnet"
+    );
+    assert_eq!(
+        CardFields(PORT | USER).subtitle(&host, None, 0, None),
+        "operator · 23 · Telnet"
+    );
 }
 
 // One encrypted device preference, retaining the last 32 vaults. Read
@@ -837,15 +857,24 @@ fn field_choices(
     ] {
         sub = sub.item(
             action(target, title, move |this, _, cx| {
-                this.card_fields.0 ^= field;
-                this.persist(CARDS, json!(this.card_fields.0), cx);
-                this.ensure_activity(cx);
-                cx.notify();
+                set_card_fields(this, CardFields(this.card_fields.0 ^ field), cx);
             })
             .checked(fields.has(field)),
         );
     }
-    sub
+    sub.separator().item(action(
+        target,
+        tr("Restore default fields", "Восстановить поля по умолчанию"),
+        |this, _, cx| set_card_fields(this, CardFields::default(), cx),
+    ))
+}
+
+fn set_card_fields(this: &mut HostsScreen, fields: CardFields, cx: &mut Context<HostsScreen>) {
+    if this.persist(CARDS, json!(fields.0), cx) {
+        this.card_fields = fields;
+        this.ensure_activity(cx);
+        cx.notify();
+    }
 }
 
 fn help(_: &mut HostsScreen, window: &mut Window, cx: &mut Context<HostsScreen>) {

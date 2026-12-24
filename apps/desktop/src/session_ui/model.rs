@@ -520,6 +520,7 @@ pub enum HostKeyReply {
 pub trait SessionControl: 'static {
     fn linux_snapshot(
         &self,
+        _generation: u64,
     ) -> Option<tokio::task::JoinHandle<Option<crate::sessions::LinuxSnapshot>>> {
         None
     }

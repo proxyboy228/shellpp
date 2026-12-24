@@ -128,6 +128,9 @@ async fn a_local_rule_reaches_the_destination_through_the_ssh_host() {
     assert_eq!(ask(&mut first, "one").await, "echo:one");
     assert_eq!(ask(&mut second, "two").await, "echo:two");
     assert!(eventually(SHORT, || forward.active_connections() == 2).await);
+    assert!(eventually(SHORT, || forward.traffic().bytes_from_host() == 16).await);
+    assert_eq!(forward.traffic().bytes_to_host(), 6);
+    assert_eq!(forward.traffic().active_connections(), 2);
     assert!(server.events().contains(&ServerEvent::DirectTcpip {
         host: "127.0.0.1".to_owned(),
         port: u32::from(echo.addr.port()),
@@ -410,6 +413,9 @@ async fn a_dynamic_rule_is_a_socks5_proxy_with_names_resolved_remotely() {
     socks.read_exact(&mut reply).await.unwrap();
     assert_eq!(reply[1], 0, "succeeded");
     assert_eq!(ask(&mut socks, "via socks").await, "echo:via socks");
+    // Neither the SOCKS handshake nor its replies count as relayed data.
+    assert!(eventually(SHORT, || forward.traffic().bytes_from_host() == 14).await);
+    assert_eq!(forward.traffic().bytes_to_host(), 9);
     assert!(server.events().contains(&ServerEvent::DirectTcpip {
         host: "localhost".to_owned(),
         port: u32::from(echo.addr.port()),
@@ -454,6 +460,9 @@ async fn a_remote_rule_listens_on_the_ssh_host_and_connects_here() {
         .await
         .expect("the server listens");
     assert_eq!(ask(&mut stream, "from far").await, "echo:from far");
+    // For Remote the service's reply travels towards the SSH host.
+    assert!(eventually(SHORT, || forward.traffic().bytes_to_host() == 13).await);
+    assert_eq!(forward.traffic().bytes_from_host(), 8);
     // The empty bind address went out as 127.0.0.1.
     assert!(server.events().contains(&ServerEvent::TcpipForward {
         address: "127.0.0.1".to_owned(),
@@ -589,9 +598,20 @@ async fn a_hosts_rules_share_one_connection_and_come_back_after_a_drop() {
         .await
         .expect("connect");
     assert_eq!(ask(&mut stream, "again").await, "echo:again");
+    assert!(
+        eventually(SHORT, || {
+            forwarder.traffic(1).is_some_and(|sample| {
+                sample.active_connections() == 1
+                    && sample.bytes_to_host() == 5
+                    && sample.bytes_from_host() == 10
+            }) && forwarder.traffic(2) == Some(Default::default())
+        })
+        .await
+    );
 
     // Stopping the last rule closes the connection.
     forwarder.stop(1).await;
+    assert!(forwarder.traffic(1).is_none());
     assert_eq!(server.connection_count(), 1, "rule 2 still runs");
     forwarder.stop(2).await;
     assert!(eventually(SHORT, || server.connection_count() == 0).await);

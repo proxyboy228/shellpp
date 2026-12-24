@@ -1,6 +1,7 @@
 //! Remote text documents live only in this modal. A pending write keeps
 //! the original connection and bytes, even if a different tab is activated.
 mod find;
+mod pages;
 
 use std::rc::Rc;
 use std::sync::Arc;
@@ -153,8 +154,16 @@ impl Format {
 /// line. For long lines show the first differing columns, not just column 1.
 fn preview(before: &str, after: &str) -> String {
     use std::fmt::Write as _;
-    let mut a = before.split('\n');
-    let mut b = after.split('\n');
+    // Strip identical tails without allocating a line table. An insertion
+    // near the top must not use the review budget on unchanged lines.
+    let suffix = before
+        .rsplit('\n')
+        .zip(after.rsplit('\n'))
+        .take_while(|(a, b)| a == b)
+        .count();
+    let changed = |text: &str| text.split('\n').count() - suffix;
+    let mut a = before.split('\n').take(changed(before));
+    let mut b = after.split('\n').take(changed(after));
     let mut out = String::new();
     let mut line = 0;
     let mut changes = 0;
@@ -233,6 +242,7 @@ struct TextEditor {
     status: String,
     dirty: bool,
     readonly: bool,
+    page: u64,
 }
 
 pub(super) fn open(panel: &Entity<FilePanel>, name: &str, window: &mut Window, cx: &mut App) {
@@ -253,17 +263,23 @@ pub(super) fn open(panel: &Entity<FilePanel>, name: &str, window: &mut Window, c
                 // Keep the native matcher. This document's replace actions
                 // also check its encoded byte limit before changing the draft.
                 .searchable(false);
-            if name.ends_with(".sh")
-                || name.ends_with(".bash")
-                || name == ".bashrc"
-                || name == ".profile"
-                || name == ".env"
-                || name.ends_with(".conf")
-                || name.ends_with(".ini")
-                || name.ends_with(".toml")
-                || name.ends_with(".yaml")
-                || name.ends_with(".yml")
+            let lower = name.to_ascii_lowercase();
+            let extension = lower.rsplit('.').next().unwrap_or_default();
+            if lower == "dockerfile" || lower.starts_with("dockerfile.") || lower == "containerfile"
             {
+                input.language("dockerfile")
+            } else if extension == "json" || extension == "jsonl" {
+                input.language("json")
+            } else if matches!(
+                extension,
+                "ini" | "conf" | "toml" | "yaml" | "yml" | "env" | "properties"
+            ) || lower.starts_with(".env.")
+            {
+                input.language("config")
+            } else if matches!(
+                extension,
+                "sh" | "bash" | "bashrc" | "profile" | "zsh" | "zshrc"
+            ) {
                 input.language(shell_highlight::LANGUAGE)
             } else {
                 input
@@ -272,8 +288,8 @@ pub(super) fn open(panel: &Entity<FilePanel>, name: &str, window: &mut Window, c
         input.update(cx, |field, cx| {
             field.set_highlighter_factory(
                 Rc::new(|language: &str| {
-                    (language == shell_highlight::LANGUAGE)
-                        .then(|| Box::new(ShellHighlighter::default()) as Box<dyn InputHighlighter>)
+                    ShellHighlighter::for_document(language)
+                        .map(|h| Box::new(h) as Box<dyn InputHighlighter>)
                 }),
                 cx,
             )
@@ -285,6 +301,9 @@ pub(super) fn open(panel: &Entity<FilePanel>, name: &str, window: &mut Window, c
                     && matches!(this.mode, Mode::Edit)
                     && !this.readonly
                 {
+                    if this.find.open && this.advanced_mode() {
+                        this.run_find(cx);
+                    }
                     if !this.dirty
                         && this.original.as_ref().is_some_and(|doc| {
                             this.format.encode(&this.input.read(cx).value()).as_deref()
@@ -312,6 +331,7 @@ pub(super) fn open(panel: &Entity<FilePanel>, name: &str, window: &mut Window, c
             status: String::new(),
             dirty: false,
             readonly: true,
+            page: 0,
         }
     });
     view.update(cx, |_, cx| {
@@ -523,8 +543,8 @@ impl Render for TextEditor {
             ),
             _ if !self.status.is_empty() => &self.status,
             _ if self.original.as_ref().is_some_and(Document::truncated) => tr(
-                "Preview only · First 64 KiB of a file larger than 1 MiB",
-                "Просмотр · Первые 64 КиБ файла размером больше 1 МиБ",
+                "Read only · 64 KiB pages · Search within this page",
+                "Просмотр · Страницы по 64 КиБ · Поиск в пределах страницы",
             ),
             _ if self.format.mixed => tr(
                 "Read only · Mixed or unsupported line endings",
@@ -566,14 +586,17 @@ impl Render for TextEditor {
                 this.show_find(true, window, cx);
             }))
             .capture_action(cx.listener(|this, _: &input::Escape, window, cx| {
-                if this.find.open && matches!(this.mode, Mode::Edit) {
+                if (this.find.open || this.find.line_open) && matches!(this.mode, Mode::Edit) {
                     cx.stop_propagation();
                     this.hide_find(window, cx);
                 }
             }))
             .on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
                 let key = &event.keystroke;
-                if key.key == "s" && key.modifiers.secondary() {
+                if key.key == "g" && key.modifiers.secondary() && matches!(this.mode, Mode::Edit) {
+                    cx.stop_propagation();
+                    this.show_line(window, cx);
+                } else if key.key == "s" && key.modifiers.secondary() {
                     cx.stop_propagation();
                     this.review(cx);
                 } else if key.key == "f3" && matches!(this.mode, Mode::Edit) {
@@ -585,7 +608,7 @@ impl Render for TextEditor {
                     }
                 } else if key.key == "escape" {
                     cx.stop_propagation();
-                    if this.find.open && matches!(this.mode, Mode::Edit) {
+                    if (this.find.open || this.find.line_open) && matches!(this.mode, Mode::Edit) {
                         this.hide_find(window, cx);
                     } else {
                         this.cancel_or_close(window, cx);
@@ -606,6 +629,18 @@ impl Render for TextEditor {
                     )
                     .when(matches!(self.mode, Mode::Edit), |row| {
                         row.child(
+                            ControlButton::new("sftp-editor-goto", ControlKind::Ghost)
+                                .label(format!(
+                                    "{} {}",
+                                    tr("Line", "Строка"),
+                                    self.input.read(cx).cursor_position().line + 1
+                                ))
+                                .tooltip(tr("Go to line · Ctrl+G", "Перейти к строке · Ctrl+G"))
+                                .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
+                                    this.show_line(window, cx)
+                                })),
+                        )
+                        .child(
                             ControlButton::new("sftp-editor-find", ControlKind::Ghost)
                                 .label(tr("Find", "Найти"))
                                 .tooltip("Ctrl+F")
@@ -625,6 +660,15 @@ impl Render for TextEditor {
                         })
                     }),
             )
+            .when(
+                matches!(self.mode, Mode::Edit)
+                    && self.original.as_ref().is_some_and(Document::truncated),
+                |view| view.child(self.pages(cx)),
+            )
+            .when(
+                self.find.line_open && matches!(self.mode, Mode::Edit),
+                |view| view.child(self.line_bar(window, cx)),
+            )
             .when(self.find.open && matches!(self.mode, Mode::Edit), |view| {
                 view.child(self.find_bar(window, cx))
             })
@@ -632,7 +676,15 @@ impl Render for TextEditor {
                 this.child(
                     Editor::new(&self.input)
                         .h(metrics::scaled(
-                            if prompt || self.find.open { 210. } else { 290. },
+                            if prompt
+                                || self.find.open
+                                || self.find.line_open
+                                || self.original.as_ref().is_some_and(Document::truncated)
+                            {
+                                210.
+                            } else {
+                                290.
+                            },
                             cx,
                         ))
                         .readonly(!editable)
@@ -777,6 +829,16 @@ mod tests {
         assert_eq!(Format::decode(b"hi\xf0\x9f", true).unwrap().1, "hi");
         assert!(Format::decode(b"hi\xff", true).is_err());
     }
+    #[test]
+    fn inserted_and_removed_lines_do_not_repeat_the_rest_of_the_file() {
+        let before = "start\nunchanged\n".repeat(200);
+        let after = format!("new\n{before}");
+        for diff in [preview(&before, &after), preview(&after, &before)] {
+            assert!(diff.contains("new") && !diff.contains("unchanged"));
+            assert!(diff.lines().count() <= 3);
+        }
+    }
+
     #[test]
     fn review_shows_a_bounded_changed_line() {
         let text = preview("a\nbefore\nunchanged", "a\nafter\nunchanged");

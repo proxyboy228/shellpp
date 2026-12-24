@@ -61,6 +61,17 @@ pub fn panel_menu(
 
     let edit = single.clone().filter(|e| !local && e.kind == Kind::File);
     let folder = single.clone().filter(|e| e.kind == Kind::Folder);
+    let directory = if local && (!some || folder.is_some()) {
+        let path = folder.as_ref().map_or_else(
+            || read.path().to_owned(),
+            |entry| read.child_path(&entry.name),
+        );
+        (!path.contains(char::REPLACEMENT_CHARACTER) && std::path::Path::new(&path).is_absolute())
+            .then(|| std::path::PathBuf::from(path))
+    } else {
+        None
+    };
+    let child_tab = folder.as_ref().map(|entry| entry.name.clone());
     let batch =
         (2..=500).contains(&selection.len()) && selection.iter().all(|e| e.kind == Kind::File);
     let details = single.clone();
@@ -68,6 +79,10 @@ pub fn panel_menu(
     let open_with_entry = single.clone().filter(|entry| !entry.is_folder_like());
     let rename_entry = single.clone();
     let copied = selection.clone();
+    let duplicate = single
+        .clone()
+        .filter(|e| e.kind == Kind::File && !e.name.contains('\u{fffd}'));
+    let generation = read.generation();
     let deleted = selection.clone();
     let changed = selection.clone();
     let full_paths = selection
@@ -94,6 +109,24 @@ pub fn panel_menu(
                 }
             })),
         ))
+        .when(actions || child_tab.is_some(), |menu| {
+            menu.item(menus::menu_item(
+                if child_tab.is_some() {
+                    crate::language::tr("Open in new folder tab", "Открыть в новой вкладке папки")
+                } else {
+                    crate::language::tr("New folder tab", "Новая вкладка папки")
+                },
+                false,
+                read.folder_slots_full(),
+                on(Rc::new(move |panel, window, cx| {
+                    panel.update(cx, |panel, cx| {
+                        if panel.generation() == generation {
+                            panel.new_folder_tab(child_tab.as_deref(), window, cx);
+                        }
+                    });
+                })),
+            ))
+        })
         .item(menus::menu_item(
             crate::language::label(strings::MENU_OPEN_WITH),
             false,
@@ -127,6 +160,22 @@ pub fn panel_menu(
                 }
             },
         ))
+        .when_some(directory, |menu, path| {
+            menu.item(menus::menu_item(
+                crate::language::tr(
+                    "Open local terminal here",
+                    "Открыть здесь локальный терминал",
+                ),
+                false,
+                false,
+                on(Rc::new(move |panel, w, cx| {
+                    let read = panel.read(cx);
+                    if read.is_local() && read.generation() == generation {
+                        crate::shell::local_directory(path.clone(), w, cx);
+                    }
+                })),
+            ))
+        })
         .when(folder.is_some(), |menu| {
             menu.item(menus::menu_item(
                 crate::language::tr("Calculate folder size", "Вычислить размер папки"),
@@ -146,6 +195,21 @@ pub fn panel_menu(
             on(Rc::new(move |panel, _, cx| {
                 let entries = copied.clone();
                 panel.update(cx, |_, cx| cx.emit(PanelEvent::Copy(entries)));
+            })),
+        ))
+        .item(menus::menu_item(
+            crate::language::tr("Duplicate file", "Дублировать файл"),
+            false,
+            duplicate.is_none(),
+            on(Rc::new(move |panel, _, cx| {
+                if let Some(entry) = &duplicate {
+                    panel.update(cx, |_, cx| {
+                        cx.emit(PanelEvent::Duplicate {
+                            generation,
+                            entry: entry.clone(),
+                        })
+                    });
+                }
             })),
         ))
         .item(menus::menu_item(
@@ -307,7 +371,7 @@ pub fn panel_menu(
                 move |_, cx| cx.write_to_clipboard(gpui::ClipboardItem::new_string(full.clone())),
             ))
             .item(menus::menu_item(
-                crate::language::tr("Relative to this folder", "Относительно текущей папки"),
+                crate::language::tr("Name only", "Только имя"),
                 false,
                 !some,
                 move |_, cx| cx.write_to_clipboard(gpui::ClipboardItem::new_string(short.clone())),

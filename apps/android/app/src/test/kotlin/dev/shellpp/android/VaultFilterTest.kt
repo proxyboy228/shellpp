@@ -17,36 +17,13 @@ class VaultFilterTest {
     fun namedSearchWithTagsKeepsLiteralsAndDoesNotIncludeGroupsOrLocalToggleNames() {
         val input = hostSearch(original.fields.text, original)
         assertEquals("vault", input.getString("vault_id"))
-        assertEquals("all", input.getJSONObject("scope").getString("kind"))
-        assertEquals("[\"host\"]", input.getJSONArray("types").toString())
         assertEquals(" web ", input.getString("text"))
         assertEquals("[\"two words\",\"a,b\"]", input.getJSONArray("tags").toString())
-        assertFalse(hostSearch("", original).has("text"))
+        assertEquals("", hostSearch("", original).getString("text"))
         val cleared = hostSearch(" web ", null)
         assertFalse(cleared.has("tags"))
         assertEquals("web", cleared.getString("text"))
         assertEquals(2, cleared.getJSONArray("types").length())
-    }
-
-    @Test
-    fun namedGroupSearchUsesTheWholePhraseAndExcludesGroupsForTagsAndStructuredTerms() {
-        val filter = original.copy(fields = FilterFields("Servers", "Production", emptyList()))
-        val group = Record(JSONObject().put("type", "group").put("data", JSONObject().put("name", "EU Production Servers")))
-        val input = hostSearch("Production", filter)
-        assertEquals("[\"host\",\"group\"]", input.getJSONArray("types").toString())
-        assertEquals("Production", input.getString("text"))
-        assertTrue(VaultQuery("Production").matches(group, emptyMap()))
-        assertTrue(VaultQuery(" production SERVERS ").matches(group, emptyMap()))
-        assertFalse(VaultQuery("EU Servers").matches(group, emptyMap()))
-        assertFalse(VaultQuery("Production -tag:dev").matches(group, emptyMap()))
-        assertEquals("[\"host\"]", hostSearch("Production", original).getJSONArray("types").toString())
-        assertEquals("[\"host\"]", hostSearch("group:prod", filter).getJSONArray("types").toString())
-        val groups = hostSearch(" IS:GROUP ", filter)
-        assertEquals("[\"group\"]", groups.getJSONArray("types").toString())
-        assertFalse(groups.has("text"))
-        assertTrue(VaultQuery("is:group").matches(group, emptyMap()))
-        assertFalse(VaultQuery("is:group").matches(Record(JSONObject()), emptyMap()))
-        assertTrue(findHosts("is:group", original, VaultQuery("is:group")).isEmpty())
     }
 
     @Test
@@ -58,43 +35,19 @@ class VaultFilterTest {
         assertEquals(lookalikes, (lookalikes + "fAvOrItE").withFavorite(false))
         val host = Record(JSONObject().put("data", JSONObject().put("tags", JSONArray(lookalikes))))
         assertFalse(host.favorite)
-        assertFalse(VaultQuery("is:favorite").matches(host, emptyMap()))
-    }
-
-    @Test
-    fun namedQueriesUseDesktopTermsAlternativesAndInheritedSshFields() {
-        val data = JSONObject().put("label", "Web").put("address", "one.example.org")
-            .put("tags", JSONArray().put("Prod").put("Favorite")).put("notes", "Nightly backup")
-            .put("os", JSONObject().put("distro", "Ubuntu"))
-        val inherited = JSONObject().put("username", JSONObject().put("value", "Deploy"))
-        val host = Record(JSONObject().put("data", data).put("path", JSONArray().put("parent").put("child"))
-            .put("inherited", inherited))
-        fun matches(query: String) = VaultQuery(query).matches(host, mapOf("parent" to "Servers", "child" to "EU"))
-        assertTrue(matches("tag:prod port:22"))
-        assertFalse(hostSearch("tag:prod port:22", original).has("text"))
-        assertTrue(matches("web example -tag:archive group:servers user:dep protocol:ssh"))
-        assertTrue(matches("note:back OS:ubuntu is:favorite tag:test,prod -is:ungrouped"))
-        assertFalse(matches("tag:pro"))
-        assertFalse(matches("port:2"))
-        assertFalse(matches("address:web"))
-        assertFalse(matches("web -group:eu"))
-        assertFalse(matches("tag:"))
-        inherited.put("port", JSONObject().put("value", 2222))
-        assertTrue(matches("port:22,2222"))
-        assertFalse(matches("port:22"))
-        data.put("ssh", JSONObject().put("port", 1234))
-        assertTrue(matches("port:1234"))
-        assertFalse(matches("port:2222"))
     }
 
     @Test
     fun unavailableDesktopPredicatesNeverSilentlyBecomeLiteralSearches() {
-        for (text in listOf("since:2025-01-03", "-before:2026-01-01", "is:recent", "tag:a IS:favorite,connected", "-is:duplicate")) {
+        for (text in listOf("since:2025-01-03", "-before:2026-01-01", "is:recent", "tag:a IS:favorite,connected", "-is:unknown")) {
             val parsed = VaultQuery(text)
             assertTrue(text, parsed.unsupported)
             assertTrue(findHosts(text, original, parsed).isEmpty())
         }
-        assertTrue(VaultQuery("2001:db8::1").literal)
+        assertFalse(VaultQuery("2001:db8::1").unsupported)
+        assertFalse(VaultQuery("-is:duplicate is:new,unconfigured").unsupported)
+        assertFalse(VaultQuery("is:group").unsupported)
+        assertTrue(VaultQuery("is:group tag:web").unsupported)
         assertFalse(VaultQuery("tag:prod port:22").unsupported)
         assertFalse(VaultQuery("is:favorite,ungrouped").unsupported)
     }

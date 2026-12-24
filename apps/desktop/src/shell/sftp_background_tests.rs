@@ -67,6 +67,51 @@ fn paused_tab(
 }
 
 #[gpui_kit::test]
+fn center_controls_only_its_group_and_refocuses_the_same_tab(cx: &mut TestAppContext) {
+    let ui = Ui::open(cx);
+    let (parked_id, parked, parked_dir) = paused_tab(&ui, cx);
+    ui.press("ctrl-shift-w", cx);
+    ui.click("sftp-close-keep", cx);
+    let (active_id, active, active_dir) = paused_tab(&ui, cx);
+    ui.click("sftp-transfer-center", cx);
+    assert!(ui.visible(format!("sftp-reopen-{parked_id}"), cx));
+    assert!(ui.visible(format!("sftp-center-open-{active_id}"), cx));
+    ui.click(
+        format!("sftp-group-{}-resume", parked.entity_id().as_u64()),
+        cx,
+    );
+    for _ in 0..200 {
+        ui.frame(cx);
+        if parked.read_with(cx, |q, _| q.transfers()[0].state == State::Conflict) {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    assert_eq!(
+        parked.read_with(cx, |q, _| q.transfers()[0].state.clone()),
+        State::Conflict
+    );
+    assert_eq!(
+        active.read_with(cx, |q, _| q.transfers()[0].state.clone()),
+        State::Paused
+    );
+    assert!(!ui.visible("sftp-conflict", cx));
+    assert_eq!(
+        std::fs::read(parked_dir.path().join("to/data")).unwrap(),
+        b"old"
+    );
+    assert_eq!(
+        std::fs::read(active_dir.path().join("to/data")).unwrap(),
+        b"old"
+    );
+    ui.click(format!("sftp-center-open-{active_id}"), cx);
+    assert_eq!(ui.top_tab(cx), TopTab::Session(active_id));
+    assert!(ui.visible("sftp-queue-rows", cx));
+    assert!(!ui.visible("sftp-background-list", cx));
+    ui.finish(cx);
+}
+
+#[gpui_kit::test]
 fn background_transfers_keep_their_owner_and_reopen_once(cx: &mut TestAppContext) {
     let ui = Ui::open(cx);
     let shell = ui.shell(cx);

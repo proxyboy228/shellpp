@@ -2,8 +2,10 @@
 //! connections and its queue owns the workers and journal leases.
 use super::*;
 use crate::language::tr;
+use crate::sftp::queue::{ROW_HEIGHT, Transfers};
 use crate::sftp::{SftpScreen, display_name};
 use gpui_kit::component::button::{Button, ButtonVariants as _};
+use gpui_kit::component::{VirtualListScrollHandle, scroll::Scrollbar, v_virtual_list};
 
 pub(super) struct BackgroundTab {
     tab: SessionTab,
@@ -163,63 +165,266 @@ impl Shell {
     }
 
     pub(super) fn background_transfers_button(&self, cx: &Context<Self>) -> Option<Button> {
-        let count = self.background_sftp.len();
-        if count == 0 || !self.state.read(cx).is_unlocked() {
+        if !self.state.read(cx).is_unlocked() {
             return None;
         }
-        let owner = cx.weak_entity();
-        let title = tr("Background transfers", "Фоновые передачи");
-        Some(
+        let count = self.transfer_groups(cx).len();
+        (count > 0).then(|| {
             Button::new("sftp-background")
                 .ghost()
-                .label(format!("{title} ({count})…"))
-                .on_click(move |_, window, cx| {
-                    let owner = owner.clone();
-                    window.open_dialog(cx, move |dialog, _, cx| {
-                        let Some(owner) = owner.upgrade() else {
-                            return dialog;
-                        };
-                        let shell = owner.read(cx);
-                        if !shell.state.read(cx).is_unlocked() {
-                            return dialog;
-                        }
-                        let rows = shell
-                            .background_sftp
-                            .iter()
-                            .map(|entry| {
-                                let id = entry.tab.id();
-                                let name = display_name(entry.tab.title());
-                                let queue = entry.screen.read(cx).transfers().read(cx);
-                                let detail = queue.background_status();
-                                let label = format!("{name} · {detail}");
-                                Button::new(SharedString::from(format!("sftp-reopen-{id}")))
-                                    .ghost()
-                                    .w_full()
-                                    .h(metrics::HEIGHT_CONTROL)
-                                    .accessibility_label(label.clone())
-                                    .tooltip(label)
-                                    .child(div().flex_1().min_w_0().truncate().child(name))
-                                    .child(div().flex_none().child(detail))
-                                    .on_click(move |_, window, cx| {
-                                        window.close_dialog(cx);
-                                        with_shell(window, cx, move |shell, window, cx| {
-                                            shell.reopen_background(id, window, cx)
-                                        });
-                                    })
-                            })
-                            .collect::<Vec<_>>();
-                        dialog
-                            .w(metrics::to_px(metrics::WIDTH_DETAILS_MAX, cx))
-                            .title(title)
-                            .child(
-                                v_flex()
-                                    .id("sftp-background-list")
-                                    .max_h(metrics::HEIGHT_CONTROL * 8.)
-                                    .overflow_y_scroll()
-                                    .children(rows),
-                            )
-                    });
-                }),
+                .label(format!("{} ({count})…", center_title()))
+                .on_click(|_, window, cx| Self::open_transfer_center(window, cx))
+        })
+    }
+
+    fn transfer_groups(&self, cx: &App) -> Vec<Group> {
+        let mut groups = Vec::new();
+        let mut include = |screen: &Entity<SftpScreen>, title: &str, id: String, parked: bool| {
+            let queue = screen.read(cx).transfers();
+            if parked || !queue.read(cx).transfers().is_empty() {
+                groups.push(Group {
+                    queue: queue.downgrade(),
+                    title: display_name(title),
+                    id: id.into(),
+                    parked,
+                });
+            }
+        };
+        include(&self.sftp, "SFTP", "sftp-center-main".into(), false);
+        for tab in self.sessions.tabs() {
+            if let Some(TabContent::Sftp {
+                screen: Some(screen),
+                ..
+            }) = self.content(tab.id())
+            {
+                include(
+                    screen,
+                    tab.title(),
+                    format!("sftp-center-open-{}", tab.id()),
+                    false,
+                );
+            }
+        }
+        for entry in &self.background_sftp {
+            include(
+                &entry.screen,
+                entry.tab.title(),
+                format!("sftp-reopen-{}", entry.tab.id()),
+                true,
+            );
+        }
+        groups
+    }
+
+    pub(crate) fn focus_transfer_queue(owner: gpui::EntityId, window: &mut Window, cx: &mut App) {
+        with_shell(window, cx, move |shell, window, cx| {
+            if !shell.state.read(cx).is_unlocked() {
+                return;
+            }
+            let matches =
+                |screen: &Entity<SftpScreen>| screen.read(cx).transfers().entity_id() == owner;
+            if let Some(entry) = shell
+                .background_sftp
+                .iter()
+                .find(|entry| matches(&entry.screen))
+            {
+                shell.reopen_background(entry.tab.id(), window, cx);
+                return;
+            }
+            let tab = if matches(&shell.sftp) {
+                TopTab::Sftp
+            } else if let Some((id, _)) = shell.contents.iter().find(|(_, content)| {
+                matches!(content, TabContent::Sftp {screen: Some(screen), ..} if matches(screen))
+            }) {
+                TopTab::Session(*id)
+            } else {
+                return;
+            };
+            let queue = shell
+                .sftp_screens()
+                .find(|s| matches(s))
+                .map(|screen| screen.read(cx).transfers().clone());
+            if let Some(queue) = queue {
+                queue.update(cx, |q, cx| q.set_collapsed(false, cx));
+            }
+            shell.set_top_tab(tab, cx);
+        });
+    }
+
+    pub(crate) fn open_transfer_center(window: &mut Window, cx: &mut App) {
+        let Some(shell) = shell_for(window, cx) else {
+            return;
+        };
+        let shell = shell.read(cx);
+        if !shell.state.read(cx).is_unlocked() {
+            return;
+        }
+        let groups = shell.transfer_groups(cx);
+        let state = shell.state.clone();
+        let main = shell.sftp.read(cx).transfers().downgrade();
+        let center = cx.new(|cx| {
+            for group in &groups {
+                if let Some(queue) = group.queue.upgrade() {
+                    cx.observe(&queue, |_: &mut TransferCenter, _, cx| cx.notify())
+                        .detach();
+                }
+            }
+            TransferCenter {
+                groups,
+                state,
+                main,
+                scroll: VirtualListScrollHandle::new(),
+            }
+        });
+        window.open_dialog(cx, move |dialog, window, cx| {
+            dialog
+                .w(metrics::scaled(960., cx).min(window.viewport_size().width * 0.94))
+                .title(center_title())
+                .child(center.clone())
+        });
+    }
+}
+
+fn center_title() -> &'static str {
+    tr("Transfers in this window", "Передачи в этом окне")
+}
+
+struct Group {
+    queue: WeakEntity<Transfers>,
+    title: String,
+    id: SharedString,
+    parked: bool,
+}
+
+/// A projection of the existing queues. Workers, permissions, conflict
+/// prompts and journal leases stay with each tab, even while parked.
+struct TransferCenter {
+    groups: Vec<Group>,
+    state: Entity<AppState>,
+    main: WeakEntity<Transfers>,
+    scroll: VirtualListScrollHandle,
+}
+
+impl TransferCenter {
+    fn row(&self, mut index: usize, cx: &mut Context<Self>) -> Option<AnyElement> {
+        if !self.state.read(cx).is_unlocked() {
+            return None;
+        }
+        for group in &self.groups {
+            let Some(queue) = group.queue.upgrade() else {
+                continue;
+            };
+            let count = queue.read(cx).transfers().len();
+            if index > count {
+                index -= count + 1;
+                continue;
+            }
+            return queue.update(cx, |queue, cx| {
+                if index > 0 {
+                    return queue
+                        .transfers()
+                        .get(index - 1)
+                        .map(|t| queue.render_row(t, true, cx));
+                }
+                let owner = cx.entity_id();
+                let name = if group.parked {
+                    format!("{} · {}", group.title, tr("Background", "В фоне"))
+                } else {
+                    group.title.clone()
+                };
+                let detail = queue.background_status();
+                let label = format!("{name} · {detail}");
+                Some(
+                    h_flex()
+                        .w_full()
+                        .h(theme::list_height(ROW_HEIGHT, cx))
+                        .bg(cx.theme().muted)
+                        .gap(metrics::SPACE_2)
+                        .px(metrics::SPACE_2)
+                        .child(
+                            Button::new(group.id.clone())
+                                .ghost()
+                                .flex_1()
+                                .min_w_0()
+                                .accessibility_label(label.clone())
+                                .tooltip(format!(
+                                    "{} · {label}",
+                                    tr("Open tab", "Перейти во вкладку")
+                                ))
+                                .child(div().flex_1().min_w_0().truncate().child(name))
+                                .child(div().truncate().child(detail))
+                                .on_click(move |_, window, cx| {
+                                    window.close_dialog(cx);
+                                    Shell::focus_transfer_queue(owner, window, cx);
+                                }),
+                        )
+                        .child(queue.group_controls(cx))
+                        .into_any_element(),
+                )
+            });
+        }
+        None
+    }
+}
+
+impl Render for TransferCenter {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if !self.state.read(cx).is_unlocked() {
+            return div().into_any_element();
+        }
+        let count = self
+            .groups
+            .iter()
+            .filter_map(|group| group.queue.upgrade())
+            .map(|queue| 1 + queue.read(cx).transfers().len())
+            .sum::<usize>();
+        let interrupted = self
+            .main
+            .upgrade()
+            .map(|queue| (queue.entity_id(), queue.read(cx).interrupted_count()))
+            .filter(|(_, count)| *count > 0);
+        let item = metrics::to_px(theme::list_height(ROW_HEIGHT, cx), cx);
+        let rows = v_virtual_list(
+            cx.entity(),
+            "sftp-center-list",
+            std::rc::Rc::new(vec![gpui::size(px(1.), item); count]),
+            |this, range, _, cx| {
+                range
+                    .filter_map(|index| this.row(index, cx))
+                    .collect::<Vec<_>>()
+            },
         )
+        .track_scroll(&self.scroll)
+        .size_full();
+        v_flex()
+            .id("sftp-background-list")
+            .test_support()
+            .gap(metrics::SPACE_2)
+            .when_some(interrupted, |view, (owner, interrupted)| {
+                view.child(
+                    Button::new("sftp-center-interrupted")
+                        .label(format!(
+                            "{} ({interrupted})",
+                            tr(
+                                "Review interrupted transfers",
+                                "Открыть прерванные передачи"
+                            )
+                        ))
+                        .on_click(move |_, window, cx| {
+                            window.close_dialog(cx);
+                            Shell::focus_transfer_queue(owner, window, cx);
+                        }),
+                )
+            })
+            .when(count > 0, |view| {
+                view.child(
+                    v_flex()
+                        .relative()
+                        .h((item * count as f32).min(window.viewport_size().height * 0.58))
+                        .child(rows)
+                        .child(Scrollbar::vertical(&self.scroll)),
+                )
+            })
+            .into_any_element()
     }
 }

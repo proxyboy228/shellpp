@@ -793,6 +793,36 @@ pub(crate) struct ConnCore {
 }
 
 impl ConnCore {
+    pub(crate) async fn open_sftp_channel(&self) -> Result<russh::Channel<Msg>, SshError> {
+        let mut channel = self.open_session_channel().await?;
+        if let Err(kind) = tokio::time::timeout(
+            self.request_timeout,
+            channel.request_subsystem(true, "sftp"),
+        )
+        .await
+        .map_err(|_| FailureKind::Timeout)
+        .and_then(|r| r.map_err(|_| FailureKind::ChannelFailed))
+        {
+            let _ = channel.close().await;
+            return Err(self.failure(kind));
+        }
+        let mut pending = VecDeque::new();
+        match wait_reply(&mut channel, &mut pending, self.request_timeout).await {
+            Ok(true) => {}
+            Ok(false) => {
+                let _ = channel.close().await;
+                return Err(SshError::new(FailureKind::ChannelFailed));
+            }
+            Err(kind) => {
+                let _ = channel.close().await;
+                return Err(self.failure(kind));
+            }
+        }
+        // The server sends nothing before the client's INIT: `pending` is
+        // empty here.
+        Ok(channel)
+    }
+
     pub(crate) fn accepted_fingerprint(&self) -> Option<String> {
         self.shared.accepted_fingerprint()
     }
@@ -1231,25 +1261,7 @@ impl Connection {
     /// without SFTP refuses the subsystem (`ChannelFailed`).
     pub async fn open_sftp(&self) -> Result<crate::sftp::Sftp, SshError> {
         let core = &self.core;
-        let mut channel = core.open_session_channel().await?;
-        channel
-            .request_subsystem(true, "sftp")
-            .await
-            .map_err(|_| core.failure(FailureKind::ChannelFailed))?;
-        let mut pending = VecDeque::new();
-        match wait_reply(&mut channel, &mut pending, core.request_timeout).await {
-            Ok(true) => {}
-            Ok(false) => {
-                let _ = channel.close().await;
-                return Err(SshError::new(FailureKind::ChannelFailed));
-            }
-            Err(kind) => {
-                let _ = channel.close().await;
-                return Err(core.failure(kind));
-            }
-        }
-        // The server sends nothing before the client's INIT: `pending` is
-        // empty here.
+        let channel = core.open_sftp_channel().await?;
         crate::sftp::Sftp::start(channel.into_stream(), Arc::clone(core))
             .await
             .map_err(|error| match error {

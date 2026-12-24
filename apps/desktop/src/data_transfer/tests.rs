@@ -139,6 +139,42 @@ fn the_export_is_encrypted_by_default(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn backup_forces_encryption_and_preserves_existing_files(cx: &mut TestAppContext) {
+    let ui = Ui::open(cx, &[json!({"address": "backup.example.org"})]);
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("archive.json");
+    std::fs::write(&file, "first backup").unwrap();
+    let dialog = ui.frame(cx, |window, cx| open_backup(ui.state.clone(), window, cx));
+    let secret = password();
+    ui.frame(cx, |window, cx| {
+        dialog.update(cx, |dialog, cx| {
+            dialog.set_format(ExportFormat::OpenSsh, cx);
+            dialog.set_encrypt(false, cx);
+            assert!(dialog.encrypt());
+            assert_eq!(dialog.format(), ExportFormat::Data);
+            dialog.set_passwords(&secret, &secret, window, cx);
+        });
+    });
+    assert!(!ui.visible(cx, "data-export-encrypt"));
+    assert!(!ui.visible(cx, "data-export-format-openssh"));
+    ui.click(cx, "data-export-run");
+    let chosen = file.clone();
+    cx.simulate_new_path_selection(move |_| Some(chosen));
+    cx.run_until_parked();
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), "first backup");
+    assert!(dialog.read_with(cx, |dialog, _| dialog.error.is_some()));
+
+    ui.click(cx, "data-export-run");
+    let file = dir.path().join("archive-2.json");
+    let chosen = file.clone();
+    cx.simulate_new_path_selection(move |_| Some(chosen));
+    cx.run_until_parked();
+    let text = std::fs::read_to_string(file).unwrap();
+    assert_eq!(encrypted(&text), Some(true));
+    assert!(!text.contains("backup.example.org"));
+}
+
+#[gpui_kit::test]
 fn an_encrypted_export_imports_into_another_profile(cx: &mut TestAppContext) {
     let source = Ui::open(cx, &[json!({"address": "web.example.com", "label": "web"})]);
     let dir = tempfile::tempdir().unwrap();
@@ -194,6 +230,11 @@ fn an_encrypted_export_imports_into_another_profile(cx: &mut TestAppContext) {
         import.update(cx, |dialog, cx| dialog.set_password(&typed, window, cx))
     });
     target.click(cx, "data-import-run");
+    assert!(target.visible(cx, "data-import-contents"));
+    assert!(target.hosts(cx).is_empty());
+    // Confirmation imports exactly the snapshot the user opened.
+    std::fs::write(&file, "different contents").unwrap();
+    target.click(cx, "data-import-confirm");
     let ImportStep::Summary(summary) = import.read_with(cx, |dialog, _| dialog.step().clone())
     else {
         panic!("no summary");
@@ -356,6 +397,7 @@ fn the_summary_names_the_settings_kept_here(cx: &mut TestAppContext) {
         import.update(cx, |dialog, cx| dialog.set_path(&file, window, cx))
     });
     ui.click(cx, "data-import-run");
+    ui.click(cx, "data-import-confirm");
     let ImportStep::Summary(summary) = import.read_with(cx, |dialog, _| dialog.step().clone())
     else {
         panic!("no summary");
@@ -538,28 +580,28 @@ fn history_travels_only_when_asked_for(cx: &mut TestAppContext) {
     export_to(&source, cx, &with, true);
     assert!(std::fs::read_to_string(&with).unwrap().contains("uptime"));
 
-    // A file without history goes straight to the summary.
+    // Even a file without history stops for review.
     let target = Ui::open(cx, &[]);
     let import = target.import(cx);
     target.frame(cx, |window, cx| {
         import.update(cx, |dialog, cx| dialog.set_path(&without, window, cx))
     });
     target.click(cx, "data-import-run");
-    assert!(matches!(
+    assert_eq!(
         import.read_with(cx, |dialog, _| dialog.step().clone()),
-        ImportStep::Summary(_)
-    ));
-    target.click(cx, "data-import-close");
+        ImportStep::Contents(DataImportContents::default())
+    );
 
     // The full restore warns before anything runs.
-    let import = target.import(cx);
     assert!(!target.visible(cx, "data-import-full-restore-warning"));
     target.click(cx, "data-import-full-restore");
     assert!(target.visible(cx, "data-import-full-restore-warning"));
     target.click(cx, "data-import-full-restore");
     assert!(!target.visible(cx, "data-import-full-restore-warning"));
+    target.click(cx, "data-import-cancel");
 
     // A file with history asks, with the history checked.
+    let import = target.import(cx);
     target.frame(cx, |window, cx| {
         import.update(cx, |dialog, cx| dialog.set_path(&with, window, cx))
     });
@@ -574,7 +616,7 @@ fn history_travels_only_when_asked_for(cx: &mut TestAppContext) {
     assert!(target.visible(cx, "data-import-history"));
     assert!(!target.visible(cx, "data-import-connection-log"));
     assert!(import.read_with(cx, |dialog, _| dialog.import_history));
-    target.click(cx, "data-import-run");
+    target.click(cx, "data-import-confirm");
     assert!(matches!(
         import.read_with(cx, |dialog, _| dialog.step().clone()),
         ImportStep::Summary(_)

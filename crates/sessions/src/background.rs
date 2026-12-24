@@ -273,22 +273,7 @@ impl ForwardingService {
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .remove(&rule);
-        let found = self
-            .rules
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .get(&rule)
-            .copied();
-        let Some((id, host)) = found else {
-            return;
-        };
-        let forwarder = self
-            .hosts
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .get(&host)
-            .cloned();
-        if let Some(forwarder) = forwarder {
+        if let Some((id, forwarder)) = self.lookup(rule) {
             forwarder.stop(id).await;
         }
     }
@@ -296,27 +281,36 @@ impl ForwardingService {
     /// The status of `rule`, while it was started; the failure of an
     /// autostart that could not start it.
     pub(crate) fn status(&self, rule: Uuid) -> Option<RuleStatus> {
-        self.running_status(rule).or_else(|| {
-            self.failed
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner)
-                .get(&rule)
-                .cloned()
-        })
+        self.lookup(rule)
+            .and_then(|(id, forwarder)| forwarder.status(id))
+            .or_else(|| {
+                self.failed
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .get(&rule)
+                    .cloned()
+            })
     }
 
-    fn running_status(&self, rule: Uuid) -> Option<RuleStatus> {
+    pub(crate) fn traffic(&self, rule: Uuid) -> Option<shellpp_ssh::forward::ForwardTraffic> {
+        let (id, forwarder) = self.lookup(rule)?;
+        forwarder.traffic(id)
+    }
+
+    fn lookup(&self, rule: Uuid) -> Option<(u64, Arc<HostForwarder>)> {
         let (id, host) = self
             .rules
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .get(&rule)
             .copied()?;
-        self.hosts
+        let forwarder = self
+            .hosts
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .get(&host)?
-            .status(id)
+            .clone();
+        Some((id, forwarder))
     }
 
     /// Stops every rule (the app locks or exits).

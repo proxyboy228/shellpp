@@ -38,6 +38,7 @@ use gpui::{
 };
 use gpui_kit::component::input::{InputEvent, InputState};
 use shellpp_core::service::snippets::{ForwardType, ForwardingRuleView};
+use shellpp_ssh::forward::ForwardTraffic;
 use shellpp_ssh::{ForwardError, RuleStatus};
 use uuid::Uuid;
 
@@ -166,6 +167,8 @@ pub struct ForwardingScreen {
     shown: Vec<usize>,
     /// Statuses of the started rules, read from the session layer.
     statuses: HashMap<Uuid, RuleStatus>,
+    /// The latest sample for each running listener.
+    traffic: HashMap<Uuid, ForwardTraffic>,
     /// Why the last start of a rule failed (the rule was stopped then, so
     /// the session layer has no status for it).
     failures: HashMap<Uuid, RuleStatus>,
@@ -255,6 +258,7 @@ impl ForwardingScreen {
             items: Vec::new(),
             shown: Vec::new(),
             statuses: HashMap::new(),
+            traffic: HashMap::new(),
             failures: HashMap::new(),
             starting: HashSet::new(),
             stop_after: HashSet::new(),
@@ -305,7 +309,17 @@ impl ForwardingScreen {
     /// The status on screen: the session layer's, else why the last start
     /// failed.
     pub fn status(&self, id: Uuid) -> Option<&RuleStatus> {
+        if self.is_starting(id) && !self.stop_after.contains(&id) {
+            return Some(&RuleStatus::Starting);
+        }
         self.statuses.get(&id).or_else(|| self.failures.get(&id))
+    }
+
+    fn traffic(&self, id: Uuid) -> Option<ForwardTraffic> {
+        match self.status(id) {
+            Some(RuleStatus::Running(_)) => self.traffic.get(&id).copied(),
+            _ => None,
+        }
     }
 
     /// Whether a start of the rule is in flight.
@@ -391,8 +405,23 @@ impl ForwardingScreen {
                 manager.forward_status(id).map(|status| (id, status))
             })
             .collect();
-        let changed = statuses != self.statuses;
+        let mut traffic = HashMap::new();
+        for (&id, status) in &statuses {
+            if matches!(status, RuleStatus::Running(_)) {
+                // Starting or stopping a sibling rule can skip a sample.
+                // Retain it only while this listener is still running.
+                if let Some(sample) = manager.forward_traffic(id) {
+                    traffic.insert(id, sample);
+                } else if self.statuses.get(&id) == Some(status)
+                    && let Some(&sample) = self.traffic.get(&id)
+                {
+                    traffic.insert(id, sample);
+                }
+            }
+        }
+        let changed = statuses != self.statuses || traffic != self.traffic;
         self.statuses = statuses;
+        self.traffic = traffic;
         changed
     }
 
@@ -432,6 +461,7 @@ impl ForwardingScreen {
         self.frozen = true;
         self.poll = None;
         self.statuses = statuses.into_iter().collect();
+        self.traffic.clear();
         cx.notify();
     }
 
@@ -509,6 +539,7 @@ impl ForwardingScreen {
         self.stop_after.remove(&id);
         let started = manager.forward_start(&rule);
         self.statuses.insert(id, RuleStatus::Starting);
+        self.traffic.remove(&id);
         self.poll_if_needed(cx);
         cx.notify();
         cx.spawn_in(window, async move |this, cx| {

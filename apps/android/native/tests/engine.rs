@@ -249,6 +249,9 @@ async fn a_saved_host_connects_with_its_groups_username_and_its_saved_password()
             event["state"] == "connected" || event["prompt"]["kind"] == "password"
         });
         assert_eq!(connected["state"], "connected", "{connected}");
+        let login = connected["login"].as_u64().unwrap();
+        assert!(login > 0);
+        assert!(engine.linux_snapshot(id, login + 1, true).is_none());
         engine
             .send(id, format!("echo {marker}\r").into_bytes())
             .expect("send");

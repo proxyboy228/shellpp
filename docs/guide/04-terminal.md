@@ -2,7 +2,7 @@
 
 English | [Русский](ru/04-terminal.md)
 
-Every session opens in a tab of the top bar, next to **Vaults** and
+By default, each session opens in a tab at the top, next to **Vaults** and
 **SFTP**. Keyboard shortcuts below are the Windows ones (the "PC" set). A
 Mac uses the "Mac" set with Cmd, where some keys differ (for example Cmd+C
 and Cmd+V in the terminal, Cmd+D to split); Settings > **Shortcuts** lists
@@ -25,9 +25,13 @@ them, and you can change any of them there.
 - **The New tab page**: **+** in the top bar, or Ctrl+T (Ctrl+Shift+T inside
   a terminal). Its search finds hosts, open tabs and workspaces, and below
   it are your **Recent connections**. Choosing a host opens it in that tab.
-- **Search anywhere**: Ctrl+K (Ctrl+Shift+K inside a terminal) opens the
-  same search over the current screen; a host opens in a new tab, an open
-  tab is brought to the front.
+- Press **Ctrl+K** (**Ctrl+Shift+K** inside a terminal) to search across
+  tabs, workspaces, hosts and commands. Choosing a host opens a new tab.
+  Choosing an open tab brings it to the front.
+- Start the query with `>` to search only commands, or press **Ctrl+Shift+P**
+  to open the command palette directly. In an SSH session to a saved host,
+  try `> open sftp for current host`. Choosing a snippet shows its script
+  for confirmation before it runs.
 
 ![The New tab page](images/new-tab.png)
 
@@ -113,6 +117,12 @@ opens fresh sessions using the most recently closed layout. Each window
 keeps up to ten layouts while it is open. Running processes and scrollback
 cannot be recovered this way.
 
+Open the arrow menu beside **+** and choose **Vertical session tabs** to
+show tabs down the left side of a session. Shell++ remembers this choice
+for the window. Narrow windows and the **Vaults** and **SFTP** screens
+keep tabs at the top. **Group tabs by color** sorts the tabs once, keeping
+pinned tabs first and preserving the order within each color.
+
 ## Splits
 
 Split a tab into panes to see several sessions at once:
@@ -136,7 +146,8 @@ connects, Esc closes the new pane again.
 Right-click the tab and choose **Maximize active pane** to focus on one
 pane. **Show all panes** restores the layout. **Swap with next pane** moves
 the active session without reconnecting. **Equalize panes** centers each
-divider. Starting broadcast shows all panes.
+divider. In the command palette, **Focus next pane** cycles through the
+panes even while one is maximized. Starting broadcast shows all panes.
 
 ## Workspaces
 
@@ -284,7 +295,8 @@ the terminal.
 | Action | Keys (Windows) |
 |---|---|
 | New tab | Ctrl+T, Ctrl+Shift+T |
-| Search hosts and tabs | Ctrl+K, Ctrl+Shift+K |
+| Search tabs, workspaces, hosts and commands | Ctrl+K, Ctrl+Shift+K |
+| Command palette | Ctrl+Shift+P |
 | Close tab or pane | Ctrl+Shift+W |
 | Next / previous tab | Alt+→ / Alt+← |
 | Vaults, SFTP, tabs 3–9 | Ctrl+1, Ctrl+2, Ctrl+3–9 |

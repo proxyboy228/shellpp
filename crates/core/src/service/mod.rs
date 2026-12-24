@@ -28,6 +28,8 @@ mod csv_io;
 pub mod dto;
 mod export;
 pub mod host_api;
+pub mod host_items;
+pub mod host_search;
 mod key_change;
 pub mod keychain;
 mod known_hosts_io;

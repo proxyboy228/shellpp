@@ -29,6 +29,10 @@ use shellpp_core::service::dto::SessionTarget;
 
 #[path = "drag_tests.rs"]
 mod drag_tests;
+#[path = "lifecycle_stress.rs"]
+mod lifecycle_stress;
+#[path = "palette_tests.rs"]
+mod palette_tests;
 #[path = "recovery_tests.rs"]
 mod recovery_tests;
 #[path = "restore_tests.rs"]

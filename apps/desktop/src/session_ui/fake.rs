@@ -19,6 +19,7 @@ pub enum Call {
     Launch(OpenRequest),
     Cancel,
     Reconnect,
+    LinuxSnapshot(u64),
     Close,
     /// A prompt answer: the value (tests only use generated values) and the
     /// checkbox.
@@ -124,6 +125,14 @@ struct FakeControl {
 }
 
 impl SessionControl for FakeControl {
+    fn linux_snapshot(
+        &self,
+        generation: u64,
+    ) -> Option<tokio::task::JoinHandle<Option<crate::sessions::LinuxSnapshot>>> {
+        self.record.push(Call::LinuxSnapshot(generation));
+        None
+    }
+
     fn send_for_login(&self, _: u64, bytes: Vec<u8>) {
         self.terminal.send_input(bytes);
     }

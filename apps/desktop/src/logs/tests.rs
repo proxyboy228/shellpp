@@ -282,6 +282,7 @@ fn a_recorded_entry_opens_its_recording(cx: &mut TestAppContext) {
     }
     let viewer = viewer.expect("the recording opens");
     assert!(ui.visible(cx, "recording-viewer"));
+    assert!(ui.visible(cx, "recording-jump-end"));
     assert!(!ui.visible(cx, "recording-incomplete"));
     assert_eq!(
         viewer.read_with(cx, |viewer, _| viewer
@@ -299,6 +300,7 @@ fn a_recorded_entry_opens_its_recording(cx: &mut TestAppContext) {
         viewer.read_with(cx, |viewer, _| viewer.shown_lines().len()),
         1
     );
+    ui.click(cx, "recording-jump-end");
     // Export asks first (the file is not encrypted), then writes the text.
     ui.click(cx, "recording-export");
     assert!(ui.visible(cx, "recording-export-dialog"));

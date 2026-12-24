@@ -18,7 +18,10 @@
 //! ([`load_previous_launch`]): the saves of this run replace the record,
 //! not that copy. Each tab can be restored once per launch.
 
+mod review;
+pub(crate) use review::{Review, ReviewedWorkspace};
 use std::collections::{HashMap, HashSet};
+use std::rc::Rc;
 
 use gpui::{App, BorrowAppContext as _, Context, Entity, EntityId, Global, Subscription, Window};
 use shellpp_core::service::last_session::{
@@ -43,15 +46,21 @@ struct Connections {
     pending: HashSet<EntityId>,
     active: HashMap<EntityId, Subscription>,
     paused: HashSet<EntityId>,
+    reviews: HashMap<EntityId, Rc<Review>>,
+    changed: HashSet<EntityId>,
 }
 
 impl Global for Connections {}
 
-pub(super) fn enqueue(group: &Entity<PaneGroup>, cx: &mut App) {
+pub(super) fn enqueue(group: &Entity<PaneGroup>, review: Option<&Rc<Review>>, cx: &mut App) {
     let sessions: Vec<_> = group.read(cx).sessions().into_iter().cloned().collect();
     for session in sessions {
         let id = session.entity_id();
-        cx.default_global::<Connections>().pending.insert(id);
+        let queue = cx.default_global::<Connections>();
+        queue.pending.insert(id);
+        if let Some(review) = review {
+            queue.reviews.insert(id, review.clone());
+        }
         cx.observe_release(&session, move |_, cx| finished(id, cx))
             .detach();
     }
@@ -75,9 +84,55 @@ pub(crate) fn finished(id: EntityId, cx: &mut App) {
     let queue = cx.default_global::<Connections>();
     queue.pending.remove(&id);
     queue.paused.remove(&id);
+    queue.reviews.remove(&id);
+    queue.changed.remove(&id);
     if queue.active.remove(&id).is_some() && !queue.pending.is_empty() {
         wake_windows(cx);
     }
+}
+
+/// Check again in the deferred callback. A stale launch gives up its slot,
+/// keeps its tab and cannot be resumed with a single click.
+pub(crate) fn validate_launch(
+    session: &Entity<SessionPane>,
+    state: &Entity<AppState>,
+    cx: &mut App,
+) -> bool {
+    let id = session.entity_id();
+    let Some(review) = cx
+        .try_global::<Connections>()
+        .and_then(|queue| queue.reviews.get(&id))
+    else {
+        return true;
+    };
+    if review.current(session.read(cx).request(), state.read(cx)) {
+        return true;
+    }
+    let queue = cx.default_global::<Connections>();
+    queue.active.remove(&id);
+    queue.paused.insert(id);
+    queue.changed.insert(id);
+    wake_windows(cx);
+    false
+}
+
+/// Validate the actual initial SSH/Telnet configuration. A sync update can
+/// land even between the deferred callback and the session layer's read.
+pub(crate) fn config_guard(
+    id: EntityId,
+    cx: &App,
+) -> impl Fn(&shellpp_core::service::host_api::SessionConfig) -> bool + Send + Sync + 'static + use<>
+{
+    let review = cx
+        .try_global::<Connections>()
+        .and_then(|queue| queue.reviews.get(&id))
+        .map(|r| r.as_ref().clone());
+    move |config| review.as_ref().is_none_or(|r| r.accepts(config))
+}
+
+pub(crate) fn review_required(id: EntityId, cx: &App) -> bool {
+    cx.try_global::<Connections>()
+        .is_some_and(|queue| queue.changed.contains(&id))
 }
 
 /// Called only for a not-yet-started pane, from either rendering path.
@@ -116,7 +171,7 @@ pub(crate) fn paused(id: EntityId, cx: &App) -> bool {
 
 pub(crate) fn resume(id: EntityId, cx: &mut App) {
     let queue = cx.default_global::<Connections>();
-    if queue.paused.remove(&id) {
+    if !queue.changed.contains(&id) && queue.paused.remove(&id) {
         queue.pending.insert(id);
         wake_windows(cx);
     }
@@ -242,11 +297,11 @@ fn layout_of(pane: &SavedPane, state: &AppState) -> Option<Layout<PaneTarget>> {
 /// The tabs of this window a workspace keeps (UI 4.5; data-model 12):
 /// saved hosts and local terminals; a tab with a quick connection (not a
 /// host link) is left out.
-pub(super) fn workspace_tabs(snapshot: WindowSnapshot) -> Vec<SavedTab> {
-    saved_windows(vec![snapshot])
+pub(super) fn workspace_tabs(snapshot: WindowSnapshot) -> SavedWindow {
+    let (tabs, styles) = saved_windows(vec![snapshot])
         .into_iter()
-        .flat_map(|window| window.tabs)
-        .filter(|tab| {
+        .flat_map(|window| window.tabs.into_iter().zip(window.styles))
+        .filter(|(tab, _)| {
             !tab.root.sessions().iter().any(|session| {
                 matches!(
                     session,
@@ -255,33 +310,67 @@ pub(super) fn workspace_tabs(snapshot: WindowSnapshot) -> Vec<SavedTab> {
             })
         })
         .take(shellpp_core::model::workspace::MAX_TABS)
-        .collect()
+        .unzip();
+    SavedWindow { tabs, styles }
 }
 
 /// Opens the tabs of a workspace in `shell` (hosts removed since are left
 /// out, as Restore does). Returns the number of tabs opened.
 pub(super) fn open_workspace(
     shell: &mut Shell,
-    tabs: Vec<SavedTab>,
+    workspace: ReviewedWorkspace,
     dormant: bool,
     cx: &mut Context<Shell>,
 ) -> usize {
     let state = shell.state.clone();
-    let layouts: WindowSnapshot = tabs
+    let saved = workspace.window;
+    let layouts: WindowSnapshot = saved
+        .tabs
         .into_iter()
-        .filter_map(|tab| {
+        .enumerate()
+        .filter_map(|(i, tab)| {
             Some((
                 layout_of(&tab.root, state.read(cx))?,
                 tab.title,
-                TabStyle::default(),
+                saved.styles.get(i).copied().unwrap_or_default(),
             ))
         })
         .collect();
     let opened = layouts.len();
     if opened > 0 {
-        shell.restore_tabs(layouts, dormant, cx);
+        shell.restore_reviewed_tabs(layouts, dormant, Some(&workspace.review), cx);
     }
     opened
+}
+
+/// Opening a separate window defers the launch. Recheck the preview's
+/// context before it can enqueue a connection or a startup snippet.
+pub(super) fn workspace_in_new_window(
+    state: Entity<AppState>,
+    tabs: ReviewedWorkspace,
+    dormant: bool,
+    window: &Window,
+    cx: &mut App,
+) {
+    let generation = state.read(cx).records_generation();
+    let vault = state.read(cx).vault_id();
+    windows::open_in_new_window(state, window, cx, move |shell, _, cx| {
+        let current = shell.state.read(cx);
+        if current.is_unlocked()
+            && current.vault_id() == vault
+            && current.records_generation() == generation
+        {
+            open_workspace(shell, tabs, dormant, cx);
+        } else {
+            shell.toast(
+                crate::language::tr(
+                    "Workspace changed. Review it again.",
+                    "Данные изменились. Проверьте рабочее пространство ещё раз.",
+                ),
+                cx,
+            );
+        }
+    });
 }
 
 /// The saved windows of the snapshots, within the limits of the record

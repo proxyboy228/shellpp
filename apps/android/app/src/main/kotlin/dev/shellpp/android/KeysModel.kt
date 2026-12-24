@@ -110,6 +110,13 @@ sealed class XKey(val id: String, val label: String) {
             listOf("^X", "^G", "^N", "^P"),
         )
 
+        /** Tapping a chosen key removes it. Adding it back places it last. */
+        fun toggle(ids: List<String>, id: String): List<String> = when {
+            id in ids -> ids - id
+            id !in ALL || ids.size >= 4 -> ids
+            else -> ids + id
+        }
+
         /** Never split a key group. Keep the compact strip on short displays. */
         fun rows(groups: List<List<XKey>>, double: Boolean, heightDp: Int): List<List<List<XKey>>> {
             if (!double || heightDp < 540 || groups.size < 2) return listOf(groups)

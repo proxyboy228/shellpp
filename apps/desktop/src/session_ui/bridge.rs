@@ -58,10 +58,11 @@ impl SessionLauncher for Bridge {
         };
         let size = terminal.size();
         let opened = manager
-            .open(
+            .open_checked(
                 request,
                 (size.cols, size.rows),
                 Arc::new(crate::sessions::ui::ViewTerminal(terminal)),
+                crate::shell::restore::config_guard(cx.entity_id(), cx),
             )
             .map_err(failure_of)?;
         let prompt = Rc::new(Cell::new(None));
@@ -99,8 +100,11 @@ impl Control {
 }
 
 impl SessionControl for Control {
-    fn linux_snapshot(&self) -> Option<tokio::task::JoinHandle<Option<sessions::LinuxSnapshot>>> {
-        self.handle.linux_snapshot()
+    fn linux_snapshot(
+        &self,
+        generation: u64,
+    ) -> Option<tokio::task::JoinHandle<Option<sessions::LinuxSnapshot>>> {
+        self.handle.linux_snapshot_for(generation)
     }
     fn ssh_stats(&self) -> (Option<std::time::Duration>, u64) {
         (
@@ -158,6 +162,9 @@ pub fn apply(
         prompt.set(None);
         pane.set_phase(Phase::Closed, None, cx);
         return;
+    }
+    if view.state == SessionState::Connected {
+        pane.displayed_generation = view.login.saturating_sub(1);
     }
     // The title (a local terminal's shell name) and the host's OS icon.
     let title = if view.title.trim().is_empty() {

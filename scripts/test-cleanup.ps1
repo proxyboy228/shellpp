@@ -24,7 +24,28 @@ try {
     try {& $script -Apply;throw 'Unscoped cleanup was allowed'} catch {
         if ($_.Exception.Message -notlike 'Name a category*'){throw}
     }
-    Write-Output 'Preview, scope and 13 protected extensions passed'
+    foreach ($filename in '.env','.env.local','id_ed25519','vault.sqlite3','vault.db-wal','host.ppk','private.kdbx') {
+        $path=Join-Path $tmp $filename
+        New-Item -ItemType File -Path $path | Out-Null
+        try {
+            & $script -Temporary -Preview | Out-Null
+            throw "Missed $filename"
+        } catch {
+            if ($_.Exception.Message -notlike 'Protected file*') { throw }
+        } finally {Remove-Item -LiteralPath $path}
+    }
+    foreach ($name in 'original','.git','.ssh') {
+        $path=Join-Path $tmp $name
+        New-Item -ItemType Directory -Path $path | Out-Null
+        try {
+            & $script -Temporary -Preview | Out-Null
+            throw "Missed $name"
+        } catch {
+            if ($_.Exception.Message -notlike 'Protected file*') { throw }
+        } finally {[IO.Directory]::Delete($path,$false)}
+    }
+    if (@(& $script -Temporary -Run 24).Count) {throw 'Temporary runs must remain isolated'}
+    Write-Output 'Preview, run scope, protected names, extensions and directories passed'
 } finally {
     Remove-Item -LiteralPath $script,$manifest
     foreach ($child in 'target/run21/tmp','target/run21','target','scripts'){

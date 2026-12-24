@@ -21,9 +21,12 @@
 //! Nothing here logs addresses or ports (docs/security.md, section 9.1).
 
 use std::collections::BTreeMap;
+use std::io;
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
+use std::pin::Pin;
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
+use std::task::{Context, Poll};
 use std::time::Duration;
 
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
@@ -138,6 +141,32 @@ pub enum Bound {
     Remote(u16),
 }
 
+/// A sample for one running rule. Totals cover all its connections since
+/// the listener started, resetting when the rule restarts or reconnects.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct ForwardTraffic {
+    active: usize,
+    to_host: u64,
+    from_host: u64,
+}
+
+impl ForwardTraffic {
+    /// Connections open now, including ones still connecting.
+    pub fn active_connections(self) -> usize {
+        self.active
+    }
+
+    /// Bytes written into SSH channels towards the SSH host.
+    pub fn bytes_to_host(self) -> u64 {
+        self.to_host
+    }
+
+    /// Bytes received from the SSH host and written to local sockets.
+    pub fn bytes_from_host(self) -> u64 {
+        self.from_host
+    }
+}
+
 /// State of one running rule, shared with its tasks (and, for Remote, with
 /// the connection's handler).
 #[derive(Debug)]
@@ -145,6 +174,8 @@ pub(crate) struct ForwardState {
     stop: watch::Sender<bool>,
     end: watch::Sender<Option<ForwardEnd>>,
     active: AtomicUsize,
+    to_host: AtomicU64,
+    from_host: AtomicU64,
 }
 
 impl ForwardState {
@@ -153,6 +184,8 @@ impl ForwardState {
             stop: watch::Sender::new(false),
             end: watch::Sender::new(None),
             active: AtomicUsize::new(0),
+            to_host: AtomicU64::new(0),
+            from_host: AtomicU64::new(0),
         })
     }
 
@@ -282,6 +315,15 @@ impl Forward {
     /// Forwarded connections open right now.
     pub fn active_connections(&self) -> usize {
         self.state.active.load(Ordering::SeqCst)
+    }
+
+    /// Samples live counters without waiting for any connection to end.
+    pub fn traffic(&self) -> ForwardTraffic {
+        ForwardTraffic {
+            active: self.active_connections(),
+            to_host: self.state.to_host.load(Ordering::Relaxed),
+            from_host: self.state.from_host.load(Ordering::Relaxed),
+        }
     }
 
     /// How the rule ended, once it did.
@@ -446,8 +488,8 @@ async fn run_listener(
                     connections.spawn(async move {
                         let _active = ActiveGuard::new(&state);
                         match dest {
-                            Some((host, port)) => forward_local(socket, peer, &core, &host, port).await,
-                            None => forward_socks(socket, peer, &core).await,
+                            Some((host, port)) => forward_local(socket, peer, &core, &host, port, &state).await,
+                            None => forward_socks(socket, peer, &core, &state).await,
                         }
                     });
                 }
@@ -524,6 +566,30 @@ enum Download {
     Failed,
 }
 
+/// Count only bytes accepted by the writer, including short writes before
+/// cancellation or an error. No additional buffering or per-write events.
+struct CountedWriter<'a, W>(W, &'a AtomicU64);
+
+impl<W: AsyncWrite + Unpin> AsyncWrite for CountedWriter<'_, W> {
+    fn poll_write(
+        mut self: Pin<&mut Self>,
+        cx: &mut Context<'_>,
+        buf: &[u8],
+    ) -> Poll<io::Result<usize>> {
+        let written = std::task::ready!(Pin::new(&mut self.0).poll_write(cx, buf))?;
+        self.1.fetch_add(written as u64, Ordering::Relaxed);
+        Poll::Ready(Ok(written))
+    }
+
+    fn poll_flush(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<io::Result<()>> {
+        Pin::new(&mut self.0).poll_flush(cx)
+    }
+
+    fn poll_shutdown(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<io::Result<()>> {
+        Pin::new(&mut self.0).poll_shutdown(cx)
+    }
+}
+
 /// Copies between `socket` and `channel` until both directions end, then
 /// lets the SSH server close the channel first. russh 0.64 keeps the
 /// client's entry of a channel the client closed first (the server's CLOSE
@@ -540,14 +606,19 @@ enum Download {
 /// meanwhile. Our EOF goes out when the socket ends or fails. A failed
 /// socket does not wait for the server's half to end, and the server's
 /// CLOSE does not wait for ours.
-async fn relay(socket: &mut TcpStream, channel: russh::Channel<russh::client::Msg>) {
+async fn relay(
+    socket: &mut TcpStream,
+    channel: russh::Channel<russh::client::Msg>,
+    state: &ForwardState,
+) {
     let (mut read, write) = channel.split();
     let mut guard = CloseOnDrop(Some(write));
     let Some(half) = guard.0.as_ref() else {
         return;
     };
-    let mut to_channel = half.make_writer();
-    let (mut from_socket, mut to_socket) = socket.split();
+    let mut to_channel = CountedWriter(half.make_writer(), &state.to_host);
+    let (mut from_socket, to_socket) = socket.split();
+    let mut to_socket = CountedWriter(to_socket, &state.from_host);
     // `false` when the socket failed. The upload owns the channel's writer:
     // dropping it lets go of what the writer holds in russh (a place in the
     // queue, the window's lock).
@@ -662,9 +733,10 @@ async fn forward_local(
     core: &ConnCore,
     host: &str,
     port: u16,
+    state: &ForwardState,
 ) {
     match open_direct(core, host, port, peer).await {
-        Ok(channel) => relay(&mut socket, channel).await,
+        Ok(channel) => relay(&mut socket, channel, state).await,
         Err(_) => tracing::debug!("forwarded connection refused by the ssh host"),
     }
 }
@@ -801,7 +873,12 @@ fn socks_failure(error: &russh::Error) -> u8 {
     }
 }
 
-async fn forward_socks(mut socket: TcpStream, peer: SocketAddr, core: &ConnCore) {
+async fn forward_socks(
+    mut socket: TcpStream,
+    peer: SocketAddr,
+    core: &ConnCore,
+    state: &ForwardState,
+) {
     let request =
         match tokio::time::timeout(SOCKS_HANDSHAKE_TIMEOUT, socks_handshake(&mut socket)).await {
             Ok(Ok(request)) => request,
@@ -817,7 +894,7 @@ async fn forward_socks(mut socket: TcpStream, peer: SocketAddr, core: &ConnCore)
                 end_channel(channel).await;
                 return;
             }
-            relay(&mut socket, channel).await;
+            relay(&mut socket, channel, state).await;
         }
         Err(error) => {
             tracing::debug!("socks request refused by the ssh host");
@@ -939,7 +1016,7 @@ pub(crate) async fn serve_remote_channel(
     // rule that stops right away still closes the channel.
     tokio::select! {
         biased;
-        () = relay(&mut socket, channel) => {}
+        () = relay(&mut socket, channel, &state) => {}
         _ = set(&mut stop) => {}
     }
 }
@@ -1072,6 +1149,14 @@ impl HostForwarder {
     /// The current status of rule `id`.
     pub fn status(&self, id: u64) -> Option<RuleStatus> {
         self.statuses.borrow().get(&id).cloned()
+    }
+
+    /// Live counters for a running rule. Skip a sample while a host change
+    /// holds the lock, so the UI never waits for a network operation.
+    pub fn traffic(&self, id: u64) -> Option<ForwardTraffic> {
+        let state = self.state.try_lock().ok()?;
+        let (_, forward) = state.rules.get(&id)?;
+        Some(forward.as_ref()?.traffic())
     }
 
     /// The shared connection, while there is one.
@@ -1310,6 +1395,18 @@ impl HostForwarder {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn traffic_counts_short_writes_but_skips_failed_writes() {
+        let count = AtomicU64::new(0);
+        let (writer, reader) = tokio::io::duplex(2);
+        let mut writer = CountedWriter(writer, &count);
+        assert_eq!(writer.write(b"abc").await.unwrap(), 2);
+        assert_eq!(count.load(Ordering::Relaxed), 2);
+        drop(reader);
+        assert!(writer.write(b"c").await.is_err());
+        assert_eq!(count.load(Ordering::Relaxed), 2);
+    }
 
     async fn handshake(bytes: &[u8]) -> (Result<SocksRequest, SocksRefusal>, Vec<u8>) {
         let (mut client, mut server) = tokio::io::duplex(4096);

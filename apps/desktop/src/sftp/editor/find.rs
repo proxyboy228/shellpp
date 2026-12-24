@@ -1,6 +1,7 @@
 //! Search is local to the displayed text. Even Replace all is one undoable
 //! edit of the draft, with the same encoding and size checks as review.
 
+mod advanced;
 use std::ops::Range;
 
 use gpui::prelude::*;
@@ -15,8 +16,12 @@ use crate::panels::widgets;
 
 pub(super) struct Find {
     pub(super) open: bool,
+    pub(super) line_open: bool,
+    line: Entity<InputState>,
+    invalid_line: bool,
     replace: bool,
     match_case: bool,
+    advanced: advanced::Advanced,
     query: Entity<InputState>,
     replacement: Entity<InputState>,
     error: Option<&'static str>,
@@ -28,7 +33,21 @@ impl Find {
         let query = cx.new(|cx| InputState::new(window, cx).placeholder(tr("Find", "Найти")));
         let replacement =
             cx.new(|cx| InputState::new(window, cx).placeholder(tr("Replace with", "Заменить на")));
+        let line =
+            cx.new(|cx| InputState::new(window, cx).placeholder(tr("Line number", "Номер строки")));
         let subscriptions = vec![
+            cx.subscribe_in(
+                &line,
+                window,
+                |this, _, event: &InputEvent, window, cx| match event {
+                    InputEvent::PressEnter { .. } => this.go_line(window, cx),
+                    InputEvent::Change => {
+                        this.find.invalid_line = false;
+                        cx.notify();
+                    }
+                    _ => {}
+                },
+            ),
             cx.subscribe(&query, |this, _, event: &InputEvent, cx| match event {
                 InputEvent::Change => this.run_find(cx),
                 InputEvent::PressEnter { shift, .. } => this.step_match(*shift, cx),
@@ -42,8 +61,12 @@ impl Find {
         ];
         Self {
             open: false,
+            line_open: false,
+            line,
+            invalid_line: false,
             replace: false,
             match_case: true,
+            advanced: Default::default(),
             query,
             replacement,
             error: None,
@@ -136,7 +159,84 @@ fn replace_matches(
     Ok(())
 }
 
+fn line_offset(text: &str, number: &str) -> Option<usize> {
+    let line = number.trim().parse::<usize>().ok()?.checked_sub(1)?;
+    if line == 0 {
+        return Some(0);
+    }
+    text.match_indices('\n').nth(line - 1).map(|(i, _)| i + 1)
+}
+
 impl TextEditor {
+    pub(super) fn show_line(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.find.open {
+            self.hide_find(window, cx);
+        }
+        self.find.line_open = true;
+        self.find.invalid_line = false;
+        let current = self.input.read(cx).cursor_position().line + 1;
+        self.find.line.update(cx, |field, cx| {
+            field.set_value(current.to_string(), window, cx);
+            field.focus(window, cx);
+            field.select_all(window, cx);
+        });
+        cx.notify();
+    }
+
+    fn go_line(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.find.line_open || !matches!(self.mode, Mode::Edit) {
+            return;
+        }
+        if let Some(offset) = line_offset(
+            &self.input.read(cx).value(),
+            &self.find.line.read(cx).value(),
+        ) {
+            self.input
+                .update(cx, |field, cx| field.set_selected_range(offset..offset, cx));
+            self.hide_find(window, cx);
+        } else {
+            self.find.invalid_line = true;
+            cx.notify();
+        }
+    }
+
+    pub(super) fn line_bar(
+        &self,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement + use<> {
+        h_flex()
+            .gap(metrics::SPACE_1)
+            .child(div().min_w_0().flex_1().child(widgets::text_input(
+                &self.find.line,
+                "sftp-line-number",
+                self.find.invalid_line,
+                window,
+                cx,
+            )))
+            .when(self.find.invalid_line, |row| {
+                row.child(widgets::error_text(
+                    tr("Line not found", "Нет такой строки"),
+                    cx,
+                ))
+            })
+            .child(
+                ControlButton::new("sftp-line-go", ControlKind::Neutral)
+                    .label(tr("Go", "Перейти"))
+                    .on_click(
+                        cx.listener(|this, _: &ClickEvent, window, cx| this.go_line(window, cx)),
+                    ),
+            )
+            .child(
+                ControlButton::new("sftp-line-close", ControlKind::Ghost)
+                    .icon(IconName::Close)
+                    .tooltip(tr("Close · Esc", "Закрыть · Esc"))
+                    .on_click(
+                        cx.listener(|this, _: &ClickEvent, window, cx| this.hide_find(window, cx)),
+                    ),
+            )
+    }
+
     pub(super) fn show_find(&mut self, replace: bool, window: &mut Window, cx: &mut Context<Self>) {
         if !matches!(self.mode, Mode::Edit) {
             return;
@@ -149,13 +249,16 @@ impl TextEditor {
             input.focus(window, cx);
             input.select_all(window, cx);
         });
+        self.find.line_open = false;
         self.find.open = true;
         self.find.replace = replace && !self.readonly;
         self.run_find(cx);
     }
 
     pub(super) fn hide_find(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.find.line_open = false;
         self.find.open = false;
+        self.find.advanced.clear();
         self.input.update(cx, |input, cx| {
             input.close_search(cx);
             input.focus(window, cx);
@@ -163,12 +266,17 @@ impl TextEditor {
         cx.notify();
     }
 
-    fn run_find(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn run_find(&mut self, cx: &mut Context<Self>) {
         if !self.find.open || !matches!(self.mode, Mode::Edit) {
             return;
         }
         let query = self.find.query.read(cx).value();
         self.find.error = None;
+        self.find.advanced.clear();
+        if self.advanced_mode() {
+            self.schedule_scan(cx);
+            return;
+        }
         self.input.update(cx, |editor, cx| {
             editor.set_search_query(query.to_string(), !self.find.match_case, cx);
             // Reveal the active result without advancing past it.
@@ -182,6 +290,10 @@ impl TextEditor {
 
     pub(super) fn step_match(&mut self, previous: bool, cx: &mut Context<Self>) {
         if !self.find.open || !matches!(self.mode, Mode::Edit) {
+            return;
+        }
+        if self.advanced_mode() {
+            self.advanced_step(previous, cx);
             return;
         }
         self.input.update(cx, |editor, cx| {
@@ -202,6 +314,10 @@ impl TextEditor {
         {
             return;
         }
+        if self.advanced_mode() {
+            self.replace_advanced(all, window, cx);
+            return;
+        }
         let replacement = self.find.replacement.read(cx).value();
         self.find.error = self
             .input
@@ -218,8 +334,16 @@ impl TextEditor {
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
         let matcher = &self.input.read(cx).search_session().matcher;
-        let empty = matcher.is_empty();
-        let count = matcher.label();
+        let empty = if self.advanced_mode() {
+            self.find.advanced.empty()
+        } else {
+            matcher.is_empty()
+        };
+        let count = if self.advanced_mode() {
+            self.find.advanced.count()
+        } else {
+            matcher.label().to_string()
+        };
         let query = widgets::text_input(&self.find.query, "sftp-find-query", false, window, cx);
         let row = h_flex()
             .gap(metrics::SPACE_1)
@@ -231,13 +355,23 @@ impl TextEditor {
                     .child(count),
             )
             .child(
-                ControlButton::new("sftp-find-case", ControlKind::Ghost)
-                    .label("Aa · ASCII")
-                    .selected(self.find.match_case)
+                ControlButton::new("sftp-find-regex", ControlKind::Ghost)
+                    .label(".*")
+                    .selected(self.find.advanced.regex)
                     .tooltip(tr(
-                        "Match case. Turning this off ignores case for A–Z only.",
-                        "Учитывать регистр. При отключении регистр игнорируется только для A–Z.",
+                        "Regular expression · Literal replacement",
+                        "Регулярное выражение · Замена обычным текстом",
                     ))
+                    .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
+                        this.find.advanced.regex = !this.find.advanced.regex;
+                        this.run_find(cx);
+                    })),
+            )
+            .child(
+                ControlButton::new("sftp-find-case", ControlKind::Ghost)
+                    .label("Aa")
+                    .selected(self.find.match_case)
+                    .tooltip(tr("Match case · Unicode", "Учитывать регистр · Unicode"))
                     .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
                         this.find.match_case = !this.find.match_case;
                         this.run_find(cx);
@@ -275,6 +409,9 @@ impl TextEditor {
             .test_support()
             .gap(metrics::SPACE_1)
             .child(row)
+            .when_some(self.find.advanced.message, |bar, error| {
+                bar.child(widgets::error_text(error, cx))
+            })
             .when(self.find.replace && !self.readonly, |bar| {
                 let replacement = widgets::text_input(
                     &self.find.replacement,
@@ -316,6 +453,21 @@ mod tests {
     use std::{cell::Cell, rc::Rc};
 
     use super::*;
+
+    #[test]
+    fn line_offsets_are_one_based_utf8_and_include_trailing_line() {
+        let text = "🐚\nabc\n";
+        for (n, result) in [
+            ("0", None),
+            ("1", Some(0)),
+            (" 2 ", Some(5)),
+            ("3", Some(9)),
+            ("4", None),
+            ("-1", None),
+        ] {
+            assert_eq!(line_offset(text, n), result);
+        }
+    }
 
     #[test]
     fn replacement_checks_encoded_size_and_line_endings() {

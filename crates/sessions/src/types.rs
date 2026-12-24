@@ -422,6 +422,17 @@ impl SessionError {
     }
 }
 
+/// A transient working directory. Never serialize it in a workspace or print
+/// it in diagnostics. Only a local panel can supply this to the launcher.
+#[derive(Clone, PartialEq, Eq)]
+pub struct LocalDirectory(pub std::path::PathBuf);
+
+impl std::fmt::Debug for LocalDirectory {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("LocalDirectory(..)")
+    }
+}
+
 /// What to open (UI 2.1, 2.4, 9).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum OpenRequest {
@@ -429,7 +440,10 @@ pub enum OpenRequest {
     Ssh(SessionTarget),
     /// A local terminal; `shell_id` from the detected shells, `None` = the
     /// `terminal.local_shell` setting or the default (PowerShell on Windows).
-    Local { shell_id: Option<String> },
+    Local {
+        shell_id: Option<String>,
+    },
+    LocalIn(LocalDirectory),
     /// Telnet to a saved host's Telnet block (D87).
     Telnet {
         vault_id: uuid::Uuid,

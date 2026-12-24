@@ -9,6 +9,7 @@
 //! `Failed`. Reconnect starts the same shell again. No autoreconnect, no
 //! connection log.
 
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -42,6 +43,19 @@ pub trait LocalBackend: Send + Sync + 'static {
         rows: u16,
         term: &str,
     ) -> Result<TermParts, LocalError>;
+    fn spawn_in(
+        &self,
+        spec: &ShellSpec,
+        cols: u16,
+        rows: u16,
+        term: &str,
+        cwd: Option<&Path>,
+    ) -> Result<TermParts, LocalError> {
+        if cwd.is_some() {
+            return Err(LocalError::Spawn);
+        }
+        self.spawn(spec, cols, rows, term)
+    }
 }
 
 /// The real backend.
@@ -88,12 +102,25 @@ impl LocalBackend for PtyBackend {
         rows: u16,
         term: &str,
     ) -> Result<TermParts, LocalError> {
+        self.spawn_in(spec, cols, rows, term, None)
+    }
+    fn spawn_in(
+        &self,
+        spec: &ShellSpec,
+        cols: u16,
+        rows: u16,
+        term: &str,
+        cwd: Option<&Path>,
+    ) -> Result<TermParts, LocalError> {
+        if cwd.is_some_and(|p| !p.is_absolute() || !p.is_dir()) {
+            return Err(LocalError::Spawn);
+        }
         let session = shellpp_term_local::spawn(PtyConfig {
             shell: spec.clone(),
             cols,
             rows,
             term: term.to_owned(),
-            cwd: None,
+            cwd: cwd.map(Path::to_owned),
         })?;
         let writer = session.writer();
         Ok(parts(session, writer))
@@ -226,6 +253,7 @@ impl TermInput for LocalInput {
 fn start(
     shared: &Shared,
     requested: Option<&str>,
+    cwd: Option<&Path>,
     size: (u16, u16),
 ) -> Result<(ShellSpec, String, TermParts), SessionError> {
     let settings = SessionSettings::read(&*shared.core);
@@ -236,7 +264,7 @@ fn start(
         .map_err(|_| SessionError::ShellUnavailable)?;
     let parts = shared
         .local
-        .spawn(&spec, size.0, size.1, &settings.term)
+        .spawn_in(&spec, size.0, size.1, &settings.term, cwd)
         .map_err(|_| SessionError::ShellUnavailable)?;
     Ok((spec, settings.term, parts))
 }
@@ -245,10 +273,11 @@ fn start(
 async fn start_blocking(
     shared: &Arc<Shared>,
     requested: Option<String>,
+    cwd: Option<PathBuf>,
     size: (u16, u16),
 ) -> Result<(ShellSpec, String, TermParts), SessionError> {
     let shared = shared.clone();
-    tokio::task::spawn_blocking(move || start(&shared, requested.as_deref(), size))
+    tokio::task::spawn_blocking(move || start(&shared, requested.as_deref(), cwd.as_deref(), size))
         .await
         .unwrap_or(Err(SessionError::Internal))
 }
@@ -259,12 +288,13 @@ pub(crate) async fn run(
     session: Arc<Session>,
     mut ctrl: mpsc::UnboundedReceiver<Control>,
     shell_id: Option<String>,
+    cwd: Option<PathBuf>,
 ) {
     let requested = shell_id.filter(|id| !id.is_empty());
     let size = session.lock().size;
     let mut shell: Option<(ShellSpec, String)> = None;
     let mut running = None;
-    match start_blocking(&shared, requested.clone(), size).await {
+    match start_blocking(&shared, requested.clone(), cwd.clone(), size).await {
         Ok((spec, term, parts)) => {
             let mut input = None;
             session.update(|st| {
@@ -320,16 +350,19 @@ pub(crate) async fn run(
                 let spawned = match shell.clone() {
                     Some((spec, term)) => {
                         let local = shared.local.clone();
+                        let cwd = cwd.clone();
                         tokio::task::spawn_blocking(move || {
                             local
-                                .spawn(&spec, size.0, size.1, &term)
+                                .spawn_in(&spec, size.0, size.1, &term, cwd.as_deref())
                                 .map(|parts| (spec, term, parts))
                         })
                         .await
                         .ok()
                         .and_then(Result::ok)
                     }
-                    None => start_blocking(&shared, requested.clone(), size).await.ok(),
+                    None => start_blocking(&shared, requested.clone(), cwd.clone(), size)
+                        .await
+                        .ok(),
                 };
                 match spawned {
                     Some((spec, term, parts)) => {

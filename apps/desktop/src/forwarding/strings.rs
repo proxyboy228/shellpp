@@ -12,6 +12,31 @@ pub const SEARCH_PLACEHOLDER: &str = "Search rules";
 pub const STOPPED: &str = "Stopped";
 pub const STARTING: &str = "Starting";
 pub const RUNNING: &str = "Running";
+
+pub fn running_with_connections(count: usize) -> String {
+    let noun = if crate::language::russian_ui() {
+        match (count % 100, count % 10) {
+            (11..=14, _) => "подключений",
+            (_, 1) => "подключение",
+            (_, 2..=4) => "подключения",
+            _ => "подключений",
+        }
+    } else if count == 1 {
+        "connection"
+    } else {
+        "connections"
+    };
+    format!("{} · {count} {noun}", crate::language::label(RUNNING))
+}
+
+pub fn traffic_labels() -> [&'static str; 2] {
+    if crate::language::russian_ui() {
+        ["На SSH-хост", "С SSH-хоста"]
+    } else {
+        ["To SSH host", "From SSH host"]
+    }
+}
+
 pub const EMPTY_TITLE: &str = "No forwarding rules";
 pub const EMPTY_BODY: &str =
     "A rule opens a port here or on a server and carries its connections through SSH.";

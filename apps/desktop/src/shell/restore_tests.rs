@@ -215,7 +215,19 @@ fn layout_only_workspace_waits_for_explicit_start_after_checkpoint(cx: &mut Test
         restore::TabStyle::default(),
     )]);
     shell.update(cx, |view, cx| {
-        assert_eq!(restore::open_workspace(view, workspace, true, cx), 1);
+        let review = restore::Review::capture(&workspace.tabs, view.state.read(cx));
+        assert_eq!(
+            restore::open_workspace(
+                view,
+                restore::ReviewedWorkspace {
+                    window: workspace,
+                    review
+                },
+                true,
+                cx
+            ),
+            1
+        );
     });
     next_checkpoint(cx);
     let dormant = || core.last_session().unwrap().unwrap().windows[0].styles[0].dormant;
@@ -261,6 +273,12 @@ fn split_restore_uses_one_slot_per_pane_and_cancellation_keeps_the_layout(cx: &m
     ui.set_phase(&first, Phase::Failed(Failure::Other), cx);
     assert_eq!(ui.launches().len(), 4);
     cx.update(restore::cancel_pending);
+    let checkpoint = cx.update(|cx| shell.read(cx).snapshot(cx));
+    assert!(!checkpoint[0].2.dormant, "active sessions remain live");
+    assert!(
+        checkpoint[1].2.dormant,
+        "cancelled connections stay dormant after restart"
+    );
     let second = cx.update(|cx| group.read(cx).sessions()[1].clone());
     ui.set_phase(&second, Phase::Running, cx);
     assert_eq!(ui.launches().len(), 4);
@@ -272,9 +290,176 @@ fn split_restore_uses_one_slot_per_pane_and_cancellation_keeps_the_layout(cx: &m
     ui.click(format!("resume-session-{pane}"), cx);
     assert_eq!(ui.launches().len(), 5);
     assert!(!cx.update(|cx| restore::paused(paused.entity_id(), cx)));
+    assert!(!cx.update(|cx| shell.read(cx).snapshot(cx)[1].2.dormant));
     // A normal new tab does not wait behind cancelled restores.
     ui.open_tab(SessionRequest::new(SessionKind::Local), cx);
     assert_eq!(ui.launches().len(), 6);
+    ui.finish(cx);
+}
+
+#[gpui_kit::test]
+fn queued_workspace_rechecks_host_route_and_startup_script_before_launch(cx: &mut TestAppContext) {
+    let ui = Ui::open(cx);
+    let core = cx.update(|cx| ui.state.read(cx).core().cloned().unwrap());
+    let vault_id = cx.update(|cx| ui.state.read(cx).vault_id().unwrap());
+    let script = |record_id, text| {
+        core.snippet_save(shellpp_core::service::snippets::RecordInput {
+            vault_id,
+            record_id,
+            data: json!({"script": text}).as_object().cloned().unwrap(),
+        })
+        .unwrap()
+        .record
+        .record_id
+    };
+    let snippet = script(None, "echo original");
+    let group = |id, port, cx: &mut TestAppContext| {
+        ui.state.update(cx, |state, cx| {
+            state
+                .save_group(
+                    id,
+                    json!({"name":"Team", "ssh":{"port":port}})
+                        .as_object()
+                        .cloned()
+                        .unwrap(),
+                    cx,
+                )
+                .unwrap()
+                .record_id
+        })
+    };
+    let team = group(None, 2200, cx);
+    let changed = ui.save_host(web(), cx);
+    let inherited = ui.save_host(json!({"address":"server.example.org","group_id":team}), cx);
+    let startup = ui.save_host(
+        json!({"address":"script.example.org","ssh":{"startup_snippet_id":snippet}}),
+        cx,
+    );
+    let unchanged = ui.save_host(json!({"address":"unchanged.example.org"}), cx);
+    let mut tabs = vec![local("one"), local("two"), local("three")];
+    tabs.extend(
+        [changed, inherited, startup, unchanged]
+            .into_iter()
+            .map(|record_id| {
+                (
+                    Layout::leaf(PaneTarget::Host {
+                        vault_id,
+                        record_id,
+                    }),
+                    None,
+                    Default::default(),
+                )
+            }),
+    );
+    let window = restore::workspace_tabs(tabs);
+    let shell = ui.shell(cx);
+    shell.update(cx, |shell, cx| {
+        let review = restore::Review::capture(&window.tabs, shell.state.read(cx));
+        let workspace = restore::ReviewedWorkspace { window, review };
+        assert_eq!(restore::open_workspace(shell, workspace, false, cx), 7);
+    });
+    ui.frame(cx);
+    assert_eq!(ui.launches().len(), 3);
+    let tabs = ui.tabs(cx);
+    ui.state.update(cx, |state, cx| {
+        state
+            .save_host(
+                Some(changed),
+                json!({"address":"changed.example.org"})
+                    .as_object()
+                    .cloned()
+                    .unwrap(),
+                cx,
+            )
+            .unwrap();
+    });
+    group(Some(team), 2222, cx);
+    script(Some(snippet), "echo replacement");
+    let first = ui.pane(tabs[0].id(), cx);
+    ui.set_phase(&first, Phase::Running, cx);
+    let launches = ui.launches();
+    assert_eq!(launches.len(), 4);
+    assert!(
+        matches!(launches.last(), Some(OpenRequest::Ssh(SessionTarget::Host {record_id, ..})) if *record_id == unchanged)
+    );
+    for tab in &tabs[3..6] {
+        let pane = ui.pane(tab.id(), cx);
+        assert!(cx.update(|cx| restore::review_required(pane.entity_id(), cx)));
+        cx.update(|cx| restore::resume(pane.entity_id(), cx));
+        assert!(cx.update(|cx| restore::paused(pane.entity_id(), cx)));
+    }
+    ui.frame(cx);
+    assert_eq!(ui.launches().len(), 4);
+    drop(core);
+    ui.finish(cx);
+}
+
+#[gpui_kit::test]
+fn workspace_selection_cancel_and_local_styles_round_trip(cx: &mut TestAppContext) {
+    let ui = Ui::open(cx);
+    let core = cx.update(|cx| ui.state.read(cx).core().cloned().unwrap());
+    let vault_id = cx.update(|cx| ui.state.read(cx).vault_id().unwrap());
+    let saved = core
+        .workspace_save(shellpp_core::service::snippets::RecordInput {
+            vault_id,
+            record_id: None,
+            data: json!({"name":"Local lab","tabs":[
+                {"title":"First station","root":{"session":{"kind":"local"}}},
+                {"title":"Second station","root":{"session":{"kind":"local"}}},
+                {"title":"Third station","root":{"session":{"kind":"local"}}}
+            ]})
+            .as_object()
+            .cloned()
+            .unwrap(),
+        })
+        .unwrap();
+    ui.state.update(cx, |state, cx| state.reload_records(cx));
+    let id = saved.record.record_id;
+    let open = format!("new-tab-workspace-{id}");
+    let existing = ui.open_tab(SessionRequest::new(SessionKind::Local), cx);
+    ui.click("tab-new", cx);
+    assert!(
+        core.device_preference("workspace_layouts")
+            .unwrap()
+            .is_none()
+    );
+    ui.click(open.clone(), cx);
+    ui.click("workspace-select-all", cx);
+    assert!(ui.visible("workspace-unavailable", cx));
+    ui.click("workspace-cancel", cx);
+    assert_eq!(ui.launches().len(), 1);
+    assert_eq!(ui.tabs(cx)[0].id(), existing);
+
+    ui.click(format!("new-tab-workspace-rename-{id}"), cx);
+    ui.click("workspace-pin-1", cx);
+    ui.click("workspace-active-1", cx);
+    ui.click("workspace-tab-1-up", cx);
+    ui.click("workspace-create", cx);
+    let styles = core
+        .device_preference("workspace_layouts")
+        .unwrap()
+        .unwrap();
+    assert_eq!(styles[0]["styles"][0]["pinned"], true);
+    assert!(!styles.to_string().contains("station"));
+    ui.click(open, cx);
+    ui.click("workspace-include-1", cx);
+    ui.click("workspace-new-window", cx);
+    ui.click("workspace-layout", cx);
+    assert_eq!(ui.launches().len(), 1);
+    let second = Ui::windows(cx)
+        .into_iter()
+        .find(|window| window.window_id() != ui.handle.window_id())
+        .unwrap();
+    let other = Ui::shell_of(second, cx);
+    let tabs = cx.update(|cx| other.read(cx).snapshot(cx));
+    assert_eq!(tabs.len(), 2);
+    assert_eq!(tabs[0].1.as_deref(), Some("Second station"));
+    assert_eq!(tabs[1].1.as_deref(), Some("Third station"));
+    assert!(tabs[0].2.pinned && tabs[0].2.selected);
+    assert!(tabs.iter().all(|tab| tab.2.dormant));
+    assert_eq!(ui.tabs(cx)[0].id(), existing);
+    drop(other);
+    drop(core);
     ui.finish(cx);
 }
 

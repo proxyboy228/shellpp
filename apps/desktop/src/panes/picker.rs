@@ -51,6 +51,10 @@ impl Picker {
                 Some(PickerOrigin::Host(record_id))
             }
             PaneTarget::Quick(quick) => Some(PickerOrigin::Quick(quick)),
+            PaneTarget::LocalIn(_) => Some(PickerOrigin::Local {
+                shell_id: None,
+                title,
+            }),
             PaneTarget::Local { shell_id } => Some(PickerOrigin::Local { shell_id, title }),
             // A port opens once (D88): nothing to offer first.
             PaneTarget::Serial(_) => None,

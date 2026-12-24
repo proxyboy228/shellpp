@@ -26,6 +26,7 @@ pub(super) fn reopen_hosts() -> Option<usize> {
         "300" => Some(300),
         "1000" => Some(1000),
         "10000" => Some(10000),
+        "50000" => Some(50000),
         _ => None,
     }
 }

@@ -20,6 +20,25 @@ use crate::app::{self, RootView};
 use crate::state::AppState;
 use crate::testing::{TestProfile, generated_password};
 
+#[test]
+fn last_success_and_unsent_changes_survive_sign_out() {
+    let mut status = super::SyncStatus {
+        bound: true,
+        signed_in: true,
+        last_sync_at: Some("2026-03-16T12:15:00Z".into()),
+        pending: 5,
+        failed: 2,
+        ..Default::default()
+    };
+    let line = super::status_line(&status);
+    assert!(line.contains("Last successful sync"));
+    assert!(line.contains("Pending 5 · Rejected 2"));
+    status.signed_in = false;
+    let signed_out = super::status_line(&status);
+    assert!(signed_out.contains(super::strings::STATUS_SIGNED_OUT));
+    assert!(signed_out.ends_with(&line));
+}
+
 struct Ui {
     state: Entity<AppState>,
     handle: AnyWindowHandle,

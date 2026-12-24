@@ -19,6 +19,14 @@ pub(crate) struct TestTerminalAccess(pub bool);
 impl gpui::Global for TestTerminalAccess {}
 
 impl Shell {
+    /// Switch to an existing pane only. Selecting another session in the
+    /// monitor never starts a new login or opts it into remote reads.
+    pub(crate) fn visit_monitor_session(&mut self, pane: EntityId, cx: &mut Context<Self>) {
+        if self.state.read(cx).is_unlocked() {
+            self.show_pane_of(pane, cx);
+        }
+    }
+
     pub(crate) fn terminal_unlocked(window: &Window, cx: &App) -> bool {
         #[cfg(test)]
         if let Some(access) = cx.try_global::<TestTerminalAccess>() {
@@ -83,6 +91,7 @@ impl Shell {
                 group.active_target(cx),
                 Some(PaneTarget::Host { .. } | PaneTarget::Quick(_))
             );
+        actions.monitoring = pane.monitoring_linux();
         actions.reconnect = matches!(pane.phase(), Phase::Dropped(_) | Phase::Ended(_));
         actions.duplicate = facts.can_duplicate;
         actions.split = facts.can_split_right;
@@ -130,38 +139,8 @@ impl Shell {
                 }
             }
             Action::Settings => crate::settings::open_terminal(self.state.clone(), window, cx),
-            Action::LinuxSnapshot if flags.snapshot => {
-                let Some(task) = pane.read(cx).linux_snapshot() else {
-                    super::show_toast(
-                        tr(
-                            "Request pending or unavailable",
-                            "Запрос уже выполняется или недоступен",
-                        ),
-                        window,
-                        cx,
-                    );
-                    return;
-                };
-                let generation = pane.read(cx).ssh_stats().1;
-                let pane = pane.downgrade();
-                cx.spawn_in(window, async move |this, cx| {
-                    let result = task.await.ok().flatten();
-                    let _ = this.update_in(cx, |shell,window,cx| {
-                        if !shell.terminal_actions(source,cx).snapshot || pane.upgrade().is_none_or(|p| p.read(cx).ssh_stats().1 != generation) { return; }
-                        let Some(stats) = result else {
-                            super::show_toast(tr("Linux metrics unavailable. Check /proc and permission to open an SSH exec channel.", "Показатели Linux недоступны. Проверьте /proc и разрешение на канал SSH exec."),window,cx);
-                            return;
-                        };
-                        let [one,five,fifteen] = stats.load;
-                        let rows = vec![
-                            format!("{}   {} {} {} {}", tr("Uptime","Время работы"),stats.uptime_seconds/3600,tr("h","ч"),stats.uptime_seconds/60%60,tr("min","мин")),
-                            format!("{}   {one:.2}  /  {five:.2}  /  {fifteen:.2}",tr("Load (1, 5, 15 min)", "Нагрузка (1, 5, 15 мин)")),
-                            format!("{}   {} / {} MiB",tr("RAM available","Доступно ОЗУ"),stats.memory_available_kib/1024,stats.memory_total_kib/1024),
-                            format!("{}   {} / {} MiB",tr("Disk / used","Занято на диске /"),stats.root_used_kib/1024,stats.root_total_kib/1024),
-                        ];
-                        window.open_alert_dialog(cx,move |dialog,_,_|dialog.title(tr("Linux metrics","Показатели Linux")).description(v_flex().gap(metrics::SPACE_2).children(rows.clone())));
-                    });
-                }).detach();
+            Action::LinuxMonitor if flags.snapshot => {
+                pane.update(cx, |pane, cx| pane.toggle_linux_monitor(window, cx))
             }
             Action::Info => {
                 let pane = pane.read(cx);
@@ -179,7 +158,9 @@ impl Shell {
                             .and_then(|host| host.username.clone()),
                     ),
                     PaneTarget::Quick(quick) => ("SSH", quick.username.clone()),
-                    PaneTarget::Local { .. } => (tr("Local", "Локальный"), None),
+                    PaneTarget::Local { .. } | PaneTarget::LocalIn(_) => {
+                        (tr("Local", "Локальный"), None)
+                    }
                     PaneTarget::Serial(_) => ("Serial", None),
                     PaneTarget::Telnet { record_id, .. } => (
                         "Telnet",

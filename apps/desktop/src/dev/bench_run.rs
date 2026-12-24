@@ -1083,6 +1083,7 @@ fn frame_note(bench: &Bench) -> String {
 fn report_latency(name: &str, samples: &mut [Duration], bench: &Bench) {
     let p50 = percentile(samples, 50.0).unwrap_or_default();
     let p95 = percentile(samples, 95.0).unwrap_or_default();
+    let p99 = percentile(samples, 99.0).unwrap_or_default();
     let (suffix, coverage) = {
         let mut probe = bench.probe.borrow_mut();
         if probe.background.is_some() {
@@ -1100,9 +1101,10 @@ fn report_latency(name: &str, samples: &mut [Duration], bench: &Bench) {
         }
     };
     say(&format!(
-        "latency {name}{suffix} p50={} ms p95={} ms (n={}{coverage}){}",
+        "latency {name}{suffix} p50={} ms p95={} ms p99={} ms (n={}{coverage}){}",
         millis(p50),
         millis(p95),
+        millis(p99),
         samples.len(),
         frame_note(bench)
     ));

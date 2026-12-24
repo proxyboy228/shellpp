@@ -16,6 +16,8 @@ pub const SAVE_AS_SNIPPET: &str = "Save as snippet";
 pub const HISTORY_NOTE: &str = "Commands typed in sessions to saved hosts, newest first. \
      Commands that look like secrets are never kept.";
 pub const HISTORY_EMPTY: &str = "No commands here yet.";
+pub const HISTORY_LOADING: &str = "Loading command history…";
+pub const HISTORY_NO_MATCHES: &str = "No commands match the current filters.";
 pub const HISTORY_FAILED: &str = "The history could not be read.";
 
 // Content (9.2).
@@ -201,7 +203,10 @@ pub const ERROR_PACKAGE_NAME: &str = "Name the package.";
 
 // Run (9.4).
 pub const VARIABLES_TITLE: &str = "Values for the snippet";
-pub const VARIABLES_NOTE: &str = "Each {{name}} of the script becomes the value typed here.";
+pub const VARIABLES_NOTE: &str =
+    "Values are inserted as typed. Check spaces, quotes, and shell operators before running.";
+pub const VARIABLES_PREVIEW: &str = "Command preview";
+pub const VARIABLES_INVALID: &str = "The command has an unresolved variable.";
 pub const CONFIRM_TITLE: &str = "Run on these hosts?";
 pub const RESULTS_TITLE: &str = "Run results";
 pub const CLOSE: &str = "Close";

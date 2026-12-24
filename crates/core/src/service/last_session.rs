@@ -417,6 +417,7 @@ impl Core {
                 | "sftp_preferences"
                 | "sftp_recovery_v1"
                 | "window_state"
+                | "workspace_layouts"
                 | "terminal_actions"
                 | "command_history"
                 | "host_view"

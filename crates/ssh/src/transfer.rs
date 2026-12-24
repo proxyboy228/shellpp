@@ -440,7 +440,19 @@ pub async fn copy_between_with(
         Ok(_) => return Err(SftpError::NotAFile),
         Err(error) => return Err(error),
     };
-    let mut writer = to.open_write(&part, mode, exclusive).await?;
+    let mut writer = if options.is_duplicate() {
+        if !exclusive || options.may_replace() {
+            return Err(SftpError::Changed);
+        }
+        let file = to.private_new(&part).await?;
+        let attrs = file.metadata().await?;
+        if !attrs.file_type().is_file() || attrs.permissions.is_none_or(|m| m & 0o7177 != 0) {
+            return Err(SftpError::Changed);
+        }
+        file
+    } else {
+        to.open_write(&part, mode, exclusive).await?
+    };
     let mut buffer = vec![0u8; 256 * 1024];
     let mut done = 0u64;
     loop {

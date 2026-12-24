@@ -215,15 +215,120 @@ fn double_quoted(script: &str, start: usize, out: &mut Vec<(Range<usize>, Kind)>
     }
 }
 
+/// Lexical colors only. Never expand environment references or evaluate
+/// directives, including in files that look like scripts.
+fn document_tokens(source: &str, language: &str) -> Vec<(Range<usize>, Kind)> {
+    let mut result = Vec::new();
+    let mut offset = 0;
+    for line in source.split_inclusive('\n') {
+        let bytes = line.as_bytes();
+        let mut i = 0;
+        let mut first = true;
+        while i < bytes.len() {
+            let start = i;
+            let b = bytes[i];
+            i += 1;
+            let kind = match b {
+                b' ' | b'\t' | b'\r' | b'\n' => continue,
+                b'#' if language != "json" && (first || bytes[start - 1].is_ascii_whitespace()) => {
+                    i = bytes.len();
+                    Kind::Comment
+                }
+                b';' if language == "config" && first => {
+                    i = bytes.len();
+                    Kind::Comment
+                }
+                b'"' | b'\'' => {
+                    while i < bytes.len() {
+                        let c = bytes[i];
+                        i += 1;
+                        if c == b {
+                            break;
+                        }
+                        if c == b'\\' && i < bytes.len() {
+                            i += 1;
+                        }
+                    }
+                    if line[i..].trim_start().starts_with([':', '=']) {
+                        Kind::Variable
+                    } else {
+                        Kind::String
+                    }
+                }
+                b':' | b'=' | b'[' | b']' | b'{' | b'}' | b',' => Kind::Operator,
+                _ => {
+                    while i < bytes.len()
+                        && !bytes[i].is_ascii_whitespace()
+                        && !b":=[]{}\"',".contains(&bytes[i])
+                    {
+                        i += 1;
+                    }
+                    let word = &line[start..i];
+                    if line[i..].trim_start().starts_with([':', '=']) || word.starts_with('$') {
+                        Kind::Variable
+                    } else if (first && language == "dockerfile")
+                        || matches!(
+                            word,
+                            "true" | "false" | "null" | "yes" | "no" | "on" | "off"
+                        )
+                    {
+                        Kind::Keyword
+                    } else if word.parse::<f64>().is_ok() {
+                        Kind::Number
+                    } else {
+                        first = false;
+                        continue;
+                    }
+                }
+            };
+            result.push((offset + start..offset + i, kind));
+            first = false;
+        }
+        offset += line.len();
+    }
+    result
+}
+
+#[test]
+fn config_lexer_handles_unicode_quoted_comment_markers_and_keys() {
+    for (lang, source, kind) in [
+        ("config", "ключ: 'text # kept' # end", Kind::Comment),
+        ("json", r#"{"🌱": "x\"y", "active": true}"#, Kind::Variable),
+        ("dockerfile", "FROM alpine\nRUN echo $HOME", Kind::Keyword),
+    ] {
+        let runs = document_tokens(source, lang);
+        assert!(runs.iter().any(|(_, k)| *k == kind));
+        assert!(runs.iter().all(|(r, _)| source.get(r.clone()).is_some()));
+        assert!(runs.windows(2).all(|p| p[0].0.end <= p[1].0.start));
+    }
+}
+
 /// The script editor's highlighter: the pieces of the text as it stands.
 #[derive(Debug, Default)]
 pub struct ShellHighlighter {
     tokens: Vec<(Range<usize>, Kind)>,
+    dialect: Option<&'static str>,
+}
+
+impl ShellHighlighter {
+    pub(crate) fn for_document(language: &str) -> Option<Self> {
+        let dialect = match language {
+            LANGUAGE => None,
+            "json" => Some("json"),
+            "dockerfile" => Some("dockerfile"),
+            "config" => Some("config"),
+            _ => return None,
+        };
+        Some(Self {
+            dialect,
+            ..Self::default()
+        })
+    }
 }
 
 impl InputHighlighter for ShellHighlighter {
     fn language(&self) -> SharedString {
-        LANGUAGE.into()
+        self.dialect.unwrap_or(LANGUAGE).into()
     }
 
     fn update(
@@ -234,8 +339,17 @@ impl InputHighlighter for ShellHighlighter {
         _: &mut Window,
         _: &mut Context<EditorState>,
     ) {
-        // A script is short: read it whole after each change.
-        self.tokens = tokens(&text.to_string());
+        // The remote editor accepts much larger files than snippets.
+        // Fall back to plain text instead of re-lexing a MiB on every edit.
+        if text.len() > 256 * 1024 {
+            self.tokens.clear();
+            return;
+        }
+        let source = text.to_string();
+        self.tokens = match self.dialect {
+            Some(language) => document_tokens(&source, language),
+            None => tokens(&source),
+        };
     }
 
     fn styles(
@@ -245,9 +359,12 @@ impl InputHighlighter for ShellHighlighter {
     ) -> Vec<(Range<usize>, HighlightStyle)> {
         let mut runs = Vec::new();
         let mut at = range.start;
-        for (piece, kind) in &self.tokens {
-            if piece.end <= range.start || piece.start >= range.end {
-                continue;
+        let first = self
+            .tokens
+            .partition_point(|(piece, _)| piece.end <= range.start);
+        for (piece, kind) in &self.tokens[first..] {
+            if piece.start >= range.end {
+                break;
             }
             let start = piece.start.max(range.start);
             let end = piece.end.min(range.end);
@@ -348,6 +465,7 @@ mod tests {
         let script = "echo $HOME # x";
         let highlighter = ShellHighlighter {
             tokens: tokens(script),
+            dialect: None,
         };
         let runs = highlighter.styles(&(2..script.len()), &Names);
         assert_eq!(runs.first().map(|run| run.0.start), Some(2));

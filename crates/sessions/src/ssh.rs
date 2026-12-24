@@ -102,13 +102,35 @@ enum Outcome {
 }
 
 /// What a session opens once logged in.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone)]
 pub(crate) enum Purpose {
     /// A shell in a PTY (a terminal tab).
-    Shell,
+    /// A desktop workspace keeps its approval through transparent retries.
+    ReviewedShell(Arc<dyn Fn(&SessionConfig) -> bool + Send + Sync>),
+    /// An interactive shell opened from a workspace on mobile. Never issue
+    /// an OS probe or inject a startup snippet, even after a manual retry.
+    ShellWithoutScripts(Arc<dyn Fn(&SessionConfig) -> bool + Send + Sync>),
     /// The `sftp` subsystem (the SFTP tab, stage 4): no shell, no OS
     /// detection, no startup snippet.
     Sftp,
+}
+
+impl Purpose {
+    fn login_script<T: Clone>(&self, script: Option<&T>) -> Option<T> {
+        script
+            .filter(|_| matches!(self, Self::ReviewedShell(_)))
+            .cloned()
+    }
+
+    /// Validate the same resolved settings that the SSH task will use.
+    pub(crate) fn check_target(&self, config: &SessionConfig) -> Result<(), SessionError> {
+        if let Self::ShellWithoutScripts(accept) | Self::ReviewedShell(accept) = self
+            && !accept(config)
+        {
+            return Err(SessionError::InvalidTarget);
+        }
+        super::check_route(config)
+    }
 }
 
 /// The channel a session opened.
@@ -336,8 +358,10 @@ impl SshTask {
             address: config.address.clone(),
             port: config.port,
             encoding: charset::encoding_for(&config.charset),
-            os_detection_script: config.os_detection_script.clone(),
-            startup_snippet: config.startup_snippet.clone(),
+            os_detection_script: self
+                .purpose
+                .login_script(config.os_detection_script.as_ref()),
+            startup_snippet: self.purpose.login_script(config.startup_snippet.as_ref()),
         };
         let saves = SaveTargets {
             host: config.host,
@@ -416,7 +440,7 @@ impl SshTask {
         // Agent forwarding (stage 5, D60): the built-in agent with the
         // Keychain's keys, the system agent's too when the host says so.
         // Not for an SFTP session: it opens no shell to forward to.
-        if config.agent_forwarding && self.purpose == Purpose::Shell {
+        if config.agent_forwarding && !matches!(self.purpose, Purpose::Sftp) {
             spec.forward_agent = Some(
                 built_in_agent(
                     &self.shared,
@@ -428,7 +452,7 @@ impl SshTask {
             );
         }
         let shell = ShellSetup {
-            purpose: self.purpose,
+            purpose: self.purpose.clone(),
             term: config.term.clone(),
             env: config.env.clone(),
             agent_forwarding: config.agent_forwarding,
@@ -553,7 +577,7 @@ impl SshTask {
             Some(Err(error)) => return Err(core_error(&error)),
             None => return Err(SessionError::Internal),
         };
-        super::check_route(&config)?;
+        self.purpose.check_target(&config)?;
         let encoding = charset::encoding_for(&config.charset);
         let session_id = self.session.id;
         let default_theme = self.settings.default_theme.clone();
@@ -802,6 +826,8 @@ impl SshTask {
         info: ConnInfo,
     ) -> Next {
         self.update(|st| {
+            // SFTP has no terminal input pump to advance the login.
+            st.view.login += 1;
             st.sftp = Some(sftp.clone());
             st.remote = Some(Arc::downgrade(&connection));
             st.connected_count = st.connected_count.saturating_add(1);
@@ -1392,7 +1418,7 @@ async fn establish(
     });
     let (cols, rows) = session.lock().size;
     let channel = match shell.purpose {
-        Purpose::Shell => Channel::Shell(
+        Purpose::ReviewedShell(_) | Purpose::ShellWithoutScripts(_) => Channel::Shell(
             connection
                 .open_shell(ShellRequest {
                     term: shell.term,
@@ -1943,6 +1969,25 @@ impl Interaction for SessionInteraction {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn workspace_login_never_probes_or_injects_scripts() {
+        let probe = "detect".to_owned();
+        let snippet = StartupSnippet {
+            script: "run".to_owned(),
+            variables: Vec::new(),
+        };
+        for purpose in [
+            Purpose::ShellWithoutScripts(Arc::new(|_| true)),
+            Purpose::Sftp,
+        ] {
+            assert!(purpose.login_script(Some(&probe)).is_none());
+            assert!(purpose.login_script(Some(&snippet)).is_none());
+        }
+        let desktop = Purpose::ReviewedShell(std::sync::Arc::new(|_| true));
+        assert!(desktop.login_script(Some(&probe)).is_some());
+        assert!(desktop.login_script(Some(&snippet)).is_some());
+    }
 
     #[test]
     fn automatic_login_never_replays_startup_or_asks_for_values() {

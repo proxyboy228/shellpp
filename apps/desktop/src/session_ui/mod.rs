@@ -26,6 +26,7 @@
 pub mod bridge;
 pub mod dialog;
 pub mod host_key;
+mod linux_monitor;
 pub mod model;
 mod overlays;
 mod paste;
@@ -67,6 +68,7 @@ use crate::terminal::{PendingPaste, TerminalEvent, TerminalHandle, TerminalOptio
 pub fn bind_keys(cx: &mut App) {
     dialog::bind_keys(cx);
     host_key::bind_keys(cx);
+    linux_monitor::bind_keys(cx);
 }
 
 /// Starts the session of a new tab. The app installs the session layer's
@@ -241,6 +243,8 @@ pub struct SessionPane {
     ask: Option<Ask>,
     paste: Option<PendingPaste>,
     terminal: Option<Entity<TerminalView>>,
+    monitor: Option<Entity<linux_monitor::Monitor>>,
+    displayed_generation: u64,
     /// The pane's size in its last frame: the terminal is sized from it
     /// before the shell opens (the connection screen hides the terminal).
     area: Rc<Cell<Option<Size<Pixels>>>>,
@@ -321,6 +325,8 @@ impl SessionPane {
             ask: None,
             paste: None,
             terminal: None,
+            monitor: None,
+            displayed_generation: 0,
             area: Rc::new(Cell::new(None)),
             theme_slug: None,
             ticker: None,
@@ -339,6 +345,7 @@ impl SessionPane {
         self.ask.is_none() && self.paste.is_none() && self.startup_pending.is_none() && !self.closed
     }
     pub(crate) fn move_to_window(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.monitor = None;
         self.window = Some(window.window_handle());
         if let Some(terminal) = &self.terminal {
             self._subscriptions.clear();
@@ -411,12 +418,6 @@ impl SessionPane {
     /// Whether [`Self::start`] ran.
     pub fn is_started(&self) -> bool {
         self.terminal.is_some()
-    }
-
-    pub(crate) fn linux_snapshot(
-        &self,
-    ) -> Option<tokio::task::JoinHandle<Option<crate::sessions::LinuxSnapshot>>> {
-        self.control.as_ref()?.linux_snapshot()
     }
 
     pub(crate) fn ssh_stats(&self) -> (Option<std::time::Duration>, u64) {
@@ -587,6 +588,15 @@ impl SessionPane {
         if phase != Phase::Running {
             self.run_task = None;
             self.paste = None;
+        }
+        // A fast reconnect can coalesce the intermediate Dropped event.
+        if phase != Phase::Running
+            || self
+                .monitor
+                .as_ref()
+                .is_some_and(|panel| panel.read(cx).generation != self.ssh_stats().1)
+        {
+            self.monitor = None;
         }
         if phase == Phase::Closed {
             self.phase = phase;
@@ -867,6 +877,7 @@ impl SessionPane {
             return;
         }
         self.closed = true;
+        self.monitor = None;
         self.ticker = None;
         self.ask = None;
         self.withdraw_signature_notice(cx);
@@ -1040,7 +1051,36 @@ impl SessionPane {
                 .test_support()
                 .size_full()
                 .track_focus(&self.focus)
-                .children(self.terminal.clone())
+                .when(
+                    matches!(self.request, OpenRequest::Ssh(_)) && self.phase == Phase::Running,
+                    |root| {
+                        root.key_context(linux_monitor::CONTEXT)
+                            .on_action(cx.listener(
+                                |pane, _: &linux_monitor::Toggle, window, cx| {
+                                    pane.toggle_linux_monitor(window, cx);
+                                },
+                            ))
+                    },
+                )
+                .map(|root| {
+                    if let Some(monitor) = &self.monitor {
+                        root.child(
+                            gpui_kit::component::h_flex()
+                                .size_full()
+                                .items_stretch()
+                                .child(
+                                    div()
+                                        .flex_1()
+                                        .min_w_0()
+                                        .h_full()
+                                        .children(self.terminal.clone()),
+                                )
+                                .child(monitor.clone()),
+                        )
+                    } else {
+                        root.children(self.terminal.clone())
+                    }
+                })
                 .into_any_element(),
         }
     }

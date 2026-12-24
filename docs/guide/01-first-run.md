@@ -112,3 +112,11 @@ recordings, if you turn them on) and `logs\` (diagnostic logs without
 secrets, addresses or terminal text). To keep everything next to the
 program, for example on a USB drive, start it with the `SHELLPP_DATA_DIR`
 environment variable set to a folder (see `README-portable.txt` in the zip).
+
+## Diagnostics
+
+Open **Settings** > **Diagnostics** to review build, memory, graphics,
+session and transfer counts, sync status and storage sizes. A dash means
+the value is unavailable. Size checks skip links and stop at a depth or
+entry limit. **Refresh** takes another snapshot. **Copy report** copies
+only the preview, without paths, account details, addresses or log contents.

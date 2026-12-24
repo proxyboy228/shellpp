@@ -86,6 +86,48 @@ fn the_vault_lasts_across_starts_with_its_groups_and_hosts() {
         assert_eq!(host["inherited"]["username"]["from_group_id"], group_id);
         assert_eq!(host["secrets_set"], json!(["ssh.password"]));
         assert!(host["data"]["ssh"].get("password").is_none());
+        let search = |text: &str, tags: &[&str]| {
+            ok(
+                &engine,
+                "host_search",
+                &json!({"vault_id":vault_id,"text":text,"tags":tags}),
+            )
+        };
+        for text in [
+            "web example -tag:archive group:servers user:dep protocol:ssh",
+            "port:22,2222 -is:ungrouped",
+            "is:new -is:duplicate -is:unconfigured",
+        ] {
+            assert_eq!(search(text, &[]), json!([host]), "{text}");
+        }
+        for text in [
+            "tag:",
+            "port:22",
+            "web -group:servers",
+            "is:duplicate",
+            "address:servers",
+        ] {
+            assert_eq!(search(text, &[]), json!([]), "{text}");
+        }
+        for text in [" SERVers ", "is:group"] {
+            let groups = search(text, &[]);
+            assert_eq!(groups.as_array().unwrap().len(), 1);
+            assert_eq!(groups[0]["record_id"], group_id);
+            assert_eq!(groups[0]["host_count"], 1);
+        }
+        assert_eq!(search("is:group", &["prod"]), json!([]));
+        for text in [
+            "-is:connected",
+            "is:recent",
+            "before:2025-01-03",
+            "is:favorite,connected",
+        ] {
+            let input = json!({"vault_id":vault_id,"text":text,"tags":[]});
+            assert_eq!(
+                code(&engine, "host_search", input.to_string().as_bytes()),
+                "bad_input"
+            );
+        }
         (group_id, host["record_id"].clone())
     };
 
@@ -119,6 +161,103 @@ fn the_vault_lasts_across_starts_with_its_groups_and_hosts() {
         &json!({ "types": ["host"], "text": "web.EXAMPLE" }),
     );
     assert_eq!(found[0]["record_id"], host_id);
+}
+
+#[test]
+fn workspace_preview_is_read_only_and_keeps_missing_host_names() {
+    let files = tempfile::tempdir().expect("files");
+    let store = Arc::new(MemorySecretStore::new());
+    let engine = Engine::start(files.path(), services(&store)).expect("engine");
+    assert_eq!(code(&engine, "workspace_names", b""), "locked");
+    ok(
+        &engine,
+        "first_run_setup",
+        &json!({"password": random("pw")}),
+    );
+    let vault = ok(&engine, "vaults", &json!(null))[0]["vault_id"].clone();
+    let host = ok(
+        &engine,
+        "record_save",
+        &json!({
+            "vault_id": vault, "type": "host",
+            "data": {"label": "DB", "address": "db.example", "ssh": {"port": 2222}},
+            "secrets": {"ssh.password": random("secret")},
+        }),
+    );
+    let link = json!({"vault_id": vault, "record_id": host["record_id"]});
+    let data = json!({"name": "Prod", "tabs": [
+        {"root": {"direction": "row", "sizes": [0.5, 0.5], "children": [
+            {"session": {"kind": "ssh", "host": link}},
+            {"session": {"kind": "local"}}
+        ]}},
+        {"root": {"session": {"kind": "ssh", "host": link}}},
+        {"root": {"session": {"kind": "telnet", "host": link}}}
+    ]});
+    let workspace = engine
+        .core()
+        .workspace_save(shellpp_core::service::snippets::RecordInput {
+            vault_id: serde_json::from_value(vault.clone()).unwrap(),
+            record_id: None,
+            data: data.as_object().unwrap().clone(),
+        })
+        .unwrap();
+    let names = ok(&engine, "workspace_names", &json!(null));
+    assert_eq!(names[0]["name"], "Prod");
+    assert_eq!(names[0]["record_id"], json!(workspace.record.record_id));
+    let record = json!(workspace.record);
+    let preview = ok(&engine, "workspace_preview", &record);
+    let rows = preview["rows"].as_array().unwrap();
+    assert_eq!(rows.len(), 3);
+    assert_eq!(rows[0]["kind"], "ssh");
+    assert_eq!(rows[0]["host"]["port"], 2222);
+    assert!(rows[0]["host"].get("secrets_set").is_none());
+    assert_eq!(rows[1]["kind"], "desktop");
+    assert_eq!(rows[2]["kind"], "telnet");
+    // The permission dialog can outlive a sync. A reviewed destination
+    // must not follow the same host id to another address, user or port.
+    let reviewed = &rows[0]["host"]["review"];
+    assert_eq!(reviewed["target"]["host"], link);
+    assert_eq!(reviewed["target"]["port"], 2222);
+    assert!(reviewed["target"].get("password").is_none());
+    let group = ok(
+        &engine,
+        "record_save",
+        &json!({
+            "vault_id": vault, "type": "group",
+            "data": {"name": "Apps", "ssh": {"port": 2200}},
+        }),
+    );
+    for data in [
+        json!({"label": "DB", "address": "new.example", "ssh": {"port": 2222}}),
+        json!({"label": "DB", "address": "db.example", "group_id": group["record_id"]}),
+        json!({"label": "DB", "address": "db.example", "ssh": {"port": 2222, "username": "other"}}),
+    ] {
+        ok(
+            &engine,
+            "record_save",
+            &json!({
+                "vault_id": vault, "type": "host", "record_id": host["record_id"], "data": data,
+            }),
+        );
+        let target = shellpp_core::service::dto::SessionTarget::Host {
+            vault_id: workspace.record.vault_id,
+            record_id: serde_json::from_value(host["record_id"].clone()).unwrap(),
+        };
+        let failure = engine
+            .open_shell(target, 80, 24, true, Some(reviewed.clone()))
+            .unwrap_err();
+        assert_eq!(failure.0, "workspace_changed");
+        assert!(engine.open_sessions().is_empty());
+    }
+    ok(
+        &engine,
+        "record_delete",
+        &json!({"vault_id": vault, "record_ids": [host["record_id"]]}),
+    );
+    let missing = ok(&engine, "workspace_preview", &record);
+    assert_eq!(missing["rows"][0]["name"], "DB");
+    assert!(missing["rows"][0].get("host").is_none());
+    assert!(engine.open_sessions().is_empty());
 }
 
 #[test]
