@@ -643,6 +643,56 @@ fn the_tab_menu_duplicates_splits_and_closes(cx: &mut TestAppContext) {
     ui.finish(cx);
 }
 
+#[gpui_kit::test]
+fn middle_click_closes_the_target_tab_without_activating_it(cx: &mut TestAppContext) {
+    let ui = Ui::open(cx);
+    let first = ui.open_tab(SessionRequest::new(SessionKind::Local), cx);
+    let second = ui.open_tab(SessionRequest::new(SessionKind::Local), cx);
+    let last = ui.open_tab(SessionRequest::new(SessionKind::Local), cx);
+    for id in [first, last, second] {
+        let tab = ui.tabs(cx).into_iter().find(|t| t.id() == id).unwrap();
+        cx.update_window(ui.handle, |_, window, cx| {
+            window.render_frame(cx);
+            let position = window.find(tab.element_id()).bounds().center();
+            window.dispatch_event(
+                MouseDownEvent {
+                    button: MouseButton::Middle,
+                    position,
+                    modifiers: Modifiers::default(),
+                    click_count: 1,
+                    first_mouse: false,
+                }
+                .to_platform_input(),
+                cx,
+            );
+            window.dispatch_event(
+                MouseUpEvent {
+                    button: MouseButton::Middle,
+                    position,
+                    modifiers: Modifiers::default(),
+                    click_count: 1,
+                }
+                .to_platform_input(),
+                cx,
+            );
+        })
+        .unwrap();
+        ui.frame(cx);
+        assert!(!ui.tabs(cx).iter().any(|t| t.id() == id));
+        assert_eq!(
+            ui.top_tab(cx),
+            if id == first {
+                TopTab::Session(last)
+            } else if id == last {
+                TopTab::Session(second)
+            } else {
+                TopTab::Vaults
+            }
+        );
+    }
+    ui.finish(cx);
+}
+
 /// D86: Broadcast input over ticked tabs. The tab menu lists the open tabs;
 /// what is typed in one goes to the connected panes of the ticked tabs, each
 /// marked in the tab strip, and not to the others; a tab that closes leaves,

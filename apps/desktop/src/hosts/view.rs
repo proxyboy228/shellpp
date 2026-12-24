@@ -783,7 +783,7 @@ impl HostsScreen {
                 .gap(metrics::SPACE_3)
                 .px(metrics::SPACE_3)
                 .border_b_1()
-                .border_color(theme.border)
+                .border_color(theme.border.opacity(0.65))
                 .text_size(metrics::FONT_SIZE_DENSE)
                 .map(|this| {
                     if selected {
@@ -920,7 +920,7 @@ impl HostsScreen {
     fn render_list_header(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = cx.theme();
         let fitted = self.fitted_columns;
-        let line = theme.border;
+        let line = theme.muted_foreground.opacity(0.50);
         let handle_hover = theme.drag_border;
         let pad = metrics::design_px(metrics::SPACE_3);
         let cell = |id: &'static str, label: &'static str, width: Option<f32>| {
@@ -982,6 +982,7 @@ impl HostsScreen {
             .px(metrics::SPACE_3)
             .gap(metrics::SPACE_3)
             .items_center()
+            .bg(theme.secondary)
             .border_b_1()
             .border_color(line)
             .text_size(metrics::FONT_SIZE_CAPTION)
@@ -1141,7 +1142,7 @@ impl HostsScreen {
                     bar.child(
                         ControlButton::new(
                             SharedString::from(format!("connect-{id}")),
-                            ControlKind::Ghost,
+                            ControlKind::HostAction,
                         )
                         .icon(Lucide::SquareTerminal)
                         .height(INNER_BUTTON_HEIGHT)
@@ -1156,7 +1157,7 @@ impl HostsScreen {
                     .child(
                         ControlButton::new(
                             SharedString::from(format!("files-{id}")),
-                            ControlKind::Ghost,
+                            ControlKind::HostAction,
                         )
                         .icon(Lucide::FolderOpen)
                         .height(INNER_BUTTON_HEIGHT)
@@ -1178,7 +1179,7 @@ impl HostsScreen {
             .child(
                 ControlButton::new(
                     SharedString::from(format!("actions-{id}")),
-                    ControlKind::Ghost,
+                    ControlKind::HostAction,
                 )
                 .height(INNER_BUTTON_HEIGHT)
                 .icon(Lucide::Ellipsis)
@@ -1194,6 +1195,7 @@ impl HostsScreen {
                 }),
             );
         self.item_frame(host_card_id(id), id, window, cx)
+            .cursor_pointer()
             .group(hover_group)
             .role(gpui::Role::Button)
             .aria_label(host.title().to_owned())

@@ -2071,6 +2071,15 @@ impl Shell {
                     cx,
                 )
                 .when(vertical, |tab| tab.w_full().flex_none())
+                .on_mouse_down(
+                    gpui::MouseButton::Middle,
+                    cx.listener(move |this, _: &gpui::MouseDownEvent, window, cx| {
+                        window.prevent_default();
+                        cx.stop_propagation();
+                        this.request_tab_close(id, window, cx);
+                        this.focus_active_tab(cx);
+                    }),
+                )
                 .on_drag(TabDrag(owner, id, tab.title().clone()), TabDrag::begin)
                 .can_drop(move |data, _, _| {
                     data.downcast_ref::<TabDrag>()

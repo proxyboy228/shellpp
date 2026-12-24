@@ -81,6 +81,8 @@ pub enum ControlKind {
     Accent,
     /// No fill until hovered; `--text-secondary` icon (view toggle, sort).
     Ghost,
+    /// An icon drawn on the already highlighted host row.
+    HostAction,
     /// A confirmed dangerous action: `--danger`, hover `--danger-hover`,
     /// pressed `--danger-pressed`, text `--text-on-danger`.
     Danger,
@@ -118,6 +120,12 @@ fn paint(kind: ControlKind, active: bool, cx: &App) -> Paint {
             hover: theme.danger_hover,
             pressed: theme.danger_active,
             fg: theme.danger_foreground,
+        },
+        ControlKind::HostAction => Paint {
+            bg: theme.transparent,
+            hover: theme.foreground.opacity(0.14),
+            pressed: theme.foreground.opacity(0.23),
+            fg: theme.foreground,
         },
         ControlKind::Ghost => Paint {
             bg: if active {
@@ -353,6 +361,9 @@ impl RenderOnce for ControlButton {
             .when(disabled, |this| this.opacity(metrics::OPACITY_DISABLED))
             .when(!disabled, |this| {
                 this.track_focus(&focus_handle)
+                    .when(self.kind == ControlKind::HostAction, |button| {
+                        button.cursor_pointer()
+                    })
                     .hover(move |style| style.bg(hover_bg))
                     .active(move |style| style.bg(pressed_bg))
                     // Focus comes from the keyboard only; a click does not
