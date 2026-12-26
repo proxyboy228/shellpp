@@ -16,7 +16,7 @@ use serde_json::json;
 use super::*;
 use crate::app::{self, RootView};
 use crate::state::AppState;
-use crate::testing::TestProfile;
+use crate::testing::{TestProfile, app_key};
 use crate::theme::metrics;
 
 struct Ui {
@@ -205,9 +205,9 @@ fn top_bar_tabs_and_placeholders(cx: &mut TestAppContext) {
     assert!(!ui.visible("main-area", cx));
 
     // Ctrl+1 / Ctrl+2 (UI 1.4).
-    ui.press("ctrl-1", cx);
+    ui.press("secondary-1", cx);
     assert_eq!(ui.top_tab(cx), TopTab::Vaults);
-    ui.press("ctrl-2", cx);
+    ui.press("secondary-2", cx);
     assert_eq!(ui.top_tab(cx), TopTab::Sftp);
     ui.click("tab-vaults", cx);
     assert!(ui.visible("hosts-screen", cx));
@@ -408,7 +408,7 @@ fn session_tabs_open_and_close(cx: &mut TestAppContext) {
 
     // Ctrl+L: a local terminal tab, Ctrl+Alt+S: the Serial dialog.
     install_ports(cx);
-    ui.press("ctrl-l", cx);
+    ui.press("secondary-l", cx);
     let local = cx.update(|cx| shell.read(cx).sessions().tabs()[0].clone());
     assert_eq!(local.kind(), SessionKind::Local);
     assert!(cx.update(|cx| shell.read(cx).pane(local.id()).is_some()));
@@ -418,9 +418,9 @@ fn session_tabs_open_and_close(cx: &mut TestAppContext) {
     assert!(ui.visible("top-bar-terminal-sidebar", cx));
     assert!(ui.visible("session-pane", cx));
     // Back on Vaults, so that Ctrl+L and Ctrl+Alt+S reach the shell.
-    ui.press("ctrl-1", cx);
-    ui.press("ctrl-l", cx);
-    ui.press("ctrl-alt-s", cx);
+    ui.press("secondary-1", cx);
+    ui.press("secondary-l", cx);
+    ui.press("secondary-alt-s", cx);
     assert!(ui.visible("serial-dialog", cx));
     ui.click("serial-connect", cx);
     assert!(!ui.visible("serial-dialog", cx));
@@ -443,15 +443,15 @@ fn session_tabs_open_and_close(cx: &mut TestAppContext) {
     assert_eq!(ui.top_tab(cx), TopTab::Session(tabs[2].id()));
 
     // Alt+Left / Alt+Right move between tabs; Ctrl+3 is the first session tab.
-    ui.press("alt-left", cx);
+    ui.press(app_key("alt-left", "cmd-shift-["), cx);
     assert_eq!(ui.top_tab(cx), TopTab::Session(tabs[1].id()));
-    ui.press("alt-right", cx);
+    ui.press(app_key("alt-right", "cmd-shift-]"), cx);
     assert_eq!(ui.top_tab(cx), TopTab::Session(tabs[2].id()));
-    ui.press("ctrl-3", cx);
+    ui.press("secondary-3", cx);
     assert_eq!(ui.top_tab(cx), TopTab::Session(tabs[0].id()));
-    ui.press("ctrl-2", cx);
+    ui.press("secondary-2", cx);
     assert_eq!(ui.top_tab(cx), TopTab::Sftp);
-    ui.press("ctrl-3", cx);
+    ui.press("secondary-3", cx);
 
     // Closing the active middle tab activates its left neighbor.
     ui.click(tabs[1].element_id().as_ref(), cx);
@@ -459,9 +459,9 @@ fn session_tabs_open_and_close(cx: &mut TestAppContext) {
     assert_eq!(ui.top_tab(cx), TopTab::Session(tabs[0].id()));
     assert!(cx.update(|cx| shell.read(cx).pane(tabs[1].id()).is_none()));
     // Ctrl+Shift+W closes the active tab: no left neighbor, the right one.
-    ui.press("ctrl-shift-w", cx);
+    ui.press(app_key("ctrl-shift-w", "cmd-w"), cx);
     assert_eq!(ui.top_tab(cx), TopTab::Session(tabs[2].id()));
-    ui.press("ctrl-shift-w", cx);
+    ui.press(app_key("ctrl-shift-w", "cmd-w"), cx);
     assert_eq!(ui.top_tab(cx), TopTab::Vaults);
     assert!(cx.update(|cx| shell.read(cx).sessions().is_empty()));
     ui.finish(cx);
@@ -477,7 +477,7 @@ fn the_serial_dialog_opens_the_port_with_its_settings(cx: &mut TestAppContext) {
     let ui = Ui::open(cx);
     let shell = ui.shell(cx);
     install_ports(cx);
-    ui.press("ctrl-alt-s", cx);
+    ui.press("secondary-alt-s", cx);
     // COM3 before COM10, the first one chosen.
     assert!(!ui.visible("serial-port-not-found", cx), "a listed port");
     ui.click("serial-port-choose", cx);
@@ -518,8 +518,8 @@ fn the_serial_dialog_opens_the_port_with_its_settings(cx: &mut TestAppContext) {
 
     // The dialog again (from Vaults, where the shell has the keys): the
     // last settings.
-    ui.press("ctrl-1", cx);
-    ui.press("ctrl-alt-s", cx);
+    ui.press("secondary-1", cx);
+    ui.press("secondary-alt-s", cx);
     ui.click("serial-connect", cx);
     let tabs = cx.update(|cx| shell.read(cx).sessions().tabs().to_vec());
     assert_eq!(tabs.len(), 2);
@@ -563,27 +563,27 @@ fn the_interface_zoom_steps_is_kept_and_leaves_the_terminal_font(cx: &mut TestAp
         |ui: &Ui, cx: &mut TestAppContext| ui.bounds("main-area", cx).expect("main area").origin.y;
     assert_eq!(zoom(cx), 1.);
     assert_eq!(top_bar(&ui, cx), px(44.));
-    ui.press("ctrl-=", cx);
+    ui.press("secondary-=", cx);
     assert_eq!(zoom(cx), 1.1);
     assert_eq!(stored(&ui, cx), json!(1.1));
     assert!((top_bar(&ui, cx) - px(44. * 1.1)).abs() < px(0.5));
-    ui.press("ctrl-=", cx);
+    ui.press("secondary-=", cx);
     assert_eq!(zoom(cx), 1.25);
-    ui.press("ctrl--", cx);
-    ui.press("ctrl--", cx);
-    ui.press("ctrl--", cx);
-    ui.press("ctrl--", cx);
-    ui.press("ctrl--", cx);
+    ui.press("secondary--", cx);
+    ui.press("secondary--", cx);
+    ui.press("secondary--", cx);
+    ui.press("secondary--", cx);
+    ui.press("secondary--", cx);
     assert_eq!(zoom(cx), 0.8, "the smallest step stays");
     assert!((top_bar(&ui, cx) - px(44. * 0.8)).abs() < px(0.5));
-    ui.press("ctrl-0", cx);
+    ui.press("secondary-0", cx);
     assert_eq!(zoom(cx), 1.);
     assert_eq!(stored(&ui, cx), json!(1.0));
     assert_eq!(top_bar(&ui, cx), px(44.));
 
     // A terminal: the keys go to the program, and the zoom of the menu
     // leaves its font (the grid keeps its columns).
-    ui.press("ctrl-l", cx);
+    ui.press("secondary-l", cx);
     let tab = cx.update(|cx| shell.read(cx).sessions().tabs()[0].clone());
     let columns = |cx: &mut TestAppContext| {
         cx.update(|cx| {
@@ -633,9 +633,9 @@ fn the_interface_zoom_steps_is_kept_and_leaves_the_terminal_font(cx: &mut TestAp
 
     // In Settings (a dialog of the kit, outside the shell) the keys work.
     ui.click("tab-vaults", cx);
-    ui.press("ctrl-,", cx);
+    ui.press("secondary-,", cx);
     assert!(ui.visible("settings", cx));
-    ui.press("ctrl--", cx);
+    ui.press("secondary--", cx);
     assert_eq!(zoom(cx), 1.1);
     ui.press("escape", cx);
 
@@ -664,7 +664,7 @@ fn the_serial_dialog_takes_a_typed_port_and_keeps_it_after_a_restart(cx: &mut Te
     let mut profile = TestProfile::new();
     let ui = Ui::open_on(profile.open_unlocked(), cx);
     install_ports(cx);
-    ui.press("ctrl-alt-s", cx);
+    ui.press("secondary-alt-s", cx);
     ui.type_into("serial-port", "", cx);
     ui.click("serial-connect", cx);
     assert!(ui.visible("serial-dialog", cx), "no port, no Connect");
@@ -697,7 +697,7 @@ fn the_serial_dialog_takes_a_typed_port_and_keeps_it_after_a_restart(cx: &mut Te
     // Restart: the same profile, a new app state.
     let ui = Ui::open_on(profile.open_unlocked(), cx);
     install_ports(cx);
-    ui.press("ctrl-alt-s", cx);
+    ui.press("secondary-alt-s", cx);
     assert!(
         ui.visible("serial-port-not-found", cx),
         "still not found now"
@@ -711,8 +711,8 @@ fn the_serial_dialog_takes_a_typed_port_and_keeps_it_after_a_restart(cx: &mut Te
         Some(PaneTarget::Serial(expected))
     );
     // Chosen from the list, the mark goes.
-    ui.press("ctrl-1", cx);
-    ui.press("ctrl-alt-s", cx);
+    ui.press("secondary-1", cx);
+    ui.press("secondary-alt-s", cx);
     ui.click("serial-port-choose", cx);
     ui.click("serial-port-COM3", cx);
     assert!(!ui.visible("serial-port-not-found", cx));
@@ -777,16 +777,16 @@ fn many_session_tabs_scroll_into_view(cx: &mut TestAppContext) {
     assert!(new_tab.left() >= strip.right() && new_tab.right() <= bell.left());
 
     // Ctrl+3: the first session tab scrolls into view.
-    ui.press("ctrl-3", cx);
+    ui.press("secondary-3", cx);
     ui.next_frame(cx);
     assert_eq!(ui.top_tab(cx), TopTab::Session(tabs[0].id()));
     assert!(in_view(&tabs[0], cx));
     assert!(!in_view(&tabs[11], cx));
     // Alt+Left from Vaults wraps to the last tab, which scrolls into view
     // although the strip is narrower than on Vaults.
-    ui.press("ctrl-1", cx);
+    ui.press("secondary-1", cx);
     ui.next_frame(cx);
-    ui.press("alt-left", cx);
+    ui.press(app_key("alt-left", "cmd-shift-["), cx);
     ui.next_frame(cx);
     assert_eq!(ui.top_tab(cx), TopTab::Session(tabs[11].id()));
     assert!(in_view(&tabs[11], cx));
@@ -841,7 +841,7 @@ fn many_session_tabs_scroll_into_view(cx: &mut TestAppContext) {
     assert!(in_view(&tabs[11], cx));
 
     // Closing the active tab: its left neighbor is active and in view.
-    ui.press("ctrl-shift-w", cx);
+    ui.press(app_key("ctrl-shift-w", "cmd-w"), cx);
     ui.next_frame(cx);
     assert_eq!(ui.top_tab(cx), TopTab::Session(tabs[10].id()));
     assert!(in_view(&tabs[10], cx));
@@ -1199,7 +1199,7 @@ fn sessions_open_from_cards_the_panel_and_the_search(cx: &mut TestAppContext) {
     ));
 
     // The host panel's Connect.
-    ui.press("ctrl-1", cx);
+    ui.press("secondary-1", cx);
     cx.update_window(ui.handle, |_, window, cx| {
         shell.update(cx, |shell, cx| {
             shell.open_host_panel(Some(host), window, cx)
@@ -1211,7 +1211,7 @@ fn sessions_open_from_cards_the_panel_and_the_search(cx: &mut TestAppContext) {
     assert_eq!(cx.update(|cx| shell.read(cx).sessions().len()), 2);
 
     // The search bar's quick connect.
-    ui.press("ctrl-1", cx);
+    ui.press("secondary-1", cx);
     ui.click("search", cx);
     cx.update_window(ui.handle, |_, window, cx| {
         window.input("admin@192.0.2.30:2200", cx)
@@ -1327,7 +1327,7 @@ fn shortcuts_help_jumps_directly_to_bindings(cx: &mut TestAppContext) {
 fn settings_shortcut_opens_the_settings_window(cx: &mut TestAppContext) {
     let ui = Ui::open(cx);
     assert!(!ui.visible("settings", cx));
-    ui.press("ctrl-,", cx);
+    ui.press("secondary-,", cx);
     assert!(ui.visible("settings", cx));
     assert!(ui.visible("settings-security", cx));
     let shell = ui.shell(cx);

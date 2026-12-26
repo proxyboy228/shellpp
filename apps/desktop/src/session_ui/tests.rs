@@ -19,7 +19,7 @@ use crate::app::{self, RootView};
 use crate::shell::{SessionId, SessionKind, SessionRequest, Shell, TopTab};
 use crate::state::AppState;
 use crate::terminal::{TerminalSink, TerminalSize};
-use crate::testing::TestProfile;
+use crate::testing::{TestProfile, app_key};
 
 pub(crate) struct Ui {
     pub state: Entity<AppState>,
@@ -1176,15 +1176,14 @@ fn multi_line_paste_asks_first(cx: &mut TestAppContext) {
 }
 
 /// UI 4.1, 12.5: the focus goes into the terminal once the session runs;
-/// there Ctrl+L (and other Ctrl+letters) go to the shell, not to the app,
-/// while Ctrl+1..9, Alt+Left/Right and Ctrl+Shift+W still switch and close
-/// tabs. Outside a terminal Ctrl+L opens a local terminal.
+/// Ctrl+L goes to the shell while the platform shortcuts still switch
+/// and close tabs.
 #[gpui_kit::test]
 fn terminal_keys_and_app_shortcuts(cx: &mut TestAppContext) {
     let ui = Ui::open(cx);
     let shell = ui.shell(cx);
-    // Outside a terminal: Ctrl+L opens a local terminal tab.
-    ui.press("ctrl-l", cx);
+    // Open a local terminal with the platform shortcut.
+    ui.press("secondary-l", cx);
     let tabs = |cx: &mut TestAppContext| cx.update(|cx| shell.read(cx).sessions().len());
     assert_eq!(tabs(cx), 1);
     let first = cx.update(|cx| shell.read(cx).sessions().tabs()[0].id());
@@ -1207,16 +1206,16 @@ fn terminal_keys_and_app_shortcuts(cx: &mut TestAppContext) {
     assert_eq!(captured.0.lock().unwrap().as_slice(), b"\x0c");
 
     // App shortcuts that the terminal leaves to the app.
-    ui.press("ctrl-1", cx);
+    ui.press("secondary-1", cx);
     assert_eq!(ui.top_tab(cx), TopTab::Vaults);
-    ui.press("ctrl-3", cx);
+    ui.press("secondary-3", cx);
     assert_eq!(ui.top_tab(cx), TopTab::Session(first));
     assert!(terminal_focused(cx), "back in the terminal");
-    ui.press("alt-left", cx);
+    ui.press(app_key("alt-left", "cmd-shift-["), cx);
     assert_eq!(ui.top_tab(cx), TopTab::Sftp);
-    ui.press("alt-right", cx);
+    ui.press(app_key("alt-right", "cmd-shift-]"), cx);
     assert_eq!(ui.top_tab(cx), TopTab::Session(first));
-    ui.press("ctrl-shift-w", cx);
+    ui.press(app_key("ctrl-shift-w", "cmd-w"), cx);
     assert_eq!(tabs(cx), 0);
     assert_eq!(ui.top_tab(cx), TopTab::Vaults);
     assert!(ui.record.calls().contains(&Call::Close));
@@ -1233,7 +1232,7 @@ fn locking_hides_the_session_and_unlock_brings_it_back(cx: &mut TestAppContext) 
     set_phase(&ui, &pane, Phase::Running, None, cx);
     assert!(ui.visible("session-terminal", cx));
 
-    ui.press("ctrl-shift-l", cx);
+    ui.press("secondary-shift-l", cx);
     let screen = |cx: &mut TestAppContext| cx.update(|cx| ui.root.read(cx).screen(cx));
     assert_eq!(screen(cx), app::root::Screen::Unlock);
     assert!(!ui.visible("session-terminal", cx), "hidden while locked");
@@ -1731,7 +1730,7 @@ fn real_session_runs_in_the_tab(cx: &mut TestAppContext) {
 fn real_local_terminal_runs_in_the_tab(cx: &mut TestAppContext) {
     let ui = Ui::open_real(cx);
     let shell = ui.shell(cx);
-    ui.press("ctrl-l", cx);
+    ui.press("secondary-l", cx);
     let tab = cx.update(|cx| shell.read(cx).sessions().tabs()[0].clone());
     assert_eq!(tab.kind(), SessionKind::Local);
     let pane = cx.update(|cx| shell.read(cx).pane(tab.id()).cloned().unwrap());

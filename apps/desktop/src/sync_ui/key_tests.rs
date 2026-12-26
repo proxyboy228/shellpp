@@ -180,7 +180,7 @@ fn shown_key(dialog: &Entity<RecoveryKeyDialog>, cx: &mut TestAppContext) -> Str
 #[gpui::test]
 fn security_offers_show_and_reissue_only_with_an_account(cx: &mut TestAppContext) {
     let ui = Ui::open(cx, TestProfile::new().into_unlocked());
-    ui.press("ctrl-,", cx);
+    ui.press("secondary-,", cx);
     assert!(ui.visible("settings-security", cx));
     assert!(
         !ui.visible("settings-recovery-key", cx),

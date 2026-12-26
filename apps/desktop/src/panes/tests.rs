@@ -19,7 +19,7 @@ use crate::hosts::QuickTarget;
 use crate::session_ui::fake::{Call, FakeLauncher, Record};
 use crate::session_ui::{ConnectStep, ExitStatus, Failure};
 use crate::sessions::OpenRequest;
-use crate::testing::TestProfile;
+use crate::testing::{TestProfile, app_key};
 
 /// The window's root: the group, filling the window, and the events it
 /// emitted.
@@ -61,6 +61,7 @@ impl Tab {
             crate::testing::init_ui(cx);
             app::root::bind_keys(cx);
             crate::terminal::init(cx);
+            crate::testing::apply_default_shortcuts(cx);
         });
         let record = FakeLauncher::install(cx);
         let state = cx.new(|cx| AppState::new(TestProfile::new().into_unlocked(), cx));
@@ -311,8 +312,8 @@ fn splits_by_keys_and_actions(cx: &mut TestAppContext) {
         "one pane: no mark"
     );
 
-    // Ctrl+Shift+D: a pane to the right.
-    tab.press("ctrl-shift-d", cx);
+    // Split to the right with the platform shortcut.
+    tab.press(app_key("ctrl-shift-d", "cmd-d"), cx);
     let panes = tab.panes(cx);
     assert_eq!(panes.len(), 2);
     let right = panes[1];
@@ -341,7 +342,7 @@ fn splits_by_keys_and_actions(cx: &mut TestAppContext) {
     }));
 
     // Ctrl+Shift+E from the right pane: a pane below it.
-    tab.press("ctrl-shift-e", cx);
+    tab.press(app_key("ctrl-shift-e", "cmd-shift-d"), cx);
     let below = tab.active(cx);
     assert_eq!(tab.panes(cx), vec![first, right, below]);
     let below_bounds = tab.bounds(&format!("pane-{below}"), cx);
@@ -499,17 +500,17 @@ fn click_and_ctrl_alt_arrows_move_the_focus(cx: &mut TestAppContext) {
     let focused = |tab: &Tab, pane: PaneId, cx: &mut TestAppContext| tab.focused(pane, cx);
     assert_eq!(tab.active(cx), three);
     assert!(focused(&tab, three, cx));
-    tab.press("ctrl-alt-right", cx);
+    tab.press("secondary-alt-right", cx);
     assert_eq!(tab.active(cx), four);
     assert!(focused(&tab, four, cx));
-    tab.press("ctrl-alt-up", cx);
+    tab.press("secondary-alt-up", cx);
     assert_eq!(tab.active(cx), two);
-    tab.press("ctrl-alt-up", cx);
+    tab.press("secondary-alt-up", cx);
     assert_eq!(tab.active(cx), two, "the edge of the tab: nothing");
-    tab.press("ctrl-alt-left", cx);
+    tab.press("secondary-alt-left", cx);
     assert_eq!(tab.active(cx), one);
     assert!(focused(&tab, one, cx));
-    tab.press("ctrl-alt-down", cx);
+    tab.press("secondary-alt-down", cx);
     assert_eq!(tab.active(cx), three);
     // A click in another pane.
     tab.click(&format!("pane-{two}"), cx);
@@ -538,7 +539,7 @@ fn only_the_active_pane_takes_the_focus(cx: &mut TestAppContext) {
     assert!(tab.focused(two, cx), "the focus stays in the active pane");
     assert!(!tab.focused(one, cx));
     // Moving there gives it the focus.
-    tab.press("ctrl-alt-left", cx);
+    tab.press("secondary-alt-left", cx);
     assert_eq!(tab.active(cx), one);
     assert!(tab.focused(one, cx));
     tab.finish(cx);
@@ -839,7 +840,7 @@ fn broadcast_input_reaches_every_pane(cx: &mut TestAppContext) {
     let tab = Tab::open(cx);
     let first = tab.active(cx);
     tab.set_phase(first, Phase::Running, cx);
-    tab.press("ctrl-shift-d", cx);
+    tab.press(app_key("ctrl-shift-d", "cmd-d"), cx);
     tab.press("enter", cx);
     let panes = tab.panes(cx);
     assert_eq!(panes.len(), 2);

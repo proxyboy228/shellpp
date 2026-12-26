@@ -7,9 +7,9 @@
 
 mod common;
 
-use common::{Ui, accent_filled, accent_fills, bounds, click_with, ctrl, numbered, shift, visible};
+use common::{Ui, accent_filled, accent_fills, bounds, click_with, numbered, shift, visible};
 use gpui_kit::test::TestWindowExt as _;
-use gpui_kit::{App, TestAppContext, Window};
+use gpui_kit::{App, Modifiers, TestAppContext, Window};
 use serde_json::json;
 use shellpp_desktop::hosts::{group_card_id, host_card_id};
 use uuid::Uuid;
@@ -45,7 +45,7 @@ fn sample() -> Vec<serde_json::Value> {
 fn type_search(ui: &Ui, cx: &mut TestAppContext, text: &str) {
     ui.frame(cx, |window, cx| {
         window.click(ids::SEARCH, cx);
-        window.press("ctrl-a", cx);
+        window.press("secondary-a", cx);
         window.press("backspace", cx);
         if !text.is_empty() {
             window.input(text, cx);
@@ -285,12 +285,12 @@ fn ctrl_and_shift_click_select_several_cards(cx: &mut TestAppContext) {
     ui.frame(cx, |window, cx| window.click(host_card_id(a), cx));
     ui.settle(cx);
     ui.frame(cx, |window, cx| {
-        click_with(window, host_card_id(c), ctrl(), cx)
+        click_with(window, host_card_id(c), Modifiers::secondary_key(), cx)
     });
     ui.settle(cx);
     assert_eq!(ui.selected(cx), vec![a, c]);
     ui.frame(cx, |window, cx| {
-        click_with(window, host_card_id(a), ctrl(), cx)
+        click_with(window, host_card_id(a), Modifiers::secondary_key(), cx)
     });
     ui.settle(cx);
     assert_eq!(ui.selected(cx), vec![c]);

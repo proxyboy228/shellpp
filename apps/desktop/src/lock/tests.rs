@@ -427,11 +427,11 @@ fn lock_and_auto_lock_keep_sessions_and_close_overlays(cx: &mut TestAppContext) 
     .unwrap();
     ui.settle(cx);
     assert!(ui.visible("host-panel", cx));
-    ui.press("ctrl-,", cx);
+    ui.press("secondary-,", cx);
     assert!(ui.visible("settings", cx));
 
     // Ctrl+Shift+L locks while the Settings window has the focus too.
-    ui.press("ctrl-shift-l", cx);
+    ui.press("secondary-shift-l", cx);
     assert_eq!(ui.screen(cx), Screen::Unlock);
     assert!(!ui.visible("settings", cx), "the Settings window is closed");
     assert!(!ui.visible("shell", cx));

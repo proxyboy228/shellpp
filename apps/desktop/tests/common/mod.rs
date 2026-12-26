@@ -350,13 +350,6 @@ pub fn click_with(
     window.render_frame(cx);
 }
 
-pub fn ctrl() -> Modifiers {
-    Modifiers {
-        control: true,
-        ..Default::default()
-    }
-}
-
 pub fn shift() -> Modifiers {
     Modifiers {
         shift: true,

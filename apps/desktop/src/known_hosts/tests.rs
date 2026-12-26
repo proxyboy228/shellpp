@@ -651,7 +651,7 @@ fn search_sort_and_list_layout(cx: &mut TestAppContext) {
     assert!(!ui.visible(cx, card_id(web.record_id)));
     // The fingerprint is searchable too.
     ui.frame(cx, |window, cx| {
-        window.press("ctrl-a", cx);
+        window.press("secondary-a", cx);
         window.press("backspace", cx);
         window.input(&web.fingerprint[7..20], cx);
     });
@@ -660,13 +660,13 @@ fn search_sort_and_list_layout(cx: &mut TestAppContext) {
         vec![web.record_id]
     );
     ui.frame(cx, |window, cx| {
-        window.press("ctrl-a", cx);
+        window.press("secondary-a", cx);
         window.press("backspace", cx);
         window.input("nothing like this", cx);
     });
     assert!(ui.visible(cx, "kh-no-matches"));
     ui.frame(cx, |window, cx| {
-        window.press("ctrl-a", cx);
+        window.press("secondary-a", cx);
         window.press("backspace", cx);
     });
     assert_eq!(

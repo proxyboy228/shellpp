@@ -11,7 +11,9 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread;
 
-use rcgen::{BasicConstraints, CertificateParams, DnType, IsCa, Issuer, KeyPair};
+use rcgen::{
+    BasicConstraints, CertificateParams, DnType, ExtendedKeyUsagePurpose, IsCa, Issuer, KeyPair,
+};
 use rustls::pki_types::{CertificateDer, PrivateKeyDer, PrivatePkcs8KeyDer};
 use shellpp_core::sync::{HttpApi, HttpError, TlsProblem, TrustMode};
 
@@ -43,6 +45,8 @@ fn leaf(names: &[&str], issuer: Option<&Issuer<'static, KeyPair>>, valid: (i64, 
         CertificateParams::new(names.iter().map(|n| (*n).to_owned()).collect::<Vec<_>>())
             .expect("params");
     params.distinguished_name.push(DnType::CommonName, names[0]);
+    // The platform TLS policy on macOS requires explicit server authentication.
+    params.insert_extended_key_usage(ExtendedKeyUsagePurpose::ServerAuth);
     let now = time::OffsetDateTime::now_utc();
     params.not_before = now + days(valid.0);
     params.not_after = now + days(valid.1);
@@ -160,7 +164,10 @@ fn check(server: &TlsServer, trust: TrustMode) -> Result<(), HttpError> {
 
 #[test]
 fn an_unknown_issuer_is_refused_by_the_system_and_accepted_when_pinned() {
-    let cert = leaf(&["localhost"], None, (-1, 30));
+    // Present only the leaf, so chain construction fails at its missing
+    // issuer. A self-signed leaf instead forms a complete, untrusted chain.
+    let (_, issuer) = ca();
+    let cert = leaf(&["localhost"], Some(&issuer), (-1, 30));
     let server = serve(&cert);
     match problem(check(&server, TrustMode::System)) {
         Some(TlsProblem::UnknownIssuer(info)) => {
@@ -178,6 +185,26 @@ fn an_unknown_issuer_is_refused_by_the_system_and_accepted_when_pinned() {
         "nothing was sent"
     );
     check(&server, TrustMode::Pinned(sha256(&cert.der))).expect("pinned works");
+    assert_eq!(server.requests.load(Ordering::SeqCst), 1);
+}
+
+/// Native verifiers can report an untrusted self-signed leaf differently
+/// from a missing issuer. Regardless of the diagnostic, the OS must reject
+/// it before HTTP, and a matching pin must still work.
+#[test]
+fn an_untrusted_self_signed_leaf_receives_no_request_without_a_pin() {
+    let cert = leaf(&["localhost"], None, (-1, 30));
+    let server = serve(&cert);
+    match problem(check(&server, TrustMode::System)) {
+        Some(TlsProblem::UnknownIssuer(info)) => assert_eq!(info.sha256, sha256(&cert.der)),
+        // Apple can return errSecNotTrusted for a complete self-signed
+        // chain. This is a hard refusal, not an offer to store a pin.
+        #[cfg(target_vendor = "apple")]
+        Some(TlsProblem::Other(reason)) if reason.contains("-67843") => {}
+        other => panic!("expected an untrusted self-signed certificate, got {other:?}"),
+    }
+    assert_eq!(server.requests.load(Ordering::SeqCst), 0);
+    check(&server, TrustMode::Pinned(sha256(&cert.der))).expect("the exact pin");
     assert_eq!(server.requests.load(Ordering::SeqCst), 1);
 }
 

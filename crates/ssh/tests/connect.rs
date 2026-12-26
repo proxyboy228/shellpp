@@ -11,7 +11,7 @@ use std::time::{Duration, Instant};
 
 use shellpp_ssh::{AuthMethod, AuthPlan, ConnectStep, FailureKind, HostKeyDecision, connect};
 use shellpp_test_sshd::{ServerConfig, ServerEvent};
-use support::net::{KexInitCapture, SilentServer, closed_port};
+use support::net::{BlackHole, KexInitCapture, SilentServer, closed_port};
 use support::*;
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -173,34 +173,29 @@ async fn a_server_that_never_answers_times_out() {
         .expect_err("no SSH server");
     assert_eq!(error.kind, FailureKind::Timeout);
     assert!(started.elapsed() < Duration::from_secs(3));
+    assert!(interaction.reached_ssh(), "TCP should have connected");
     assert!(interaction.host_keys().is_empty());
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_non_routable_address_fails_within_the_timeout() {
-    // An address whose TCP connect hangs. On Unix a local black hole
-    // (`BlackHole`): 192.0.2.0/24 (TEST-NET-1) is never routed, but a
-    // network may answer for it anyway (a dev server's did, with an SSH
-    // server). On Windows TEST-NET-1: depending on the machine's routes the
-    // connect hangs (timeout) or fails at once (network error).
-    #[cfg(unix)]
-    let hole = support::net::BlackHole::start().await;
-    #[cfg(unix)]
-    let address = hole.addr;
-    #[cfg(not(unix))]
-    let address = "192.0.2.1:22".parse().expect("address");
+    // Simulate a route that silently drops TCP connects without relying
+    // on routing or a proxy's treatment of TEST-NET-1.
+    let hole = BlackHole::start().await;
     let interaction = TestInteraction::accepting();
-    let mut spec = spec(address, Some("alice"), AuthPlan::default());
+    let mut spec = spec(hole.addr, Some("alice"), AuthPlan::default());
     spec.connect_timeout = Duration::from_millis(500);
     let started = Instant::now();
     let error = connect(spec, interaction.as_dyn())
         .await
         .expect_err("not routable");
-    assert!(
-        matches!(error.kind, FailureKind::Timeout | FailureKind::Network),
-        "{error:?}"
-    );
+    assert_eq!(error.kind, FailureKind::Timeout);
     assert!(started.elapsed() < Duration::from_secs(3));
+    assert_eq!(
+        interaction.steps(),
+        vec![ConnectStep::Resolving, ConnectStep::Connecting]
+    );
+    assert!(!interaction.reached_ssh(), "TCP should still be pending");
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

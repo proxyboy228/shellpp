@@ -24,7 +24,7 @@ use crate::session_ui::fake::{Call, FakeLauncher, Record};
 use crate::session_ui::{ConnectStep, ExitStatus, Failure};
 use crate::sessions::OpenRequest;
 use crate::state::AppState;
-use crate::testing::TestProfile;
+use crate::testing::{TestProfile, app_key};
 use shellpp_core::service::dto::SessionTarget;
 
 #[path = "drag_tests.rs"]
@@ -388,11 +388,11 @@ fn plus_and_ctrl_t_open_the_new_tab_page(cx: &mut TestAppContext) {
     // No dot without a session.
     assert!(!ui.visible(tabs[0].dot_element_id(), cx));
 
-    ui.press("ctrl-1", cx);
-    ui.press("ctrl-t", cx);
+    ui.press("secondary-1", cx);
+    ui.press("secondary-t", cx);
     assert_eq!(ui.tabs(cx).len(), 2);
 
-    // In a running terminal: Ctrl+T is the shell's, Ctrl+Shift+T is ours.
+    // Ctrl+T reaches the shell. The alternate New Tab shortcut stays with the app.
     let local = ui.open_tab(SessionRequest::new(SessionKind::Local), cx);
     let pane = ui.pane(local, cx);
     ui.set_phase(&pane, Phase::Running, cx);
@@ -405,7 +405,7 @@ fn plus_and_ctrl_t_open_the_new_tab_page(cx: &mut TestAppContext) {
     assert!(in_terminal, "the terminal has the focus");
     ui.press("ctrl-t", cx);
     assert_eq!(ui.tabs(cx).len(), 3, "Ctrl+T went to the shell");
-    ui.press("ctrl-shift-t", cx);
+    ui.press("secondary-shift-t", cx);
     let tabs = ui.tabs(cx);
     assert_eq!(tabs.len(), 4);
     assert_eq!(tabs[3].kind(), SessionKind::NewTab);
@@ -448,9 +448,9 @@ fn ctrl_k_searches_tabs_and_hosts(cx: &mut TestAppContext) {
     let ui = Ui::open(cx);
     let host = ui.save_host(web(), cx);
     let local = ui.open_tab(SessionRequest::new(SessionKind::Local), cx);
-    ui.press("ctrl-1", cx);
+    ui.press("secondary-1", cx);
 
-    ui.press("ctrl-k", cx);
+    ui.press("secondary-k", cx);
     assert!(ui.visible("search-overlay", cx));
     // A host: Enter opens it in a new tab and closes the overlay.
     ui.input("web", cx);
@@ -462,14 +462,14 @@ fn ctrl_k_searches_tabs_and_hosts(cx: &mut TestAppContext) {
     assert_eq!(ui.top_tab(cx), TopTab::Session(tabs[1].id()));
 
     // Esc closes it.
-    ui.press("ctrl-1", cx);
-    ui.press("ctrl-k", cx);
+    ui.press("secondary-1", cx);
+    ui.press("secondary-k", cx);
     assert!(ui.visible("search-overlay", cx));
     ui.press("escape", cx);
     assert!(!ui.visible("search-overlay", cx));
 
     // An open tab: Down, Up and Enter bring it forward.
-    ui.press("ctrl-k", cx);
+    ui.press("secondary-k", cx);
     ui.input("local", cx);
     ui.press("down", cx);
     ui.press("up", cx);
@@ -478,12 +478,12 @@ fn ctrl_k_searches_tabs_and_hosts(cx: &mut TestAppContext) {
     assert_eq!(ui.top_tab(cx), TopTab::Session(local));
     assert_eq!(ui.tabs(cx).len(), 2, "no new tab");
 
-    // In a running terminal: Ctrl+K is the shell's, Ctrl+Shift+K is ours.
+    // Ctrl+K reaches the shell. The alternate Search shortcut stays with the app.
     let pane = ui.pane(local, cx);
     ui.set_phase(&pane, Phase::Running, cx);
     ui.press("ctrl-k", cx);
     assert!(!ui.visible("search-overlay", cx));
-    ui.press("ctrl-shift-k", cx);
+    ui.press("secondary-shift-k", cx);
     assert!(ui.visible("search-overlay", cx));
     ui.press("escape", cx);
     ui.finish(cx);
@@ -618,9 +618,9 @@ fn the_tab_menu_duplicates_splits_and_closes(cx: &mut TestAppContext) {
     }
     // Ctrl+Shift+B turns it on and off too; with one connected pane a
     // toast says it needs two.
-    ui.press("ctrl-shift-b", cx);
+    ui.press("secondary-shift-b", cx);
     assert!(cx.update(|cx| group.read(cx).broadcasting()));
-    ui.press("ctrl-shift-b", cx);
+    ui.press("secondary-shift-b", cx);
     assert!(!cx.update(|cx| group.read(cx).broadcasting()));
     sessions[1].update(cx, |session, cx| {
         session.set_phase(Phase::Dropped(Failure::ConnectionLost), None, cx)
@@ -629,7 +629,7 @@ fn the_tab_menu_duplicates_splits_and_closes(cx: &mut TestAppContext) {
     let toasts =
         |cx: &mut TestAppContext| cx.update(|cx| shell.read(cx).toasts().read(cx).items().len());
     let before = toasts(cx);
-    ui.press("ctrl-shift-b", cx);
+    ui.press("secondary-shift-b", cx);
     assert!(!cx.update(|cx| group.read(cx).broadcasting()));
     assert_eq!(toasts(cx), before + 1);
     sessions[1].update(cx, |session, cx| {
@@ -923,8 +923,8 @@ fn a_pane_choosing_a_host_cannot_be_split(cx: &mut TestAppContext) {
     group.update(cx, |group, cx| group.request_focus(cx));
     ui.frame(cx);
     assert_eq!(cx.update(|cx| group.read(cx).active_pane()), picker);
-    ui.press("ctrl-shift-d", cx);
-    ui.press("ctrl-shift-e", cx);
+    ui.press(app_key("ctrl-shift-d", "cmd-d"), cx);
+    ui.press(app_key("ctrl-shift-e", "cmd-shift-d"), cx);
     assert_eq!(cx.update(|cx| group.read(cx).pane_count()), 2);
     assert!(cx.update(|cx| group.read(cx).shows_picker(picker)));
     ui.finish(cx);
@@ -942,7 +942,7 @@ fn ctrl_shift_w_closes_the_active_pane_then_the_tab(cx: &mut TestAppContext) {
     });
     ui.frame(cx);
     assert_eq!(cx.update(|cx| group.read(cx).pane_count()), 2);
-    ui.press("ctrl-shift-w", cx);
+    ui.press(app_key("ctrl-shift-w", "cmd-w"), cx);
     assert_eq!(cx.update(|cx| group.read(cx).pane_count()), 1);
     assert_eq!(ui.tabs(cx).len(), 1, "the tab stays");
     // Again from the shell's own focus (the tab strip): the same rule.
@@ -954,7 +954,7 @@ fn ctrl_shift_w_closes_the_active_pane_then_the_tab(cx: &mut TestAppContext) {
     shell.update(cx, |shell, cx| shell.close_active(cx));
     ui.frame(cx);
     assert_eq!(cx.update(|cx| group.read(cx).pane_count()), 1);
-    ui.press("ctrl-shift-w", cx);
+    ui.press(app_key("ctrl-shift-w", "cmd-w"), cx);
     assert!(ui.tabs(cx).is_empty());
     assert_eq!(ui.top_tab(cx), TopTab::Vaults);
     ui.finish(cx);
@@ -1156,14 +1156,14 @@ fn the_terminal_sidebar_toggles_and_finds(cx: &mut TestAppContext) {
     assert_eq!(area(cx), full);
 
     // Ctrl+Shift+F from the terminal: Tools with the search focused.
-    ui.press("ctrl-shift-f", cx);
+    ui.press(app_key("ctrl-shift-f", "cmd-f"), cx);
     assert!(ui.visible("terminal-sidebar", cx));
     assert_eq!(
         cx.update(|cx| sidebar.read(cx).tab()),
         crate::terminal_sidebar::SidebarTab::Tools
     );
     // Not on Vaults.
-    ui.press("ctrl-1", cx);
+    ui.press("secondary-1", cx);
     assert!(!ui.visible("terminal-sidebar", cx));
     assert!(!ui.visible("top-bar-terminal-sidebar", cx));
     ui.finish(cx);
@@ -1551,7 +1551,7 @@ fn ctrl_k_activates_a_tab_of_another_window(cx: &mut TestAppContext) {
     other.update(cx, |shell, cx| shell.set_top_tab(TopTab::Vaults, cx));
     Ui::frame_of(second, cx);
 
-    ui.press("ctrl-k", cx);
+    ui.press("secondary-k", cx);
     ui.input("web", cx);
     ui.press("enter", cx);
     Ui::frame_of(second, cx);
@@ -1689,7 +1689,7 @@ fn a_workspace_is_created_opened_and_removed(cx: &mut TestAppContext) {
     ui.click(format!("new-tab-workspace-rename-{id}"), cx);
     assert!(ui.visible("workspace-dialog", cx));
     ui.click("workspace-name", cx);
-    ui.press("ctrl-a", cx);
+    ui.press("secondary-a", cx);
     ui.input("Production", cx);
     ui.click("workspace-create", cx);
     let saved = core.workspaces_list(vault).unwrap();
@@ -1758,12 +1758,12 @@ fn workspace_copy_changes_order_without_starting_sessions(cx: &mut TestAppContex
     ui.click("workspace-tab-1-up", cx);
     ui.click("workspace-tab-2-remove", cx);
     ui.click("workspace-name", cx);
-    ui.press("ctrl-a", cx);
+    ui.press("secondary-a", cx);
     ui.input(" lab ", cx);
     ui.click("workspace-create", cx);
     assert!(ui.visible("workspace-name-error", cx));
     ui.click("workspace-name", cx);
-    ui.press("ctrl-a", cx);
+    ui.press("secondary-a", cx);
     ui.input("Test", cx);
     ui.click("workspace-create", cx);
     let saved = core.workspaces_list(vault).unwrap();
@@ -1945,12 +1945,6 @@ fn live_tabs_join_and_separate_without_a_second_launch(cx: &mut TestAppContext) 
     );
     assert_eq!(ui.launches().len(), 2);
     ui.finish(cx);
-}
-
-// Exercise the actual default binding on each platform. Keep expectations
-// independent of the shortcut table so accidental remaps still fail.
-fn app_key<'a>(pc: &'a str, mac: &'a str) -> &'a str {
-    if cfg!(target_os = "macos") { mac } else { pc }
 }
 
 #[gpui_kit::test]

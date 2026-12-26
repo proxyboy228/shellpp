@@ -139,7 +139,7 @@ impl Screen {
     fn type_into(&self, cx: &mut TestAppContext, id: &'static str, text: &str) {
         self.frame(cx, |window, cx| {
             window.click(id, cx);
-            window.press("ctrl-a", cx);
+            window.press("secondary-a", cx);
             window.press("backspace", cx);
             window.input(text, cx);
         });
@@ -401,7 +401,7 @@ fn selection_and_the_read_only_panel(cx: &mut TestAppContext) {
     ui.click_with(cx, row_id(a), Modifiers::shift());
     assert_eq!(ui.selected(cx), [c, b, a]);
     ui.click(cx, row_id(b));
-    ui.press(cx, "ctrl-a");
+    ui.press(cx, "secondary-a");
     assert_eq!(ui.selected(cx), [c, b, a]);
     ui.press(cx, "escape");
     assert!(ui.selected(cx).is_empty());

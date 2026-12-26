@@ -17,6 +17,7 @@ pub mod proxy;
 
 use std::collections::VecDeque;
 use std::net::SocketAddr;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -142,6 +143,7 @@ pub struct TestInteraction {
     default_decision: HostKeyDecision,
     answers: Mutex<VecDeque<Answer>>,
     steps: Mutex<Vec<ConnectStep>>,
+    transport_ready: AtomicBool,
     prompts: Mutex<Vec<Prompt>>,
     host_keys: Mutex<Vec<HostKeyInfo>>,
     banners: Mutex<Vec<String>>,
@@ -165,6 +167,7 @@ impl TestInteraction {
             default_decision: decision,
             answers: Mutex::new(VecDeque::new()),
             steps: Mutex::new(Vec::new()),
+            transport_ready: AtomicBool::new(false),
             prompts: Mutex::new(Vec::new()),
             host_keys: Mutex::new(Vec::new()),
             banners: Mutex::new(Vec::new()),
@@ -196,6 +199,10 @@ impl TestInteraction {
         self.steps.lock().unwrap().clone()
     }
 
+    pub fn reached_ssh(&self) -> bool {
+        self.transport_ready.load(Ordering::Relaxed)
+    }
+
     pub fn prompts(&self) -> Vec<Prompt> {
         self.prompts.lock().unwrap().clone()
     }
@@ -216,6 +223,10 @@ impl TestInteraction {
 impl Interaction for TestInteraction {
     fn step(&self, step: ConnectStep) {
         self.steps.lock().unwrap().push(step);
+    }
+
+    fn transport_ready(&self) {
+        self.transport_ready.store(true, Ordering::Relaxed);
     }
 
     fn verify_host_key<'a>(&'a self, key: &'a HostKeyInfo) -> BoxFuture<'a, HostKeyDecision> {

@@ -274,10 +274,10 @@ fn search_from_the_tools_tab(cx: &mut TestAppContext) {
 
     // No match.
     ui.click("terminal-search", cx);
-    ui.press("ctrl-a", cx);
+    ui.press("secondary-a", cx);
     ui.type_text("absent", cx);
     assert_eq!(ui.summary(cx).map(|summary| summary.count), Some(0));
-    ui.press("ctrl-a", cx);
+    ui.press("secondary-a", cx);
     ui.type_text("disk", cx);
     assert_eq!(ui.summary(cx).map(|summary| summary.count), Some(3));
 
@@ -392,11 +392,11 @@ fn the_font_page_changes_size_and_spacing(cx: &mut TestAppContext) {
     assert!((settings.line_height - 1.3).abs() < 0.001);
     // A typed value out of range is refused.
     ui.click("terminal-line-height", cx);
-    ui.press("ctrl-a", cx);
+    ui.press("secondary-a", cx);
     ui.type_text("3", cx);
     assert!(ui.visible("terminal-line-height-error", cx));
     assert_eq!(stored("terminal.line_height", cx), json!(1.3));
-    ui.press("ctrl-a", cx);
+    ui.press("secondary-a", cx);
     ui.type_text("1.5", cx);
     assert_eq!(stored("terminal.line_height", cx), json!(1.5));
     // Esc goes back to the theme list.

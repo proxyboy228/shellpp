@@ -91,7 +91,7 @@ impl Screen {
     fn type_into(&self, cx: &mut TestAppContext, id: &'static str, text: &str) {
         self.frame(cx, |window, cx| {
             window.click(id, cx);
-            window.press("ctrl-a", cx);
+            window.press("secondary-a", cx);
             window.press("backspace", cx);
             window.input(text, cx);
         });

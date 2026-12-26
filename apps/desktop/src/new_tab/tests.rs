@@ -161,7 +161,7 @@ impl Ui {
     fn type_search(&self, cx: &mut TestAppContext, id: &'static str, text: &str) {
         self.frame(cx, |window, cx| {
             window.click(id, cx);
-            window.press("ctrl-a", cx);
+            window.press("secondary-a", cx);
             window.press("backspace", cx);
             if !text.is_empty() {
                 window.input(text, cx);
