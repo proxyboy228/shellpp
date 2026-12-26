@@ -347,6 +347,8 @@ pub enum ShotState {
     SerialDialog,
     /// Direct Remote Desktop form without a connection.
     RdpForm,
+    /// SSH route picker with more gateways than fit in the viewport.
+    RdpRoutes,
     /// A saved SSH gateway selected and clipboard sharing enabled, no login.
     RdpSshForm,
     /// A Telnet tab at the login prompt of the run's Telnet server.
@@ -569,7 +571,7 @@ impl ShotState {
     pub const BASE: [Self; 3] = [Self::Root, Self::Group, Self::HostPanel];
     /// Every state, in capture order (the terminal states last: they run
     /// against the SSH test server, the host key change last of all).
-    pub const ALL: [Self; 127] = [
+    pub const ALL: [Self; 128] = [
         Self::Root,
         Self::Group,
         Self::HostPanel,
@@ -636,6 +638,7 @@ impl ShotState {
         Self::HostPanelTelnet,
         Self::SerialDialog,
         Self::RdpForm,
+        Self::RdpRoutes,
         Self::RdpSshForm,
         Self::NewTabWorkspacesMissing,
         Self::SerialDialogManualPort,
@@ -834,6 +837,7 @@ impl ShotState {
             Self::HostPanelTelnet => "host-panel-telnet",
             Self::SerialDialog => "serial-dialog",
             Self::RdpForm => "rdp-form",
+            Self::RdpRoutes => "rdp-routes",
             Self::RdpSshForm => "rdp-ssh-form",
             Self::TelnetTab => "telnet-tab",
             Self::SerialTab => "serial-tab",
@@ -2031,6 +2035,7 @@ pub async fn reach_state(
         ShotState::HostPanelTelnet
         | ShotState::SerialDialog
         | ShotState::RdpForm
+        | ShotState::RdpRoutes
         | ShotState::RdpSshForm => stage9_shot::reach(cx, handle, root, state, shot_state).await,
         ShotState::NewTabWorkspacesMissing
         | ShotState::SerialDialogManualPort
@@ -2339,6 +2344,7 @@ impl<V: Fn(&str) -> bool> Facts<V> {
             ShotState::HostPanelTelnet
             | ShotState::SerialDialog
             | ShotState::RdpForm
+            | ShotState::RdpRoutes
             | ShotState::RdpSshForm
             | ShotState::TelnetTab
             | ShotState::SerialTab => Err("checked with the stage 9 screens"),

@@ -31,10 +31,11 @@ use crate::shell::{Panel, SessionKind, SessionRequest, Shell, TopTab};
 use crate::state::AppState;
 
 /// The states of this module.
-pub const STATES: [ShotState; 6] = [
+pub const STATES: [ShotState; 7] = [
     ShotState::HostPanelTelnet,
     ShotState::SerialDialog,
     ShotState::RdpForm,
+    ShotState::RdpRoutes,
     ShotState::RdpSshForm,
     ShotState::TelnetTab,
     ShotState::SerialTab,
@@ -270,8 +271,12 @@ pub async fn reach(
             });
             settle(cx, handle).await
         }
-        ShotState::RdpForm | ShotState::RdpSshForm => {
+        ShotState::RdpForm | ShotState::RdpRoutes | ShotState::RdpSshForm => {
             click(cx, handle, "rdp")?;
+            if shot == ShotState::RdpRoutes {
+                settle(cx, handle).await?;
+                click(cx, handle, "rdp-route")?;
+            }
             if shot == ShotState::RdpSshForm {
                 settle(cx, handle).await?;
                 let address = cx
@@ -348,6 +353,10 @@ pub fn check(
                 ShotState::HostPanelTelnet => (!shown("host-telnet-warning"))
                     .then_some("the Telnet block and its warning are not on screen"),
                 ShotState::SerialDialog => (!shown("serial-dialog")).then_some("no Serial dialog"),
+                ShotState::RdpRoutes => {
+                    (!shown("rdp-route-search") || !shown("rdp-gateways") || !shown("rdp-direct"))
+                        .then_some("missing RDP gateway list")
+                }
                 ShotState::RdpForm | ShotState::RdpSshForm => (!shown("rdp-form")
                     || !shown("rdp-connect")
                     || shown("rdp-route-search")

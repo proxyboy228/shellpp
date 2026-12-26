@@ -158,6 +158,77 @@ fn save_gateway(state: &Entity<AppState>, cx: &mut TestAppContext) -> crate::sta
 }
 
 #[gpui_kit::test]
+fn gateway_popup_keeps_form_in_place_and_scrolls_independently(cx: &mut TestAppContext) {
+    let (handle, tab) = open_at_height("desktop.internal", 400., cx);
+    let state = cx.update(|cx| tab.read(cx).form.route.state.clone());
+    for _ in 0..10 {
+        save_gateway(&state, cx);
+    }
+    let gateway = cx.update(|cx| state.read(cx).hosts()[0].record_id);
+    let id = SharedString::from(format!("rdp-gateway-{gateway}"));
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        let host = window.find("rdp-host").bounds();
+        let route = window.find("rdp-route").bounds();
+        window.click("rdp-route", cx);
+        window.render_frame(cx);
+        let menu = window.find("rdp-route-list").bounds();
+        assert_eq!(window.find("rdp-host").bounds(), host);
+        assert_eq!(window.find("rdp-route").bounds(), route);
+        assert!(menu.top() >= route.bottom());
+        assert!(menu.bottom() <= window.viewport_size().height);
+        assert!(menu.contains(&host.center()));
+        assert!((menu.size.width - route.size.width).abs() <= px(1.));
+        let row = window.find(id.clone()).bounds();
+        assert!(row.size.height >= metrics::scaled(50., cx));
+        window.scroll(
+            "rdp-gateways",
+            ScrollDelta::Pixels(point(px(0.), px(-60.))),
+            cx,
+        );
+        window.render_frame(cx);
+        assert!(window.find(id.clone()).bounds().top() < row.top());
+        assert_eq!(window.find("rdp-host").bounds(), host);
+        window.press("escape", cx);
+        window.render_frame(cx);
+        assert!(window.try_find("rdp-route-list").is_none());
+        window.click("rdp-route", cx);
+        window.click("rdp-route", cx);
+        window.render_frame(cx);
+        assert!(window.try_find("rdp-route-list").is_none());
+        close(&tab, window, cx);
+    })
+    .unwrap();
+}
+
+#[gpui_kit::test]
+fn gateway_popup_closes_on_outside_click_without_shifting_ssh_fields(cx: &mut TestAppContext) {
+    let (handle, tab) = open("desktop.internal", cx);
+    let state = cx.update(|cx| tab.read(cx).form.route.state.clone());
+    let gateway = save_gateway(&state, cx);
+    cx.update_window(handle, |_, window, cx| {
+        window.click("rdp-route", cx);
+        window.click(
+            SharedString::from(format!("rdp-gateway-{}", gateway.record_id)),
+            cx,
+        );
+        window.render_frame(cx);
+        let host = window.find("rdp-host").bounds();
+        window.click("rdp-route", cx);
+        window.render_frame(cx);
+        assert!(window.find("rdp-route-list").visible());
+        assert_eq!(window.find("rdp-host").bounds(), host);
+        window.click("rdp-password", cx);
+        window.render_frame(cx);
+        assert!(window.try_find("rdp-route-list").is_none());
+        assert_eq!(window.find("rdp-password").focused(), Some(true));
+        assert_eq!(window.find("rdp-host").bounds(), host);
+        close(&tab, window, cx);
+    })
+    .unwrap();
+}
+
+#[gpui_kit::test]
 fn malformed_rdp_name_is_rejected_before_starting_ssh(cx: &mut TestAppContext) {
     // The full DNS validator rejects an empty label. There is deliberately
     // no SSH manager registered here, so starting SSH would fail as Tunnel.

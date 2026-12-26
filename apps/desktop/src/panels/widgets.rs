@@ -487,7 +487,9 @@ pub(crate) fn dropdown_item(
     let hover = theme.accent;
     pressable(id, true, theme.popover, cx)
         .w_full()
-        .min_h(metrics::rpx(32.))
+        // Keep both lines inside the hit area when the list starts scrolling.
+        .flex_none()
+        .min_h(metrics::rpx(if secondary.is_some() { 52. } else { 32. }))
         .px(metrics::SPACE_2)
         .flex()
         .items_center()

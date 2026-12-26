@@ -256,12 +256,18 @@ async fn exercise(scenario: Scenario) {
             );
             return;
         }
-        if matches!(
-            scenario,
-            Scenario::WrongName | Scenario::WrongUsage | Scenario::Expired
-        ) {
+        let rejection = match scenario {
+            Scenario::WrongName => Some(Failure::CertificateName),
+            Scenario::WrongUsage => Some(Failure::CertificatePurpose),
+            Scenario::Expired => Some(Failure::CertificateTime),
+            _ => None,
+        };
+        if let Some(expected) = rejection {
+            // Some system verifiers only report a generic policy rejection
+            // for time or EKU failures. Neither case may prompt or log in.
             assert!(
-                matches!(first, Event::Failed(Failure::Certificate)),
+                matches!(first, Event::Failed(reason) if reason == expected
+                || (expected != Failure::CertificateName && reason == Failure::Certificate && !cfg!(windows))),
                 "{first:?}"
             );
             return;

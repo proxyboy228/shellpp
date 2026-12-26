@@ -3,7 +3,9 @@ use super::*;
 use crate::panels::picker;
 use crate::sessions::DirectGateway;
 use crate::state::{AppStateEvent, HostItem};
+use gpui_kit::base::Popup;
 use gpui_kit::component::input::{InputEvent, InputState};
+use gpui_kit::component::scroll::{Scrollbar, ScrollbarMode};
 use shellpp_core::service::dto::RecordRef;
 
 fn ssh_gateway(host: &HostItem) -> DirectGateway {
@@ -19,6 +21,7 @@ fn ssh_gateway(host: &HostItem) -> DirectGateway {
 
 struct Search {
     input: Entity<InputState>,
+    scroll: gpui::ScrollHandle,
     _subscription: Subscription,
 }
 
@@ -114,16 +117,25 @@ impl Route {
                 trigger.border_color(cx.theme().danger)
             })
             .on_click(cx.listener(|tab, _: &ClickEvent, window, cx| tab.toggle_routes(window, cx)));
-        let mut controls = v_flex()
-            .id("rdp-routes")
+        let mut popup = Popup::new("rdp-route-popup", trigger)
             .w_full()
-            .gap(metrics::SPACE_1)
-            .child(trigger);
+            .offset(metrics::to_px(metrics::SPACE_1, cx));
         if let Some(search) = &self.search {
+            let viewport = window.viewport_size();
+            let width = metrics::to_px(dialog::CARD_WIDTH, cx)
+                .min(viewport.width - metrics::to_px(metrics::SPACE_4, cx) * 2.);
+            // Reserve room for the title, trigger, search and window margins.
+            let max_rows = (viewport.height - metrics::scaled(200., cx)).clamp(
+                metrics::scaled(52., cx),
+                metrics::to_px(widgets::PICKER_MAX_HEIGHT, cx),
+            );
             let mut rows = v_flex()
                 .id("rdp-gateways")
+                .test_support()
                 .w_full()
-                .max_h(widgets::PICKER_MAX_HEIGHT)
+                .max_h(max_rows)
+                .track_scroll(&search.scroll)
+                .pr(metrics::SPACE_3)
                 .overflow_y_scroll();
             let query = search.input.read(cx).value();
             if query.trim().is_empty() {
@@ -178,28 +190,48 @@ impl Route {
                     cx,
                 ));
             }
-            controls =
-                controls
-                    .child(
+            // The trigger handles its own click. Dismissing on mouse-down
+            // there would re-open the menu on mouse-up.
+            let bounds = std::rc::Rc::new(std::cell::Cell::new(gpui::Bounds::default()));
+            let trigger_bounds = bounds.clone();
+            popup =
+                popup
+                    .on_position(move |_, trigger| trigger_bounds.set(trigger))
+                    .content(
                         widgets::dropdown_list("rdp-route-list", cx)
-                            .child(widgets::text_input(
+                            .test_support()
+                            .w(width)
+                            .shadow(crate::theme::shadow_overlay(cx))
+                            .child(div().p(metrics::SPACE_1).child(widgets::text_input(
                                 &search.input,
                                 "rdp-route-search",
                                 false,
                                 window,
                                 cx,
+                            )))
+                            .child(div().relative().w_full().child(rows).child(
+                                Scrollbar::vertical(&search.scroll).mode(ScrollbarMode::Always),
                             ))
-                            .child(rows),
-                    )
-                    .key_context(dialog::KEY_CONTEXT)
-                    .on_action(cx.listener(|tab, _: &dialog::Dismiss, window, cx| {
-                        tab.toggle_routes(window, cx)
-                    }))
-                    .on_mouse_down_out(cx.listener(|tab, _, _, cx| {
-                        tab.form.route.close();
-                        cx.notify();
-                    }));
-        } else if self.selected.is_some() {
+                            .key_context(dialog::KEY_CONTEXT)
+                            .on_action(cx.listener(|tab, _: &dialog::Dismiss, window, cx| {
+                                tab.toggle_routes(window, cx)
+                            }))
+                            .on_mouse_down_out(cx.listener(
+                                move |tab, event: &gpui::MouseDownEvent, _, cx| {
+                                    if !bounds.get().contains(&event.position) {
+                                        tab.form.route.close();
+                                        cx.notify();
+                                    }
+                                },
+                            )),
+                    );
+        }
+        let mut controls = v_flex()
+            .id("rdp-routes")
+            .w_full()
+            .gap(metrics::SPACE_1)
+            .child(popup);
+        if self.selected.is_some() {
             controls = controls.child(widgets::caption(
                 tr(
                     "SSH sign-in is separate. Enter the RDP address as seen by this SSH host.",
@@ -231,7 +263,12 @@ impl RdpTab {
                 &input,
                 window,
                 |tab, input, event: &InputEvent, window, cx| match event {
-                    InputEvent::Change => cx.notify(),
+                    InputEvent::Change => {
+                        if let Some(search) = &tab.form.route.search {
+                            search.scroll.set_offset(Default::default());
+                        }
+                        cx.notify();
+                    }
                     InputEvent::PressEnter { .. } if !input.read(cx).value().trim().is_empty() => {
                         let hosts = tab.form.route.state.read(cx).hosts();
                         let query = input.read(cx).value();
@@ -245,6 +282,7 @@ impl RdpTab {
             window.focus(&input.focus_handle(cx), cx);
             self.form.route.search = Some(Search {
                 input,
+                scroll: gpui::ScrollHandle::new(),
                 _subscription: subscription,
             });
         }

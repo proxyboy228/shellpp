@@ -399,9 +399,29 @@ fn message(failure: Failure) -> &'static str {
             "Connection timed out. Try again.",
             "Время подключения истекло. Повторите попытку.",
         ),
+        Failure::TlsHandshake => tr(
+            "TLS negotiation failed. Check the RDP port and the server’s TLS settings.",
+            "Не удалось согласовать TLS. Проверьте порт RDP и настройки TLS на сервере.",
+        ),
+        Failure::CertificateName => tr(
+            "The RDP certificate does not cover this address. Use the DNS name in the certificate or ask the administrator to add the address to its Subject Alternative Name (SAN).",
+            "В сертификате RDP нет этого адреса. Укажите DNS-имя из сертификата или попросите администратора добавить адрес в поле Subject Alternative Name (SAN).",
+        ),
+        Failure::CertificateTime => tr(
+            "The RDP certificate is expired or not yet valid. Check your clock and the certificate dates.",
+            "Срок действия сертификата RDP истёк или ещё не начался. Проверьте часы на компьютере и даты в сертификате.",
+        ),
+        Failure::CertificatePurpose => tr(
+            "The RDP certificate is not valid for server authentication. Ask the administrator to check its intended use.",
+            "Сертификат RDP не подходит для проверки подлинности сервера. Попросите администратора проверить назначение сертификата.",
+        ),
+        Failure::CertificateRevoked => tr(
+            "The RDP certificate was revoked. Contact the administrator before reconnecting.",
+            "Сертификат RDP отозван. Перед повторным подключением свяжитесь с администратором.",
+        ),
         Failure::Certificate => tr(
-            "Certificate verification failed. Check the server name and certificate.",
-            "Не удалось проверить сертификат. Проверьте имя сервера и сертификат.",
+            "The RDP certificate could not be verified. Ask the administrator to check the certificate and its chain.",
+            "Не удалось проверить сертификат RDP. Попросите администратора проверить сертификат и цепочку доверия.",
         ),
         Failure::Authentication => tr(
             "Sign-in failed. Check the username, domain and password.",

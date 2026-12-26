@@ -84,6 +84,14 @@ address is copied.
    with a private certificate, include the DNS name or IP in the certificate's
    Subject Alternative Name.
 
+If you connect by IP and the certificate only covers a DNS name, enter
+that name in **Host or IP address**. Confirm the name with the administrator.
+For an SSH tunnel, the gateway must be able to resolve it. If the certificate
+has no matching name or IP, ask the administrator to reissue it and configure
+it on the RDP listener. Changing the account domain or disabling NLA will
+not fix a certificate error. Shell++ clears the password on each attempt
+and only sends RDP credentials after verifying the server.
+
 Click the desktop to send input to it. Press **Ctrl+Alt+Home** to return
 keyboard control to Shell++. The toolbar can send **Ctrl+Alt+Del** or
 disconnect. The client requests 1280 × 720 and scales the image to fit.

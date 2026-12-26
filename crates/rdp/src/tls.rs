@@ -101,6 +101,34 @@ pub(super) struct Transport {
     pub prompt: Option<String>,
 }
 
+// tokio-rustls wraps rustls errors in io::Error. Only expose categories:
+// never display peer-supplied names, certificate contents or raw OS errors.
+fn handshake_failure(error: std::io::Error) -> Failure {
+    use CertificateError as Cert;
+    use std::io::ErrorKind;
+    match error.get_ref().and_then(|e| e.downcast_ref::<Error>()) {
+        Some(Error::InvalidCertificate(reason)) => match reason {
+            Cert::NotValidForName | Cert::NotValidForNameContext { .. } => Failure::CertificateName,
+            Cert::Expired
+            | Cert::ExpiredContext { .. }
+            | Cert::NotValidYet
+            | Cert::NotValidYetContext { .. } => Failure::CertificateTime,
+            Cert::InvalidPurpose | Cert::InvalidPurposeContext { .. } => {
+                Failure::CertificatePurpose
+            }
+            Cert::Revoked => Failure::CertificateRevoked,
+            _ => Failure::Certificate,
+        },
+        Some(Error::NoCertificatesPresented) => Failure::Certificate,
+        Some(_) => Failure::TlsHandshake,
+        None => match error.kind() {
+            ErrorKind::TimedOut => Failure::Timeout,
+            ErrorKind::InvalidData => Failure::TlsHandshake,
+            _ => Failure::Network,
+        },
+    }
+}
+
 pub(super) async fn upgrade(tcp: Socket, host: &str) -> Result<Transport, Failure> {
     #[allow(
         deprecated,
@@ -122,7 +150,7 @@ pub(super) async fn upgrade(tcp: Socket, host: &str) -> Result<Transport, Failur
     let stream = TlsConnector::from(Arc::new(config))
         .connect(name, tcp)
         .await
-        .map_err(|_| Failure::Certificate)?;
+        .map_err(handshake_failure)?;
     let cert = stream
         .get_ref()
         .1
@@ -149,4 +177,45 @@ pub(super) async fn upgrade(tcp: Socket, host: &str) -> Result<Transport, Failur
         public_key,
         prompt,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::io::{Error as IoError, ErrorKind};
+
+    #[test]
+    fn handshake_errors_keep_network_tls_and_certificate_rejections_distinct() {
+        let classify =
+            |error: Error| handshake_failure(IoError::new(ErrorKind::InvalidData, error));
+        assert_eq!(
+            handshake_failure(ErrorKind::UnexpectedEof.into()),
+            Failure::Network
+        );
+        assert_eq!(
+            handshake_failure(ErrorKind::TimedOut.into()),
+            Failure::Timeout
+        );
+        assert_eq!(
+            classify(Error::General("negotiation".into())),
+            Failure::TlsHandshake
+        );
+        assert_eq!(
+            classify(Error::NoCertificatesPresented),
+            Failure::Certificate
+        );
+        for (error, expected) in [
+            (CertificateError::Revoked, Failure::CertificateRevoked),
+            (CertificateError::NotValidForName, Failure::CertificateName),
+            (CertificateError::Expired, Failure::CertificateTime),
+            (CertificateError::NotValidYet, Failure::CertificateTime),
+            (
+                CertificateError::InvalidPurpose,
+                Failure::CertificatePurpose,
+            ),
+            (CertificateError::BadEncoding, Failure::Certificate),
+        ] {
+            assert_eq!(classify(Error::InvalidCertificate(error)), expected);
+        }
+    }
 }
