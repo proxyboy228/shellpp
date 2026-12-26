@@ -16,7 +16,7 @@ version="$(cargo pkgid --locked -p shellpp-desktop)"
 version="${version##*@}"
 [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[a-zA-Z0-9.-]+)?$ ]]
 numeric="${version%%-*}"
-archive="shellpp-${version}-rdp-$(git rev-parse --short=7 HEAD)-macos-arm64.zip"
+archive="shellpp-${version}-macos-arm64.zip"
 staging="$(mktemp -d)"
 trap 'rm -rf "$staging"' EXIT
 app="$staging/Shell++.app"
@@ -56,6 +56,16 @@ unpacked="$staging/check/Shell++.app"
 codesign --verify --strict --verbose=2 "$unpacked"
 export SHELLPP_TEST=1 SHELLPP_DATA_DIR="$staging/profile"
 [[ "$("$unpacked/Contents/MacOS/shellpp" --print-data-dir)" == "$SHELLPP_DATA_DIR" ]]
+if [[ "${1:-}" == --smoke ]]; then
+    "$unpacked/Contents/MacOS/shellpp" &
+    pid=$!
+    sleep 10
+    kill -0 "$pid"
+    kill "$pid"
+    wait "$pid" || true
+    test -s "$SHELLPP_DATA_DIR/shellpp.db"
+    test -d "$SHELLPP_DATA_DIR/logs"
+fi
 (
     cd "$target/package"
     shasum -a 256 "$archive" | tee "$archive.sha256"

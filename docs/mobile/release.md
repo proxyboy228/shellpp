@@ -77,9 +77,9 @@ temporary project cache and deletes it at the end. Another signing file:
 `-SigningProperties <path>`; another folder: `-OutputDir <path>`.
 
 The release build has no R8 and no resource shrinking (the first version;
-the Rust library is most of its size). Its version is `1.0.0-rc1`, the
-Android app's own line of versions (D223); `versionCode` grows with every
-release that goes on a phone.
+the Rust library is most of its size). The Android candidate is
+`1.0.0-rc.5` (version code 4). Increase `versionCode` for every release
+that goes on a phone. Desktop release automation does not publish an APK.
 
 ## 3. From the debug build to the signed one
 

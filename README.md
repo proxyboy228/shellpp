@@ -2,7 +2,7 @@
 
 English | [Русский](README.ru.md)
 
-Shell++ is a self-hosted, local-first SSH client for Windows and Linux. It covers hosts and groups, a keychain for SSH keys and identities, a terminal with tabs and split panes, snippets, SFTP, and port forwarding. Sync between devices is optional and end-to-end encrypted, and it runs through a server you host yourself. An Android app is in progress.
+Shell++ is a local-first SSH client for Windows and Linux, with a preview for Apple Silicon Macs. It covers hosts and groups, a keychain for SSH keys and identities, a terminal with tabs and split panes, Remote Desktop, snippets, SFTP, and port forwarding. Sync between devices is optional and end-to-end encrypted, and it runs through a server you host yourself. An Android app is in progress.
 
 | | |
 |---|---|
@@ -21,13 +21,13 @@ The screenshots show demo data: made-up hosts on documentation addresses and a t
 
 ## Status
 
-Shell++ 1.0.0-rc.4 is the release candidate of release 1.0, for Windows and Linux ([CHANGELOG.md](CHANGELOG.md)). The desktop app has:
+Shell++ 1.0.0-rc.5 is a [release candidate](CHANGELOG.md) for Windows, Linux and macOS on Apple Silicon. Desktop features include
 
 - hosts and groups with tags, search and quick connect (`ssh user@host`), and Recently deleted;
 - a keychain: SSH keys (generated or imported), identities, FIDO2 security keys on Windows, a built-in SSH agent, agent forwarding and Known Hosts;
 - an SSH terminal with tabs, split panes, workspaces and broadcast input, a local terminal, Telnet and serial connections, highlighting rules, autocomplete from the host's history (off by default), connection logs and session recordings;
 - SFTP with a local and a remote panel and a transfer queue;
-- [RDP in a desktop tab](docs/guide/04-terminal.md#remote-desktop-rdp), directly or through SSH, with optional text clipboard sharing (unreleased),
+- [RDP in a desktop tab](docs/guide/04-terminal.md#remote-desktop-rdp), directly or through SSH, with optional text clipboard sharing,
 - port forwarding (local, remote and dynamic), jump hosts and proxies;
 - snippets and scripts on many hosts, and optional script generation through an OpenAI-compatible API or a local model you set up yourself (off by default; a description goes only to the address you set);
 - import from `~/.ssh/config`, `known_hosts`, PuTTY sessions, CSV and its own JSON; export to JSON (plain or encrypted), `~/.ssh/config`, OpenSSH keys and `known_hosts`;
@@ -37,24 +37,30 @@ Shell++ 1.0.0-rc.4 is the release candidate of release 1.0, for Windows and Linu
 Not in 1.0:
 
 - team vaults, roles and sharing (after 1.0, [docs/ROADMAP.md](docs/ROADMAP.md));
-- macOS: there is no Mac to check it on, so there are no macOS builds;
 - Mosh (after the first version of the Android app);
 - the archive of a previous account: signing in on a device whose vault belongs to another account is refused, and the app says what to do instead;
 - FIDO2 security keys on Linux (see Known limitations);
 - changing the account's email, and publishing the SSH ID again;
 - SSH host certificates: `@cert-authority` lines of `known_hosts` are skipped.
 
-**Unreleased desktop changes** include light, dark and system theme options, layout-only session restore, and a recovery journal for interrupted transfers between the computer and an SFTP server. See the [changelog](CHANGELOG.md#unreleased).
+**macOS** is available as an Apple Silicon preview. See the [Mac checklist](docs/testing/macos-checklist.md) for known limitations and manual checks.
 
 **Linux** is checked in containers, not yet on a real desktop: the build and every test, and the packaged app on a clean Ubuntu 22.04 under a virtual display with Mesa's OpenGL (first run, the device key in the Secret Service, lock and unlock, SSH and SFTP to OpenSSH; the same connections in both themes with a test build on demo data; Mesa's software Vulkan driver shows only a black screen there, so these checks run on OpenGL; `scripts\verify-linux-desktop.ps1`). If something does not work on yours, please [open an issue](https://github.com/proxyboy228/shellpp/issues).
 
-**Android:** the app is in progress, with versions of its own and no release yet ([docs/mobile/](docs/mobile/README.md)).
+The [Android candidate](docs/mobile/README.md) is prepared separately and requires the owner's APK signature before distribution.
 
 **Data formats:** release candidates keep the formats of 1.0, so 1.0.0 opens what 1.0.0-rc.1 wrote. A version older than the data refuses to open it and changes nothing.
 
 ## Installing
 
 Releases are on the [Releases](https://github.com/proxyboy228/shellpp/releases) page. Each one has `SHA256SUMS` and a minisign signature of every file; [docs/release.md](docs/release.md#checking-a-download) shows how to check a download with them.
+
+### macOS on Apple Silicon
+
+Verify `shellpp-<version>-macos-arm64.zip`, extract it and move `Shell++.app` to Applications.
+The preview uses an ad-hoc app signature. It has no Developer ID signature
+or Apple notarization. macOS may block the first launch. Keep your vault
+password handy because the preview cannot remember the device key in Keychain.
 
 ### Windows
 

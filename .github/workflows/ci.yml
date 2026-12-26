@@ -494,7 +494,7 @@ jobs:
           save-if: ${{ github.ref == 'refs/heads/main' }}
 
       - name: Build and verify the app
-        run: bash scripts/package-macos.sh
+        run: bash scripts/package-macos.sh --smoke
 
       - name: Keep the preview
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -505,17 +505,3 @@ jobs:
             target/package/*.sha256
           retention-days: 14
           if-no-files-found: error
-
-      - name: Check first launch with a temporary profile
-        env:
-          SHELLPP_TEST: "1"
-          SHELLPP_DATA_DIR: ${{ runner.temp }}/shellpp-profile
-        run: |
-          ditto -x -k target/package/*.zip "$RUNNER_TEMP/preview"
-          "$RUNNER_TEMP/preview/Shell++.app/Contents/MacOS/shellpp" &
-          pid=$!
-          sleep 10
-          kill -0 "$pid"
-          kill "$pid"
-          test -s "$SHELLPP_DATA_DIR/shellpp.db"
-          test -d "$SHELLPP_DATA_DIR/logs"

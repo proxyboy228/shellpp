@@ -6,7 +6,7 @@ the release workflow takes the section whose heading names the tag's
 version (`docs/release.md`). The Android app has versions of its own
 ([docs/mobile/](docs/mobile/README.md)).
 
-## Unreleased
+## [1.0.0-rc.5]
 
 - Open [Remote Desktop](docs/guide/04-terminal.md#remote-desktop-rdp) in a
   tab, directly or through a saved SSH host. The SSH host resolves the
@@ -14,6 +14,14 @@ version (`docs/release.md`). The Android app has versions of its own
   and certificate approvals apply to one connection.
 - Opt in to copying and pasting text between Shell++ and an RDP desktop.
   The local clipboard stays private until you paste or click **Send text**.
+- Try the Apple Silicon build on macOS. This preview uses an ad-hoc app
+  signature and has no Apple notarization. Verify the archive before opening.
+  Saving the device key in Keychain is disabled in this build.
+- Use native macOS keyboard shortcuts consistently at startup and after
+  changing the shortcut preset.
+
+Android is being prepared separately. This release contains desktop apps and
+the sync server.
 
 ## [1.0.0-rc.4]
 

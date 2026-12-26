@@ -8807,7 +8807,7 @@ dependencies = [
 
 [[package]]
 name = "shellpp-android"
-version = "1.0.0-rc.4"
+version = "1.0.0-rc.5"
 dependencies = [
  "alacritty_terminal",
  "async-channel",
@@ -8835,7 +8835,7 @@ dependencies = [
 
 [[package]]
 name = "shellpp-core"
-version = "1.0.0-rc.4"
+version = "1.0.0-rc.5"
 dependencies = [
  "aes 0.9.3",
  "argon2",
@@ -8886,7 +8886,7 @@ dependencies = [
 
 [[package]]
 name = "shellpp-desktop"
-version = "1.0.0-rc.4"
+version = "1.0.0-rc.5"
 dependencies = [
  "alacritty_terminal",
  "arboard",
@@ -8941,7 +8941,7 @@ dependencies = [
 
 [[package]]
 name = "shellpp-private-file"
-version = "1.0.0-rc.4"
+version = "1.0.0-rc.5"
 dependencies = [
  "libc",
  "tempfile",
@@ -8950,7 +8950,7 @@ dependencies = [
 
 [[package]]
 name = "shellpp-rdp"
-version = "1.0.0-rc.4"
+version = "1.0.0-rc.5"
 dependencies = [
  "async-channel",
  "async-trait",
@@ -8975,7 +8975,7 @@ dependencies = [
 
 [[package]]
 name = "shellpp-sessions"
-version = "1.0.0-rc.4"
+version = "1.0.0-rc.5"
 dependencies = [
  "dirs 7.0.0",
  "encoding_rs",
@@ -8995,7 +8995,7 @@ dependencies = [
 
 [[package]]
 name = "shellpp-ssh"
-version = "1.0.0-rc.4"
+version = "1.0.0-rc.5"
 dependencies = [
  "bytes",
  "data-encoding",
@@ -9015,7 +9015,7 @@ dependencies = [
 
 [[package]]
 name = "shellpp-sync-api"
-version = "1.0.0-rc.4"
+version = "1.0.0-rc.5"
 dependencies = [
  "data-encoding",
  "serde",
@@ -9026,7 +9026,7 @@ dependencies = [
 
 [[package]]
 name = "shellpp-term-local"
-version = "1.0.0-rc.4"
+version = "1.0.0-rc.5"
 dependencies = [
  "dirs 7.0.0",
  "portable-pty",
@@ -9039,7 +9039,7 @@ dependencies = [
 
 [[package]]
 name = "shellpp-terminal"
-version = "1.0.0-rc.4"
+version = "1.0.0-rc.5"
 dependencies = [
  "alacritty_terminal",
  "async-channel",
@@ -9054,7 +9054,7 @@ dependencies = [
 
 [[package]]
 name = "shellpp-test-sshd"
-version = "1.0.0-rc.4"
+version = "1.0.0-rc.5"
 dependencies = [
  "rand 0.10.3",
  "russh",

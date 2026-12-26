@@ -13,6 +13,7 @@ pre-release) builds, in a **draft** release:
 |---|---|
 | `shellpp-<version>-windows-x64.zip` | the portable app for Windows (`scripts/package-windows.ps1`, default features; FIDO2 keys sign through Windows' WebAuthn): `shellpp.exe`, `LICENSE`, `THIRD_PARTY_NOTICES.md`, `README-portable.txt` |
 | `shellpp.pdb` | the symbols of that `shellpp.exe`, for crash reports |
+| `shellpp-<version>-macos-arm64.zip` | the Apple Silicon preview, `Shell++.app`, signed ad hoc and checked on a macOS runner. No Developer ID signature or Apple notarization. Available from 1.0.0-rc.5. |
 | `shellpp-<version>-linux-x64.tar.gz` | the app for Linux, x86-64, glibc 2.35 or later (`scripts/package-linux.sh` in the Ubuntu 22.04 image of `tests/linux/package.Dockerfile`, default features: without `fido2-hid`, D173, D225): one folder `shellpp-<version>-linux-x64/` with `shellpp`, `shellpp.desktop`, `shellpp.png`, `LICENSE`, `THIRD_PARTY_NOTICES.md`, `README-linux.txt` |
 | `shellpp-server-<version>-docker-image.tar.gz` | the sync server image (`server/Dockerfile`), tagged `shellpp-server:<version>` and `shellpp-server:latest`, with the server's license and notices in `/usr/share/doc/shellpp-server/`; `docker load -i` it |
 | `shellpp-server-<version>-linux-x64.tar.gz` | the same server as a static Linux binary (taken from the image; `scripts/package-server.sh`), with `LICENSE`, `README.md`, `README.ru.md`, `THIRD_PARTY_NOTICES.md`, `install.py` and `deploy/`. The Compose installer in the archive requires the matching Docker image and `--image shellpp-server:<version>`. |
@@ -37,7 +38,7 @@ system, so it runs on Ubuntu 22.04 and later and Debian 12 and later
 
 ### A dry run
 
-`scripts\release-dry-run.ps1` builds the same files locally from a clean
+`scripts\release-dry-run.ps1` builds the Windows, Linux and server files locally from a clean
 checkout of a commit (default `HEAD`), **without signing or publishing**:
 the Windows zip and its symbols, the Linux package in the workflow's image,
 the server image and its archive, `latest.json`, `SHA256SUMS` and the
@@ -48,6 +49,11 @@ each archive holds exactly the files the script lists for it (lists written
 after the table, kept in step with it by hand). It needs Docker and the network; the
 files land in `target\release-dry-run\dist`. Unlike the workflow it keeps
 its build folders between runs (`-Fresh` empties them).
+
+On Apple Silicon, run `bash scripts/package-macos.sh --smoke` to build,
+unpack, verify and launch the app with a disposable profile. The release
+job includes the resulting ZIP in the signed manifest and checksums.
+Android has a [separate signing process](mobile/release.md).
 
 ```
 powershell -ExecutionPolicy Bypass -File scripts\release-dry-run.ps1

@@ -49,8 +49,8 @@ android {
         minSdk = 26
         targetSdk = 37
         // The Android app's own line of versions (D223 item 17).
-        versionCode = 3
-        versionName = "1.0.0-rc1"
+        versionCode = 4
+        versionName = "1.0.0-rc.5"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         buildConfigField("String", "COMMIT", "\"$buildCommit\"")
         // The phone's and the emulator's ABIs, the two the Rust library is

@@ -19,7 +19,7 @@ python3 --version
 **Для установки из готового релиза** скачайте и проверьте оба архива сервера одной версии. Из каталога с архивами выполните следующие команды, указав свою версию. Имя каталога для распаковки должно быть свободно.
 
 ```bash
-version=1.0.0-rc.4
+version=1.0.0-rc.5
 mkdir "shellpp-files-$version" &&
   tar -xzf "shellpp-server-$version-linux-x64.tar.gz" -C "shellpp-files-$version" &&
   docker load -i "shellpp-server-$version-docker-image.tar.gz" &&

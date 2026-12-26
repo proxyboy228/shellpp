@@ -60,7 +60,7 @@ $existing = & $adb -s $Serial shell pm list packages $app
 if ($LASTEXITCODE -ne 0 -or $existing) { throw 'Expected an empty migration sandbox' }
 $old = Get-MigrationApk $OldRepo '' '2'
 $oldTests = Get-MigrationApk $OldRepo '.test' ''
-$new = Get-MigrationApk $root '' '3'
+$new = Get-MigrationApk $root '' '4'
 $newTests = Get-MigrationApk $root '.test' ''
 try {
     New-Item -ItemType Directory -Path $work -Force | Out-Null

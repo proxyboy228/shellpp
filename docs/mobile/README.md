@@ -12,7 +12,8 @@ Owner signing and device acceptance are separate release steps.
 - [Build and signing instructions](release.md)
 - [Isolated upgrade and mobile interaction tests](migration.md)
 
-The Android version is `1.0.0-rc1` (version code 3), independent of the desktop release.
+The Android candidate is `1.0.0-rc.5` (version code 4). It is built and signed
+separately. Remote Desktop is currently a desktop feature.
 The app's id is `io.github.proxyboy228.shellpp` (D218); the prototype's
 was `dev.shellpp.android` (the code's package keeps that name).
 

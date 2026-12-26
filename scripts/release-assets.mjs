@@ -6,7 +6,10 @@ import { fileURLToPath } from 'node:url'
 export function required(tag) {
   if (!/^v\d+\.\d+\.\d+(?:-rc\.\d+)?$/.test(tag)) throw Error('Invalid release tag')
   const v = tag.slice(1)
+  // Keep the public verification workflow usable for historical tags.
+  const legacy = /^0\./.test(v) || /^1\.0\.0-rc\.[1-4]$/.test(v)
   return [`shellpp-${v}-windows-x64.zip`, `shellpp-${v}-linux-x64.tar.gz`,
+    ...(legacy ? [] : [`shellpp-${v}-macos-arm64.zip`]),
     `shellpp-server-${v}-docker-image.tar.gz`, `shellpp-server-${v}-linux-x64.tar.gz`,
     'shellpp.pdb', 'latest.json', 'SHA256SUMS'].flatMap(name => [name, name + '.minisig'])
 }

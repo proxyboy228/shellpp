@@ -1,7 +1,7 @@
 # Android upgrade fixture
 
 The fixture exercises the upgrade from Android `0.2.0-m1` (version code 2)
-to `1.0.0-rc1` (3). Both debug builds and their instrumentation runners use
+to `1.0.0-rc.5` (4). Both debug builds and their instrumentation runners use
 the same build machine's debug signature. The application id is
 `io.github.proxyboy228.shellpp.run21migration`. The current build enables
 the suffix only for debug with `-PshellppMigrationTest=true`. No release

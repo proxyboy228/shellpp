@@ -35,7 +35,7 @@ these commands there with the Docker image archive in the parent directory.
 Replace the example version, URL and public recipient.
 
 ```bash
-version=1.0.0-rc.4
+version=1.0.0-rc.5
 docker load -i "../shellpp-server-${version}-docker-image.tar.gz"
 python3 install.py https://sync.example.com --recipient age1... --image "shellpp-server:$version" --caddy public
 ```
