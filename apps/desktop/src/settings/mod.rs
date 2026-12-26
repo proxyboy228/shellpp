@@ -16,6 +16,7 @@ mod data;
 mod diagnostics;
 pub mod generation;
 pub mod highlight_rules;
+mod rdp;
 mod shortcuts;
 pub mod strings;
 pub mod terminal;
@@ -264,6 +265,7 @@ pub struct SettingsView {
     state: Entity<AppState>,
     section: Section,
     auto_lock_open: bool,
+    forgetting_rdp: Option<crate::rdp::trust::Pin>,
     /// A keychain call of "Remember on this device" is running.
     remember_busy: bool,
     /// Turned on in this window: the explanation becomes a warning (13.4).
@@ -373,6 +375,7 @@ impl SettingsView {
             diagnosis: None,
             diagnostic_job: None,
             auto_lock_open: false,
+            forgetting_rdp: None,
             remember_busy: false,
             remember_turned_on: false,
             error: None,
@@ -412,6 +415,7 @@ impl SettingsView {
             self.section_scroll.set_offset(Default::default());
         }
         self.section = section;
+        self.forgetting_rdp = None;
         if section == Section::Diagnostics {
             self.collect_diagnostics(cx);
         }
@@ -761,6 +765,8 @@ impl SettingsView {
             .when_some(recovery, |this, recovery| {
                 this.child(widgets::divider(cx)).child(recovery)
             })
+            .child(widgets::divider(cx))
+            .child(self.rdp_trust(cx))
             .children(self.error.clone().map(|error| {
                 div()
                     .id("settings-error")

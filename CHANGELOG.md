@@ -8,12 +8,19 @@ version (`docs/release.md`). The Android app has versions of its own
 
 ## [1.0.0-rc.5]
 
-- Open [Remote Desktop](docs/guide/04-terminal.md#remote-desktop-rdp) in a
+- Open [Remote Desktop](https://github.com/proxyboy228/shellpp/blob/v1.0.0-rc.5/docs/guide/04-terminal.md#remote-desktop-rdp) in a
   tab, directly or through a saved SSH host. The SSH host resolves the
-  destination. RDP uses TLS and requires NLA by default. RDP passwords
-  and certificate approvals apply to one connection.
-- Verify a standalone Windows RDP certificate without a Subject Alternative
-  Name using its full SHA-256 from a trusted console. A mismatch stops sign-in.
+  destination. RDP uses TLS and requires NLA by default.
+- Save, search, edit and delete RDP profiles. **Hosts** → **Connect** →
+  **via RDP…** fills in the form if one profile matches the address and
+  asks you to choose if several match. Enter the RDP password each time.
+- Verify the full SHA-256 fingerprint of an unfamiliar RDP certificate,
+  including a standalone Windows server's certificate without a SAN.
+  Choose **Connect once** or **Trust and remember** for this address, port
+  and route. If a remembered certificate changes, sign-in stops. Review
+  saved fingerprints in **Settings** → **Security**.
+- RDP profiles and remembered fingerprints are encrypted on this device
+  and excluded from sync and export.
 - RDP tabs can now present up to 60 frame updates per second when the server
   and network can supply them.
 - Opt in to copying and pasting text between Shell++ and an RDP desktop.

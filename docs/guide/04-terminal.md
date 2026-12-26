@@ -57,8 +57,36 @@ for the other restore modes.
 
 In desktop builds with RDP, choose **RDP** on Hosts or **New RDP Connection**
 in the app menu. To reuse a saved address, right-click one host and choose
-**Connect** > **via RDP…**. Hold Alt to open a separate window. Only the
-address is copied.
+**Connect** > **via RDP…**. Hold Alt to open a separate window.
+
+- If one RDP profile matches the address, Shell++ fills in the form.
+  If none match, it copies just the address.
+- If several match, **Choose a desktop** lists only profiles for this
+  address. Click a profile or narrow the search to one result and press
+  Enter. This fills in the form without connecting. **New desktop** or
+  Esc opens a blank form.
+
+#### Saved desktops
+
+Fill in the host, port, username, optional domain and connection route.
+Choose **Save profile**, give the desktop a name and click **Save**.
+You can save a profile before entering a password.
+
+- Open **Saved desktops** and search by profile name, address, username,
+  domain or SSH gateway address. Click a result to load it. In this list,
+  Enter loads the first match. Check the details before connecting.
+- To update a profile, load it, change the fields, choose **Edit profile**
+  and click **Save**. Choose **New desktop** in the list to start fresh.
+- To remove a profile, click **Delete** and then **Confirm** in the list.
+  Saved certificate trust is managed separately.
+
+Shell++ encrypts profiles and remembered certificate fingerprints on this
+device and excludes them from sync and export. Loading a profile clears
+the password and resets clipboard sharing and **Allow TLS without NLA**.
+If a saved SSH gateway is missing or its address or port changed, select
+it again. Shell++ stops the connection until you choose a valid route.
+
+#### Connect
 
 1. Enter a DNS name or IP address that matches the server certificate. Set
    the port separately (default 3389). Enter the username and password.
@@ -77,42 +105,54 @@ address is copied.
 4. If you want to copy and paste text, enable **Share clipboard text**.
    Click **Connect**. For a tunnel, complete any SSH host-key and sign-in
    prompts first. The RDP account and server certificate are separate.
-5. If the RDP certificate issuer is unknown, check the entire SHA-256 fingerprint
-   with the administrator over a trusted channel before choosing **Connect
-   once**. Cancel if you cannot verify it. A name mismatch, an expired
-   certificate or a system rejection can block the connection. For a server
-   with a private certificate, include the DNS name or IP in the certificate's
-   Subject Alternative Name.
+5. Shell++ checks the RDP certificate before sending RDP credentials.
+   A certificate trusted by the system needs no confirmation unless it
+   conflicts with a saved fingerprint. Shell++ clears the password field
+   on each attempt and never saves the RDP password.
 
-If you connect by IP and the certificate only covers a DNS name, enter
-that name in **Host or IP address**. Confirm the name with the administrator.
-For an SSH tunnel, the gateway must be able to resolve it. If the certificate
-lists a different name or IP, ask the administrator to reissue it and configure
-it on the RDP listener. Changing the account domain or disabling NLA will
-not fix a certificate error. Shell++ clears the password on each attempt
-and only sends RDP credentials after verifying the server.
+#### Verify the RDP certificate
 
-**Windows RDP certificate without a SAN**. For a standalone server with a
-self-issued server certificate, you can authenticate the exact certificate
-for one connection. From a trusted console (for example, the provider’s
-console), run this read-only PowerShell command on the Windows server.
+Shell++ may ask you to verify an unknown issuer's certificate or a standalone
+Windows server's self-issued certificate without a Subject Alternative Name
+(SAN). As with an SSH host key, compare the **entire SHA-256 fingerprint**
+with the one shown in a trusted server console or provided by the
+administrator over an independent, trusted channel.
+
+- **Cancel** if the fingerprints differ or you cannot verify the certificate.
+- **Connect once** accepts a verified certificate for this connection only.
+- **Trust and remember** saves the verified fingerprint for this RDP address,
+  port and route. Direct access and each SSH gateway have separate entries.
+  On the same route, a matching certificate needs no further confirmation.
+
+**On Windows**, open a trusted console for the server, such as your hosting
+provider's console. Run this read-only PowerShell command on the server.
 
 ```powershell
 Get-ChildItem 'Cert:\LocalMachine\Remote Desktop' | ForEach-Object {
     $_.Subject
-    [BitConverter]::ToString([Security.Cryptography.SHA256]::Create().ComputeHash($_.RawData)).Replace('-', '')
+    [BitConverter]::ToString([Security.Cryptography.SHA256]::Create().ComputeHash($_.RawData)).Replace('-', ':')
 }
 ```
 
-Confirm which certificate the RDP listener uses. If there are multiple
-certificates or you cannot verify the source, stop and check with the
-administrator. Never take the hash from an unverified connection. Enable
-**Verify certificate by SHA-256** and paste the 64 hex digits. The usual
-Windows SHA-1 thumbprint will not work. The fingerprint is cleared on every
-attempt and whenever the address, port or SSH route changes. A different
-certificate, a conflicting SAN, invalid dates or the wrong certificate
-purpose will block sign-in even if a fingerprint was provided. System trust
-policies may still reject a certificate.
+Check which certificate the RDP listener uses. If several appear or you
+are unsure, ask the administrator. Compare every pair of hex digits,
+ignoring line breaks. The usual Windows SHA-1 thumbprint is a different
+value. Never use an unverified RDP session to obtain the reference hash.
+
+**If a remembered certificate changes**, Shell++ blocks sign-in. Confirm
+the replacement and its full SHA-256 fingerprint with the administrator.
+Then open **Settings** → **Security** → **Trusted RDP servers**, find the
+matching address, port and route, and click **Forget** → **Confirm removal**.
+Reconnect and check the new fingerprint if prompted.
+
+**If the address does not match the SAN**, use the DNS name listed in the
+certificate and confirm that the SSH gateway can resolve it. Otherwise ask
+the administrator to reissue the certificate with the correct name or IP.
+An invalid date, the wrong certificate purpose or a system rejection can
+also block sign-in. Changing the account domain or disabling NLA will not
+fix a certificate error.
+
+#### Use the desktop
 
 Click the desktop to send input to it. Press **Ctrl+Alt+Home** to return
 keyboard control to Shell++. The toolbar can send **Ctrl+Alt+Del** or

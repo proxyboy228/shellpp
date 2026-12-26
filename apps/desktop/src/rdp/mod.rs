@@ -6,6 +6,7 @@ mod route;
 mod screen;
 #[cfg(test)]
 mod tests;
+pub(crate) mod trust;
 mod tunnel;
 
 use gpui::prelude::*;
@@ -37,6 +38,7 @@ pub(crate) struct RdpTab {
 }
 
 struct Attempt {
+    target: trust::Target,
     endpoint: SharedString,
     gateway: Option<SharedString>,
     tunnel: Option<tunnel::Tunnel>,
@@ -98,7 +100,10 @@ impl Attempt {
 
 enum Stage {
     Connecting,
-    Certificate(String),
+    Certificate {
+        sha256: [u8; 32],
+        no_san: bool,
+    },
     Authenticating,
     Online {
         screen: Entity<Screen>,
@@ -173,7 +178,7 @@ impl RdpTab {
             return;
         }
         self.failure = None;
-        let Some(config) = self.form.take_config(window, cx) else {
+        let Some(mut config) = self.form.take_config(window, cx) else {
             cx.notify();
             return;
         };
@@ -185,11 +190,12 @@ impl RdpTab {
         };
         let route = self.form.route.resolve(cx);
         let start = route.and_then(|route| {
+            // Validate before a gateway opens or a saved pin is selected.
+            config.validate()?;
+            let target =
+                trust::Target::new(&config.host, config.port, route.as_ref().map(|r| &r.0));
+            config.certificate_sha256 = target.lookup(self.form.route.state.read(cx))?;
             if let Some((gateway, title)) = route {
-                // SSH starts immediately. Reject invalid RDP settings before
-                // opening the gateway or asking for its credentials.
-                let mut config = config;
-                config.validate()?;
                 let (tunnel, transport) = tunnel::start(
                     self.form.route.state.clone(),
                     gateway,
@@ -199,12 +205,12 @@ impl RdpTab {
                     cx,
                 )?;
                 let connection = Connection::start_over(config, transport)?;
-                Ok((connection, Some(title), Some(tunnel)))
+                Ok((connection, Some(title), Some(tunnel), target))
             } else {
-                Ok((Connection::start(config)?, None, None))
+                Ok((Connection::start(config)?, None, None, target))
             }
         });
-        let (connection, gateway, tunnel) = match start {
+        let (connection, gateway, tunnel, target) = match start {
             Ok(started) => started,
             Err(error) => {
                 self.finish(Some(error), window, cx);
@@ -231,6 +237,7 @@ impl RdpTab {
         });
         cx.emit(TitleChanged(format!("RDP · {endpoint}")));
         self.attempt = Some(Attempt {
+            target,
             endpoint: endpoint.into(),
             gateway,
             tunnel,
@@ -248,8 +255,17 @@ impl RdpTab {
             return;
         };
         match event {
-            Event::CheckingCertificate { sha256 } => {
-                attempt.stage = Stage::Certificate(sha256);
+            Event::RecheckTrust { expected } => {
+                if let Err(error) = attempt.connection.accept_certificate_if(|| {
+                    attempt
+                        .target
+                        .recheck(self.form.route.state.read(cx), expected)
+                }) {
+                    return self.finish(Some(error), window, cx);
+                }
+            }
+            Event::CheckingCertificate { sha256, no_san } => {
+                attempt.stage = Stage::Certificate { sha256, no_san };
             }
             Event::Authenticating => attempt.stage = Stage::Authenticating,
             Event::Connected => {
@@ -339,13 +355,23 @@ impl RdpTab {
         cx.notify();
     }
 
-    fn accept_once(&mut self, generation: u64, window: &mut Window, cx: &mut Context<Self>) {
+    fn accept_certificate(
+        &mut self,
+        generation: u64,
+        remember: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         if let Some(attempt) = &mut self.attempt
             && self.generation == generation
-            && matches!(attempt.stage, Stage::Certificate(_))
+            && let Stage::Certificate { sha256, .. } = attempt.stage
         {
-            if !attempt.connection.accept_certificate() {
-                self.finish(Some(Failure::Closed), window, cx);
+            if let Err(error) = attempt.connection.accept_certificate_if(|| {
+                attempt
+                    .target
+                    .confirm(self.form.route.state.read(cx), sha256, remember)
+            }) {
+                self.finish(Some(error), window, cx);
                 return;
             }
             attempt.stage = Stage::Authenticating;
@@ -357,7 +383,9 @@ impl RdpTab {
     fn pending(&self, attempt: &Attempt, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let generation = self.generation;
         let title = match attempt.stage {
-            Stage::Certificate(_) => tr("Verify the RDP certificate", "Проверка сертификата RDP"),
+            Stage::Certificate { .. } => {
+                tr("Verify the RDP certificate", "Проверка сертификата RDP")
+            }
             Stage::Authenticating => tr("Signing in…", "Вход в систему…"),
             _ => tr("Connecting…", "Подключение…"),
         };
@@ -397,16 +425,29 @@ impl RdpTab {
             }))
             .into_any_element(),
         ];
-        if let Stage::Certificate(fingerprint) = &attempt.stage {
+        if let Stage::Certificate { sha256, no_san } = &attempt.stage {
+            let fingerprint = shellpp_core::sync::fingerprint_text(sha256);
+            let reason = if *no_san {
+                tr(
+                    "This server issued its own certificate without a DNS name or IP address in the SAN.",
+                    "Сервер выдал себе сертификат без DNS-имени или IP-адреса в SAN.",
+                )
+            } else {
+                tr(
+                    "The certificate issuer is unknown.",
+                    "Издатель сертификата неизвестен.",
+                )
+            };
             content = content
+                .child(dialog::body(reason, cx))
                 .child(dialog::body(tr(
-                    "The certificate issuer is unknown. Check the SHA-256 fingerprint with the administrator over a trusted channel. Cancel if it differs or you cannot verify it.",
-                    "Издатель сертификата неизвестен. Сверьте отпечаток SHA-256 с администратором по доверенному каналу. Если отпечаток отличается или проверить его нельзя, отмените подключение.",
+                    "Compare the full SHA-256 with a trusted server console. Cancel if it differs or you cannot verify it.",
+                    "Сверьте весь SHA-256 через доверенную консоль сервера. Если он отличается или проверить его нельзя, отмените подключение.",
                 ), cx))
                 .child(dialog::key_row(
                     "rdp-fingerprint",
                     tr("SHA-256 fingerprint", "Отпечаток SHA-256"),
-                    fingerprint_lines(fingerprint),
+                    fingerprint_lines(&fingerprint),
                     true,
                     cx,
                 ));
@@ -419,10 +460,27 @@ impl RdpTab {
                     cx,
                 )
                 .on_click(cx.listener(move |tab, _: &ClickEvent, window, cx| {
-                    tab.accept_once(generation, window, cx);
+                    tab.accept_certificate(generation, false, window, cx);
                 }))
                 .into_any_element(),
             );
+            buttons.push(
+                dialog::button(
+                    "rdp-remember",
+                    tr("Trust and remember", "Доверять и запомнить"),
+                    dialog::Kind::Neutral,
+                    true,
+                    cx,
+                )
+                .on_click(cx.listener(move |tab, _: &ClickEvent, window, cx| {
+                    tab.accept_certificate(generation, true, window, cx);
+                }))
+                .into_any_element(),
+            );
+            content = content.child(widgets::caption(tr(
+                "Remember on this device for this address, port and route. A different certificate will block sign-in.",
+                "Запомнить на этом устройстве для этого адреса, порта и маршрута. При смене сертификата вход будет остановлен.",
+            ),cx));
         }
         // No default Enter action for a certificate. Only the explicit button
         // may allow this attempt to continue.

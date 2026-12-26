@@ -3704,7 +3704,7 @@ impl Core {
                 || open_payload(&mut session.ring, &row).is_some_and(|payload| {
                     if payload.type_name == "last_session" {
                         // Pure restore metadata is transient. A device record can
-                        // now also hold saved searches and local bookmarks.
+                        // also hold saved searches, bookmarks and RDP data.
                         payload
                             .data
                             .as_ref()
@@ -3713,6 +3713,8 @@ impl Core {
                             .is_some_and(|prefs| {
                                 prefs.contains_key("host_searches")
                                     || prefs.contains_key("sftp_bookmarks")
+                                    || prefs.contains_key("rdp_profiles_v1")
+                                    || prefs.contains_key("rdp_certificates_v1")
                             })
                     } else {
                         !sel.type_name(&payload.type_name)

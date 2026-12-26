@@ -174,9 +174,13 @@ async fn connect(
         Ok((client, upgrade, transport))
     }).await.map_err(|_| Failure::Timeout)??;
 
-    if let Some(fingerprint) = transport.prompt {
-        worker.approve(fingerprint).await?;
-    }
+    let check = match transport.prompt {
+        Some((sha256, no_san)) => Event::CheckingCertificate { sha256, no_san },
+        None => Event::RecheckTrust {
+            expected: config.certificate_sha256,
+        },
+    };
+    worker.approve(check).await?;
     worker.notify(Event::Authenticating)?;
     client.config.credentials = Credentials::UsernamePassword {
         username: config.username,

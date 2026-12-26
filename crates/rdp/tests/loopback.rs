@@ -149,6 +149,7 @@ enum Scenario {
     MissingSan,
     Pin,
     PinSsh,
+    PinMatchingName,
     PinMismatch,
     PinWrongName,
     PinExpired,
@@ -222,7 +223,9 @@ async fn exercise(scenario: Scenario) {
                 1
             },
         );
-    let der = if standalone || scenario == Scenario::PinWrongName {
+    let self_issued =
+        standalone || matches!(scenario, Scenario::PinWrongName | Scenario::PinMatchingName);
+    let der = if self_issued {
         leaf.self_signed(&key)
     } else {
         leaf.signed_by(&key, &issuer)
@@ -234,11 +237,7 @@ async fn exercise(scenario: Scenario) {
     if scenario == Scenario::PinMismatch {
         pin[31] ^= 1;
     }
-    let digest = Sha256::digest(der.as_ref())
-        .iter()
-        .map(|b| format!("{b:02X}"))
-        .collect::<Vec<_>>()
-        .join(":");
+    let digest: [u8; 32] = Sha256::digest(der.as_ref()).into();
     let public = key.public_key_raw().to_vec();
     let private = PrivatePkcs8KeyDer::from(key.serialize_der());
     #[allow(deprecated, reason = "use the same ring provider as the client")]
@@ -278,7 +277,7 @@ async fn exercise(scenario: Scenario) {
         settings.width = 1280;
         settings.height = 720;
     }
-    if (standalone && scenario != Scenario::MissingSan) || scenario == Scenario::PinWrongName {
+    if self_issued && scenario != Scenario::MissingSan {
         settings.certificate_sha256 = Some(pin);
     }
     settings.allow_tls_only = scenario == Scenario::TlsOnly;
@@ -334,9 +333,7 @@ async fn exercise(scenario: Scenario) {
             return;
         }
         let rejection = match scenario {
-            Scenario::WrongName | Scenario::PinWrongName | Scenario::MissingSan => {
-                Some(Failure::CertificateName)
-            }
+            Scenario::WrongName | Scenario::PinWrongName => Some(Failure::CertificateName),
             Scenario::WrongUsage | Scenario::PinWrongUsage => Some(Failure::CertificatePurpose),
             Scenario::Expired | Scenario::PinExpired => Some(Failure::CertificateTime),
             Scenario::PinMismatch => Some(Failure::CertificatePinMismatch),
@@ -352,14 +349,28 @@ async fn exercise(scenario: Scenario) {
             );
             return;
         }
-        if matches!(scenario, Scenario::Pin | Scenario::PinSsh) {
-            assert!(matches!(first, Event::Authenticating), "{first:?}");
+        if matches!(
+            scenario,
+            Scenario::Pin | Scenario::PinSsh | Scenario::PinMatchingName
+        ) {
+            assert!(
+                matches!(first, Event::RecheckTrust { expected: Some(pin) } if pin == digest),
+                "{first:?}"
+            );
+            assert!(
+                timeout(Duration::from_millis(100), events.recv())
+                    .await
+                    .is_err()
+            );
+            assert!(connection.accept_certificate());
             assert!(!connection.accept_certificate());
+            assert!(matches!(events.recv().await, Ok(Event::Authenticating)));
         } else {
-            let Event::CheckingCertificate { sha256 } = first else {
+            let Event::CheckingCertificate { sha256, no_san } = first else {
                 panic!("expected prompt, got {first:?}")
             };
             assert_eq!(sha256, digest);
+            assert_eq!(no_san, scenario == Scenario::MissingSan);
             assert!(
                 timeout(Duration::from_millis(100), events.recv())
                     .await
@@ -534,10 +545,11 @@ async fn frame_delivery_benchmark() {
 }
 
 #[tokio::test]
-async fn standalone_listener_requires_the_exact_out_of_band_sha256() {
+async fn standalone_listener_requires_confirmation_or_an_exact_pin() {
     exercise(Scenario::MissingSan).await;
     exercise(Scenario::PinMismatch).await;
     exercise(Scenario::Pin).await;
+    exercise(Scenario::PinMatchingName).await;
 }
 
 #[tokio::test]

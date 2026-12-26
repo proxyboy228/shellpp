@@ -163,6 +163,29 @@ async fn failed_tunnel_does_not_fall_back_to_tcp() {
 }
 
 #[tokio::test]
+async fn expired_prompt_cannot_write_trust_and_store_errors_block_login() {
+    let connection = Connection::start_over(
+        config(),
+        std::future::pending::<Result<tokio::io::DuplexStream, Failure>>(),
+    )
+    .unwrap();
+    let (tx, rx) = oneshot::channel();
+    drop(rx);
+    *connection.shared.prompt.lock().unwrap() = Some(tx);
+    assert_eq!(
+        connection.accept_certificate_if(|| panic!("must not save after timeout")),
+        Err(Failure::Closed)
+    );
+    let (tx, rx) = oneshot::channel();
+    *connection.shared.prompt.lock().unwrap() = Some(tx);
+    assert_eq!(
+        connection.accept_certificate_if(|| Err(Failure::CertificateStore)),
+        Err(Failure::CertificateStore)
+    );
+    assert!(rx.await.unwrap().await.is_err());
+}
+
+#[tokio::test]
 async fn closing_while_ssh_is_waiting_for_a_prompt_drops_the_transport_future() {
     let (started, wait) = oneshot::channel();
     let (mut probe, future) = oneshot::channel::<tokio::io::DuplexStream>();

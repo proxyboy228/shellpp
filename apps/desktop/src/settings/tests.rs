@@ -143,6 +143,47 @@ fn auto_lock_is_never_by_default_and_changes_at_once(cx: &mut TestAppContext) {
     ui.finish(cx);
 }
 
+#[gpui::test]
+fn rdp_trust_forget_needs_confirmation_and_preserves_profiles(cx: &mut TestAppContext) {
+    let ui = Ui::open(cx, TestProfile::new().into_unlocked());
+    let core = ui.core(cx);
+    let saved = serde_json::json!([{
+        "target": { "host": "desktop.test", "port": 3389, "gateway": null },
+        "sha256": vec![12u8; 32],
+    }]);
+    core.save_device_preference("rdp_certificates_v1", saved.clone())
+        .unwrap();
+    core.save_device_preference("rdp_profiles_v1", serde_json::json!([]))
+        .unwrap();
+    ui.press("secondary-,", cx);
+    let scroll_to_end = |cx: &mut TestAppContext| {
+        cx.update_window(ui.handle, |_, window, cx| {
+            window.scroll(
+                "settings-section",
+                gpui::ScrollDelta::Pixels(gpui::point(px(0.), px(-4000.))),
+                cx,
+            );
+            window.render_frame(cx);
+        })
+        .unwrap();
+    };
+    scroll_to_end(cx);
+    assert!(ui.visible("settings-rdp-trust", cx));
+    ui.click("rdp-forget-0", cx);
+    scroll_to_end(cx);
+    ui.click("rdp-forget-cancel", cx);
+    assert_eq!(
+        core.device_preference("rdp_certificates_v1").unwrap(),
+        Some(saved)
+    );
+    ui.click("rdp-forget-0", cx);
+    scroll_to_end(cx);
+    ui.click("rdp-forget-0", cx);
+    assert_eq!(core.device_preference("rdp_certificates_v1").unwrap(), None);
+    assert!(core.device_preference("rdp_profiles_v1").unwrap().is_some());
+    ui.finish(cx);
+}
+
 /// UI 13.4 (D194): "Forward the system agent while locked" is off by
 /// default and its switch stores the choice at once.
 #[gpui::test]

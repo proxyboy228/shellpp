@@ -84,55 +84,6 @@ fn direct_form_takes_a_secret_once_and_preserves_a_passwords_spaces(cx: &mut Tes
 }
 
 #[gpui_kit::test]
-fn pin_is_required_when_enabled_and_consumed_on_each_attempt(cx: &mut TestAppContext) {
-    let (handle, tab) = open("192.0.2.5", cx);
-    cx.update_window(handle, |_, window, cx| {
-        window.input("alex", cx);
-        window.click("rdp-password", cx);
-        window.input("temporary", cx);
-        window.click("rdp-pin", cx);
-        window.render_frame(cx);
-        assert_eq!(window.find("rdp-sha256").focused(), Some(true));
-        window.input("ab", cx);
-        tab.update(cx, |tab, cx| {
-            assert!(tab.form.take_config(window, cx).is_none());
-            assert!(!tab.password_is_empty(cx));
-        });
-        window.input(&"ab".repeat(31), cx);
-        tab.update(cx, |tab, cx| {
-            let config = tab.form.take_config(window, cx).unwrap();
-            assert_eq!(config.certificate_sha256, Some([0xab; 32]));
-            assert!(tab.password_is_empty(cx));
-        });
-        window.render_frame(cx);
-        window.click("rdp-password", cx);
-        window.input("temporary", cx);
-        tab.update(cx, |tab, cx| {
-            assert!(tab.form.take_config(window, cx).is_none());
-        });
-        window.input(&"ac".repeat(32), cx);
-        window.click("rdp-host", cx);
-        window.input("1", cx);
-        window.press("backspace", cx);
-    })
-    .unwrap();
-    cx.update_window(handle, |_, window, cx| {
-        window.render_frame(cx);
-        assert!(window.find("rdp-sha256").visible());
-        tab.update(cx, |tab, cx| {
-            assert_eq!(tab.host_value(cx), "192.0.2.5");
-            assert!(tab.form.take_config(window, cx).is_none());
-            assert!(!tab.password_is_empty(cx));
-        });
-        tab.update(cx, |tab, cx| tab.lock(cx));
-        window.render_frame(cx);
-        assert!(window.try_find("rdp-sha256").is_none());
-        close(&tab, window, cx);
-    })
-    .unwrap();
-}
-
-#[gpui_kit::test]
 fn locking_discards_an_unsubmitted_password_and_its_undo_history(cx: &mut TestAppContext) {
     let (handle, tab) = open("desktop.example", cx);
     cx.update_window(handle, |_, window, cx| {
@@ -204,6 +155,283 @@ fn save_gateway(state: &Entity<AppState>, cx: &mut TestAppContext) -> crate::sta
             .save_host(None, host.as_object().unwrap().clone(), cx)
             .unwrap()
     })
+}
+
+#[gpui_kit::test]
+fn save_reopen_edit_and_delete_a_desktop_with_its_ssh_route(cx: &mut TestAppContext) {
+    let (handle, tab) = open_at_height("desktop.internal", 820., cx);
+    let state = cx.update(|cx| tab.read(cx).form.route.state.clone());
+    let gateway = save_gateway(&state, cx);
+    cx.update_window(handle, |_, window, cx| {
+        window.input("alex", cx);
+        window.click("rdp-domain", cx);
+        window.input("OFFICE", cx);
+        window.click("rdp-password", cx);
+        window.input("discard-on-route-change", cx);
+        window.click("rdp-route", cx);
+        window.click(
+            SharedString::from(format!("rdp-gateway-{}", gateway.record_id)),
+            cx,
+        );
+        assert!(tab.read(cx).password_is_empty(cx));
+        window.click("rdp-password", cx);
+        window.press("secondary-z", cx);
+        assert!(tab.read(cx).password_is_empty(cx));
+        window.input("temporary", cx);
+        window.click("rdp-clipboard", cx);
+        window.click("rdp-allow-tls-only", cx);
+        window.click("rdp-save-profile", cx);
+        window.click("rdp-profile-confirm", cx);
+        let value = state
+            .read(cx)
+            .core()
+            .unwrap()
+            .device_preference("rdp_profiles_v1")
+            .unwrap()
+            .unwrap();
+        assert_eq!(value.as_array().unwrap().len(), 1);
+        assert_eq!(value[0]["details"]["username"], "alex");
+        assert_eq!(value[0]["details"]["domain"], "OFFICE");
+        for forbidden in [
+            "temporary",
+            "password",
+            "clipboard",
+            "certificate",
+            "allow_tls_only",
+        ] {
+            assert!(!value.to_string().contains(forbidden));
+        }
+        window.click("rdp-profiles", cx);
+        window.click("rdp-profile-new", cx);
+        assert_eq!(tab.read(cx).host_value(cx), "");
+        window.click("rdp-profiles", cx);
+        window.input("OFFICE", cx);
+    })
+    .unwrap();
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        window.click("rdp-profile-0", cx);
+        window.render_frame(cx);
+        assert_eq!(tab.read(cx).host_value(cx), "desktop.internal");
+        assert!(tab.read(cx).password_is_empty(cx));
+        assert_eq!(window.find("rdp-password").focused(), Some(true));
+        window.input("temporary", cx);
+        tab.update(cx, |tab, cx| {
+            assert_eq!(
+                tab.form.route.resolve(cx).unwrap().unwrap().0.id.record_id,
+                gateway.record_id
+            );
+            let config = tab.form.take_config(window, cx).unwrap();
+            assert!(!config.clipboard && !config.allow_tls_only);
+            assert_eq!(config.username, "alex");
+            assert_eq!(config.domain.as_deref(), Some("OFFICE"));
+        });
+        window.click("rdp-save-profile", cx);
+        window.input(" edited", cx);
+        window.click("rdp-profile-confirm", cx);
+        let saved = state
+            .read(cx)
+            .core()
+            .unwrap()
+            .device_preference("rdp_profiles_v1")
+            .unwrap()
+            .unwrap();
+        assert_eq!(saved.as_array().unwrap().len(), 1);
+        assert!(saved[0]["name"].as_str().unwrap().contains("edited"));
+    })
+    .unwrap();
+    state.update(cx, |state, cx| {
+        state.delete_records(vec![gateway.record_id], cx).unwrap()
+    });
+    cx.update_window(handle, |_, window, cx| {
+        let reopened =
+            cx.new(|cx| RdpTab::new(state.clone(), Some("desktop.internal".into()), window, cx));
+        assert_eq!(
+            reopened.read(cx).form.route.resolve(cx),
+            Err(Failure::Tunnel)
+        );
+        window.click("rdp-profiles", cx);
+        window.click("rdp-profile-delete-0", cx);
+        assert!(
+            state
+                .read(cx)
+                .core()
+                .unwrap()
+                .device_preference("rdp_profiles_v1")
+                .unwrap()
+                .is_some()
+        );
+        window.click("rdp-profile-delete-0", cx);
+        assert!(
+            state
+                .read(cx)
+                .core()
+                .unwrap()
+                .device_preference("rdp_profiles_v1")
+                .unwrap()
+                .is_none()
+        );
+        close(&tab, window, cx);
+    })
+    .unwrap();
+}
+
+#[gpui_kit::test]
+fn host_menu_requires_an_explicit_choice_among_matching_desktops(cx: &mut TestAppContext) {
+    let (handle, tab) = open_at_height("", 820., cx);
+    let state = cx.update(|cx| tab.read(cx).form.route.state.clone());
+    let gateway = save_gateway(&state, cx);
+    let profile = |host: &str, user: &str, via: serde_json::Value| {
+        json!({
+            "id": uuid::Uuid::new_v4(),
+            "name": user,
+            "details": { "host": host, "port": 3389, "username": user, "domain": "" },
+            "via": via,
+        })
+    };
+    let direct = profile("DESKTOP.INTERNAL", "guest", json!(null));
+    let other = profile("other.internal", "desktop.internal", json!(null));
+    let via = profile(
+        "desktop.internal",
+        "operator",
+        json!([
+            { "record_id": gateway.record_id, "vault_id": gateway.vault_id },
+            gateway.address, 2200
+        ]),
+    );
+    cx.update_window(handle, |_, window, cx| {
+        let open_for_host = |list, window: &mut Window, cx: &mut App| {
+            state
+                .read(cx)
+                .core()
+                .unwrap()
+                .save_device_preference("rdp_profiles_v1", list)
+                .unwrap();
+            tab.update(cx, |tab, cx| {
+                tab.form = Form::new(state.clone(), "desktop.internal".into(), window, cx);
+                window.focus(&tab.focus_handle(cx), cx);
+                cx.notify();
+            });
+            window.render_frame(cx);
+        };
+        open_for_host(json!([other, direct, via]), window, cx);
+        assert!(window.find("rdp-profile-0").visible());
+        assert!(window.find("rdp-profile-1").visible());
+        assert!(window.try_find("rdp-profile-2").is_none());
+        assert!(window.try_find("rdp-connect").is_none());
+        window.press("enter", cx);
+        tab.update(cx, |tab, cx| tab.lock(cx));
+        window.render_frame(cx);
+        assert!(window.try_find("rdp-connect").is_none());
+        window.click("rdp-profile-1", cx);
+        assert_eq!(
+            tab.read(cx)
+                .form
+                .route
+                .resolve(cx)
+                .unwrap()
+                .unwrap()
+                .0
+                .id
+                .record_id,
+            gateway.record_id
+        );
+        assert_eq!(window.find("rdp-username").value(), Some("operator"));
+        assert!(tab.read(cx).password_is_empty(cx));
+        open_for_host(json!([other, via]), window, cx);
+        assert_eq!(window.find("rdp-username").value(), Some("operator"));
+        assert!(tab.read(cx).form.route.resolve(cx).unwrap().is_some());
+        open_for_host(json!({"invalid": true}), window, cx);
+        assert!(window.find("rdp-profile-read-error").visible());
+        assert!(window.try_find("rdp-connect").is_none());
+        window.click("rdp-profile-retry", cx);
+        assert!(window.find("rdp-profile-read-error").visible());
+        state
+            .read(cx)
+            .core()
+            .unwrap()
+            .save_device_preference("rdp_profiles_v1", json!([direct, via]))
+            .unwrap();
+        window.render_frame(cx);
+        assert!(window.find("rdp-profile-1").visible());
+        window.click("rdp-profile-back", cx);
+        assert_eq!(tab.read(cx).host_value(cx), "");
+        close(&tab, window, cx);
+    })
+    .unwrap();
+}
+
+#[gpui_kit::test]
+fn trust_is_bound_to_the_route_and_stale_tabs_cannot_replace_it(cx: &mut TestAppContext) {
+    let (handle, tab) = open("desktop.internal", cx);
+    let state = cx.update(|cx| tab.read(cx).form.route.state.clone());
+    let gateway = save_gateway(&state, cx);
+    cx.update_window(handle, |_, window, cx| {
+        window.click("rdp-route", cx);
+        window.click(
+            SharedString::from(format!("rdp-gateway-{}", gateway.record_id)),
+            cx,
+        );
+        let (gateway, _) = tab.read(cx).form.route.resolve(cx).unwrap().unwrap();
+        let state = state.read(cx);
+        let target = trust::Target::new("Server.LAN", 3389, None);
+        let baseline = state.core().unwrap().local_only_data().unwrap().records;
+        target.confirm(state, [1; 32], false).unwrap();
+        assert!(trust::list(state).unwrap().is_empty());
+        target.confirm(state, [1; 32], true).unwrap();
+        assert_eq!(
+            state.core().unwrap().local_only_data().unwrap().records,
+            baseline + 1
+        );
+        assert_eq!(
+            trust::Target::new("server.lan", 3389, None).lookup(state),
+            Ok(Some([1; 32]))
+        );
+        assert_eq!(
+            trust::Target::new("server.lan", 3390, None).lookup(state),
+            Ok(None)
+        );
+        assert_eq!(
+            trust::Target::new("server.lan", 3389, Some(&gateway)).lookup(state),
+            Ok(None)
+        );
+        for remember in [true, false] {
+            assert_eq!(
+                target.confirm(state, [2; 32], remember),
+                Err(Failure::CertificatePinMismatch)
+            );
+        }
+        assert_eq!(
+            target.recheck(state, None),
+            Err(Failure::CertificatePinMismatch)
+        );
+        target.recheck(state, Some([1; 32])).unwrap();
+        let old = trust::list(state).unwrap().pop().unwrap();
+        old.forget(state).unwrap();
+        assert_eq!(
+            state.core().unwrap().local_only_data().unwrap().records,
+            baseline
+        );
+        assert_eq!(
+            target.recheck(state, Some([1; 32])),
+            Err(Failure::CertificatePinMismatch)
+        );
+        target.confirm(state, [2; 32], true).unwrap();
+        assert_eq!(old.forget(state), Err(Failure::CertificatePinMismatch));
+        assert_eq!(target.lookup(state), Ok(Some([2; 32])));
+        state
+            .core()
+            .unwrap()
+            .save_device_preference("rdp_certificates_v1", json!([{}]))
+            .unwrap();
+        assert_eq!(target.lookup(state), Err(Failure::CertificateStore));
+        assert_eq!(
+            target.confirm(state, [1; 32], true),
+            Err(Failure::CertificateStore)
+        );
+        close(&tab, window, cx);
+    })
+    .unwrap();
 }
 
 #[gpui_kit::test]

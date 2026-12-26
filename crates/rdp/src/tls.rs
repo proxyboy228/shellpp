@@ -1,9 +1,8 @@
-//! A pre-supplied SHA-256 authenticates the exact leaf for one connection.
-//! Only a name-matching leaf with an unknown issuer can trigger a prompt.
+//! For a listener rejected by system trust, a standalone certificate
+//! without a SAN requires explicit fingerprint confirmation or a saved pin.
 //! TLS still verifies possession of the private key before any RDP login.
 
-use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, OnceLock};
 
 use rustls::client::danger::{HandshakeSignatureValid, ServerCertVerified, ServerCertVerifier};
 use rustls::pki_types::{CertificateDer, ServerName, UnixTime};
@@ -21,17 +20,17 @@ use crate::{Failure, Socket};
 struct Verifier {
     system: rustls_platform_verifier::Verifier,
     expected: Option<[u8; 32]>,
-    needs_prompt: AtomicBool,
+    // Set on this handshake only. True for the standalone listener notice.
+    prompt: OnceLock<bool>,
 }
 
 // A standalone Windows RDP listener can generate a self-issued server
 // certificate with no SAN. The independently obtained pin is its identity.
 // Never use CN as a DNS name or turn a conflicting SAN into a match.
-fn standalone_listener(leaf: &Certificate, intermediates: &[CertificateDer<'_>]) -> bool {
+fn self_issued_listener(leaf: &Certificate, intermediates: &[CertificateDer<'_>]) -> bool {
     let cert = &leaf.tbs_certificate;
     intermediates.is_empty()
         && cert.issuer == cert.subject
-        && matches!(cert.get::<SubjectAltName>(), Ok(None))
         && matches!(
             cert.get::<BasicConstraints>(),
             Ok(None) | Ok(Some((_, BasicConstraints { ca: false, .. })))
@@ -58,6 +57,47 @@ fn check_leaf(leaf: &Certificate, now: UnixTime) -> Result<(), Error> {
     Ok(())
 }
 
+// On Apple platforms rustls-platform-verifier wraps errSecNotTrusted in
+// Other. Recover the exact OSStatus from Security.framework, never from a
+// localized error string. Only consider an isolated standalone listener.
+// The second evaluation verifies SSL policy against this one candidate
+// anchor, without changing the system store. The full leaf fingerprint
+// still needs explicit confirmation or an exact previously saved match.
+#[cfg(target_os = "macos")]
+fn apple_standalone(
+    der: &CertificateDer<'_>,
+    name: &ServerName<'_>,
+    ocsp: &[u8],
+    no_san: bool,
+) -> Option<()> {
+    use security_framework::{
+        certificate::SecCertificate, policy::SecPolicy, secure_transport::SslProtocolSide,
+        trust::SecTrust,
+    };
+    use security_framework_sys::base::errSecNotTrusted;
+
+    let certificates = [SecCertificate::from_der(der.as_ref()).ok()?];
+    let evaluate = |hostname: Option<&str>| {
+        let policy = SecPolicy::create_ssl(SslProtocolSide::SERVER, hostname);
+        let mut trust = SecTrust::create_with_certificates(&certificates, &[policy]).ok()?;
+        trust.set_network_fetch_allowed(false).ok()?;
+        if !ocsp.is_empty() {
+            trust.set_trust_ocsp_response(std::iter::once(ocsp)).ok()?;
+        }
+        Some(trust)
+    };
+    let host = name.to_str();
+    let policy = evaluate(Some(host.as_ref()))?;
+    let error = policy.evaluate_with_error().err()?;
+    if i32::try_from(error.code()).ok()? != errSecNotTrusted {
+        return None;
+    }
+    let mut scoped = evaluate((!no_san).then_some(host.as_ref()))?;
+    scoped.set_anchor_certificates(&certificates).ok()?;
+    scoped.set_trust_anchor_certificates_only(true).ok()?;
+    scoped.evaluate_with_error().ok()
+}
+
 impl ServerCertVerifier for Verifier {
     fn verify_server_cert(
         &self,
@@ -82,28 +122,43 @@ impl ServerCertVerifier for Verifier {
             ocsp_response,
             now,
         );
-        match &result {
-            Err(Error::InvalidCertificate(CertificateError::UnknownIssuer)) => {}
-            Err(Error::InvalidCertificate(
-                CertificateError::NotValidForName | CertificateError::NotValidForNameContext { .. },
-            )) if self.expected.is_some() => {}
+        let Err(Error::InvalidCertificate(reason)) = &result else {
+            return result;
+        };
+        match reason {
+            CertificateError::UnknownIssuer
+            | CertificateError::NotValidForName
+            | CertificateError::NotValidForNameContext { .. } => {}
+            #[cfg(target_os = "macos")]
+            CertificateError::Other(_) if intermediates.is_empty() => {}
             _ => return result,
         }
         let parsed = rustls::server::ParsedCertificate::try_from(end_entity)?;
         let leaf = decode(end_entity)?;
         check_leaf(&leaf, now)?;
-        if self.expected.is_some() && standalone_listener(&leaf, intermediates) {
-            return Ok(ServerCertVerified::assertion());
+        let standalone = self_issued_listener(&leaf, intermediates);
+        let no_san = standalone && matches!(leaf.tbs_certificate.get::<SubjectAltName>(), Ok(None));
+        if !no_san {
+            if matches!(
+                reason,
+                CertificateError::NotValidForName | CertificateError::NotValidForNameContext { .. }
+            ) {
+                return result;
+            }
+            rustls::client::verify_server_name(&parsed, server_name)?;
         }
-        if !matches!(
-            result,
-            Err(Error::InvalidCertificate(CertificateError::UnknownIssuer))
-        ) {
+        #[cfg(target_os = "macos")]
+        if matches!(reason, CertificateError::Other(_))
+            && (!standalone
+                || apple_standalone(end_entity, server_name, ocsp_response, no_san).is_none())
+        {
             return result;
         }
-        rustls::client::verify_server_name(&parsed, server_name)?;
-        self.needs_prompt
-            .store(self.expected.is_none(), Ordering::Release);
+        if self.expected.is_none() {
+            self.prompt
+                .set(no_san)
+                .map_err(|_| Error::InvalidCertificate(CertificateError::BadEncoding))?;
+        }
         Ok(ServerCertVerified::assertion())
     }
 
@@ -138,7 +193,7 @@ fn decode(der: &CertificateDer<'_>) -> Result<Certificate, Error> {
 pub(super) struct Transport {
     pub stream: TlsStream<Socket>,
     pub public_key: Vec<u8>,
-    pub prompt: Option<String>,
+    pub prompt: Option<([u8; 32], bool)>,
 }
 
 // tokio-rustls wraps rustls errors in io::Error. Only expose categories:
@@ -184,7 +239,7 @@ pub(super) async fn upgrade(
         system: rustls_platform_verifier::Verifier::new(provider.clone())
             .map_err(|_| Failure::Unavailable)?,
         expected,
-        needs_prompt: AtomicBool::new(false),
+        prompt: OnceLock::new(),
     });
     let config = ClientConfig::builder_with_provider(provider)
         .with_safe_default_protocol_versions()
@@ -211,13 +266,10 @@ pub(super) async fn upgrade(
         .as_bytes()
         .ok_or(Failure::Certificate)?
         .to_owned();
-    let prompt = verifier.needs_prompt.load(Ordering::Acquire).then(|| {
-        Sha256::digest(cert.as_ref())
-            .iter()
-            .map(|b| format!("{b:02X}"))
-            .collect::<Vec<_>>()
-            .join(":")
-    });
+    let prompt = verifier
+        .prompt
+        .get()
+        .map(|&no_san| (Sha256::digest(cert.as_ref()).into(), no_san));
     Ok(Transport {
         stream,
         public_key,

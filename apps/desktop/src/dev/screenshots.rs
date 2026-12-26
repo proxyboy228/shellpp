@@ -349,7 +349,7 @@ pub enum ShotState {
     RdpForm,
     /// SSH route picker with more gateways than fit in the viewport.
     RdpRoutes,
-    /// SSH gateway, certificate pin entry and clipboard enabled, no login.
+    /// A saved SSH gateway selected and clipboard sharing enabled, no login.
     RdpSshForm,
     /// A Telnet tab at the login prompt of the run's Telnet server.
     TelnetTab,

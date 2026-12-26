@@ -290,7 +290,6 @@ pub async fn reach(
                 super::type_into(cx, handle, "rdp-host", "pc.office.lan")?;
                 super::type_into(cx, handle, "rdp-username", "alex")?;
                 click(cx, handle, "rdp-clipboard")?;
-                click(cx, handle, "rdp-pin")?;
             }
             settle(cx, handle).await
         }
@@ -361,8 +360,7 @@ pub fn check(
                 ShotState::RdpForm | ShotState::RdpSshForm => (!shown("rdp-form")
                     || !shown("rdp-connect")
                     || shown("rdp-route-search")
-                    || (shot == ShotState::RdpSshForm
-                        && (!shown("rdp-ssh-hint") || !shown("rdp-sha256"))))
+                    || (shot == ShotState::RdpSshForm && !shown("rdp-ssh-hint")))
                 .then_some("incomplete RDP form"),
                 ShotState::TelnetTab => session(SessionKind::Telnet, TELNET_MARKER),
                 ShotState::SerialTab => session(SessionKind::Serial, CONSOLE_MARKER),

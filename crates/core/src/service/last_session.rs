@@ -464,6 +464,8 @@ impl Core {
                 | "sftp_history"
                 | "sftp_preferences"
                 | "sftp_recovery_v1"
+                | "rdp_certificates_v1"
+                | "rdp_profiles_v1"
                 | "window_state"
                 | "workspace_layouts"
                 | "terminal_actions"

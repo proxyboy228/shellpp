@@ -27,7 +27,7 @@ struct Search {
 
 pub(super) struct Route {
     pub(super) state: Entity<AppState>,
-    selected: Option<DirectGateway>,
+    pub(super) selected: Option<DirectGateway>,
     search: Option<Search>,
     _updates: Subscription,
 }
@@ -300,7 +300,7 @@ impl RdpTab {
         }
         if gateway != self.form.route.selected {
             self.form.route.selected = gateway;
-            self.form.endpoint_changed(window, cx);
+            self.form.destination_changed(window, cx);
             self.failure = None;
         }
         self.form.route.close();

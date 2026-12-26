@@ -31,7 +31,7 @@ pub struct Config {
     pub username: String,
     pub domain: Option<String>,
     pub password: SecretString,
-    /// Full SHA-256 of the DER leaf from a trusted source, for this attempt only.
+    /// Full SHA-256 of the DER leaf previously verified for this route.
     /// A configured pin is mandatory even if the operating system trusts the leaf.
     pub certificate_sha256: Option<[u8; 32]>,
     /// Explicit per-endpoint compatibility opt-in. TLS itself is mandatory.
@@ -45,7 +45,34 @@ pub struct Config {
 impl Config {
     /// Validate and normalize before opening either transport.
     pub fn validate(&mut self) -> Result<(), Failure> {
-        let host = self.host.trim();
+        let password = self.password.expose_secret();
+        if !valid_size(self.width, self.height)
+            || password.is_empty()
+            || password.contains('\0')
+            || password.len() > 4096
+        {
+            return Err(Failure::InvalidAddress);
+        }
+        let (host, user, domain) = Self::profile(
+            &self.host,
+            self.port,
+            &self.username,
+            self.domain.as_deref(),
+        )?;
+        (self.host, self.username, self.domain) =
+            (host.to_owned(), user.to_owned(), domain.map(str::to_owned));
+        Ok(())
+    }
+
+    /// Validate saved destinations with the same rules as live connections,
+    /// without collecting or constructing a password.
+    pub fn profile<'a>(
+        host: &'a str,
+        port: u16,
+        username: &'a str,
+        domain: Option<&'a str>,
+    ) -> Result<(&'a str, &'a str, Option<&'a str>), Failure> {
+        let host = host.trim();
         let host = if let Some(inner) = host.strip_prefix('[').and_then(|s| s.strip_suffix(']')) {
             inner
                 .parse::<Ipv6Addr>()
@@ -54,8 +81,7 @@ impl Config {
         } else {
             host
         };
-        if self.port == 0
-            || !valid_size(self.width, self.height)
+        if port == 0
             || (host.parse::<IpAddr>().is_err()
                 && (host.len() > 253
                     || host.split('.').any(|label| {
@@ -70,35 +96,22 @@ impl Config {
         {
             return Err(Failure::InvalidAddress);
         }
-        self.host = host.to_owned();
-        self.domain = self
-            .domain
-            .as_deref()
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
-            .map(str::to_owned);
-        let mut user = self.username.trim();
-        if let Some((domain, account)) = user.split_once('\\') {
-            if self.domain.is_some() {
+        let mut domain = domain.map(str::trim).filter(|s| !s.is_empty());
+        let mut user = username.trim();
+        if let Some((prefix, account)) = user.split_once('\\') {
+            if domain.is_some() {
                 return Err(Failure::InvalidAddress);
             }
-            self.domain = Some(domain.trim().to_owned());
+            domain = Some(prefix.trim());
             user = account.trim();
         }
         let invalid = |v: &str| {
             v.is_empty() || v.len() > 512 || v.contains('\\') || v.contains(char::is_control)
         };
-        let password = self.password.expose_secret();
-        if invalid(user)
-            || self.domain.as_deref().is_some_and(invalid)
-            || password.is_empty()
-            || password.contains('\0')
-            || password.len() > 4096
-        {
+        if invalid(user) || domain.is_some_and(invalid) {
             return Err(Failure::InvalidAddress);
         }
-        self.username = user.to_owned();
-        Ok(())
+        Ok((host, user, domain))
     }
 }
 
@@ -156,6 +169,7 @@ pub enum Failure {
     Certificate,
     CertificateName,
     CertificatePinMismatch,
+    CertificateStore,
     CertificateTime,
     CertificatePurpose,
     CertificateRevoked,
@@ -168,12 +182,25 @@ pub enum Failure {
 
 #[derive(Debug)]
 pub enum Event {
-    CheckingCertificate { sha256: String },
+    /// TLS passed. Recheck that the route's saved pin has not changed
+    /// while opening the transport. This never requires a user prompt.
+    RecheckTrust {
+        expected: Option<[u8; 32]>,
+    },
+    CheckingCertificate {
+        sha256: [u8; 32],
+        no_san: bool,
+    },
     Authenticating,
     Connected,
     ClipboardReady,
-    ClipboardText { gesture: u64, text: SecretString },
-    ClipboardFailed { unavailable: bool },
+    ClipboardText {
+        gesture: u64,
+        text: SecretString,
+    },
+    ClipboardFailed {
+        unavailable: bool,
+    },
     FrameReady,
     Disconnected,
     Failed(Failure),
@@ -274,7 +301,7 @@ impl InputSender {
 #[derive(Default)]
 struct Shared {
     frame: Mutex<Option<Frame>>,
-    prompt: Mutex<Option<oneshot::Sender<()>>>,
+    prompt: Mutex<Option<oneshot::Sender<oneshot::Receiver<()>>>>,
 }
 
 struct Worker {
@@ -302,14 +329,15 @@ impl Worker {
         Ok(())
     }
 
-    async fn approve(&self, sha256: String) -> Result<(), Failure> {
+    async fn approve(&self, event: Event) -> Result<(), Failure> {
         let (tx, rx) = oneshot::channel();
         *self.shared.prompt.lock().map_err(|_| Failure::Closed)? = Some(tx);
-        self.notify(Event::CheckingCertificate { sha256 })?;
-        tokio::time::timeout(std::time::Duration::from_secs(120), rx)
+        self.notify(event)?;
+        let approval = tokio::time::timeout(std::time::Duration::from_secs(120), rx)
             .await
             .map_err(|_| Failure::Timeout)?
-            .map_err(|_| Failure::Closed)
+            .map_err(|_| Failure::Closed)?;
+        approval.await.map_err(|_| Failure::Closed)
     }
 }
 
@@ -398,12 +426,26 @@ impl Connection {
     }
 
     pub fn accept_certificate(&self) -> bool {
-        self.shared
+        self.accept_certificate_if(|| Ok(())).is_ok()
+    }
+
+    /// Reserve a live request before changing local trust. Login remains
+    /// blocked until the caller has successfully checked or saved the pin.
+    pub fn accept_certificate_if(
+        &self,
+        confirm: impl FnOnce() -> Result<(), Failure>,
+    ) -> Result<(), Failure> {
+        let request = self
+            .shared
             .prompt
             .lock()
             .ok()
             .and_then(|mut request| request.take())
-            .is_some_and(|tx| tx.send(()).is_ok())
+            .ok_or(Failure::Closed)?;
+        let (approve, approval) = oneshot::channel();
+        request.send(approval).map_err(|_| Failure::Closed)?;
+        confirm()?;
+        approve.send(()).map_err(|_| Failure::Closed)
     }
 
     pub fn take_frame(&self) -> Option<Frame> {
