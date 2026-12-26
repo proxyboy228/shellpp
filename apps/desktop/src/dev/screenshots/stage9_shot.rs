@@ -1,6 +1,6 @@
 //! The stage 9 states of the screenshot run (run 5, plan 9; D87, D88): the
 //! host panel with a Telnet block and its warning, the New Serial
-//! Connection dialog, the direct RDP form, and Telnet and serial session tabs.
+//! Connection dialog, the RDP forms, and Telnet and serial session tabs.
 //!
 //! - The Telnet states use a host of their own, `edge-router (lab)` on
 //!   127.0.0.1, saved for the state and removed by the reset
@@ -31,10 +31,11 @@ use crate::shell::{Panel, SessionKind, SessionRequest, Shell, TopTab};
 use crate::state::AppState;
 
 /// The states of this module.
-pub const STATES: [ShotState; 5] = [
+pub const STATES: [ShotState; 6] = [
     ShotState::HostPanelTelnet,
     ShotState::SerialDialog,
     ShotState::RdpForm,
+    ShotState::RdpSshForm,
     ShotState::TelnetTab,
     ShotState::SerialTab,
 ];
@@ -269,8 +270,22 @@ pub async fn reach(
             });
             settle(cx, handle).await
         }
-        ShotState::RdpForm => {
+        ShotState::RdpForm | ShotState::RdpSshForm => {
             click(cx, handle, "rdp")?;
+            if shot == ShotState::RdpSshForm {
+                settle(cx, handle).await?;
+                let address = cx
+                    .update(|cx| state.read(cx).hosts().first().map(|h| h.address.clone()))
+                    .ok_or_else(|| failed(shot, "no demo SSH gateway"))?;
+                click(cx, handle, "rdp-route")?;
+                settle(cx, handle).await?;
+                super::type_into(cx, handle, "rdp-route-search", &address)?;
+                press(cx, handle, "enter")?;
+                settle(cx, handle).await?;
+                super::type_into(cx, handle, "rdp-host", "pc.office.lan")?;
+                super::type_into(cx, handle, "rdp-username", "alex")?;
+                click(cx, handle, "rdp-clipboard")?;
+            }
             settle(cx, handle).await
         }
         ShotState::SerialDialog => {
@@ -333,9 +348,11 @@ pub fn check(
                 ShotState::HostPanelTelnet => (!shown("host-telnet-warning"))
                     .then_some("the Telnet block and its warning are not on screen"),
                 ShotState::SerialDialog => (!shown("serial-dialog")).then_some("no Serial dialog"),
-                ShotState::RdpForm => {
-                    (!shown("rdp-form") || !shown("rdp-connect")).then_some("no direct RDP form")
-                }
+                ShotState::RdpForm | ShotState::RdpSshForm => (!shown("rdp-form")
+                    || !shown("rdp-connect")
+                    || shown("rdp-route-search")
+                    || (shot == ShotState::RdpSshForm && !shown("rdp-ssh-hint")))
+                .then_some("incomplete RDP form"),
                 ShotState::TelnetTab => session(SessionKind::Telnet, TELNET_MARKER),
                 ShotState::SerialTab => session(SessionKind::Serial, CONSOLE_MARKER),
                 _ => Some("not a stage 9 state"),

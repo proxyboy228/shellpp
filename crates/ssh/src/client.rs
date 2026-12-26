@@ -1323,6 +1323,29 @@ impl Connection {
         Ok(output)
     }
 
+    /// One in-process TCP stream. The SSH server receives the destination
+    /// verbatim and resolves it. There is no listening socket or local DNS.
+    pub async fn open_direct_tcpip(
+        &self,
+        host: &str,
+        port: u16,
+    ) -> Result<crate::DirectChannel, SshError> {
+        let origin = ([127, 0, 0, 1], 0).into();
+        crate::forward::open_direct(&self.core, host, port, origin)
+            .await
+            .map(crate::DirectChannel::new)
+            .map_err(|error| {
+                let kind = match error {
+                    russh::Error::ConnectionTimeout => FailureKind::Timeout,
+                    russh::Error::ChannelOpenFailure(russh::ChannelOpenFailure::ConnectFailed) => {
+                        FailureKind::Refused
+                    }
+                    _ => FailureKind::ForwardingRefused,
+                };
+                self.core.failure(kind)
+            })
+    }
+
     /// Starts SFTP on a new channel of this connection (stage 4, D45): the
     /// `sftp` subsystem, then the protocol's version exchange. A server
     /// without SFTP refuses the subsystem (`ChannelFailed`).

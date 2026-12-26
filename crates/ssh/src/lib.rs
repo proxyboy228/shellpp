@@ -56,7 +56,8 @@ pub use client::{
 };
 pub use error::{AlgorithmKind, AlgorithmMismatch, FailureKind, FailurePlace, SshError};
 pub use forward::{
-    Bound, Forward, ForwardEnd, ForwardError, ForwardKind, ForwardSpec, HostForwarder, RuleStatus,
+    Bound, DirectChannel, Forward, ForwardEnd, ForwardError, ForwardKind, ForwardSpec,
+    HostForwarder, RuleStatus,
 };
 pub use proxy::{ProxyKind, ProxySpec};
 pub use reconnect::{Backoff, RECONNECT_DELAYS_S, RECONNECT_STEADY_S};

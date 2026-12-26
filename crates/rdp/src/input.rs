@@ -1,7 +1,16 @@
 use ironrdp::input::{Database, MouseButton, MousePosition, Operation, Scancode};
 use ironrdp::pdu::input::fast_path::FastPathInputEvent;
 
-use crate::Input;
+use crate::{Input, PasteKey};
+
+pub(super) fn paste(db: &mut Database, key: PasteKey) -> Vec<FastPathInputEvent> {
+    let scan = match key {
+        PasteKey::V => Scancode::from_u8(false, 0x2f),
+        PasteKey::Insert => Scancode::from_u8(true, 0x52),
+    };
+    db.apply([Operation::KeyPressed(scan), Operation::KeyReleased(scan)])
+        .into_vec()
+}
 
 pub(super) fn translate(db: &mut Database, event: Input) -> Vec<FastPathInputEvent> {
     use Operation::*;

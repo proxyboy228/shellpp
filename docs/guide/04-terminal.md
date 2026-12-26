@@ -58,17 +58,26 @@ for the other restore modes.
 In desktop builds with RDP, choose **RDP** on Hosts or **New RDP Connection**
 in the app menu. To reuse a saved address, right-click one host and choose
 **Connect** > **via RDP…**. Hold Alt to open a separate window. Only the
-address is copied. The connection goes directly to the RDP server.
+address is copied.
 
 1. Enter a DNS name or IP address that matches the server certificate. Set
    the port separately (default 3389). Enter the username and password.
    Use the **Domain** field or enter `DOMAIN\user`, once.
-2. Leave **Allow TLS without NLA** off unless your administrator confirms
+2. Under **Connection**, keep **Direct connection** or search for a saved
+   SSH host by name or address. For example, to reach `pc.office.lan` via
+   `bastion`, enter `pc.office.lan` as the RDP server and select `bastion`
+   here. The SSH host must allow TCP forwarding and be able to resolve and
+   reach the RDP server. Shell++ opens a dedicated channel without listening
+   on a local port. An SSH failure stops the connection.
+3. Leave **Allow TLS without NLA** off unless your administrator confirms
    the server needs it. Shell++ uses CredSSP with NTLM for NLA. Servers
    that require Kerberos are unsupported. Compatibility mode allows the
    server to receive the password over TLS without NLA. TLS is required
    in both modes.
-3. If the certificate issuer is unknown, check the entire SHA-256 fingerprint
+4. If you want to copy and paste text, enable **Share clipboard text**.
+   Click **Connect**. For a tunnel, complete any SSH host-key and sign-in
+   prompts first. The RDP account and server certificate are separate.
+5. If the RDP certificate issuer is unknown, check the entire SHA-256 fingerprint
    with the administrator over a trusted channel before choosing **Connect
    once**. Cancel if you cannot verify it. A name mismatch, an expired
    certificate or a system rejection can block the connection. For a server
@@ -80,6 +89,18 @@ keyboard control to Shell++. The toolbar can send **Ctrl+Alt+Del** or
 disconnect. The client requests 1280 × 720 and scales the image to fit.
 Locking Shell++ or closing the tab disconnects the session. RDP tabs are
 excluded from workspace restore and the password must be entered again.
+
+**Clipboard sharing** is off by default. With the remote desktop focused,
+use **Ctrl+C** or **Ctrl+X** to copy remote text to this computer and
+**Ctrl+V** to paste local text remotely. On Mac you can also use **Cmd**.
+**Send text** offers the current local text to the remote clipboard
+without pressing Paste. Only send text you trust the remote computer to
+read. Connecting does not upload existing clipboard contents.
+
+Both sides must support RDP clipboard redirection. Only plain text up to
+256 KiB (UTF-8) is supported. Files and images stay local. Switching away
+cancels a pending paste. If the clipboard times out, reconnect to enable
+it again. Text already received can remain on the other computer.
 
 ### Connecting, host keys and passwords
 

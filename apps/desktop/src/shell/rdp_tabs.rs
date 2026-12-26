@@ -1,5 +1,5 @@
-//! Direct Remote Desktop views belong to a single window. No pane, SSH
-//! session, broadcast target or workspace snapshot is created for them.
+//! Remote Desktop views belong to a single window. A private SSH tunnel
+//! never becomes a terminal pane, broadcast target or workspace snapshot.
 use super::*;
 use crate::rdp::{RdpTab, TitleChanged};
 use gpui::Focusable as _;
@@ -65,7 +65,7 @@ impl Shell {
                     .host(host)
                     .map(|host| host.address.clone())
             });
-            let tab = cx.new(|cx| RdpTab::new(host, window, cx));
+            let tab = cx.new(|cx| RdpTab::new(self.state.clone(), host, window, cx));
             let title_changed = cx.subscribe(&tab, move |shell, _, event: &TitleChanged, cx| {
                 let title = sessions::clean_title(&event.0)
                     .unwrap_or_else(|| SessionKind::Rdp.default_title().to_owned());

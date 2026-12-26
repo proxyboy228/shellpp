@@ -14,9 +14,14 @@ use rcgen::{
 };
 use rustls::{ServerConfig, pki_types::PrivatePkcs8KeyDer};
 use sha2::{Digest, Sha256};
-use shellpp_rdp::{Config, Connection, Event, Failure, Input};
+use shellpp_rdp::{Config, Connection, Event, Failure, Input, PasteKey};
 use tokio::{net::TcpListener, time::timeout};
 use tokio_rustls::TlsAcceptor;
+
+#[path = "loopback/clipboard.rs"]
+mod clipboard;
+#[path = "loopback/ssh.rs"]
+mod ssh;
 
 const SIZE: DesktopSize = DesktopSize {
     width: 800,
@@ -80,6 +85,10 @@ impl RdpServerInputHandler for Handler {
         let signal = match event {
             KeyboardEvent::Pressed { code: 0x1e, .. } => "down",
             KeyboardEvent::Released { code: 0x1e, .. } => "up",
+            KeyboardEvent::Pressed { code: 0x2f, .. } => "paste-down",
+            KeyboardEvent::Released { code: 0x2f, .. } => "paste-up",
+            KeyboardEvent::Pressed { code: 0x1d, .. } => "ctrl-down",
+            KeyboardEvent::Released { code: 0x1d, .. } => "ctrl-up",
             _ => return,
         };
         self.0.try_send(signal).unwrap();
@@ -105,6 +114,7 @@ fn config(port: u16) -> Config {
         domain: None,
         password: "local-fixture".into(),
         allow_tls_only: false,
+        clipboard: false,
         width: SIZE.width,
         height: SIZE.height,
     }
@@ -112,6 +122,8 @@ fn config(port: u16) -> Config {
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Scenario {
+    SshClipboard,
+    TunnelClipboard,
     Connect,
     CancelPrompt,
     WrongName,
@@ -127,6 +139,10 @@ async fn exercise(scenario: Scenario) {
     let addr = listener.local_addr().unwrap();
     let name = if scenario == Scenario::WrongName {
         "other.invalid"
+    } else if scenario == Scenario::TunnelClipboard {
+        "desktop.private.invalid"
+    } else if scenario == Scenario::SshClipboard {
+        "localhost"
     } else {
         "127.0.0.1"
     };
@@ -172,6 +188,7 @@ async fn exercise(scenario: Scenario) {
         builder.with_hybrid(acceptor, public)
     };
     let (tx, inputs) = async_channel::unbounded();
+    let (observed, copied) = async_channel::bounded(4);
     let (trigger_resize, resize) = async_channel::bounded(1);
     let mut server = secure
         .with_input_handler(Handler(tx))
@@ -179,6 +196,7 @@ async fn exercise(scenario: Scenario) {
             resize,
             first: false,
         })
+        .with_cliprdr_factory(Some(Box::new(clipboard::Peer::new(observed))))
         .build();
     server.set_credentials(Some(Credentials {
         username: "test-rdp".into(),
@@ -190,7 +208,36 @@ async fn exercise(scenario: Scenario) {
     if scenario == Scenario::WrongPassword {
         settings.password = "incorrect".into();
     }
-    let connection = Connection::start(settings).unwrap();
+    let clipboard_sender = server.event_sender().clone();
+    let sharing = matches!(scenario, Scenario::TunnelClipboard | Scenario::SshClipboard);
+    settings.clipboard = sharing;
+    let mut gateway = None;
+    let connection = if scenario == Scenario::SshClipboard {
+        settings.host = name.into();
+        let (sshd, login) = ssh::gateway().await;
+        let stream = login.open_direct_tcpip(name, addr.port()).await.unwrap();
+        assert!(
+            sshd.events()
+                .contains(&shellpp_test_sshd::ServerEvent::DirectTcpip {
+                    host: name.into(),
+                    port: addr.port().into(),
+                })
+        );
+        gateway = Some((sshd, login));
+        Connection::start_over(settings, async move { Ok(stream) })
+    } else if scenario == Scenario::TunnelClipboard {
+        // The private name only exists on the other side. The TLS leaf is
+        // issued to that name, not the socket address of either endpoint.
+        settings.host = name.into();
+        Connection::start_over(settings, async move {
+            tokio::net::TcpStream::connect(addr)
+                .await
+                .map_err(|_| Failure::Tunnel)
+        })
+    } else {
+        Connection::start(settings)
+    }
+    .unwrap();
     let events = connection.events();
     let (socket, _) = timeout(Duration::from_secs(5), listener.accept())
         .await
@@ -248,8 +295,15 @@ async fn exercise(scenario: Scenario) {
             return;
         }
         assert!(matches!(event, Event::Connected), "{event:?}");
-        let ready = events.recv().await.unwrap();
-        assert!(matches!(ready, Event::FrameReady), "{ready:?}");
+        let mut frame_ready = false;
+        let mut clip_ready = !sharing;
+        while !frame_ready || !clip_ready {
+            match events.recv().await.unwrap() {
+                Event::FrameReady => frame_ready = true,
+                Event::ClipboardReady if !clip_ready => clip_ready = true,
+                other => panic!("unexpected event {other:?}"),
+            }
+        }
         let frame = connection.take_frame().unwrap();
         assert_eq!((frame.width, frame.height), (SIZE.width, SIZE.height));
         let pixel = &frame.bgra[..4];
@@ -258,6 +312,50 @@ async fn exercise(scenario: Scenario) {
             "{pixel:?}"
         );
         let input = connection.input();
+        if sharing {
+            use secrecy::ExposeSecret as _;
+            assert_eq!(copied.recv().await.unwrap(), "empty at startup");
+            let local = "Первая строка\n🖥".repeat(300);
+            let ctrl = |down| Input::Key {
+                code: 0x1d,
+                extended: false,
+                down,
+            };
+            assert!(input.send(ctrl(true)));
+            assert!(input.share_text(local.clone().into(), Some(PasteKey::V)));
+            assert!(input.send(ctrl(false)));
+            for expected in ["ctrl-down", "paste-down", "paste-up", "ctrl-up"] {
+                assert_eq!(inputs.recv().await.unwrap(), expected);
+            }
+            assert_eq!(copied.recv().await.unwrap(), local.replace('\n', "\r\n"));
+            clipboard::announce(&clipboard_sender);
+            assert!(
+                timeout(Duration::from_millis(100), events.recv())
+                    .await
+                    .is_err()
+            );
+            assert!(input.expect_copy(42));
+            // The input round trip proves that the worker has armed the copy.
+            input.send(Input::Key {
+                code: 0x1e,
+                extended: false,
+                down: true,
+            });
+            input.send(Input::Key {
+                code: 0x1e,
+                extended: false,
+                down: false,
+            });
+            assert_eq!(inputs.recv().await.unwrap(), "down");
+            assert_eq!(inputs.recv().await.unwrap(), "up");
+            clipboard::announce(&clipboard_sender);
+            let Event::ClipboardText { gesture: 42, text } = events.recv().await.unwrap() else {
+                panic!("missing clipboard text")
+            };
+            assert_eq!(text.expose_secret(), "Копия с сервера\nRemote 🖥");
+        } else {
+            assert!(copied.is_empty());
+        }
         assert!(input.send(Input::Key {
             code: 0x1e,
             extended: false,
@@ -292,12 +390,30 @@ async fn exercise(scenario: Scenario) {
         assert!(!input.send(Input::CtrlAltDel));
     };
     timeout(Duration::from_secs(12), async {
-        tokio::join!(serving, client);
+        tokio::join!(serving, async {
+            timeout(Duration::from_secs(10), client)
+                .await
+                .expect("client failed to finish");
+        });
     })
     .await
     .expect("loopback session hung");
+    if let Some((server, login)) = gateway {
+        // The channel alone must have propagated EOF even with the login alive.
+        login.disconnect().await;
+        server.shutdown().await;
+    }
 }
 
+#[tokio::test]
+async fn rdp_nla_display_input_and_clipboard_over_ssh_direct_tcpip() {
+    exercise(Scenario::SshClipboard).await;
+}
+
+#[tokio::test]
+async fn supplied_stream_keeps_target_identity_and_exchanges_unicode_clipboard() {
+    exercise(Scenario::TunnelClipboard).await;
+}
 #[tokio::test]
 async fn nla_frame_input_and_close() {
     exercise(Scenario::Connect).await;

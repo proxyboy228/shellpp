@@ -55,9 +55,11 @@ pub mod keys;
 mod linux_snapshot;
 pub mod local;
 pub use linux_snapshot::LinuxSnapshot;
+mod direct;
 pub mod serial;
 mod ssh;
 mod timings;
+pub use direct::{DirectConnect, DirectGateway, DirectStream};
 pub use timings::SshStage;
 pub mod strings;
 pub mod telnet;
@@ -132,7 +134,7 @@ pub trait SessionTerminal: Send + Sync + 'static {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct TerminalClosed;
 
-/// The "terminal" of a session without one (SFTP): nothing is shown.
+/// The "terminal" of a session without one (SFTP, direct TCP).
 struct NoTerminal;
 
 impl SessionTerminal for NoTerminal {
@@ -152,6 +154,7 @@ fn view_kind(purpose: &ssh::Purpose) -> &'static str {
         | ssh::Purpose::ShellWithoutScripts(_)
         | ssh::Purpose::Tmux(..) => "ssh",
         ssh::Purpose::Sftp => "sftp",
+        ssh::Purpose::Direct { .. } => "direct-tcpip",
     }
 }
 
@@ -517,6 +520,8 @@ impl KeptCredentials {
 pub(crate) struct Session {
     pub(crate) id: SessionId,
     pub(crate) kind: SessionKind,
+    /// One-shot direct TCP transports cannot stay live across a lock.
+    direct_tcpip: bool,
     /// Dropped when the session closes: the terminal holds this session's
     /// handle, so keeping it would keep both alive.
     terminal: Mutex<Option<Arc<dyn SessionTerminal>>>,
@@ -1186,7 +1191,13 @@ impl SessionManager {
             self.shared.passphrases.clear();
             let sessions: Vec<Arc<Session>> = self.shared.registry().values().cloned().collect();
             for session in sessions {
-                session.on_lock();
+                if session.direct_tcpip {
+                    let log_id = self.shared.close_session(&session);
+                    self.shared
+                        .end_log(log_id, ConnectionEndReason::Closed, None);
+                } else {
+                    session.on_lock();
+                }
             }
         }
     }
@@ -1273,8 +1284,13 @@ impl SessionManager {
                     startup_ask: None,
                     rev: 1,
                 };
-                let (session, ctrl, opened) =
-                    self.register(view, size, terminal, InputEncoder::new(encoding_rs::UTF_8));
+                let (session, ctrl, opened) = self.register(
+                    view,
+                    size,
+                    terminal,
+                    InputEncoder::new(encoding_rs::UTF_8),
+                    false,
+                );
                 tracing::info!(session = session.id, kind = "local", "session opened");
                 drop(self.shared.rt.spawn(local::run(
                     self.shared.clone(),
@@ -1362,8 +1378,13 @@ impl SessionManager {
             startup_ask: None,
             rev: 1,
         };
-        let (session, ctrl, opened) =
-            self.register(view, size, terminal, InputEncoder::new(encoding_rs::UTF_8));
+        let (session, ctrl, opened) = self.register(
+            view,
+            size,
+            terminal,
+            InputEncoder::new(encoding_rs::UTF_8),
+            false,
+        );
         tracing::info!(session = session.id, kind = "serial", "session opened");
         drop(
             self.shared
@@ -1425,7 +1446,7 @@ impl SessionManager {
             rev: 1,
         };
         let (session, ctrl, opened) =
-            self.register(view, size, terminal, InputEncoder::new(encoding));
+            self.register(view, size, terminal, InputEncoder::new(encoding), false);
         tracing::info!(session = session.id, kind = "telnet", "session opened");
         drop(self.shared.rt.spawn(telnet::run(
             self.shared.clone(),
@@ -1441,7 +1462,7 @@ impl SessionManager {
         Ok(opened)
     }
 
-    /// An SSH session to `target`: a shell or SFTP.
+    /// An SSH session to `target`: a shell, SFTP or direct TCP.
     fn open_ssh(
         &self,
         target: SessionTarget,
@@ -1462,7 +1483,8 @@ impl SessionManager {
             kind: match purpose {
                 ssh::Purpose::ReviewedShell(_)
                 | ssh::Purpose::ShellWithoutScripts(_)
-                | ssh::Purpose::Tmux(..) => SessionKind::Ssh,
+                | ssh::Purpose::Tmux(..)
+                | ssh::Purpose::Direct { .. } => SessionKind::Ssh,
                 ssh::Purpose::Sftp => SessionKind::Sftp,
             },
             state: SessionState::Connecting,
@@ -1489,8 +1511,13 @@ impl SessionManager {
             rev: 1,
         };
         let encoding = charset::encoding_for(&config.charset);
-        let (session, ctrl, opened) =
-            self.register(view, size, terminal, InputEncoder::new(encoding));
+        let (session, ctrl, opened) = self.register(
+            view,
+            size,
+            terminal,
+            InputEncoder::new(encoding),
+            matches!(purpose, ssh::Purpose::Direct { .. }),
+        );
         tracing::info!(
             session = session.id,
             kind = view_kind(&purpose),
@@ -1522,12 +1549,14 @@ impl SessionManager {
         size: (u16, u16),
         terminal: Arc<dyn SessionTerminal>,
         encoder: InputEncoder,
+        direct_tcpip: bool,
     ) -> (Arc<Session>, mpsc::UnboundedReceiver<Control>, Opened) {
         let (ctrl, ctrl_rx) = mpsc::unbounded_channel();
         let (events, events_rx) = futures::channel::mpsc::unbounded();
         let session = Arc::new(Session {
             id: view.id,
             kind: view.kind,
+            direct_tcpip,
             terminal: Mutex::new(Some(terminal.clone())),
             ctrl,
             events,

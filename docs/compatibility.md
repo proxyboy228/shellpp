@@ -137,7 +137,7 @@ Typing, mouse reporting (mc, htop), bracketed paste and resizing are also
 covered by the terminal tests and the stage 2 screenshots; this section
 adds the programs above.
 
-## 3. Direct RDP on desktop
+## 3. RDP on desktop
 
 The [connection form](guide/04-terminal.md#remote-desktop-rdp) requests
 1280 × 720. The tab fits the remote image to the available space. Server
@@ -147,6 +147,7 @@ size only changes the scale.
 | Server | Transport | Observed on Windows |
 |---|---|---|
 | IronRDP server 0.15.0 on loopback | TLS with NLA (CredSSP and NTLM), also TLS alone by explicit opt-in | Login, image, keyboard, mouse, display reset and disconnect passed in both modes. |
+| IronRDP server 0.15.0 behind the test SSH server | SSH direct-tcpip, then TLS with NLA | Login, image, keyboard, mouse, display reset, disconnect and bidirectional Unicode clipboard passed. |
 | xrdp 0.10.1-3.1+deb13u2 with xorgxrdp on Debian 13 | TLS without NLA | Received the full 1280 × 720 X11 desktop. The server recorded key and mouse button presses and releases. |
 | xrdp 0.9.21.1-1+deb12u3 on Debian 12 | TLS without NLA | TLS succeeded. The client rejected the licensing key and stopped before the desktop opened. |
 
@@ -158,6 +159,9 @@ protocol backend. GPUI tests cover the form, focus, coordinate mapping,
 keyboard handling and frame replacement separately. Windows Remote Desktop
 Services has yet to be tested.
 
-The first version has no SSH tunnel, RD Gateway, Kerberos, shared clipboard,
-audio or drive redirection. RDP sessions are independent of SSH credentials
-and workspace restore.
+The SSH tunnel uses a separate login to a saved host. The original RDP
+server name is used for TLS and NLA. Clipboard redirection is opt-in and
+supports plain Unicode text (256 KiB in UTF-8) through CLIPRDR. The xrdp
+checks above covered direct connections and did not test clipboard sharing.
+RD Gateway, Kerberos, audio, file and drive redirection are unsupported.
+RDP tabs are excluded from workspace restore.

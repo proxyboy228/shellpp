@@ -113,6 +113,21 @@ pub(super) struct Keyboard {
 }
 
 impl Keyboard {
+    pub(super) fn modifiers_changed(
+        &mut self,
+        mut mods: Modifiers,
+        defer_command: bool,
+        send: &dyn Fn(Input),
+    ) {
+        // macOS announces Cmd before we know whether the chord is Cmd+C/X/V.
+        // Do not open the Windows Start menu with an isolated Win down/up.
+        if defer_command && mods.platform && !self.sent.platform {
+            mods.platform = false;
+            mods.control |= self.sent.control;
+        }
+        self.modifiers(mods, send);
+    }
+
     /// Release changed modifiers before pressing any new ones.
     pub(super) fn modifiers(&mut self, to: Modifiers, send: &dyn Fn(Input)) {
         let from = self.sent;

@@ -15,6 +15,7 @@
 //! `~/.ssh`, the real agent or a real host. Servers listen on 127.0.0.1.
 
 mod background;
+mod direct;
 mod ends;
 mod history;
 mod local;

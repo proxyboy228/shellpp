@@ -10,6 +10,7 @@ fn config() -> Config {
         domain: None,
         password: "example-secret".into(),
         allow_tls_only: false,
+        clipboard: false,
         width: 1280,
         height: 720,
     }
@@ -62,6 +63,7 @@ fn coalesces_frames_until_the_ui_takes_the_latest() {
         shared: Arc::default(),
         events,
         input: async_channel::bounded(1).1,
+        focus: watch::channel(0).1,
     };
     for n in 0..=255 {
         worker
@@ -84,12 +86,35 @@ fn coalesces_frames_until_the_ui_takes_the_latest() {
 fn overflow_may_skip_motion_but_never_silently_loses_key_releases() {
     let (tx, _rx) = async_channel::bounded(1);
     let (cancel, shutdown) = async_channel::bounded(1);
-    let sender = InputSender { tx, cancel };
+    let sender = InputSender::new(tx, cancel, watch::channel(0).0);
     assert!(sender.send(Input::MouseMove { x: 1, y: 1 }));
     assert!(!sender.send(Input::MouseMove { x: 2, y: 3 }));
     assert!(!shutdown.is_closed());
     assert!(!sender.send(Input::ReleaseAll));
     assert!(shutdown.is_closed());
+}
+
+#[test]
+fn motion_during_a_paste_cannot_crowd_out_key_up_or_blur() {
+    let (tx, _rx) = async_channel::bounded(256);
+    let (cancel, shutdown) = async_channel::bounded(1);
+    let (focus, epoch) = watch::channel(0);
+    let sender = InputSender::new(tx, cancel, focus);
+    for x in 0..300 {
+        sender.send(Input::MouseMove { x, y: 1 });
+    }
+    for _ in 0..4 {
+        assert!(sender.share_text("test".into(), None));
+    }
+    assert!(!sender.share_text("overflow".into(), None));
+    assert!(sender.send(Input::Key {
+        code: 0x1d,
+        extended: false,
+        down: false
+    }));
+    assert!(sender.send(Input::ReleaseAll));
+    assert_eq!(*epoch.borrow(), 1);
+    assert!(!shutdown.is_closed());
 }
 
 #[test]
@@ -116,6 +141,42 @@ fn secure_attention_and_focus_loss_release_all_input() {
     assert!(db.is_key_pressed(Scancode::from_u8(false, 0x1d)));
     assert_eq!(input::translate(&mut db, Input::CtrlAltDel).len(), 8);
     assert!(input::translate(&mut db, Input::ReleaseAll).is_empty());
+}
+
+#[tokio::test]
+async fn failed_tunnel_does_not_fall_back_to_tcp() {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let mut cfg = config();
+    cfg.host = "127.0.0.1".into();
+    cfg.port = listener.local_addr().unwrap().port();
+    let conn = Connection::start_over(cfg, async {
+        Err::<tokio::io::DuplexStream, _>(Failure::Tunnel)
+    })
+    .unwrap();
+    let events = conn.events();
+    tokio::select! {
+        event = events.recv() => assert!(matches!(event, Ok(Event::Failed(Failure::Tunnel)))),
+        _ = listener.accept() => panic!("unexpected local TCP connection"),
+        _ = tokio::time::sleep(std::time::Duration::from_secs(5)) => panic!("missing tunnel failure"),
+    }
+}
+
+#[tokio::test]
+async fn closing_while_ssh_is_waiting_for_a_prompt_drops_the_transport_future() {
+    let (started, wait) = oneshot::channel();
+    let (mut probe, future) = oneshot::channel::<tokio::io::DuplexStream>();
+    let connection = Connection::start_over(config(), async move {
+        let _ = started.send(());
+        future.await.map_err(|_| Failure::Tunnel)
+    })
+    .unwrap();
+    tokio::time::timeout(std::time::Duration::from_secs(5), async {
+        wait.await.unwrap();
+        drop(connection);
+        probe.closed().await;
+    })
+    .await
+    .unwrap();
 }
 
 #[tokio::test]

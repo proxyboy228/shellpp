@@ -1,9 +1,12 @@
-//! A direct RDP connection belongs to this tab alone. The connection handle
-//! and the task consuming its events are dropped together on cancel or lock.
+//! Each tab owns its RDP connection, optional SSH tunnel and event consumer.
+//! Cancellation and lock drop all three together.
+mod clipboard;
 mod form;
+mod route;
 mod screen;
 #[cfg(test)]
 mod tests;
+mod tunnel;
 
 use gpui::prelude::*;
 use gpui::{
@@ -18,6 +21,7 @@ use crate::hosts::controls::{ControlButton, ControlKind};
 use crate::language::tr;
 use crate::panels::widgets;
 use crate::session_ui::dialog;
+use crate::state::AppState;
 use crate::theme::metrics;
 use form::Form;
 use screen::Screen;
@@ -34,9 +38,62 @@ pub(crate) struct RdpTab {
 
 struct Attempt {
     endpoint: SharedString,
+    gateway: Option<SharedString>,
+    tunnel: Option<tunnel::Tunnel>,
+    clipboard: Clipboard,
     connection: Connection,
     _events: Task<()>,
     stage: Stage,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Clipboard {
+    Off,
+    Waiting,
+    Ready,
+    Unavailable,
+}
+
+fn endpoint(host: &str, port: u16) -> String {
+    if host.contains(':') && !host.starts_with('[') {
+        format!("[{host}]:{port}")
+    } else {
+        format!("{host}:{port}")
+    }
+}
+
+impl Attempt {
+    fn ssh_view(&self, cx: &App) -> Option<Entity<tunnel::TunnelView>> {
+        if matches!(self.stage, Stage::Connecting) {
+            self.tunnel.as_ref()?.pending(cx)
+        } else {
+            None
+        }
+    }
+
+    fn route(&self) -> SharedString {
+        match &self.gateway {
+            Some(gateway) => format!("{gateway} → {}", self.endpoint).into(),
+            None => self.endpoint.clone(),
+        }
+    }
+
+    fn route_label(&self) -> impl IntoElement + use<> {
+        let route = self.route();
+        div()
+            .id("rdp-route-caption")
+            .test_support()
+            .flex_1()
+            .min_w_0()
+            .overflow_hidden()
+            .whitespace_nowrap()
+            .text_ellipsis_middle()
+            .text_size(metrics::FONT_SIZE_DENSE)
+            .child(route.clone())
+            .tooltip(move |window, cx| {
+                gpui_kit::component::tooltip::Tooltip::new(route.clone()).build(window, cx)
+            })
+    }
 }
 
 enum Stage {
@@ -53,6 +110,9 @@ impl EventEmitter<TitleChanged> for RdpTab {}
 
 impl Focusable for RdpTab {
     fn focus_handle(&self, cx: &App) -> FocusHandle {
+        if let Some(view) = self.attempt.as_ref().and_then(|a| a.ssh_view(cx)) {
+            return view.focus_handle(cx);
+        }
         match self.attempt.as_ref().map(|a| &a.stage) {
             Some(Stage::Online { screen, .. }) => screen.focus_handle(cx),
             Some(_) => self.focus.clone(),
@@ -62,9 +122,14 @@ impl Focusable for RdpTab {
 }
 
 impl RdpTab {
-    pub(crate) fn new(host: Option<String>, window: &mut Window, cx: &mut Context<Self>) -> Self {
+    pub(crate) fn new(
+        state: Entity<AppState>,
+        host: Option<String>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
         Self {
-            form: Form::new(host.unwrap_or_default(), window, cx),
+            form: Form::new(state, host.unwrap_or_default(), window, cx),
             focus: cx.focus_handle(),
             generation: 0,
             attempt: None,
@@ -112,13 +177,35 @@ impl RdpTab {
             cx.notify();
             return;
         };
-        let endpoint = if config.host.contains(':') {
-            format!("[{}]:{}", config.host, config.port)
+        let endpoint = endpoint(&config.host, config.port);
+        let clipboard = if config.clipboard {
+            Clipboard::Waiting
         } else {
-            format!("{}:{}", config.host, config.port)
+            Clipboard::Off
         };
-        let connection = match Connection::start(config) {
-            Ok(connection) => connection,
+        let route = self.form.route.resolve(cx);
+        let start = route.and_then(|route| {
+            if let Some((gateway, title)) = route {
+                // SSH starts immediately. Reject invalid RDP settings before
+                // opening the gateway or asking for its credentials.
+                let mut config = config;
+                config.validate()?;
+                let (tunnel, transport) = tunnel::start(
+                    self.form.route.state.clone(),
+                    gateway,
+                    config.host.clone(),
+                    config.port,
+                    window,
+                    cx,
+                )?;
+                let connection = Connection::start_over(config, transport)?;
+                Ok((connection, Some(title), Some(tunnel)))
+            } else {
+                Ok((Connection::start(config)?, None, None))
+            }
+        });
+        let (connection, gateway, tunnel) = match start {
+            Ok(started) => started,
             Err(error) => {
                 self.finish(Some(error), window, cx);
                 return;
@@ -145,11 +232,14 @@ impl RdpTab {
         cx.emit(TitleChanged(format!("RDP · {endpoint}")));
         self.attempt = Some(Attempt {
             endpoint: endpoint.into(),
+            gateway,
+            tunnel,
+            clipboard,
             connection,
             _events: task,
             stage: Stage::Connecting,
         });
-        window.focus(&self.focus, cx);
+        window.focus(&self.focus_handle(cx), cx);
         cx.notify();
     }
 
@@ -164,7 +254,8 @@ impl RdpTab {
             Event::Authenticating => attempt.stage = Stage::Authenticating,
             Event::Connected => {
                 let input = attempt.connection.input();
-                let screen = cx.new(|cx| Screen::new(input, window, cx));
+                let screen = cx
+                    .new(|cx| Screen::new(input, attempt.clipboard != Clipboard::Off, window, cx));
                 let release = cx.subscribe_in(
                     &screen,
                     window,
@@ -190,6 +281,47 @@ impl RdpTab {
                     screen.update(cx, |screen, cx| screen.frame(frame, cx));
                 }
                 return;
+            }
+            Event::ClipboardReady => {
+                if attempt.clipboard != Clipboard::Off
+                    && let Stage::Online { screen, .. } = &attempt.stage
+                {
+                    attempt.clipboard = Clipboard::Ready;
+                    screen.update(cx, |screen, cx| screen.clipboard_ready(window, cx));
+                }
+            }
+            Event::ClipboardText { gesture, text } => {
+                if attempt.clipboard == Clipboard::Ready
+                    && let Stage::Online { screen, .. } = &attempt.stage
+                {
+                    screen.update(cx, |screen, cx| {
+                        screen.clipboard_text(gesture, text, window, cx)
+                    });
+                }
+                return;
+            }
+            Event::ClipboardFailed { unavailable } => {
+                if attempt.clipboard == Clipboard::Off {
+                    return;
+                }
+                if unavailable {
+                    attempt.clipboard = Clipboard::Unavailable;
+                    if let Stage::Online { screen, .. } = &attempt.stage {
+                        screen.update(cx, |screen, _| screen.clipboard_unavailable());
+                    }
+                }
+                let message = if unavailable {
+                    tr(
+                        "RDP clipboard timed out. Reconnect to enable sharing again.",
+                        "Сервер не ответил на запрос буфера. Для обмена подключитесь заново.",
+                    )
+                } else {
+                    tr(
+                        "Could not send clipboard text to the RDP server.",
+                        "Не удалось передать текст из буфера на RDP-сервер.",
+                    )
+                };
+                crate::shell::show_toast(message, window, cx);
             }
             Event::Disconnected => return self.finish(Some(Failure::Closed), window, cx),
             Event::Failed(error) => return self.finish(Some(error), window, cx),
@@ -240,7 +372,16 @@ impl RdpTab {
                 attempt.endpoint.clone(),
                 false,
                 cx,
-            ));
+            ))
+            .when_some(attempt.gateway.clone(), |content, gateway| {
+                content.child(dialog::key_row(
+                    "rdp-gateway",
+                    tr("Via", "Через"),
+                    gateway,
+                    false,
+                    cx,
+                ))
+            });
         let mut buttons = vec![
             dialog::button(
                 "rdp-cancel",
@@ -288,9 +429,67 @@ impl RdpTab {
         content.child(dialog::buttons(buttons))
     }
 
+    fn clipboard_control(
+        &self,
+        state: Clipboard,
+        cx: &mut Context<Self>,
+    ) -> Option<gpui::AnyElement> {
+        let generation = self.generation;
+        match state {
+            Clipboard::Off => None,
+            Clipboard::Unavailable => Some(
+                widgets::caption(tr("Clipboard unavailable", "Буфер недоступен"), cx)
+                    .id("rdp-clipboard-unavailable")
+                    .test_support()
+                    .text_color(cx.theme().warning)
+                    .into_any_element(),
+            ),
+            Clipboard::Waiting => Some(
+                widgets::caption(tr("Clipboard not ready", "Буфер не готов"), cx)
+                    .id("rdp-clipboard-waiting")
+                    .test_support()
+                    .into_any_element(),
+            ),
+            Clipboard::Ready => Some(
+                ControlButton::new("rdp-send-text", ControlKind::Ghost)
+                    .height(metrics::HEIGHT_TAB)
+                    .icon(gpui_kit::component::IconName::Copy)
+                    .label(tr("Send text", "Отправить текст"))
+                    .tooltip(tr(
+                        "Clipboard sharing is on. Send local text to the remote clipboard.",
+                        "Обмен включён. Передать текст из локального буфера в удалённый.",
+                    ))
+                    .on_click(cx.listener(move |tab, _: &ClickEvent, window, cx| {
+                        if let Some(attempt) = &tab.attempt
+                            && tab.generation == generation
+                            && attempt.clipboard == Clipboard::Ready
+                            && let Stage::Online { screen, .. } = &attempt.stage
+                            && window.is_window_active()
+                            && !window.has_active_prompt()
+                            && tab.focus.contains_focused(window, cx)
+                            && tab.form.route.state.read(cx).is_unlocked()
+                        {
+                            window.focus(&screen.focus_handle(cx), cx);
+                            if !screen.update(cx, |screen, cx| screen.share_clipboard(cx)) {
+                                crate::shell::show_toast(
+                                    tr(
+                                        "Could not send clipboard text.",
+                                        "Не удалось передать текст из буфера.",
+                                    ),
+                                    window,
+                                    cx,
+                                );
+                            }
+                        }
+                    }))
+                    .into_any_element(),
+            ),
+        }
+    }
+
     fn desktop(
         &self,
-        endpoint: SharedString,
+        attempt: &Attempt,
         screen: Entity<Screen>,
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
@@ -303,14 +502,7 @@ impl RdpTab {
             .gap(metrics::SPACE_2)
             .px(metrics::SPACE_2)
             .py(metrics::SPACE_1)
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .truncate()
-                    .text_size(metrics::FONT_SIZE_DENSE)
-                    .child(endpoint),
-            )
+            .child(attempt.route_label())
             .child(widgets::caption(
                 tr(
                     "Ctrl+Alt+Home · Release keyboard",
@@ -318,6 +510,7 @@ impl RdpTab {
                 ),
                 cx,
             ))
+            .children(self.clipboard_control(attempt.clipboard, cx))
             .child(
                 ControlButton::new("rdp-secure-attention", ControlKind::Ghost)
                     .height(metrics::HEIGHT_TAB)
@@ -384,14 +577,44 @@ impl Render for RdpTab {
             .bg(cx.theme().colors.list)
             .text_color(cx.theme().foreground);
         let content = match &self.attempt {
-            Some(Attempt {
-                stage: Stage::Online { screen, .. },
-                endpoint,
-                ..
-            }) => {
-                return root.child(self.desktop(endpoint.clone(), screen.clone(), cx));
+            Some(
+                attempt @ Attempt {
+                    stage: Stage::Online { screen, .. },
+                    ..
+                },
+            ) => {
+                return root.child(self.desktop(attempt, screen.clone(), cx));
             }
-            Some(attempt) => self.pending(attempt, cx).into_any_element(),
+            Some(attempt) => {
+                if let Some(view) = attempt.ssh_view(cx) {
+                    let generation = self.generation;
+                    let toolbar = h_flex()
+                        .id("rdp-tunnel-bar")
+                        .test_support()
+                        .flex_none()
+                        .gap(metrics::SPACE_2)
+                        .px(metrics::SPACE_2)
+                        .py(metrics::SPACE_1)
+                        .child(attempt.route_label())
+                        .child(
+                            ControlButton::new("rdp-cancel-tunnel", ControlKind::Neutral)
+                                .height(metrics::HEIGHT_TAB)
+                                .label(tr("Cancel", "Отмена"))
+                                .on_click(cx.listener(move |tab, _: &ClickEvent, window, cx| {
+                                    if tab.generation == generation {
+                                        tab.finish(None, window, cx);
+                                    }
+                                })),
+                        );
+                    return root.child(
+                        v_flex()
+                            .size_full()
+                            .child(toolbar)
+                            .child(div().relative().flex_1().min_h_0().child(view)),
+                    );
+                }
+                self.pending(attempt, cx).into_any_element()
+            }
             None => self
                 .form
                 .render(self.failure, window, cx)

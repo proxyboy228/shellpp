@@ -8,9 +8,12 @@ version (`docs/release.md`). The Android app has versions of its own
 
 ## Unreleased
 
-- Open a [direct Remote Desktop connection](docs/guide/04-terminal.md#remote-desktop-rdp)
-  in a tab from Hosts or the app menu. RDP uses TLS and requires NLA by
-  default. Passwords and certificate approvals apply to one connection.
+- Open [Remote Desktop](docs/guide/04-terminal.md#remote-desktop-rdp) in a
+  tab, directly or through a saved SSH host. The SSH host resolves the
+  destination. RDP uses TLS and requires NLA by default. RDP passwords
+  and certificate approvals apply to one connection.
+- Opt in to copying and pasting text between Shell++ and an RDP desktop.
+  The local clipboard stays private until you paste or click **Send text**.
 
 ## [1.0.0-rc.4]
 

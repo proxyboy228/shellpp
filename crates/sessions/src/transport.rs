@@ -166,6 +166,14 @@ pub trait RemoteConnection: Send + Sync + 'static {
         max_output: usize,
     ) -> BoxFuture<'_, Result<ExecOutput, SshError>>;
     fn disconnect(&self) -> BoxFuture<'_, ()>;
+    /// Open a direct channel. Connectors without forwarding support fail closed.
+    fn open_direct_tcpip<'a>(
+        &'a self,
+        _host: &'a str,
+        _port: u16,
+    ) -> BoxFuture<'a, Result<shellpp_ssh::DirectChannel, SshError>> {
+        Box::pin(async { Err(SshError::new(FailureKind::ForwardingRefused)) })
+    }
     /// An SFTP session on a new channel (the SFTP tab, stage 4).
     fn open_sftp(&self) -> BoxFuture<'_, Result<shellpp_ssh::Sftp, SshError>>;
 }
@@ -262,6 +270,14 @@ impl RemoteConnection for SshConnection {
 
     fn disconnect(&self) -> BoxFuture<'_, ()> {
         Box::pin(self.0.disconnect())
+    }
+
+    fn open_direct_tcpip<'a>(
+        &'a self,
+        host: &'a str,
+        port: u16,
+    ) -> BoxFuture<'a, Result<shellpp_ssh::DirectChannel, SshError>> {
+        Box::pin(self.0.open_direct_tcpip(host, port))
     }
 
     fn open_sftp(&self) -> BoxFuture<'_, Result<shellpp_ssh::Sftp, SshError>> {

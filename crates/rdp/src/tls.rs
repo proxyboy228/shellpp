@@ -9,14 +9,13 @@ use rustls::client::danger::{HandshakeSignatureValid, ServerCertVerified, Server
 use rustls::pki_types::{CertificateDer, ServerName, UnixTime};
 use rustls::{CertificateError, ClientConfig, DigitallySignedStruct, Error, SignatureScheme};
 use sha2::{Digest, Sha256};
-use tokio::net::TcpStream;
 use tokio_rustls::{TlsConnector, client::TlsStream};
 use x509_cert::Certificate;
 use x509_cert::der::Decode;
 use x509_cert::der::oid::db::rfc5280::ID_KP_SERVER_AUTH;
 use x509_cert::ext::pkix::ExtendedKeyUsage;
 
-use crate::Failure;
+use crate::{Failure, Socket};
 
 #[derive(Debug)]
 struct Verifier {
@@ -97,12 +96,12 @@ fn decode(der: &CertificateDer<'_>) -> Result<Certificate, Error> {
 }
 
 pub(super) struct Transport {
-    pub stream: TlsStream<TcpStream>,
+    pub stream: TlsStream<Socket>,
     pub public_key: Vec<u8>,
     pub prompt: Option<String>,
 }
 
-pub(super) async fn upgrade(tcp: TcpStream, host: &str) -> Result<Transport, Failure> {
+pub(super) async fn upgrade(tcp: Socket, host: &str) -> Result<Transport, Failure> {
     #[allow(
         deprecated,
         reason = "use the project's ring provider, as in sync (D4)"

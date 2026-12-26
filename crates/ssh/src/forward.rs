@@ -514,7 +514,7 @@ async fn run_listener(
 }
 
 /// Opens a `direct-tcpip` channel to `host:port` through the SSH host.
-async fn open_direct(
+pub(crate) async fn open_direct(
     core: &ConnCore,
     host: &str,
     port: u16,
@@ -533,6 +533,76 @@ async fn open_direct(
     {
         Ok(result) => result,
         Err(_) => Err(russh::Error::ConnectionTimeout),
+    }
+}
+
+type ChannelStream = russh::ChannelStream<russh::client::Msg>;
+
+/// One direct TCP byte stream. Its consumer may run on another runtime
+/// and may drop it without a Tokio context, even before the first poll.
+pub struct DirectChannel {
+    stream: Option<ChannelStream>,
+    runtime: tokio::runtime::Handle,
+}
+
+impl std::fmt::Debug for DirectChannel {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("DirectChannel").finish_non_exhaustive()
+    }
+}
+
+impl DirectChannel {
+    pub(crate) fn new(channel: russh::Channel<russh::client::Msg>) -> Self {
+        Self {
+            stream: Some(channel.into_stream()),
+            runtime: tokio::runtime::Handle::current(),
+        }
+    }
+
+    fn stream(&mut self) -> io::Result<Pin<&mut ChannelStream>> {
+        Ok(Pin::new(
+            self.stream
+                .as_mut()
+                .ok_or(io::ErrorKind::ConnectionAborted)?,
+        ))
+    }
+}
+
+impl Drop for DirectChannel {
+    fn drop(&mut self) {
+        // russh's ChannelStream::drop spawns CLOSE on the current runtime.
+        // Use the SSH runtime: the consumer's runtime may already be gone
+        // or may stop immediately after dropping this stream.
+        let _entered = self.runtime.enter();
+        drop(self.stream.take());
+    }
+}
+
+impl AsyncRead for DirectChannel {
+    fn poll_read(
+        mut self: Pin<&mut Self>,
+        cx: &mut Context<'_>,
+        buf: &mut tokio::io::ReadBuf<'_>,
+    ) -> Poll<io::Result<()>> {
+        self.stream()?.poll_read(cx, buf)
+    }
+}
+
+impl AsyncWrite for DirectChannel {
+    fn poll_write(
+        mut self: Pin<&mut Self>,
+        cx: &mut Context<'_>,
+        buf: &[u8],
+    ) -> Poll<io::Result<usize>> {
+        self.stream()?.poll_write(cx, buf)
+    }
+
+    fn poll_flush(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<io::Result<()>> {
+        self.stream()?.poll_flush(cx)
+    }
+
+    fn poll_shutdown(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<io::Result<()>> {
+        self.stream()?.poll_shutdown(cx)
     }
 }
 

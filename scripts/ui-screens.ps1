@@ -46,7 +46,7 @@
     terminal-scrollback, broadcast-tabs, broadcast-marks, sidebar-snippets,
     sidebar-history, sidebar-appearance, sidebar-font,
     and those of stage 9: telnet-tab, serial-tab (and, without a session,
-    host-panel-telnet, serial-dialog and rdp-form);
+    host-panel-telnet, serial-dialog, rdp-form and rdp-ssh-form);
     and those of stage 3: keychain, keychain-key-panel, keychain-generate,
     keychain-import-unknown, keychain-conflict, keychain-empty;
   - 960x600 (the minimum window size): root, host-panel, first-run, and the

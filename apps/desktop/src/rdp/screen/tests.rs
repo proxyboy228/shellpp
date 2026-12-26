@@ -258,6 +258,118 @@ fn keyboard_capture_keeps_lock_local_and_releases_on_ctrl_alt_home(cx: &mut Test
 }
 
 #[gpui_kit::test]
+fn clipboard_requires_a_fresh_gesture_on_the_focused_screen(cx: &mut TestAppContext) {
+    use secrecy::ExposeSecret as _;
+    use shellpp_rdp::{MAX_TEXT_BYTES, PasteKey};
+    let Ui {
+        mut cx,
+        screen,
+        events,
+    } = Ui::open(cx);
+    let sent = Rc::new(RefCell::new(Vec::new()));
+    let sends = sent.clone();
+    let arm = Rc::new(Cell::new(0));
+    let copy = arm.clone();
+    cx.update(|window, cx| {
+        cx.write_to_clipboard(gpui::ClipboardItem::new_string("Было".into()));
+        screen.update(cx, |this, cx| {
+            assert!(!this.share_clipboard(cx));
+            this.sharing = Sharing::with_callbacks(
+                move |text, key| {
+                    sends
+                        .borrow_mut()
+                        .push((text.expose_secret().to_owned(), key));
+                    true
+                },
+                move |id| {
+                    copy.set(id);
+                    true
+                },
+            );
+            assert!(!this.share_clipboard(cx));
+            this.clipboard_ready(window, cx);
+            this.clipboard_text(0, "unsolicited".into(), window, cx);
+        });
+    });
+    assert!(sent.borrow().is_empty());
+    cx.simulate_keystrokes("ctrl-v");
+    // The worker is responsible for sending V *after* acknowledgment.
+    assert_eq!(sent.take(), [("Было".to_owned(), Some(PasteKey::V))]);
+    assert!(events.take() == [key(0x1d, false, true)]);
+    cx.simulate_keystrokes("ctrl-c ctrl-x");
+    assert_eq!(arm.get(), 2);
+    cx.update(|window, cx| {
+        screen.update(cx, |this, cx| {
+            this.clipboard_text(1, "late".into(), window, cx);
+            this.clipboard_text(2, "Получено 🖥".into(), window, cx);
+            this.clipboard_text(2, "duplicate".into(), window, cx);
+            assert!(this.share_clipboard(cx));
+        });
+    });
+    assert_eq!(sent.take(), [("Получено 🖥".to_owned(), None)]);
+    cx.simulate_keystrokes("ctrl-c");
+    cx.update(|window, cx| {
+        screen.update(cx, |this, cx| {
+            this.deactivate(cx);
+            this.clipboard_text(arm.get(), "background".into(), window, cx);
+            assert_eq!(
+                cx.read_from_clipboard().unwrap().text().unwrap(),
+                "Получено 🖥"
+            );
+            cx.write_to_clipboard(gpui::ClipboardItem::new_string(
+                "a".repeat(MAX_TEXT_BYTES + 1),
+            ));
+            assert!(!this.share_clipboard(cx));
+            this.clipboard_unavailable();
+            cx.write_to_clipboard(gpui::ClipboardItem::new_string("disabled".into()));
+            assert!(!this.share_clipboard(cx));
+        });
+    });
+    assert!(sent.borrow().is_empty());
+}
+
+#[test]
+fn paste_is_native_only_when_sharing_is_off() {
+    use shellpp_rdp::PasteKey;
+    for (stroke, key) in [("ctrl-v", PasteKey::V), ("shift-insert", PasteKey::Insert)] {
+        let mut stroke = Keystroke::parse(stroke).unwrap();
+        assert_eq!(Sharing::default().shortcut(&mut stroke), None);
+        let mut sharing = Sharing::with_callbacks(|_, _| unreachable!(), |_| unreachable!());
+        assert_eq!(sharing.shortcut(&mut stroke), Some(key));
+        assert!(!sharing.is_ready());
+        sharing.ready();
+        sharing.unavailable();
+        assert_eq!(sharing.shortcut(&mut stroke), Some(key));
+        assert!(!sharing.is_ready());
+    }
+}
+
+#[test]
+fn defer_command_until_the_chord_is_known_without_a_lone_windows_key() {
+    let mut kb = Keyboard::default();
+    let events = RefCell::new(Vec::new());
+    let send = |event| events.borrow_mut().push(event);
+    let cmd = Modifiers {
+        platform: true,
+        ..Default::default()
+    };
+    kb.modifiers_changed(cmd, true, &send);
+    assert!(events.borrow().is_empty());
+    kb.modifiers(
+        Modifiers {
+            control: true,
+            ..Default::default()
+        },
+        &send,
+    );
+    kb.modifiers_changed(cmd, true, &send);
+    kb.modifiers_changed(Modifiers::default(), true, &send);
+    assert!(events.take() == [key(0x1d, false, true), key(0x1d, false, false)]);
+    kb.modifiers_changed(cmd, false, &send);
+    assert!(events.take() == [key(0x5b, true, true)]);
+}
+
+#[gpui_kit::test]
 fn drag_outside_the_window_scroll_and_focus_loss(cx: &mut TestAppContext) {
     let Ui {
         mut cx,

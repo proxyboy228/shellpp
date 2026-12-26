@@ -347,6 +347,8 @@ pub enum ShotState {
     SerialDialog,
     /// Direct Remote Desktop form without a connection.
     RdpForm,
+    /// A saved SSH gateway selected and clipboard sharing enabled, no login.
+    RdpSshForm,
     /// A Telnet tab at the login prompt of the run's Telnet server.
     TelnetTab,
     /// A serial tab on a port of the run (a console prompt).
@@ -567,7 +569,7 @@ impl ShotState {
     pub const BASE: [Self; 3] = [Self::Root, Self::Group, Self::HostPanel];
     /// Every state, in capture order (the terminal states last: they run
     /// against the SSH test server, the host key change last of all).
-    pub const ALL: [Self; 126] = [
+    pub const ALL: [Self; 127] = [
         Self::Root,
         Self::Group,
         Self::HostPanel,
@@ -634,6 +636,7 @@ impl ShotState {
         Self::HostPanelTelnet,
         Self::SerialDialog,
         Self::RdpForm,
+        Self::RdpSshForm,
         Self::NewTabWorkspacesMissing,
         Self::SerialDialogManualPort,
         Self::SettingsUpdates,
@@ -831,6 +834,7 @@ impl ShotState {
             Self::HostPanelTelnet => "host-panel-telnet",
             Self::SerialDialog => "serial-dialog",
             Self::RdpForm => "rdp-form",
+            Self::RdpSshForm => "rdp-ssh-form",
             Self::TelnetTab => "telnet-tab",
             Self::SerialTab => "serial-tab",
             Self::NewTabWorkspacesMissing => "new-tab-workspaces-missing",
@@ -2024,9 +2028,10 @@ pub async fn reach_state(
         | ShotState::SettingsAppearance => {
             logs_shot::reach(cx, handle, root, state, shot_state).await
         }
-        ShotState::HostPanelTelnet | ShotState::SerialDialog | ShotState::RdpForm => {
-            stage9_shot::reach(cx, handle, root, state, shot_state).await
-        }
+        ShotState::HostPanelTelnet
+        | ShotState::SerialDialog
+        | ShotState::RdpForm
+        | ShotState::RdpSshForm => stage9_shot::reach(cx, handle, root, state, shot_state).await,
         ShotState::NewTabWorkspacesMissing
         | ShotState::SerialDialogManualPort
         | ShotState::SettingsUpdates => run6_shot::reach(cx, handle, root, state, shot_state).await,
@@ -2334,6 +2339,7 @@ impl<V: Fn(&str) -> bool> Facts<V> {
             ShotState::HostPanelTelnet
             | ShotState::SerialDialog
             | ShotState::RdpForm
+            | ShotState::RdpSshForm
             | ShotState::TelnetTab
             | ShotState::SerialTab => Err("checked with the stage 9 screens"),
             ShotState::NewTabWorkspacesMissing

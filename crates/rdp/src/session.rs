@@ -27,9 +27,12 @@ use tokio::net::TcpStream;
 use tokio::time::{MissedTickBehavior, interval, timeout};
 use tokio_rustls::client::TlsStream;
 
-use crate::{Config, Event, Failure, Frame, Worker, input, tls, valid_size};
+use crate::{
+    Command, Config, Event, Failure, Frame, Socket, Tunnel, Worker, clipboard, input, tls,
+    valid_size,
+};
 
-type Stream = TokioFramed<TlsStream<TcpStream>>;
+type Stream = TokioFramed<TlsStream<Socket>>;
 const DEADLINE: Duration = Duration::from_secs(30);
 
 // This connection is strictly to the address selected in the tab. No KDC,
@@ -127,13 +130,35 @@ fn classify(error: ConnectorError) -> Failure {
 
 async fn connect(
     config: Config,
+    tunnel: Option<Tunnel>,
     worker: &Worker,
 ) -> Result<(Stream, connector::ConnectionResult), Failure> {
+    let (socket, local) = match tunnel {
+        Some(open) => {
+            // SSH may need host key confirmation or interactive authentication.
+            let socket = timeout(Duration::from_secs(180), open)
+                .await
+                .map_err(|_| Failure::Timeout)??;
+            (socket, std::net::SocketAddr::from(([0, 0, 0, 0], 0)))
+        }
+        None => {
+            let socket = timeout(
+                DEADLINE,
+                TcpStream::connect((config.host.as_str(), config.port)),
+            )
+            .await
+            .map_err(|_| Failure::Timeout)?
+            .map_err(|_| Failure::Network)?;
+            socket.set_nodelay(true).map_err(|_| Failure::Network)?;
+            let local = socket.local_addr().map_err(|_| Failure::Network)?;
+            (Box::new(socket) as Socket, local)
+        }
+    };
     let (mut client, upgrade, transport) = timeout(DEADLINE, async {
-        let socket = TcpStream::connect((config.host.as_str(), config.port)).await.map_err(|_| Failure::Network)?;
-        socket.set_nodelay(true).map_err(|_| Failure::Network)?;
-        let local = socket.local_addr().map_err(|_| Failure::Network)?;
         let mut client = ClientConnector::new(options(config.width, config.height, config.allow_tls_only), local);
+        if config.clipboard {
+            client.attach_static_channel(clipboard::channel());
+        }
         let mut framed = TokioFramed::new(socket);
         let upgrade = connect_begin(&mut framed, &mut client).await.map_err(classify)?;
         if !matches!(client.state, ClientConnectorState::EnhancedSecurityUpgrade { selected_protocol }
@@ -248,8 +273,20 @@ async fn reactivate(
     framebuffer(desktop_size)
 }
 
-pub(super) async fn run(config: Config, worker: &Worker) -> Result<(), Failure> {
-    let (mut stream, session) = connect(config, worker).await?;
+async fn write(stream: &mut Stream, bytes: &[u8]) -> Result<(), Failure> {
+    timeout(DEADLINE, stream.write_all(bytes))
+        .await
+        .map_err(|_| Failure::Timeout)?
+        .map_err(|_| Failure::Network)
+}
+
+pub(super) async fn run(
+    config: Config,
+    tunnel: Option<Tunnel>,
+    worker: &Worker,
+) -> Result<(), Failure> {
+    let sharing = config.clipboard;
+    let (mut stream, session) = connect(config, tunnel, worker).await?;
     let mut image = framebuffer(session.desktop_size)?;
     let mut stage = ActiveStageBuilder {
         static_channels: session.static_channels,
@@ -268,30 +305,62 @@ pub(super) async fn run(config: Config, worker: &Worker) -> Result<(), Failure> 
     let mut dirty = false;
     worker.notify(Event::Connected)?;
 
+    let mut focus_rx = worker.focus.clone();
     loop {
-        let outputs = tokio::select! {
-            pdu = stream.read_pdu() => {
-                let (action, bytes) = pdu.map_err(|_| Failure::Network)?;
-                stage.process(&mut image, action, &bytes, stream.last_read_at())
-            }
-            event = worker.input.recv() => {
-                let inputs = input::translate(&mut keyboard, event.map_err(|_| Failure::Closed)?);
-                stage.process_fastpath_input(&mut image, &inputs)
-            }
-            _ = refresh.tick(), if dirty => {
-                worker.publish(snapshot(&image))?;
-                dirty = false;
-                continue;
+        let current = *focus_rx.borrow_and_update();
+        let turn = if sharing {
+            clipboard::poll(&mut stage, worker, current)?
+        } else {
+            clipboard::Turn::default()
+        };
+        let outputs = if let Some(key) = turn.paste {
+            let inputs = input::paste(&mut keyboard, key);
+            stage.process_fastpath_input(&mut image, &inputs)
+        } else {
+            tokio::select! {
+                pdu = stream.read_pdu() => {
+                    let (action, bytes) = pdu.map_err(|_| Failure::Network)?;
+                    stage.process(&mut image, action, &bytes, stream.last_read_at())
+                }
+                _ = tokio::time::sleep_until(turn.deadline.unwrap_or_else(tokio::time::Instant::now)), if turn.deadline.is_some() => continue,
+                _ = focus_rx.changed(), if turn.blocked => continue,
+                event = worker.input.recv(), if !turn.blocked => {
+                    match event.map_err(|_| Failure::Closed)? {
+                        Command::ExpectCopy { gesture, focus } => {
+                            if sharing && focus == *worker.focus.borrow() {
+                                clipboard::copy_window(&mut stage, focus, gesture);
+                            }
+                            continue;
+                        }
+                        Command::Share { text, key, focus, .. } => {
+                            if !sharing || focus != *worker.focus.borrow() {
+                                continue;
+                            }
+                            if let Some(bytes) = clipboard::offer(&mut stage, focus, text, key)? {
+                                write(&mut stream, &bytes).await?;
+                            } else {
+                                worker.notify(Event::ClipboardFailed { unavailable: false })?;
+                            }
+                            continue;
+                        }
+                        Command::Input(event) => {
+                            let inputs = input::translate(&mut keyboard, event);
+                            stage.process_fastpath_input(&mut image, &inputs)
+                        }
+                    }
+                }
+                _ = refresh.tick(), if dirty => {
+                    worker.publish(snapshot(&image))?;
+                    dirty = false;
+                    continue;
+                }
             }
         }
         .map_err(|_| Failure::Protocol)?;
         for output in outputs {
             match output {
                 ActiveStageOutput::ResponseFrame(bytes) => {
-                    timeout(DEADLINE, stream.write_all(&bytes))
-                        .await
-                        .map_err(|_| Failure::Timeout)?
-                        .map_err(|_| Failure::Network)?;
+                    write(&mut stream, &bytes).await?;
                 }
                 ActiveStageOutput::GraphicsUpdate(_) => dirty = true,
                 ActiveStageOutput::Terminate(_) => return Ok(()),
@@ -307,6 +376,9 @@ pub(super) async fn run(config: Config, worker: &Worker) -> Result<(), Failure> 
                 }
                 _ => {}
             }
+        }
+        if sharing && let Some(bytes) = clipboard::drain(&mut stage, worker)? {
+            write(&mut stream, &bytes).await?;
         }
     }
 }

@@ -1,6 +1,7 @@
-//! Direct, per-tab RDP connections. No profile, disk cache or SSH transport.
+//! Per-tab RDP connections over TCP or an application-supplied stream.
 //! The network worker owns the decoder and never calls into the UI thread.
 
+mod clipboard;
 mod input;
 mod session;
 #[cfg(test)]
@@ -9,11 +10,20 @@ mod tls;
 
 use std::fmt;
 use std::net::{IpAddr, Ipv6Addr};
+use std::pin::Pin;
 use std::sync::{Arc, Mutex};
 
 use async_channel::{Receiver, Sender, TrySendError};
 use secrecy::{ExposeSecret, SecretString};
-use tokio::sync::oneshot;
+use tokio::io::{AsyncRead, AsyncWrite};
+use tokio::sync::{OwnedSemaphorePermit, Semaphore, oneshot, watch};
+
+pub use clipboard::MAX_TEXT_BYTES;
+
+trait Wire: AsyncRead + AsyncWrite + Send + Sync + Unpin {}
+impl<T: AsyncRead + AsyncWrite + Send + Sync + Unpin> Wire for T {}
+type Socket = Box<dyn Wire>;
+type Tunnel = Pin<Box<dyn Future<Output = Result<Socket, Failure>> + Send>>;
 
 pub struct Config {
     pub host: String,
@@ -23,12 +33,15 @@ pub struct Config {
     pub password: SecretString,
     /// Explicit per-endpoint compatibility opt-in. TLS itself is mandatory.
     pub allow_tls_only: bool,
+    /// Negotiate text clipboard redirection only for this connection.
+    pub clipboard: bool,
     pub width: u16,
     pub height: u16,
 }
 
 impl Config {
-    fn validate(&mut self) -> Result<(), Failure> {
+    /// Validate and normalize before opening either transport.
+    pub fn validate(&mut self) -> Result<(), Failure> {
         let host = self.host.trim();
         let host = if let Some(inner) = host.strip_prefix('[').and_then(|s| s.strip_suffix(']')) {
             inner
@@ -134,6 +147,7 @@ pub enum Input {
 pub enum Failure {
     InvalidAddress,
     Network,
+    Tunnel,
     Timeout,
     Certificate,
     Authentication,
@@ -148,28 +162,103 @@ pub enum Event {
     CheckingCertificate { sha256: String },
     Authenticating,
     Connected,
+    ClipboardReady,
+    ClipboardText { gesture: u64, text: SecretString },
+    ClipboardFailed { unavailable: bool },
     FrameReady,
     Disconnected,
     Failed(Failure),
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PasteKey {
+    V,
+    Insert,
+}
+
+enum Command {
+    Input(Input),
+    ExpectCopy {
+        gesture: u64,
+        focus: u64,
+    },
+    Share {
+        text: SecretString,
+        key: Option<PasteKey>,
+        focus: u64,
+        _slot: OwnedSemaphorePermit,
+    },
+}
+
 #[derive(Clone)]
 pub struct InputSender {
-    tx: Sender<Input>,
+    tx: Sender<Command>,
     cancel: Sender<()>,
+    focus: watch::Sender<u64>,
+    clipboard_slots: Arc<Semaphore>,
 }
 
 impl InputSender {
+    fn new(tx: Sender<Command>, cancel: Sender<()>, focus: watch::Sender<u64>) -> Self {
+        Self {
+            tx,
+            cancel,
+            focus,
+            clipboard_slots: Arc::new(Semaphore::new(4)),
+        }
+    }
+
     pub fn send(&self, input: Input) -> bool {
-        match self.tx.try_send(input) {
+        // Keep space for key-up and focus changes while waiting for the
+        // server to acknowledge a clipboard offer.
+        if matches!(input, Input::MouseMove { .. }) && self.tx.len() >= 224 {
+            return false;
+        }
+        if matches!(input, Input::ReleaseAll | Input::CtrlAltDel) {
+            // Revoke pending clipboard grants even while input waits for a peer ACK.
+            self.focus
+                .send_modify(|epoch| *epoch = epoch.wrapping_add(1));
+        }
+        match self.tx.try_send(Command::Input(input)) {
             Ok(()) => true,
-            Err(TrySendError::Full(Input::MouseMove { .. }) | TrySendError::Closed(_)) => false,
+            Err(
+                TrySendError::Full(Command::Input(Input::MouseMove { .. }))
+                | TrySendError::Closed(_),
+            ) => false,
             Err(TrySendError::Full(_)) => {
                 // A lost key-up could leave a remote modifier or mouse button down.
                 self.cancel.close();
                 false
             }
         }
+    }
+
+    /// Queue the exact text authorized by a local paste action. No callback
+    /// from a server can access or refresh the system clipboard.
+    pub fn share_text(&self, text: SecretString, key: Option<PasteKey>) -> bool {
+        let focus = *self.focus.borrow();
+        // Bound queued clipboard data independently of mouse and key traffic.
+        let Ok(slot) = self.clipboard_slots.clone().try_acquire_owned() else {
+            return false;
+        };
+        clipboard::valid_text(text.expose_secret())
+            && self
+                .tx
+                .try_send(Command::Share {
+                    text,
+                    key,
+                    focus,
+                    _slot: slot,
+                })
+                .is_ok()
+    }
+
+    /// Arm one remote copy before forwarding the corresponding key press.
+    pub fn expect_copy(&self, gesture: u64) -> bool {
+        let focus = *self.focus.borrow();
+        self.tx
+            .try_send(Command::ExpectCopy { gesture, focus })
+            .is_ok()
     }
 }
 
@@ -182,7 +271,8 @@ struct Shared {
 struct Worker {
     shared: Arc<Shared>,
     events: Sender<Event>,
-    input: Receiver<Input>,
+    input: Receiver<Command>,
+    focus: watch::Receiver<u64>,
 }
 
 impl Worker {
@@ -222,17 +312,38 @@ pub struct Connection {
 }
 
 impl Connection {
-    pub fn start(mut config: Config) -> Result<Self, Failure> {
+    pub fn start(config: Config) -> Result<Self, Failure> {
+        Self::spawn(config, None)
+    }
+
+    /// The caller owns endpoint selection and SSH authentication. The original
+    /// RDP host remains the TLS and CredSSP identity. Never retry over TCP.
+    pub fn start_over<S>(
+        config: Config,
+        open: impl Future<Output = Result<S, Failure>> + Send + 'static,
+    ) -> Result<Self, Failure>
+    where
+        S: AsyncRead + AsyncWrite + Send + Sync + Unpin + 'static,
+    {
+        Self::spawn(
+            config,
+            Some(Box::pin(async move { Ok(Box::new(open.await?) as Socket) })),
+        )
+    }
+
+    fn spawn(mut config: Config, tunnel: Option<Tunnel>) -> Result<Self, Failure> {
         config.validate()?;
         let (tx, input) = async_channel::bounded(256);
         let (cancel, cancelled) = async_channel::bounded(1);
-        // Only state transitions and a single outstanding FrameReady are queued.
-        let (events, rx) = async_channel::unbounded();
+        let (focus, focus_rx) = watch::channel(0);
+        // Bound clipboard data even if the UI is temporarily unresponsive.
+        let (events, rx) = async_channel::bounded(12);
         let shared = Arc::new(Shared::default());
         let worker = Worker {
             shared: shared.clone(),
             input,
             events,
+            focus: focus_rx,
         };
         std::thread::Builder::new()
             .name("shellpp-rdp".into())
@@ -249,7 +360,7 @@ impl Connection {
                         tokio::select! {
                             biased;
                             _ = cancelled.recv() => Err(Failure::Closed),
-                            result = session::run(config, &worker) => result,
+                            result = session::run(config, tunnel, &worker) => result,
                         }
                     });
                     runtime.shutdown_background();
@@ -263,7 +374,7 @@ impl Connection {
             })
             .map_err(|_| Failure::Unavailable)?;
         Ok(Self {
-            input: InputSender { tx, cancel },
+            input: InputSender::new(tx, cancel, focus),
             events: rx,
             shared,
         })

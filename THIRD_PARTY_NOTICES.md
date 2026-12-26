@@ -322,6 +322,7 @@ means the crate is available under either license.
 | ironrdp | 0.19.0 | MIT OR Apache-2.0 | <https://github.com/Devolutions/IronRDP> |
 | ironrdp-async | 0.14.0 | MIT OR Apache-2.0 | <https://github.com/Devolutions/IronRDP> |
 | ironrdp-bulk | 0.2.0 | MIT OR Apache-2.0 | <https://github.com/Devolutions/IronRDP> |
+| ironrdp-cliprdr | 0.10.0 | MIT OR Apache-2.0 | <https://github.com/Devolutions/IronRDP> |
 | ironrdp-connector | 0.14.0 | MIT OR Apache-2.0 | <https://github.com/Devolutions/IronRDP> |
 | ironrdp-core | 0.3.1 | MIT OR Apache-2.0 | <https://github.com/Devolutions/IronRDP> |
 | ironrdp-displaycontrol | 0.12.0 | MIT OR Apache-2.0 | <https://github.com/Devolutions/IronRDP> |

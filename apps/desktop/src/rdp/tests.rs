@@ -6,8 +6,9 @@ use gpui::{
 };
 use gpui_kit::test::TestWindowExt as _;
 use secrecy::ExposeSecret as _;
+use serde_json::json;
 
-fn open(host: &str, cx: &mut TestAppContext) -> (AnyWindowHandle, Entity<RdpTab>) {
+pub(super) fn open(host: &str, cx: &mut TestAppContext) -> (AnyWindowHandle, Entity<RdpTab>) {
     // Reserve room for the shell in an 800 px tall window.
     open_at_height(host, 640., cx)
 }
@@ -19,6 +20,9 @@ fn open_at_height(
 ) -> (AnyWindowHandle, Entity<RdpTab>) {
     let (handle, tab) = cx.update(|cx| {
         crate::testing::init_ui(cx);
+        dialog::bind_keys(cx);
+        let state =
+            cx.new(|cx| AppState::new(crate::testing::TestProfile::new().into_unlocked(), cx));
         let options = WindowOptions {
             window_bounds: Some(WindowBounds::Windowed(Bounds::new(
                 Default::default(),
@@ -27,7 +31,7 @@ fn open_at_height(
             ..Default::default()
         };
         gpui_kit::open_window(options, cx, |window, cx| {
-            cx.new(|cx| RdpTab::new(Some(host.to_owned()), window, cx))
+            cx.new(|cx| RdpTab::new(state, Some(host.to_owned()), window, cx))
         })
         .unwrap()
     });
@@ -38,6 +42,12 @@ fn open_at_height(
     })
     .unwrap();
     (handle, tab)
+}
+
+pub(super) fn close(tab: &Entity<RdpTab>, window: &mut Window, cx: &mut App) {
+    let state = tab.read(cx).form.route.state.clone();
+    state.update(cx, |state, _| state.shutdown());
+    window.remove_window();
 }
 
 #[gpui_kit::test]
@@ -57,6 +67,8 @@ fn direct_form_takes_a_secret_once_and_preserves_a_passwords_spaces(cx: &mut Tes
             assert_eq!(config.host, "2001:db8::1");
             assert_eq!(config.port, 3389);
             assert!(!config.allow_tls_only);
+            assert!(!config.clipboard);
+            assert!(tab.form.route.resolve(cx).unwrap().is_none());
             assert_eq!(config.username, "alex");
             assert_eq!(config.domain.as_deref(), Some("EXAMPLE"));
             assert!(config.password.expose_secret() == " test value ");
@@ -66,7 +78,7 @@ fn direct_form_takes_a_secret_once_and_preserves_a_passwords_spaces(cx: &mut Tes
         });
         window.press("secondary-z", cx);
         assert!(tab.read(cx).password_is_empty(cx));
-        window.remove_window();
+        close(&tab, window, cx);
     })
     .unwrap();
 }
@@ -75,6 +87,9 @@ fn direct_form_takes_a_secret_once_and_preserves_a_passwords_spaces(cx: &mut Tes
 fn locking_discards_an_unsubmitted_password_and_its_undo_history(cx: &mut TestAppContext) {
     let (handle, tab) = open("desktop.example", cx);
     cx.update_window(handle, |_, window, cx| {
+        window.input("alex", cx);
+        window.click("rdp-clipboard", cx);
+        window.click("rdp-allow-tls-only", cx);
         window.click("rdp-password", cx);
         window.input("temporary", cx);
         assert!(!tab.read(cx).password_is_empty(cx));
@@ -85,13 +100,19 @@ fn locking_discards_an_unsubmitted_password_and_its_undo_history(cx: &mut TestAp
         window.press("secondary-z", cx);
         assert!(tab.read(cx).password_is_empty(cx));
         assert_eq!(tab.read(cx).host_value(cx), "desktop.example");
-        window.remove_window();
+        window.input("temporary", cx);
+        tab.update(cx, |tab, cx| {
+            let config = tab.form.take_config(window, cx).unwrap();
+            assert!(!config.clipboard);
+            assert!(!config.allow_tls_only);
+        });
+        close(&tab, window, cx);
     })
     .unwrap();
 }
 
 #[gpui_kit::test]
-fn tls_without_nla_is_opt_in_for_one_endpoint(cx: &mut TestAppContext) {
+fn tls_without_nla_and_clipboard_are_opt_in_for_one_endpoint(cx: &mut TestAppContext) {
     let (handle, tab) = open("desktop.example", cx);
     cx.update_window(handle, |_, window, cx| {
         assert!(window.find("rdp-host").visible());
@@ -99,9 +120,12 @@ fn tls_without_nla_is_opt_in_for_one_endpoint(cx: &mut TestAppContext) {
         window.input("alex", cx);
         window.click("rdp-password", cx);
         window.input("temporary", cx);
+        window.click("rdp-clipboard", cx);
         window.click("rdp-allow-tls-only", cx);
         tab.update(cx, |tab, cx| {
-            assert!(tab.form.take_config(window, cx).unwrap().allow_tls_only);
+            let config = tab.form.take_config(window, cx).unwrap();
+            assert!(config.allow_tls_only);
+            assert!(config.clipboard);
         });
         window.click("rdp-host", cx);
         window.input("x", cx);
@@ -111,16 +135,122 @@ fn tls_without_nla_is_opt_in_for_one_endpoint(cx: &mut TestAppContext) {
         window.click("rdp-password", cx);
         window.input("temporary", cx);
         tab.update(cx, |tab, cx| {
-            assert!(!tab.form.take_config(window, cx).unwrap().allow_tls_only);
+            let config = tab.form.take_config(window, cx).unwrap();
+            assert!(!config.allow_tls_only);
+            assert!(!config.clipboard);
         });
-        window.remove_window();
+        close(&tab, window, cx);
+    })
+    .unwrap();
+}
+
+fn save_gateway(state: &Entity<AppState>, cx: &mut TestAppContext) -> crate::state::HostItem {
+    state.update(cx, |state, cx| {
+        let host = json!({
+            "address": "192.0.2.54",
+            "label": "Office relay",
+            "ssh": { "username": "gateway", "port": 2200 },
+        });
+        state
+            .save_host(None, host.as_object().unwrap().clone(), cx)
+            .unwrap()
+    })
+}
+
+#[gpui_kit::test]
+fn malformed_rdp_name_is_rejected_before_starting_ssh(cx: &mut TestAppContext) {
+    // The full DNS validator rejects an empty label. There is deliberately
+    // no SSH manager registered here, so starting SSH would fail as Tunnel.
+    let (handle, tab) = open("desktop..internal", cx);
+    let state = cx.update(|cx| tab.read(cx).form.route.state.clone());
+    let gateway = save_gateway(&state, cx);
+    cx.update_window(handle, |_, window, cx| {
+        window.click("rdp-route", cx);
+        window.click(
+            SharedString::from(format!("rdp-gateway-{}", gateway.record_id)),
+            cx,
+        );
+        assert!(tab.read(cx).form.route.resolve(cx).unwrap().is_some());
+        window.click("rdp-username", cx);
+        window.input("alex", cx);
+        window.click("rdp-password", cx);
+        window.input("temporary", cx);
+        window.click("rdp-connect", cx);
+        assert_eq!(tab.read(cx).failure, Some(Failure::InvalidAddress));
+        assert!(tab.read(cx).password_is_empty(cx));
+        assert!(!tab.read(cx).is_connected());
+        close(&tab, window, cx);
+    })
+    .unwrap();
+}
+
+#[gpui_kit::test]
+fn gateway_search_keeps_rdp_details_separate_and_fails_closed(cx: &mut TestAppContext) {
+    let (handle, tab) = open("desktop.internal", cx);
+    let state = cx.update(|cx| tab.read(cx).form.route.state.clone());
+    let gateway = save_gateway(&state, cx);
+    cx.update_window(handle, |_, window, cx| {
+        window.input("desktop-user", cx);
+        window.click("rdp-clipboard", cx);
+        window.click("rdp-route", cx);
+        window.input("RELAY", cx);
+    })
+    .unwrap();
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        window.click(
+            SharedString::from(format!("rdp-gateway-{}", gateway.record_id)),
+            cx,
+        );
+        let (selected, label) = tab.read(cx).form.route.resolve(cx).unwrap().unwrap();
+        assert_eq!(selected.id.record_id, gateway.record_id);
+        assert_eq!(selected.address, "192.0.2.54");
+        assert_eq!(selected.port, 2200);
+        assert!(label.contains("Office relay") && label.contains("192.0.2.54:2200"));
+        window.click("rdp-password", cx);
+        window.input("temporary", cx);
+        tab.update(cx, |tab, cx| {
+            let config = tab.form.take_config(window, cx).unwrap();
+            assert_eq!(config.host, "desktop.internal");
+            assert_eq!(config.username, "desktop-user");
+            assert_eq!(config.port, 3389);
+            assert!(!config.clipboard);
+        });
+    })
+    .unwrap();
+    state.update(cx, |state, cx| {
+        let mut edited = gateway.data_map();
+        edited.insert("address".into(), json!("192.0.2.55"));
+        state
+            .save_host(Some(gateway.record_id), edited, cx)
+            .unwrap();
+    });
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        assert_eq!(tab.read(cx).form.route.resolve(cx), Err(Failure::Tunnel));
+        window.click("rdp-route", cx);
+        window.input("192.0.2.55", cx);
+        window.press("enter", cx);
+    })
+    .unwrap();
+    cx.update(|cx| assert!(tab.read(cx).form.route.resolve(cx).unwrap().is_some()));
+    state.update(cx, |state, cx| {
+        state.delete_records(vec![gateway.record_id], cx).unwrap();
+    });
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        assert_eq!(tab.read(cx).form.route.resolve(cx), Err(Failure::Tunnel));
+        window.click("rdp-route", cx);
+        window.click("rdp-direct", cx);
+        assert!(tab.read(cx).form.route.resolve(cx).unwrap().is_none());
+        close(&tab, window, cx);
     })
     .unwrap();
 }
 
 #[gpui_kit::test]
 fn short_windows_can_scroll_to_the_connect_button(cx: &mut TestAppContext) {
-    let (handle, _) = open_at_height("", 300., cx);
+    let (handle, tab) = open_at_height("", 300., cx);
     cx.update_window(handle, |_, window, cx| {
         assert!(window.find("rdp-host").visible());
         window.scroll(
@@ -130,7 +260,7 @@ fn short_windows_can_scroll_to_the_connect_button(cx: &mut TestAppContext) {
         );
         window.render_frame(cx);
         assert!(window.find("rdp-connect").visible());
-        window.remove_window();
+        close(&tab, window, cx);
     })
     .unwrap();
 }
@@ -143,7 +273,7 @@ fn invalid_endpoint_stays_in_the_form(cx: &mut TestAppContext) {
         window.render_frame(cx);
         assert_eq!(window.find("rdp-host").focused(), Some(true));
         assert!(!tab.read(cx).is_connected());
-        window.remove_window();
+        close(&tab, window, cx);
     })
     .unwrap();
 }
@@ -163,7 +293,7 @@ fn enter_rejects_an_ambiguous_domain_before_connecting(cx: &mut TestAppContext) 
         window.render_frame(cx);
         assert_eq!(window.find("rdp-domain").focused(), Some(true));
         assert!(!tab.read(cx).is_connected());
-        window.remove_window();
+        close(&tab, window, cx);
     })
     .unwrap();
 }

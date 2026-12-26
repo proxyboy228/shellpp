@@ -1,4 +1,4 @@
-//! Direct connection details never enter the saved host or workspace models.
+//! RDP connection details never enter the saved host or workspace models.
 
 use super::*;
 use gpui_kit::component::checkbox::Checkbox;
@@ -67,9 +67,10 @@ impl Entry {
                     if field != Field::Password && tab.failure.take().is_some() {
                         cx.notify();
                     }
-                    // A compatibility choice belongs only to this endpoint.
-                    if matches!(field, Field::Host | Field::Port) && tab.form.allow_tls_only {
-                        tab.form.allow_tls_only = false;
+                    if matches!(field, Field::Host | Field::Port)
+                        && (tab.form.allow_tls_only || tab.form.clipboard)
+                    {
+                        tab.form.reset_options();
                         cx.notify();
                     }
                 }
@@ -88,24 +89,33 @@ impl Entry {
 }
 
 pub(super) struct Form {
+    pub(super) route: route::Route,
     host: Entry,
     port: Entry,
     username: Entry,
     domain: Entry,
     password: Option<Entry>,
     allow_tls_only: bool,
+    clipboard: bool,
     invalid: Option<Field>,
 }
 
 impl Form {
-    pub(super) fn new(host: String, window: &mut Window, cx: &mut Context<RdpTab>) -> Self {
+    pub(super) fn new(
+        state: Entity<AppState>,
+        host: String,
+        window: &mut Window,
+        cx: &mut Context<RdpTab>,
+    ) -> Self {
         Self {
+            route: route::Route::new(state, cx),
             host: Entry::new(Field::Host, host, window, cx),
             port: Entry::new(Field::Port, "3389".into(), window, cx),
             username: Entry::new(Field::Username, String::new(), window, cx),
             domain: Entry::new(Field::Domain, String::new(), window, cx),
             password: Some(Entry::new(Field::Password, String::new(), window, cx)),
             allow_tls_only: false,
+            clipboard: false,
             invalid: None,
         }
     }
@@ -114,12 +124,21 @@ impl Form {
         // Lock can arrive without a Window. Discard both the masked editor
         // (including its undo history) and its Enter subscription.
         self.password = None;
-        self.allow_tls_only = false;
+        self.route.close();
+        self.reset_options();
         self.invalid = None;
     }
 
+    /// Permissions belong to this endpoint and route alone.
+    pub(super) fn reset_options(&mut self) {
+        self.allow_tls_only = false;
+        self.clipboard = false;
+    }
+
     pub(super) fn focus_handle(&self, cx: &App) -> FocusHandle {
-        if self.host.text(cx).is_empty() {
+        if let Some(search) = self.route.search_focus(cx) {
+            search
+        } else if self.host.text(cx).is_empty() {
             self.host.input.focus_handle(cx)
         } else if let Some(password) = &self.password
             && !self.username.text(cx).is_empty()
@@ -180,6 +199,7 @@ impl Form {
             domain: (!domain.is_empty()).then_some(domain),
             password: crate::lock::secret_text(password),
             allow_tls_only: self.allow_tls_only,
+            clipboard: self.clipboard,
             width: 1280,
             height: 720,
         })
@@ -191,6 +211,9 @@ impl Form {
         cx: &mut Context<RdpTab>,
     ) -> Option<Config> {
         self.password.as_ref()?;
+        if self.route.search_focus(cx).is_some() {
+            return None;
+        }
         match self.config(cx) {
             Ok(config) => {
                 self.invalid = None;
@@ -215,6 +238,7 @@ impl Form {
     ) -> impl IntoElement + use<> {
         self.password
             .get_or_insert_with(|| Entry::new(Field::Password, String::new(), window, cx));
+        let route = self.route.render(window, cx);
         let field = |key: Field, id: &'static str| {
             let input = self.input(key);
             let invalid = self.invalid == Some(key);
@@ -243,13 +267,35 @@ impl Form {
                     .flex_none()
                     .child(field(Field::Port, "rdp-port")),
             );
+        let account = h_flex()
+            .items_start()
+            .gap(metrics::SPACE_3)
+            .child(
+                div()
+                    .min_w_0()
+                    .flex_1()
+                    .child(field(Field::Username, "rdp-username")),
+            )
+            .child(
+                div()
+                    .min_w_0()
+                    .flex_1()
+                    .child(field(Field::Domain, "rdp-domain")),
+            );
+        let password = field(Field::Password, "rdp-password");
         let label = if failure.is_some() {
             tr("Reconnect", "Переподключиться")
         } else {
             tr("Connect", "Подключиться")
         };
-        let submit = dialog::button("rdp-connect", label, dialog::Kind::Accent, true, cx)
-            .on_click(cx.listener(|tab, _: &ClickEvent, window, cx| tab.connect(window, cx)));
+        let submit = dialog::button(
+            "rdp-connect",
+            label,
+            dialog::Kind::Accent,
+            self.route.search_focus(cx).is_none(),
+            cx,
+        )
+        .on_click(cx.listener(|tab, _: &ClickEvent, window, cx| tab.connect(window, cx)));
         let compatibility = v_flex()
             .gap(metrics::SPACE_1)
             .child(
@@ -271,6 +317,18 @@ impl Form {
                 )
                 .when(self.allow_tls_only, |hint| hint.text_color(cx.theme().warning)),
             );
+        let clipboard = v_flex()
+            .gap(metrics::SPACE_1)
+            .child(
+                Checkbox::new("rdp-clipboard")
+                    .label(tr("Share clipboard text", "Обмен текстом через буфер"))
+                    .checked(self.clipboard)
+                    .on_click(cx.listener(|tab, checked: &bool, _, cx| {
+                        tab.form.clipboard = *checked;
+                        cx.notify();
+                    })),
+            )
+            .child(widgets::caption(clipboard_hint(), cx));
         v_flex()
             .id("rdp-form")
             .test_support()
@@ -279,10 +337,11 @@ impl Form {
                 tr("Remote desktop · RDP", "Удалённый рабочий стол · RDP"),
                 cx,
             ))
+            .child(route)
             .child(endpoint)
-            .child(field(Field::Username, "rdp-username"))
-            .child(field(Field::Domain, "rdp-domain"))
-            .child(field(Field::Password, "rdp-password"))
+            .child(account)
+            .child(password)
+            .child(clipboard)
             .child(compatibility)
             .when_some(failure, |view, failure| {
                 view.child(
@@ -308,6 +367,20 @@ impl Form {
     }
 }
 
+fn clipboard_hint() -> &'static str {
+    if cfg!(target_os = "macos") {
+        tr(
+            "Cmd+C copies text from the active remote desktop. Cmd+V and Send text share your local text with it. Up to 256 KiB.",
+            "Cmd+C копирует текст с активного удалённого рабочего стола. Cmd+V и «Отправить текст» передают туда ваш текст. До 256 КиБ.",
+        )
+    } else {
+        tr(
+            "Ctrl+C copies text from the active remote desktop. Ctrl+V and Send text share your local text with it. Up to 256 KiB.",
+            "Ctrl+C копирует текст с активного удалённого рабочего стола. Ctrl+V и «Отправить текст» передают туда ваш текст. До 256 КиБ.",
+        )
+    }
+}
+
 fn message(failure: Failure) -> &'static str {
     match failure {
         Failure::InvalidAddress => tr(
@@ -317,6 +390,10 @@ fn message(failure: Failure) -> &'static str {
         Failure::Network => tr(
             "Cannot reach the server. Check the address and port.",
             "Сервер недоступен. Проверьте адрес и порт.",
+        ),
+        Failure::Tunnel => tr(
+            "SSH tunnel failed. Check the SSH host and its access to the RDP server. No direct connection was attempted.",
+            "Не удалось открыть SSH-туннель. Проверьте SSH-хост и доступ к RDP-серверу с него. Прямого подключения не было.",
         ),
         Failure::Timeout => tr(
             "Connection timed out. Try again.",

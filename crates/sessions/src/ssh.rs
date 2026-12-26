@@ -120,6 +120,13 @@ pub(crate) enum Purpose {
     /// The `sftp` subsystem (the SFTP tab, stage 4): no shell, no OS
     /// detection, no startup snippet.
     Sftp,
+    /// One application stream, with a single consumer and no retries.
+    Direct {
+        gateway: super::DirectGateway,
+        host: String,
+        port: u16,
+        ready: mpsc::Sender<shellpp_ssh::DirectChannel>,
+    },
 }
 
 impl Purpose {
@@ -131,11 +138,18 @@ impl Purpose {
 
     /// Validate the same resolved settings that the SSH task will use.
     pub(crate) fn check_target(&self, config: &SessionConfig) -> Result<(), SessionError> {
-        if let Self::ShellWithoutScripts(accept)
-        | Self::ReviewedShell(accept)
-        | Self::Tmux(accept, _) = self
-            && !accept(config)
-        {
+        let accepted = match self {
+            Self::ShellWithoutScripts(accept)
+            | Self::ReviewedShell(accept)
+            | Self::Tmux(accept, _) => accept(config),
+            Self::Direct { gateway, .. } => {
+                config.host == Some(gateway.id)
+                    && config.address == gateway.address
+                    && config.port == gateway.port
+            }
+            Self::Sftp => true,
+        };
+        if !accepted {
             return Err(SessionError::InvalidTarget);
         }
         super::check_route(config)
@@ -146,6 +160,7 @@ impl Purpose {
 enum Channel {
     Shell(TermParts),
     Sftp(Arc<shellpp_ssh::Sftp>),
+    Direct(Box<shellpp_ssh::DirectChannel>),
 }
 
 /// How often a connected SFTP session checks that its connection lives.
@@ -247,6 +262,8 @@ impl SshTask {
         loop {
             next = match next {
                 Next::Attempt(kind) => self.attempt(kind).await,
+                // A failed one-shot transport must wake its waiting consumer.
+                Next::Idle if matches!(self.purpose, Purpose::Direct { .. }) => break,
                 Next::Idle => self.idle().await,
                 Next::Schedule => {
                     let delay = self.backoff.next_delay();
@@ -449,8 +466,10 @@ impl SshTask {
         spec.jump_hosts = hops.iter().map(|(jump, _, _)| jump.clone()).collect();
         // Agent forwarding (stage 5, D60): the built-in agent with the
         // Keychain's keys, the system agent's too when the host says so.
-        // Not for an SFTP session: it opens no shell to forward to.
-        if config.agent_forwarding && !matches!(self.purpose, Purpose::Sftp) {
+        // SFTP and direct TCP open no shell to forward to.
+        if config.agent_forwarding
+            && !matches!(self.purpose, Purpose::Sftp | Purpose::Direct { .. })
+        {
             spec.forward_agent = Some(
                 built_in_agent(
                     &self.shared,
@@ -565,7 +584,9 @@ impl SshTask {
                 Outcome::Failed {
                     error: SessionError::from_failure(error.kind),
                     host_key: None,
-                    retry_once: failed_interaction.decided() && closed_while_deciding(error.kind),
+                    retry_once: !matches!(self.purpose, Purpose::Direct { .. })
+                        && failed_interaction.decided()
+                        && closed_while_deciding(error.kind),
                     place,
                 }
             }
@@ -641,6 +662,11 @@ impl SshTask {
             Channel::Shell(parts) => parts,
             Channel::Sftp(sftp) => {
                 return self.connected_sftp(connection, sftp, username, info).await;
+            }
+            Channel::Direct(stream) => {
+                return self
+                    .connected_direct(connection, *stream, username, info)
+                    .await;
             }
         };
         if self.reconnected {
@@ -828,6 +854,55 @@ impl SshTask {
                 self.dropped(kind).await
             }
         }
+    }
+
+    /// The caller owns the byte stream. Keep this dedicated SSH transport
+    /// alive until its owner closes, cancels, locks or drops the stream.
+    async fn connected_direct(
+        &mut self,
+        connection: Arc<dyn RemoteConnection>,
+        stream: shellpp_ssh::DirectChannel,
+        username: String,
+        info: ConnInfo,
+    ) -> Next {
+        let Purpose::Direct { ready, .. } = &self.purpose else {
+            return Next::Exit;
+        };
+        let entry = ConnectionLogStart {
+            host: info.host,
+            host_label: info.host.map(|_| info.title),
+            address: info.address,
+            port: info.port,
+            username: Some(username.clone()),
+            os: self.session.view().os,
+        };
+        let mut log_id = self
+            .shared
+            .blocking(move |core| core.connection_log_start(entry))
+            .await
+            .and_then(Result::ok);
+        self.update(|st| {
+            st.log_id = log_id.take();
+            st.view.login += 1;
+            st.view.state = SessionState::Connected;
+            st.view.step = None;
+            st.view.prompt = None;
+            st.view.username = Some(username);
+        });
+        // A close racing the log write can prevent the update above.
+        self.shared
+            .end_log(log_id, ConnectionEndReason::Closed, None);
+        if self.shared.is_unlocked()
+            && !self.session.lock().closed
+            && ready.try_send(stream).is_ok()
+        {
+            let _ = self.ctrl.recv().await;
+        }
+        let log_id = self.shared.close_session(&self.session);
+        self.shared
+            .end_log(log_id, ConnectionEndReason::Closed, None);
+        let _ = tokio::time::timeout(CLOSE_TIMEOUT, connection.disconnect()).await;
+        Next::Exit
     }
 
     /// An SFTP session is connected: its channel is handed out until the
@@ -1454,6 +1529,9 @@ async fn establish(
                 .await?,
         ),
         Purpose::Sftp => Channel::Sftp(Arc::new(connection.open_sftp().await?)),
+        Purpose::Direct { host, port, .. } => {
+            Channel::Direct(Box::new(connection.open_direct_tcpip(&host, port).await?))
+        }
     };
     Ok(Established {
         connection,
@@ -1531,6 +1609,17 @@ async fn keep_credentials(
     // `on_lock` wipes them, or the lock is seen here and nothing is stored.
     let mut st = session.lock();
     let unlocked = shared.is_unlocked();
+    if session.direct_tcpip {
+        // A one-shot transport has no reconnect. Honor an explicit request
+        // for the shared file-key cache, but retain no credentials here.
+        if !st.closed
+            && unlocked
+            && let Some((label, value, true)) = file_passphrase
+        {
+            shared.passphrases.remember(&label, value);
+        }
+        return username;
+    }
     let bound = (
         saves.address.trim().to_lowercase(),
         saves.port,
@@ -1971,6 +2060,12 @@ impl Interaction for SessionInteraction {
             if st.view.state == SessionState::Connecting {
                 st.timings.enter(stage, Instant::now());
                 st.view.step = Some(step);
+                // A gateway can itself have jump hosts. Label its credential
+                // prompts with the current hop, never the RDP destination.
+                if self.session.direct_tcpip && step == ConnectStep::Authenticating {
+                    st.view.address = Some(self.address.clone());
+                    st.view.port = Some(self.port);
+                }
             }
         });
     }

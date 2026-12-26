@@ -1,4 +1,4 @@
-//! The direct RDP framebuffer. Painting and pointer input share one fitted
+//! The RDP framebuffer. Painting and pointer input share one fitted
 //! rectangle in window coordinates, independently of display and UI scale.
 
 mod keyboard;
@@ -18,8 +18,10 @@ use gpui::{
 };
 use gpui_kit::TestSupportExt as _;
 use gpui_kit::component::ActiveTheme as _;
+use secrecy::SecretString;
 use shellpp_rdp::{Frame, Input, InputSender};
 
+use super::clipboard::Sharing;
 use crate::shell::actions::LockApp;
 use keyboard::Keyboard;
 
@@ -33,6 +35,7 @@ pub(super) struct Screen {
     image: Option<Arc<RenderImage>>,
     viewport: Rc<Cell<Option<Viewport>>>,
     keyboard: Keyboard,
+    sharing: Sharing,
     buttons: u8,
     wheel: Point<f32>,
     _subscriptions: Vec<Subscription>,
@@ -102,16 +105,52 @@ fn button_index(button: MouseButton) -> Option<u8> {
 }
 
 impl Screen {
-    pub(super) fn new(input: InputSender, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        Self::with_input(
+    pub(super) fn new(
+        input: InputSender,
+        clipboard: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        let keys = input.clone();
+        let mut screen = Self::with_input(
             move |event| {
                 // The sender can drop motion under pressure and terminates the
                 // session on a dropped discrete event, including releases.
-                input.send(event);
+                keys.send(event);
             },
             window,
             cx,
-        )
+        );
+        if clipboard {
+            screen.sharing = Sharing::new(input);
+        }
+        screen
+    }
+
+    pub(super) fn clipboard_ready(&mut self, _: &mut Window, _: &mut Context<Self>) {
+        self.sharing.ready();
+    }
+
+    pub(super) fn clipboard_unavailable(&mut self) {
+        self.sharing.unavailable();
+    }
+
+    pub(super) fn clipboard_text(
+        &mut self,
+        gesture: u64,
+        text: SecretString,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.focused(window) && self.viewport.get().is_some() && unlocked(window, cx) {
+            self.sharing.receive(gesture, text, cx);
+        } else {
+            self.sharing.deactivate();
+        }
+    }
+
+    pub(super) fn share_clipboard(&mut self, cx: &mut Context<Self>) -> bool {
+        self.sharing.send(None, cx)
     }
 
     fn with_input(
@@ -152,6 +191,7 @@ impl Screen {
             image: None,
             viewport: Rc::default(),
             keyboard: Keyboard::default(),
+            sharing: Sharing::default(),
             buttons: 0,
             wheel: Point::default(),
             _subscriptions: subscriptions,
@@ -173,6 +213,7 @@ impl Screen {
     }
 
     fn reset_input(&mut self) {
+        self.sharing.deactivate();
         self.keyboard = Keyboard::default();
         self.buttons = 0;
         self.wheel = Point::default();
@@ -219,24 +260,13 @@ impl Screen {
         &mut self,
         stroke: &Keystroke,
         prefer_text: bool,
-        window: &Window,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         cx.stop_propagation();
         // Another interceptor can have triggered auto-lock on this same
         // keystroke. The old focus tree remains until the window redraws.
-        if window
-            .root::<gpui_kit::base::Root>()
-            .flatten()
-            .and_then(|root| {
-                root.read(cx)
-                    .view()
-                    .clone()
-                    .downcast::<crate::app::RootView>()
-                    .ok()
-            })
-            .is_some_and(|root| !root.read(cx).state().read(cx).is_unlocked())
-        {
+        if !unlocked(window, cx) {
             return;
         }
         let mods = stroke.modifiers;
@@ -244,7 +274,31 @@ impl Screen {
             self.deactivate(cx);
             cx.emit(ReleaseFocus);
         } else if self.viewport.get().is_some() {
-            self.keyboard.press(stroke, prefer_text, &self.send);
+            let mut stroke = stroke.clone();
+            if let Some(key) = self.sharing.shortcut(&mut stroke) {
+                self.keyboard.modifiers(stroke.modifiers, &self.send);
+                if !self.sharing.is_ready() {
+                    crate::shell::show_toast(
+                        crate::language::tr(
+                            "RDP clipboard is unavailable. Nothing was pasted.",
+                            "Буфер RDP недоступен. Вставка отменена.",
+                        ),
+                        window,
+                        cx,
+                    );
+                } else if !self.sharing.send(Some(key), cx) {
+                    crate::shell::show_toast(
+                        crate::language::tr(
+                            "Could not send clipboard text. Use plain text up to 256 KiB.",
+                            "Не удалось передать текст из буфера. Нужен обычный текст до 256 КиБ.",
+                        ),
+                        window,
+                        cx,
+                    );
+                }
+            } else {
+                self.keyboard.press(&stroke, prefer_text, &self.send);
+            }
         }
     }
 
@@ -268,7 +322,11 @@ impl Screen {
         cx: &mut Context<Self>,
     ) {
         if self.focused(window) && self.viewport.get().is_some() {
-            self.keyboard.modifiers(event.modifiers, &self.send);
+            self.keyboard.modifiers_changed(
+                event.modifiers,
+                self.sharing.maps_command(),
+                &self.send,
+            );
             cx.stop_propagation();
         }
     }
@@ -371,6 +429,20 @@ impl Screen {
         }
         cx.stop_propagation();
     }
+}
+
+fn unlocked(window: &Window, cx: &App) -> bool {
+    window
+        .root::<gpui_kit::base::Root>()
+        .flatten()
+        .and_then(|root| {
+            root.read(cx)
+                .view()
+                .clone()
+                .downcast::<crate::app::RootView>()
+                .ok()
+        })
+        .is_none_or(|root| root.read(cx).state().read(cx).is_unlocked())
 }
 
 fn discard(image: Arc<RenderImage>, cx: &mut App) {
