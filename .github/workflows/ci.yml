@@ -472,7 +472,50 @@ jobs:
       - name: iOS check (shellpp-core, shellpp-ssh)
         run: cargo check --locked -p shellpp-core -p shellpp-ssh --target aarch64-apple-ios
 
-      # Release build of the app, without packages (the .dmg arrives in
-      # stage 9). The screens are verified with docs/testing/macos-checklist.md.
-      - name: Build the app
-        run: cargo build --locked --release -p shellpp-desktop
+  # Independent of the test job so an iOS failure cannot hide the macOS
+  # preview. This is a short-lived CI artifact, never a release asset.
+  macos-preview:
+    name: macOS Apple Silicon preview
+    runs-on: macos-15
+    continue-on-error: true
+    timeout-minutes: 60
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install the Rust toolchain
+        run: rustup toolchain install --no-self-update
+
+      - name: Cache Rust build
+        uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
+        with:
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+
+      - name: Build and verify the app
+        run: bash scripts/package-macos.sh
+
+      - name: Keep the preview
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: shellpp-macos-arm64
+          path: |
+            target/package/*.zip
+            target/package/*.sha256
+          retention-days: 14
+          if-no-files-found: error
+
+      - name: Check first launch with a temporary profile
+        env:
+          SHELLPP_TEST: "1"
+          SHELLPP_DATA_DIR: ${{ runner.temp }}/shellpp-profile
+        run: |
+          ditto -x -k target/package/*.zip "$RUNNER_TEMP/preview"
+          "$RUNNER_TEMP/preview/Shell++.app/Contents/MacOS/shellpp" &
+          pid=$!
+          sleep 10
+          kill -0 "$pid"
+          kill "$pid"
+          test -s "$SHELLPP_DATA_DIR/shellpp.db"
+          test -d "$SHELLPP_DATA_DIR/logs"
