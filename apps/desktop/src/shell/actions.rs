@@ -5,7 +5,9 @@
 //! while a kit dialog such as Settings has the focus, the shell is not on
 //! the dispatch path and a global handler locks instead (UI 13.3).
 
-use gpui::{App, KeyBinding};
+use gpui::App;
+
+use super::shortcuts::{Scope, bind_defaults};
 
 gpui_kit::actions!(
     shell,
@@ -23,7 +25,7 @@ gpui_kit::actions!(
         NewLocalTerminal,
         /// Ctrl+Alt+S: new serial connection tab.
         NewSerialConnection,
-        /// Direct Remote Desktop connection, without a terminal.
+        /// Remote Desktop connection, either direct or tunneled over SSH.
         NewRdpConnection,
         /// Import Data… of the app menu (D38): a Shell++ export.
         ImportData,
@@ -81,46 +83,9 @@ pub struct ActivateTab(pub usize);
 /// Key context of the shell.
 pub const KEY_CONTEXT: &str = "Shell";
 
-/// The shortcuts of UI 12.5 (Windows/Linux set; `secondary` is Cmd on macOS).
+/// Shell and global shortcuts before the profile's overrides are loaded.
 pub fn bind_keys(cx: &mut App) {
-    let context = Some(KEY_CONTEXT);
-    let mut bindings = vec![
-        KeyBinding::new("secondary-1", ShowVaults, context),
-        KeyBinding::new("secondary-2", ShowSftp, context),
-        KeyBinding::new("secondary-,", OpenSettings, context),
-        KeyBinding::new("secondary-/", OpenShortcuts, context),
-        KeyBinding::new("secondary-l", NewLocalTerminal, context),
-        KeyBinding::new("secondary-shift-l", LockApp, None),
-        KeyBinding::new("secondary-alt-s", NewSerialConnection, context),
-        KeyBinding::new("secondary-shift-w", CloseTab, context),
-        KeyBinding::new("secondary-shift-r", RenameTab, context),
-        KeyBinding::new("secondary-shift-n", DuplicateSession, context),
-        KeyBinding::new("secondary-shift-b", ToggleBroadcast, context),
-        // Ctrl+T and Ctrl+K reach the shell only outside a terminal (the
-        // terminal keeps Ctrl+letter for the shell); the Ctrl+Shift keys
-        // work everywhere (UI 12.5).
-        KeyBinding::new("secondary-t", NewTab, context),
-        KeyBinding::new("secondary-shift-t", NewTab, context),
-        KeyBinding::new("secondary-shift-p", CommandPalette, context),
-        KeyBinding::new("secondary-alt-t", ReopenTab, context),
-        KeyBinding::new("secondary-alt-r", RecentTab, context),
-        KeyBinding::new("secondary-shift-pageup", MoveTabLeft, context),
-        KeyBinding::new("secondary-shift-pagedown", MoveTabRight, context),
-        KeyBinding::new("secondary-k", OpenSearch, context),
-        KeyBinding::new("secondary-shift-k", OpenSearch, context),
-        KeyBinding::new("alt-right", NextTab, context),
-        KeyBinding::new("alt-left", PreviousTab, context),
-        KeyBinding::new("ctrl-tab", NextTab, context),
-        KeyBinding::new("ctrl-shift-tab", PreviousTab, context),
-    ];
-    for number in 3..=9 {
-        bindings.push(KeyBinding::new(
-            &format!("secondary-{number}"),
-            ActivateTab(number),
-            context,
-        ));
-    }
-    cx.bind_keys(bindings);
+    bind_defaults(cx, &[Scope::App, Scope::Global]);
     cx.on_action(super::lock_from_anywhere);
     // The interface zoom where no shell takes it (a dialog of the kit, the
     // lock screen).

@@ -25,7 +25,7 @@ mod ids {
 fn replace_text(ui: &Ui, cx: &mut TestAppContext, id: &'static str, text: &str) {
     ui.frame(cx, |window, cx| {
         window.click(id, cx);
-        window.press("ctrl-a", cx);
+        window.press("secondary-a", cx);
         window.press("backspace", cx);
         window.input(text, cx);
     });

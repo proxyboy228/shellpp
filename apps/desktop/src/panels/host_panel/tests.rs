@@ -520,7 +520,7 @@ fn keys_are_imported_with_the_passphrase_choice_and_linked(cx: &mut TestAppConte
     cx.update_window(handle, |_, window, cx| {
         window.render_frame(cx);
         window.click("host-key-passphrase", cx);
-        window.press("ctrl-a", cx);
+        window.press("secondary-a", cx);
         window.press("backspace", cx);
         window.input(&secret, cx);
         window.click("host-key-passphrase-ask", cx);
@@ -635,7 +635,7 @@ fn certificate_attaches_to_the_linked_key_and_fido2_is_not_offered(cx: &mut Test
     cx.update_window(handle, |_, window, cx| {
         window.render_frame(cx);
         window.click("host-cert-text", cx);
-        window.press("ctrl-a", cx);
+        window.press("secondary-a", cx);
         window.press("backspace", cx);
         window.input(&line, cx);
         window.click("host-cert-attach", cx);

@@ -1,28 +1,32 @@
 # macOS acceptance checklist
 
-tauri-driver has no macOS support, so the UI e2e suite runs only on Linux and
-Windows (`docs/decisions.md`, decision 6). On macOS a screen is accepted with
-the CI build, the Rust tests and this manual checklist
-(`docs/architecture.md`, section 9.1). The checklist covers every element that
-is visible in the current stage; it grows with each stage.
-
-Current stage: **2** (stage 1, the main window shell, master password and
-lock, Settings with the Security section only, Hosts screen, host panel and
-group panel, plus SSH terminal sessions with known hosts, session tabs,
-splits, the terminal sidebar, the new tab page and search, Known Hosts, the
-local terminal, quick connect, the system agent and agent forwarding).
+CI runs the Rust workspace tests, including headless GPUI tests, on
+macOS. Use this checklist for checks that need an actual desktop, system
+services and keyboard input. The original stage 2 checklist below covers
+only part of the current application.
 
 ## How to run it
 
-1. Build on a Mac (Apple silicon or Intel) from a clean checkout:
+1. On Apple Silicon, download the **shellpp-macos-arm64** artifact from
+   the CI run for the commit being tested. Extract the artifact and, in
+   the folder with the inner ZIP and its checksum, run
 
    ```sh
-   pnpm install --frozen-lockfile
-   pnpm --filter @shellpp/desktop tauri build --no-bundle
+   shasum -a 256 -c shellpp-*-macos-arm64.zip.sha256
+   ditto -x -k shellpp-*-macos-arm64.zip .
+   codesign --verify --strict --verbose=2 Shell++.app
    ```
 
-   This is the same release build as the `macos` CI job. It is not signed, so
-   it is an **unsigned build**: "Remember on this device" must be hidden.
+   The preview uses an ad-hoc signature. It has no Developer ID signature
+   or Apple notarization. "Remember on this device" must be hidden. A
+   checksum verifies the download and does not establish publisher identity.
+
+   To build the same archive locally, run `bash scripts/package-macos.sh`
+   on an Apple Silicon Mac with Xcode and Rust installed. The ZIP and
+   checksum are in `target/package/`. For a native binary without the app
+   bundle, use `cargo build --locked --release -p shellpp-desktop` and run
+   `./target/release/shellpp` in the next step.
+
 2. Start the app from Terminal with a fresh, empty data directory, so that the
    first-run screen appears and nothing touches an existing installation.
    Started this way, the app inherits the `SSH_AUTH_SOCK` of the login session
@@ -30,7 +34,7 @@ local terminal, quick connect, the system agent and agent forwarding).
 
    ```sh
    export SHELLPP_DATA_DIR="$(mktemp -d)"
-   ./target/release/shellpp
+   ./Shell++.app/Contents/MacOS/shellpp
    ```
 
    Section 16 is the only part that runs without `SHELLPP_DATA_DIR`.
@@ -53,11 +57,11 @@ local terminal, quick connect, the system agent and agent forwarding).
    | Commit | |
    | macOS version | |
    | Architecture | arm64 / x86_64 |
-   | Build | unsigned release (`tauri build --no-bundle`) / signed |
+   | Build | ad-hoc preview / local binary / Developer ID |
    | Tester | |
 
-Shortcuts below are written for macOS: Cmd replaces Ctrl for app actions,
-Ctrl+letter always goes to the shell and Option is not used for app shortcuts
+The checklist assumes the Mac preset. App shortcuts use Cmd. Ctrl+letter
+goes to the shell when a terminal has focus
 (`docs/ui-behavior-spec.md`, sections 0 and 12.5).
 
 ### Test SSH servers
@@ -195,19 +199,18 @@ before the password (only public keys leave the agent, and only to
       tabs are per window: the second window has none of the first window's
       tabs.
 - [ ] Every menu item acts on the focused window.
-- [ ] New Local Terminal opens a local terminal tab (section 12); so do
-      Cmd+L outside a terminal and Cmd+Shift+L everywhere.
+- [ ] New Local Terminal and Cmd+L open a local terminal tab (section 12).
+      Cmd+Shift+L locks the app, including from Settings.
 - [ ] Window ▸ Next Tab and Previous Tab switch between the session tabs of
-      the focused window; Window ▸ Close Tab and Cmd+Shift+W close the active
-      tab. Option+arrows do not switch tabs (Option types characters).
+      the focused window; Window ▸ Close Tab and Cmd+W close the active
+      pane or tab. Option+arrows do not switch tabs (Option types characters).
 - [ ] Help ▸ Documentation and Help ▸ Report an Issue open https pages in the
       default browser; Help ▸ About shows the app version.
 - [ ] Vaults (Cmd+1) shows the Vaults tab; Settings (Cmd+,) opens Settings.
 - [ ] Lock shows the unlock screen (section 14).
 - [ ] Exit / Cmd+Q quits the app; with an open session it asks first
       (section 9.3).
-- [ ] Not present (later stages): SFTP (Cmd+2), New Serial Connection,
-      Help ▸ Check for Updates.
+- [ ] Cmd+2 opens SFTP and Cmd+Option+S opens the serial dialog.
 - [ ] In-app shortcut hints (context menus, tooltips, the new tab page) use
       Cmd, not Ctrl.
 
@@ -423,10 +426,6 @@ remove its Known Hosts entry first if section 4 already connected.
       each; `color` shows 16 distinct colors.
 - [ ] `alt-screen` switches to the alternate screen; `q` returns to the normal
       screen with the earlier output intact.
-- [ ] Optional, debug build (`pnpm --filter @shellpp/desktop tauri build
-      --debug --no-bundle`): in Web Inspector (Cmd+Option+I), the
-      `terminal-view` element has `data-renderer="webgl"`, or `"dom"` when
-      WebGL is not available. Record the value.
 
 ### 8.2 Keyboard (Mac set)
 
@@ -435,13 +434,13 @@ remove its Known Hosts entry first if section 4 already connected.
 - [ ] Ctrl+L, Ctrl+K and Ctrl+P go to the shell; no app action fires.
 - [ ] Option types characters (for example Option+e, then e gives `é` on the
       US layout) and fires no app shortcut.
-- [ ] While the terminal has focus: Cmd+1 shows Vaults, Cmd+2...9 the session
-      tabs from the left; Cmd+, opens Settings.
+- [ ] With the terminal focused, Cmd+1 shows Vaults and Cmd+2 shows SFTP.
+      Cmd+3 through Cmd+9 switch to session tabs. Cmd+, opens Settings.
 - [ ] Cmd+K on the Hosts screen and Cmd+Shift+K from a focused terminal open
       the search palette (section 10). Record what Cmd+K does while the
       terminal has focus.
-- [ ] Cmd+Shift+C copies the selection (paste into TextEdit); Cmd+Shift+V
-      pastes; Cmd+Shift+A selects all; Cmd+Shift+F opens the terminal sidebar
+- [ ] Cmd+C copies the selection (paste into TextEdit), Cmd+V pastes,
+      Cmd+A selects all and Cmd+F opens the terminal sidebar
       on Tools with the search field focused.
 - [ ] Record whether Edit ▸ Copy and Paste (Cmd+C, Cmd+V) copy and paste in
       the terminal.
@@ -503,7 +502,7 @@ remove its Known Hosts entry first if section 4 already connected.
 
 ### 9.2 Splits
 
-- [ ] Cmd+Shift+D adds a pane to the right, Cmd+Shift+E a pane below; each
+- [ ] Cmd+D adds a pane to the right and Cmd+Shift+D adds one below. Each
       new pane shows the host picker with the search focused; choosing a
       recent host connects in that pane.
 - [ ] Typing in one pane does not appear in the other; the divider can be
@@ -557,7 +556,7 @@ remove its Known Hosts entry first if section 4 already connected.
 ## 12. Local terminal (UI 2.2, 12.4)
 
 - [ ] The Terminal button, New Local Terminal in the menu bar and
-      Cmd+Shift+L each open a local terminal tab with the user's shell
+      Cmd+L each open a local terminal tab with the user's shell
       (`echo $SHELL`, zsh by default) in the home directory.
 - [ ] It is a login shell: in zsh `[[ -o login ]] && echo login` prints
       `login` (in bash: `shopt -q login_shell && echo login`).

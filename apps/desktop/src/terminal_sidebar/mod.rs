@@ -25,7 +25,7 @@
 //!   saved for a saved host).
 //!
 //! The window shell embeds the sidebar ([`TerminalSidebar`]), binds
-//! Ctrl+Shift+F ([`bind_keys`]) and calls [`TerminalSidebar::set_target`],
+//! [`FindInTerminal`] in its key context and calls [`TerminalSidebar::set_target`],
 //! [`TerminalSidebar::set_visible`] and [`TerminalSidebar::find_in_terminal`].
 
 pub mod appearance;
@@ -39,8 +39,8 @@ mod tests;
 
 use gpui::prelude::*;
 use gpui::{
-    App, ClickEvent, Context, Entity, EntityId, FocusHandle, IntoElement, KeyBinding, Render,
-    SharedString, WeakEntity, Window, div,
+    App, ClickEvent, Context, Entity, EntityId, FocusHandle, IntoElement, Render, SharedString,
+    WeakEntity, Window, div,
 };
 use gpui_kit::TestSupportExt as _;
 use gpui_kit::assets::IconName;
@@ -67,21 +67,8 @@ gpui_kit::actions!(
 
 /// Width of the sidebar [decision]: `--width-details-min`.
 pub const WIDTH: gpui::Rems = metrics::WIDTH_DETAILS_MIN;
-/// The key of [`FindInTerminal`] (UI 12.5; `secondary` is Cmd on macOS).
-pub const FIND_KEYS: &str = "secondary-shift-f";
 /// Key context of the sidebar.
 pub const KEY_CONTEXT: &str = "TerminalSidebar";
-
-/// Binds Ctrl+Shift+F to [`FindInTerminal`] in the shell's key context: it
-/// works in the terminal too (the terminal passes Ctrl+Shift shortcuts on,
-/// UI 12.5).
-pub fn bind_keys(cx: &mut App) {
-    cx.bind_keys([KeyBinding::new(
-        FIND_KEYS,
-        FindInTerminal,
-        Some(crate::shell::actions::KEY_CONTEXT),
-    )]);
-}
 
 /// The tabs of the sidebar, in their order.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]

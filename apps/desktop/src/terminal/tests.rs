@@ -21,6 +21,7 @@ use crate::shell::actions::{
     self as shell_actions, ActivateTab, CloseTab, NewLocalTerminal, NextTab, PreviousTab,
     ShowVaults,
 };
+use crate::testing::app_key;
 
 /// Records what the terminal sends.
 #[derive(Default)]
@@ -116,6 +117,7 @@ impl Fixture {
             crate::testing::init_ui(cx);
             shell_actions::bind_keys(cx);
             super::init(cx);
+            crate::testing::apply_default_shortcuts(cx);
         });
         let (window, host) = cx.update(|cx| {
             let options = WindowOptions {
@@ -259,8 +261,7 @@ impl Fixture {
 }
 
 /// UI 12.5: Ctrl+letter without Shift goes to the shell even where the app
-/// binds it (Ctrl+L = new local terminal; gpui-kit's Ctrl+C = copy); the app
-/// keeps Ctrl+Shift shortcuts, Ctrl+1..9 and Alt+Left/Right.
+/// binds it on PC. The platform shortcuts for tabs stay with the app.
 #[gpui_kit::test]
 fn ctrl_letters_go_to_the_shell_and_app_shortcuts_stay(cx: &mut TestAppContext) {
     let fixture = Fixture::open(cx);
@@ -277,11 +278,11 @@ fn ctrl_letters_go_to_the_shell_and_app_shortcuts_stay(cx: &mut TestAppContext) 
     assert_eq!(fixture.sink.take(), [0x1b, 0x13]);
     assert!(fixture.actions(cx).is_empty(), "no app action fired");
 
-    fixture.press(cx, "ctrl-shift-w");
-    fixture.press(cx, "ctrl-3");
-    fixture.press(cx, "ctrl-1");
-    fixture.press(cx, "alt-right");
-    fixture.press(cx, "alt-left");
+    fixture.press(cx, app_key("ctrl-shift-w", "cmd-w"));
+    fixture.press(cx, "secondary-3");
+    fixture.press(cx, "secondary-1");
+    fixture.press(cx, app_key("alt-right", "cmd-shift-]"));
+    fixture.press(cx, app_key("alt-left", "cmd-shift-["));
     fixture.press(cx, "ctrl-tab");
     fixture.press(cx, "ctrl-shift-tab");
     assert_eq!(
@@ -331,7 +332,7 @@ fn keys_and_text_reach_the_shell(cx: &mut TestAppContext) {
 fn paste_confirmation_and_bracketed_paste(cx: &mut TestAppContext) {
     let fixture = Fixture::open(cx);
     cx.update(|cx| cx.write_to_clipboard(ClipboardItem::new_string("ls -la".to_owned())));
-    fixture.press(cx, "ctrl-shift-v");
+    fixture.press(cx, app_key("ctrl-shift-v", "cmd-v"));
     assert_eq!(fixture.sink.take(), b"ls -la");
 
     // The right button pastes too.
@@ -343,7 +344,7 @@ fn paste_confirmation_and_bracketed_paste(cx: &mut TestAppContext) {
             "echo a\x1b[201~\x07\necho b\n".to_owned(),
         ));
     });
-    fixture.press(cx, "ctrl-shift-v");
+    fixture.press(cx, app_key("ctrl-shift-v", "cmd-v"));
     assert!(
         fixture.sink.take().is_empty(),
         "nothing before the confirmation"
@@ -374,7 +375,7 @@ fn paste_confirmation_and_bracketed_paste(cx: &mut TestAppContext) {
 }
 
 /// UI 4.3: double click selects a word, triple click a line, drag
-/// characters; Ctrl+Shift+C copies; Ctrl+Shift+A selects everything.
+/// characters, then use the platform shortcuts to copy and select all.
 #[gpui_kit::test]
 fn mouse_selection_and_copy(cx: &mut TestAppContext) {
     let fixture = Fixture::open(cx);
@@ -389,11 +390,11 @@ fn mouse_selection_and_copy(cx: &mut TestAppContext) {
     assert_eq!(fixture.selected(cx).as_deref(), Some("hello"));
     assert_eq!(fixture.clipboard(cx), None, "copy on select is off");
 
-    fixture.press(cx, "ctrl-shift-c");
+    fixture.press(cx, app_key("ctrl-shift-c", "cmd-c"));
     assert_eq!(fixture.clipboard(cx).as_deref(), Some("hello"));
     assert!(fixture.sink.take().is_empty(), "copy sends nothing");
 
-    fixture.press(cx, "ctrl-shift-a");
+    fixture.press(cx, app_key("ctrl-shift-a", "cmd-a"));
     let all = fixture.selected(cx).unwrap();
     assert!(all.starts_with("hello world\nsecond line here"), "{all:?}");
 

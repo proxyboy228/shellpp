@@ -136,7 +136,7 @@ impl Ui {
     fn clear(&self, cx: &mut TestAppContext, id: &'static str) {
         self.frame(cx, |window, cx| {
             window.click(id, cx);
-            window.press("ctrl-a", cx);
+            window.press("secondary-a", cx);
             window.press("backspace", cx);
         });
     }

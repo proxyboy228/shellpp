@@ -10,7 +10,7 @@ use gpui_kit::test::TestWindowExt as _;
 use crate::app::{self, RootView};
 use crate::state::AppState;
 use crate::state::security::AUTO_LOCK_CHOICES;
-use crate::testing::TestProfile;
+use crate::testing::{TestProfile, app_key};
 
 struct Ui {
     state: Entity<AppState>,
@@ -100,7 +100,7 @@ impl Ui {
 #[gpui::test]
 fn auto_lock_is_never_by_default_and_changes_at_once(cx: &mut TestAppContext) {
     let ui = Ui::open(cx, TestProfile::new().into_unlocked());
-    ui.press("ctrl-,", cx);
+    ui.press("secondary-,", cx);
     assert!(ui.visible("settings", cx));
     assert!(ui.visible("settings-security", cx));
     let settings = ui.bounds("settings", cx).unwrap();
@@ -148,7 +148,7 @@ fn auto_lock_is_never_by_default_and_changes_at_once(cx: &mut TestAppContext) {
 #[gpui::test]
 fn the_system_agent_while_locked_is_off_by_default_and_toggles(cx: &mut TestAppContext) {
     let ui = Ui::open(cx, TestProfile::new().into_unlocked());
-    ui.press("ctrl-,", cx);
+    ui.press("secondary-,", cx);
     assert!(ui.visible("settings-system-agent-row", cx));
     let stored = |cx: &mut TestAppContext| {
         cx.update(|cx| {
@@ -175,7 +175,7 @@ fn remember_on_this_device_toggles_the_device_key(cx: &mut TestAppContext) {
     let opened = profile.open_unlocked();
     let core = opened.core.clone();
     let ui = Ui::open(cx, opened);
-    ui.press("ctrl-,", cx);
+    ui.press("secondary-,", cx);
     assert!(ui.visible("settings-remember", cx));
     assert!(!core.lock_status().remember_device_enabled);
 
@@ -199,14 +199,14 @@ fn remember_on_this_device_toggles_the_device_key(cx: &mut TestAppContext) {
 #[gpui::test]
 fn lock_shortcut_works_while_settings_is_open(cx: &mut TestAppContext) {
     let ui = Ui::open(cx, TestProfile::new().into_unlocked());
-    ui.press("ctrl-,", cx);
+    ui.press("secondary-,", cx);
     assert!(ui.visible("settings", cx));
-    ui.press("ctrl-shift-l", cx);
+    ui.press("secondary-shift-l", cx);
     assert!(!cx.update(|cx| ui.state.read(cx).is_unlocked()));
     assert!(!ui.visible("settings", cx));
     assert!(ui.visible("unlock", cx));
     // On the unlock screen the shortcut does nothing.
-    ui.press("ctrl-shift-l", cx);
+    ui.press("secondary-shift-l", cx);
     assert!(ui.visible("unlock", cx));
     ui.finish(cx);
 }
@@ -219,7 +219,7 @@ fn sections_and_a_missing_keychain(cx: &mut TestAppContext) {
     let opened = profile.open_unlocked();
     profile.memory().unwrap().secret_store.set_available(false);
     let ui = Ui::open(cx, opened);
-    ui.press("ctrl-,", cx);
+    ui.press("secondary-,", cx);
     assert!(ui.visible("settings-auto-lock", cx));
     assert!(!ui.visible("settings-remember", cx));
     // SSH ID and Team stay hidden until accounts and teams (D67).
@@ -283,7 +283,7 @@ fn sftp_and_logs_settings_are_written(cx: &mut TestAppContext) {
     let mut profile = TestProfile::new();
     let opened = profile.open_unlocked();
     let ui = Ui::open(cx, opened);
-    ui.press("ctrl-,", cx);
+    ui.press("secondary-,", cx);
     let core = ui.core(cx);
     let value = |key: &str| core.settings_get().unwrap().get(key).cloned();
     ui.click("settings-nav-sftp", cx);
@@ -385,7 +385,7 @@ fn updates_settings_are_written(cx: &mut TestAppContext) {
     let mut profile = TestProfile::new();
     let opened = profile.open_unlocked();
     let ui = Ui::open(cx, opened);
-    ui.press("ctrl-,", cx);
+    ui.press("secondary-,", cx);
     ui.click("settings-nav-updates", cx);
     assert!(ui.visible("settings-updates", cx));
     assert_eq!(
@@ -431,7 +431,7 @@ fn updates_settings_are_written(cx: &mut TestAppContext) {
 /// Types `text` into the field with element id `id` (its text replaced).
 fn type_into(ui: &Ui, id: &str, text: &str, cx: &mut TestAppContext) {
     click(ui, id, cx);
-    ui.press("ctrl-a", cx);
+    ui.press("secondary-a", cx);
     let text = text.to_owned();
     cx.update_window(ui.handle, move |_, window, cx| window.input(&text, cx))
         .unwrap();
@@ -450,7 +450,7 @@ fn terminal_section_defaults_and_changes(cx: &mut TestAppContext) {
     use serde_json::json;
 
     let ui = Ui::open(cx, TestProfile::new().into_unlocked());
-    ui.press("ctrl-,", cx);
+    ui.press("secondary-,", cx);
     click(&ui, "settings-nav-terminal", cx);
     assert!(ui.visible("settings-terminal", cx));
     for id in [
@@ -570,7 +570,7 @@ fn terminal_contrast_and_line_spacing(cx: &mut TestAppContext) {
     use crate::terminal::MinContrast;
 
     let ui = Ui::open(cx, TestProfile::new().into_unlocked());
-    ui.press("ctrl-,", cx);
+    ui.press("secondary-,", cx);
     click(&ui, "settings-nav-terminal", cx);
     let terminals =
         |cx: &mut TestAppContext| cx.update(|cx| crate::terminal::settings::settings(cx));
@@ -620,7 +620,7 @@ fn terminal_contrast_and_line_spacing(cx: &mut TestAppContext) {
 #[gpui::test]
 fn shortcuts_are_recorded_and_bound(cx: &mut TestAppContext) {
     let ui = Ui::open(cx, TestProfile::new().into_unlocked());
-    ui.press("ctrl-,", cx);
+    ui.press("secondary-,", cx);
     ui.click("settings-nav-shortcuts", cx);
     assert!(ui.visible("settings-shortcuts", cx));
     let core = ui.core(cx);
@@ -637,12 +637,15 @@ fn shortcuts_are_recorded_and_bound(cx: &mut TestAppContext) {
     ui.click("shortcut-lock", cx);
     ui.press("ctrl-shift-j", cx);
     assert_eq!(overrides(cx), serde_json::json!({"lock": "ctrl-shift-j"}));
-    // Settings on Ctrl+L as well: both are marked as sharing keys.
+    // Settings takes the local terminal shortcut, marking both as shared.
     assert!(reveal(&ui, "shortcut-open_settings", cx));
     ui.click("shortcut-open_settings", cx);
-    ui.press("ctrl-l", cx);
+    ui.press("secondary-l", cx);
     let changed = overrides(cx);
-    assert_eq!(changed["open_settings"], serde_json::json!("ctrl-l"));
+    assert_eq!(
+        changed["open_settings"],
+        serde_json::json!(app_key("ctrl-l", "cmd-l"))
+    );
     let map = changed.as_object().cloned().unwrap();
     assert_eq!(
         crate::shell::shortcuts::conflicts(&map, crate::shell::shortcuts::Preset::platform()),
@@ -661,7 +664,7 @@ fn shortcuts_are_recorded_and_bound(cx: &mut TestAppContext) {
     assert!(overrides(cx).get("open_settings").is_none());
 
     // The new keys lock; the old ones do not any more.
-    ui.press("ctrl-shift-l", cx);
+    ui.press("secondary-shift-l", cx);
     assert!(cx.update(|cx| ui.state.read(cx).is_unlocked()));
     ui.press("ctrl-shift-j", cx);
     assert!(!cx.update(|cx| ui.state.read(cx).is_unlocked()));
@@ -674,7 +677,7 @@ fn shortcuts_are_recorded_and_bound(cx: &mut TestAppContext) {
 #[gpui::test]
 fn shortcut_changes_undo_cleanly(cx: &mut TestAppContext) {
     let ui = Ui::open(cx, TestProfile::new().into_unlocked());
-    ui.press("ctrl-,", cx);
+    ui.press("secondary-,", cx);
     ui.click("settings-nav-shortcuts", cx);
     let core = ui.core(cx);
     let overrides = || {
@@ -693,12 +696,12 @@ fn shortcut_changes_undo_cleanly(cx: &mut TestAppContext) {
     // Unassigned: Ctrl+Shift+L does nothing; reset: it locks again.
     ui.click("shortcut-unassign-lock", cx);
     assert_eq!(overrides()["lock"], serde_json::Value::Null);
-    ui.press("ctrl-shift-l", cx);
+    ui.press("secondary-shift-l", cx);
     assert!(cx.update(|cx| ui.state.read(cx).is_unlocked()));
     assert!(reveal(&ui, "shortcut-reset-lock", cx));
     ui.click("shortcut-reset-lock", cx);
     assert_eq!(overrides(), serde_json::json!({}));
-    ui.press("ctrl-shift-l", cx);
+    ui.press("secondary-shift-l", cx);
     assert!(!cx.update(|cx| ui.state.read(cx).is_unlocked()));
     ui.finish(cx);
 }
@@ -709,7 +712,7 @@ fn shortcut_changes_undo_cleanly(cx: &mut TestAppContext) {
 #[gpui::test]
 fn the_set_of_keys_and_the_terminal_keys(cx: &mut TestAppContext) {
     let ui = Ui::open(cx, TestProfile::new().into_unlocked());
-    ui.press("ctrl-,", cx);
+    ui.press("secondary-,", cx);
     ui.click("settings-nav-shortcuts", cx);
     assert!(ui.visible("shortcuts-preset", cx));
     let core = ui.core(cx);
@@ -781,7 +784,7 @@ fn account_section_opens_the_connect_wizard(cx: &mut TestAppContext) {
     let mut profile = TestProfile::new();
     let opened = profile.open_unlocked();
     let ui = Ui::open(cx, opened);
-    ui.press("ctrl-,", cx);
+    ui.press("secondary-,", cx);
     ui.click("settings-nav-account", cx);
     assert!(ui.visible("settings-connect-sync", cx));
     ui.click("settings-connect-sync", cx);
@@ -815,7 +818,7 @@ fn bound_account_shows_status_and_writes_toggles(cx: &mut TestAppContext) {
             )
         })
     });
-    ui.press("ctrl-,", cx);
+    ui.press("secondary-,", cx);
     ui.click("settings-nav-account", cx);
     assert!(ui.visible("sync-block", cx));
     assert!(ui.visible("sync-account-email", cx));
@@ -840,7 +843,7 @@ fn change_password_with_rotation_from_security(cx: &mut TestAppContext) {
     let opened = profile.open_unlocked();
     let old = profile.password().expose_secret().to_owned();
     let ui = Ui::open(cx, opened);
-    ui.press("ctrl-,", cx);
+    ui.press("secondary-,", cx);
     assert!(reveal(&ui, "settings-change-password", cx));
     ui.click("settings-change-password", cx);
     assert!(ui.visible("sync-password-change", cx));
@@ -940,7 +943,7 @@ fn script_generation_settings_are_written(cx: &mut TestAppContext) {
     use serde_json::json;
 
     let ui = Ui::open(cx, TestProfile::new().into_unlocked());
-    ui.press("ctrl-,", cx);
+    ui.press("secondary-,", cx);
     click(&ui, "settings-nav-terminal", cx);
     assert!(reveal(&ui, "settings-generation-on", cx));
     assert_eq!(stored(&ui, "snippets.generation", cx), json!("off"));

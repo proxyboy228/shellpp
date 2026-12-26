@@ -496,7 +496,7 @@ fn the_file_list_works_from_the_keyboard(cx: &mut TestAppContext) {
     assert_eq!(selected(&ui, cx), ["a10.log", "b.txt"]);
     press(&ui, "down", cx);
     assert_eq!(selected(&ui, cx), ["b.txt"], "the last row stays");
-    press(&ui, "ctrl-a", cx);
+    press(&ui, "secondary-a", cx);
     assert_eq!(selected(&ui, cx).len(), 4);
     for _ in 0..3 {
         press(&ui, "up", cx);
@@ -1049,7 +1049,7 @@ fn remote_editor_against_openssh(cx: &mut TestAppContext) {
     ui.settle(cx);
     ui.click(cx, "sftp-replace-all");
     ui.click(cx, "sftp-find-close");
-    cx.update_window(ui.handle, |_, w, cx| w.press("ctrl-s", cx))
+    cx.update_window(ui.handle, |_, w, cx| w.press("secondary-s", cx))
         .unwrap();
     ui.settle(cx);
     assert!(ui.visible(cx, "sftp-review"));

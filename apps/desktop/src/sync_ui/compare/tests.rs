@@ -230,7 +230,7 @@ fn list_opens_the_comparison_and_keep_this_keeps(cx: &mut TestAppContext) {
     let ui = Ui::open(cx);
     let host = ui.host(&secret(), cx);
     ui.conflict(host, None, cx);
-    ui.press("ctrl-,", cx);
+    ui.press("secondary-,", cx);
     ui.click("settings-nav-account", cx);
     assert!(ui.visible("sync-conflicts", cx), "Conflicts: 1");
     ui.click("sync-conflicts", cx);
@@ -592,7 +592,7 @@ fn the_badge_stays_off_the_card_and_goes_with_the_lock_and_keep_this(cx: &mut Te
 
     // A lock drops the conflicted ids with the keys; the unlock reads them
     // again.
-    ui.press("ctrl-shift-l", cx);
+    ui.press("secondary-shift-l", cx);
     assert!(!ui.visible(&badge(host), cx), "locked: no badge");
     assert!(
         ui.state

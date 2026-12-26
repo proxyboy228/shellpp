@@ -71,7 +71,7 @@ fn paused_tab(
 fn center_controls_only_its_group_and_refocuses_the_same_tab(cx: &mut TestAppContext) {
     let ui = Ui::open(cx);
     let (parked_id, parked, parked_dir) = paused_tab(&ui, cx);
-    ui.press("ctrl-shift-w", cx);
+    ui.press(app_key("ctrl-shift-w", "cmd-w"), cx);
     ui.click("sftp-close-keep", cx);
     let (active_id, active, active_dir) = paused_tab(&ui, cx);
     ui.click("sftp-transfer-center", cx);
@@ -117,7 +117,7 @@ fn background_transfers_keep_their_owner_and_reopen_once(cx: &mut TestAppContext
     let ui = Ui::open(cx);
     let shell = ui.shell(cx);
     let (id, queue, dir) = paused_tab(&ui, cx);
-    ui.press("ctrl-shift-w", cx);
+    ui.press(app_key("ctrl-shift-w", "cmd-w"), cx);
     assert!(ui.visible("sftp-close-dialog", cx));
     ui.press("escape", cx);
     assert_eq!(ui.top_tab(cx), TopTab::Session(id));
@@ -140,7 +140,7 @@ fn background_transfers_keep_their_owner_and_reopen_once(cx: &mut TestAppContext
         if screen.read(cx).transfers() == &queue
     )));
     assert!(ui.visible("sftp-queue", cx));
-    ui.press("ctrl-shift-w", cx);
+    ui.press(app_key("ctrl-shift-w", "cmd-w"), cx);
     ui.click("sftp-close-stop", cx);
     assert!(ui.tabs(cx).is_empty());
     assert_eq!(queue.read_with(cx, |q, _| q.active()), 0);
@@ -154,7 +154,7 @@ fn background_transfers_keep_their_owner_and_reopen_once(cx: &mut TestAppContext
 fn background_copy_finishes_with_only_the_window_holding_the_queue(cx: &mut TestAppContext) {
     let ui = Ui::open(cx);
     let (id, queue, dir) = paused_tab(&ui, cx);
-    ui.press("ctrl-shift-w", cx);
+    ui.press(app_key("ctrl-shift-w", "cmd-w"), cx);
     ui.click("sftp-close-keep", cx);
     std::fs::rename(dir.path().join("to/data"), dir.path().join("to/old")).unwrap();
     cx.update_window(ui.handle, |_, window, cx| {
@@ -184,7 +184,7 @@ fn parked_conflict(
     cx: &mut TestAppContext,
 ) -> (SessionId, Entity<Transfers>, tempfile::TempDir) {
     let (id, queue, dir) = paused_tab(ui, cx);
-    ui.press("ctrl-shift-w", cx);
+    ui.press(app_key("ctrl-shift-w", "cmd-w"), cx);
     ui.click("sftp-close-keep", cx);
     cx.update_window(ui.handle, |_, window, cx| {
         queue.update(cx, |q, cx| q.resume(q.transfers()[0].id, window, cx));

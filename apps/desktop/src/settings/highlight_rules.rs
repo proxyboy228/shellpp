@@ -566,7 +566,7 @@ mod tests {
         // A good one, in violet, with Enter.
         frame(cx, &|window, cx| {
             window.click("hl-new-pattern", cx);
-            window.press("ctrl-a", cx);
+            window.press("secondary-a", cx);
             window.press("backspace", cx);
             window.input("time ?out", cx);
         });

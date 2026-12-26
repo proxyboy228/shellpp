@@ -292,11 +292,11 @@ fn clipboard_requires_a_fresh_gesture_on_the_focused_screen(cx: &mut TestAppCont
         });
     });
     assert!(sent.borrow().is_empty());
-    cx.simulate_keystrokes("ctrl-v");
+    cx.simulate_keystrokes(crate::testing::app_key("ctrl-v", "cmd-v"));
     // The worker is responsible for sending V *after* acknowledgment.
     assert_eq!(sent.take(), [("Было".to_owned(), Some(PasteKey::V))]);
     assert!(events.take() == [key(0x1d, false, true)]);
-    cx.simulate_keystrokes("ctrl-c ctrl-x");
+    cx.simulate_keystrokes(crate::testing::app_key("ctrl-c ctrl-x", "cmd-c cmd-x"));
     assert_eq!(arm.get(), 2);
     cx.update(|window, cx| {
         screen.update(cx, |this, cx| {

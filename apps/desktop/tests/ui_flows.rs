@@ -211,7 +211,7 @@ fn locking_hides_open_sessions_until_unlock(cx: &mut TestAppContext) {
     });
     ui.frame(cx, |window, _| assert!(visible(window, tab_id.clone())));
 
-    ui.frame(cx, |window, cx| window.press("ctrl-shift-l", cx));
+    ui.frame(cx, |window, cx| window.press("secondary-shift-l", cx));
     ui.settle(cx);
     assert_eq!(ui.screen(cx), Screen::Unlock, "Ctrl+Shift+L locks");
     ui.frame(cx, |window, _| {

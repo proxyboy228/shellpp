@@ -26,6 +26,22 @@ use crate::state::OpenedCore;
 /// Directory name prefix of test profiles under the OS temporary directory.
 pub const TEST_PROFILE_PREFIX: &str = "shellpp-test";
 
+/// Expected defaults for UI tests whose shortcuts differ by more than
+/// Ctrl vs Cmd (use GPUI's `secondary-` for that). Keep the expectations
+/// independent of the shortcut table so accidental remaps still fail.
+#[cfg(test)]
+pub(crate) fn app_key<'a>(pc: &'a str, mac: &'a str) -> &'a str {
+    if cfg!(target_os = "macos") { mac } else { pc }
+}
+
+/// Standalone view fixtures have no Shell to install the preset after
+/// registering the views' own key bindings.
+#[cfg(test)]
+pub(crate) fn apply_default_shortcuts(cx: &mut gpui::App) {
+    use crate::shell::shortcuts::{Preset, apply};
+    apply(&Default::default(), Preset::platform(), cx);
+}
+
 /// Sets up GPUI Kit and the dark theme for a UI test, with motion reduced.
 /// GPUI's animations run on the real clock, not on the test executor's, and
 /// a test click draws a frame after the pointer move, the press and the
