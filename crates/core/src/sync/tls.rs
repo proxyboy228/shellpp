@@ -126,6 +126,10 @@ pub fn ca_der_from_file(bytes: &[u8]) -> Option<Vec<u8>> {
 }
 
 /// The ring provider every sync connection uses (D4).
+#[allow(
+    deprecated,
+    reason = "ring is the selected provider (D4), also on Android"
+)]
 pub fn provider() -> Arc<CryptoProvider> {
     Arc::new(rustls::crypto::ring::default_provider())
 }

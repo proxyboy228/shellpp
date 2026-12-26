@@ -1,6 +1,6 @@
 //! The stage 9 states of the screenshot run (run 5, plan 9; D87, D88): the
 //! host panel with a Telnet block and its warning, the New Serial
-//! Connection dialog, and Telnet and serial session tabs.
+//! Connection dialog, the direct RDP form, and Telnet and serial session tabs.
 //!
 //! - The Telnet states use a host of their own, `edge-router (lab)` on
 //!   127.0.0.1, saved for the state and removed by the reset
@@ -31,9 +31,10 @@ use crate::shell::{Panel, SessionKind, SessionRequest, Shell, TopTab};
 use crate::state::AppState;
 
 /// The states of this module.
-pub const STATES: [ShotState; 4] = [
+pub const STATES: [ShotState; 5] = [
     ShotState::HostPanelTelnet,
     ShotState::SerialDialog,
+    ShotState::RdpForm,
     ShotState::TelnetTab,
     ShotState::SerialTab,
 ];
@@ -268,6 +269,10 @@ pub async fn reach(
             });
             settle(cx, handle).await
         }
+        ShotState::RdpForm => {
+            click(cx, handle, "rdp")?;
+            settle(cx, handle).await
+        }
         ShotState::SerialDialog => {
             press(cx, handle, NEW_SERIAL)?;
             settle(cx, handle).await?;
@@ -328,6 +333,9 @@ pub fn check(
                 ShotState::HostPanelTelnet => (!shown("host-telnet-warning"))
                     .then_some("the Telnet block and its warning are not on screen"),
                 ShotState::SerialDialog => (!shown("serial-dialog")).then_some("no Serial dialog"),
+                ShotState::RdpForm => {
+                    (!shown("rdp-form") || !shown("rdp-connect")).then_some("no direct RDP form")
+                }
                 ShotState::TelnetTab => session(SessionKind::Telnet, TELNET_MARKER),
                 ShotState::SerialTab => session(SessionKind::Serial, CONSOLE_MARKER),
                 _ => Some("not a stage 9 state"),

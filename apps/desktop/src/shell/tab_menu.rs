@@ -252,6 +252,7 @@ pub type TabCommandHandler = Rc<dyn Fn(TabCommand, &mut Window, &mut App)>;
 pub fn build(
     menu: PopupMenu,
     entries: Vec<TabMenuEntry>,
+    can_transfer: bool,
     on_command: TabCommandHandler,
     window: &mut Window,
     cx: &mut Context<PopupMenu>,
@@ -302,7 +303,7 @@ pub fn build(
                         .into_iter()
                         .enumerate()
                         .filter(|(_, (handle, _))| {
-                            handle.window_id() != window.window_handle().window_id()
+                            can_transfer && handle.window_id() != window.window_handle().window_id()
                         })
                         .map(|(i, (handle, _))| (i + 1, handle))
                         .collect::<Vec<_>>();
@@ -343,6 +344,14 @@ pub fn build(
                                     ),
                                 ),
                             ] {
+                                if !can_transfer
+                                    && matches!(
+                                        cmd,
+                                        TabCommand::Detach | TabCommand::Extract | TabCommand::Join
+                                    )
+                                {
+                                    continue;
+                                }
                                 let handler = move_tab.clone();
                                 menu = menu.item(
                                     PopupMenuItem::new(crate::language::label(name))

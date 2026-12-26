@@ -62,6 +62,7 @@ pub mod panels;
 pub mod panes;
 pub mod platform;
 pub mod profile;
+mod rdp;
 pub mod session_ui;
 pub mod sessions;
 pub mod settings;

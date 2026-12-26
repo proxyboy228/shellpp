@@ -23,6 +23,8 @@ gpui_kit::actions!(
         NewLocalTerminal,
         /// Ctrl+Alt+S: new serial connection tab.
         NewSerialConnection,
+        /// Direct Remote Desktop connection, without a terminal.
+        NewRdpConnection,
         /// Import Data… of the app menu (D38): a Shell++ export.
         ImportData,
         /// Export Data… of the app menu (D38): all data as JSON.

@@ -6,6 +6,12 @@ the release workflow takes the section whose heading names the tag's
 version (`docs/release.md`). The Android app has versions of its own
 ([docs/mobile/](docs/mobile/README.md)).
 
+## Unreleased
+
+- Open a [direct Remote Desktop connection](docs/guide/04-terminal.md#remote-desktop-rdp)
+  in a tab from Hosts or the app menu. RDP uses TLS and requires NLA by
+  default. Passwords and certificate approvals apply to one connection.
+
 ## [1.0.0-rc.4]
 
 - Open a named tmux session from the SSH menu and rejoin it after a disconnect, restart or workspace restore. Choose **Reconnect automatically** to rejoin after unlocking Shell++. Save older workspaces again with the tmux tabs open. Restore leaves sessions that have ended closed.

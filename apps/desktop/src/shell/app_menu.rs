@@ -108,6 +108,11 @@ pub fn entries() -> Vec<MenuEntry> {
             crate::language::label(text::NEW_SERIAL_CONNECTION),
             || Box::new(NewSerialConnection),
         ),
+        MenuEntry::item(
+            "menu-new-rdp",
+            crate::language::label(text::NEW_RDP_CONNECTION),
+            || Box::new(NewRdpConnection),
+        ),
         Separator,
         MenuEntry::item(
             "menu-import-data",
@@ -399,6 +404,7 @@ mod tests {
                 "—",
                 "menu-new-local-terminal",
                 "menu-new-serial",
+                "menu-new-rdp",
                 "—",
                 "menu-import-data",
                 "menu-export-data",
@@ -428,6 +434,7 @@ mod tests {
                 "Settings",
                 "New Local Terminal",
                 "New Serial Connection",
+                "New RDP Connection",
                 "Import Data…",
                 "Export Data…",
                 "Edit",

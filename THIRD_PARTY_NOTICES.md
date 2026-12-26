@@ -53,6 +53,7 @@ means the crate is available under either license.
 | aes | 0.8.4 | MIT OR Apache-2.0 | <https://github.com/RustCrypto/block-ciphers> |
 | aes | 0.9.3 | MIT OR Apache-2.0 | <https://github.com/RustCrypto/block-ciphers> |
 | aes-gcm | 0.11.1 | Apache-2.0 OR MIT | <https://github.com/RustCrypto/AEADs> |
+| aes-kw | 0.3.1 | MIT OR Apache-2.0 | <https://github.com/RustCrypto/key-wraps> |
 | ahash | 0.8.12 | MIT OR Apache-2.0 | <https://github.com/tkaitchuck/ahash> |
 | aho-corasick | 1.1.5 | Unlicense OR MIT | <https://github.com/BurntSushi/aho-corasick> |
 | alacritty_terminal | 0.26.0 | Apache-2.0 | <https://github.com/alacritty/alacritty> |
@@ -66,8 +67,10 @@ means the crate is available under either license.
 | as-raw-xcb-connection | 1.0.1 | MIT OR Apache-2.0 | <https://github.com/psychon/as-raw-xcb-connection> |
 | ash | 0.38.0+1.3.281 | MIT OR Apache-2.0 | <https://github.com/ash-rs/ash> |
 | ashpd | 0.13.13 | MIT | <https://github.com/bilelmoussaoui/ashpd> |
+| asn1-rs | 0.7.2 | MIT OR Apache-2.0 | <https://github.com/rusticata/asn1-rs.git> |
 | async-broadcast | 0.7.2 | MIT OR Apache-2.0 | <https://github.com/smol-rs/async-broadcast> |
 | async-channel | 2.5.0 | Apache-2.0 OR MIT | <https://github.com/smol-rs/async-channel> |
+| async-dnssd | 0.5.1 | MIT | <https://github.com/stbuehler/rust-async-dnssd> |
 | async-executor | 1.14.1 | Apache-2.0 OR MIT | <https://github.com/smol-rs/async-executor> |
 | async-fs | 2.2.0 | Apache-2.0 OR MIT | <https://github.com/smol-rs/async-fs> |
 | async-io | 2.6.0 | Apache-2.0 OR MIT | <https://github.com/smol-rs/async-io> |
@@ -94,6 +97,7 @@ means the crate is available under either license.
 | bit-vec | 0.9.1 | Apache-2.0 OR MIT | <https://github.com/contain-rs/bit-vec> |
 | bitflags | 1.3.2 | MIT OR Apache-2.0 | <https://github.com/bitflags/bitflags> |
 | bitflags | 2.13.2 | MIT OR Apache-2.0 | <https://github.com/bitflags/bitflags> |
+| bitvec | 1.1.1 | MIT | <https://github.com/bitvecto-rs/bitvec> |
 | blake2 | 0.11.0 | MIT OR Apache-2.0 | <https://github.com/RustCrypto/hashes> |
 | block | 0.1.6 | MIT | <http://github.com/SSheldon/rust-block> |
 | block-buffer | 0.10.4 | MIT OR Apache-2.0 | <https://github.com/RustCrypto/utils> |
@@ -146,7 +150,10 @@ means the crate is available under either license.
 | crypto-bigint | 0.7.12 | Apache-2.0 OR MIT | <https://github.com/RustCrypto/crypto-bigint> |
 | crypto-common | 0.1.7 | MIT OR Apache-2.0 | <https://github.com/RustCrypto/traits> |
 | crypto-common | 0.2.2 | MIT OR Apache-2.0 | <https://github.com/RustCrypto/traits> |
+| crypto-mac | 0.11.0 | MIT OR Apache-2.0 | <https://github.com/RustCrypto/traits> |
 | crypto-primes | 0.7.2 | Apache-2.0 OR MIT | <https://github.com/entropyxyz/crypto-primes> |
+| cryptoki | 0.12.1 | Apache-2.0 | <https://github.com/parallaxsecond/rust-cryptoki> |
+| cryptoki-sys | 0.5.0 | Apache-2.0 | <https://github.com/parallaxsecond/rust-cryptoki> |
 | ctor | 1.0.13 | Apache-2.0 OR MIT | <https://github.com/mmastrac/linktime> |
 | ctr | 0.10.1 | MIT OR Apache-2.0 | <https://github.com/RustCrypto/block-modes> |
 | ctutils | 0.4.9 | Apache-2.0 OR MIT | <https://github.com/RustCrypto/utils> |
@@ -157,8 +164,10 @@ means the crate is available under either license.
 | data-url | 0.3.2 | MIT OR Apache-2.0 | <https://github.com/servo/rust-url> |
 | der | 0.7.10 | Apache-2.0 OR MIT | <https://github.com/RustCrypto/formats/tree/master/der> |
 | der | 0.8.2 | Apache-2.0 OR MIT | <https://github.com/RustCrypto/formats> |
+| der-parser | 10.0.0 | MIT OR Apache-2.0 | <https://github.com/rusticata/der-parser.git> |
 | deranged | 0.5.9 | MIT OR Apache-2.0 | <https://github.com/jhpratt/deranged> |
 | derive_more | 2.1.1 | MIT | <https://github.com/JelteF/derive_more> |
+| des | 0.9.0 | MIT OR Apache-2.0 | <https://github.com/RustCrypto/block-ciphers> |
 | digest | 0.10.7 | MIT OR Apache-2.0 | <https://github.com/RustCrypto/traits> |
 | digest | 0.11.3 | MIT OR Apache-2.0 | <https://github.com/RustCrypto/traits> |
 | dirs | 5.0.1 | MIT OR Apache-2.0 | <https://github.com/soc/dirs-rs> |
@@ -213,6 +222,7 @@ means the crate is available under either license.
 | form_urlencoded | 1.2.3 | MIT OR Apache-2.0 | <https://github.com/servo/rust-url> |
 | freetype-sys | 0.20.1 | MIT | <https://github.com/PistonDevelopers/freetype-sys.git> |
 | fsevent-sys | 4.1.0 | MIT | <https://github.com/octplane/fsevent-rust/tree/master/fsevent-sys> |
+| funty | 2.0.0 | MIT | <https://github.com/myrrlyn/funty> |
 | futf | 0.1.5 | MIT OR Apache-2.0 | <https://github.com/servo/futf> |
 | futures | 0.3.34 | MIT OR Apache-2.0 | <https://github.com/rust-lang/futures-rs> |
 | futures-channel | 0.3.34 | MIT OR Apache-2.0 | <https://github.com/rust-lang/futures-rs> |
@@ -260,12 +270,14 @@ means the crate is available under either license.
 | group | 0.14.0 | MIT OR Apache-2.0 | <https://github.com/zkcrypto/group> |
 | half | 2.7.1 | MIT OR Apache-2.0 | <https://github.com/VoidStarKat/half-rs> |
 | harfrust | 0.5.2 | MIT | <https://github.com/harfbuzz/harfrust> |
+| hash32 | 0.2.1 | MIT OR Apache-2.0 | <https://github.com/japaric/hash32> |
 | hash32 | 0.3.1 | MIT OR Apache-2.0 | <https://github.com/japaric/hash32> |
 | hashbrown | 0.14.5 | MIT OR Apache-2.0 | <https://github.com/rust-lang/hashbrown> |
 | hashbrown | 0.15.5 | MIT OR Apache-2.0 | <https://github.com/rust-lang/hashbrown> |
 | hashbrown | 0.16.1 | MIT OR Apache-2.0 | <https://github.com/rust-lang/hashbrown> |
 | hashbrown | 0.17.1 | MIT OR Apache-2.0 | <https://github.com/rust-lang/hashbrown> |
 | hashlink | 0.12.2 | MIT OR Apache-2.0 | <https://github.com/djc/hashlink> |
+| heapless | 0.7.17 | MIT OR Apache-2.0 | <https://github.com/japaric/heapless> |
 | heapless | 0.9.3 | MIT OR Apache-2.0 | <https://github.com/rust-embedded/heapless> |
 | hex | 0.4.3 | MIT OR Apache-2.0 | <https://github.com/KokaKiwi/rust-hex> |
 | hex-literal | 1.1.0 | MIT OR Apache-2.0 | <https://github.com/RustCrypto/utils> |
@@ -307,8 +319,28 @@ means the crate is available under either license.
 | inventory | 0.3.25 | MIT OR Apache-2.0 | <https://github.com/dtolnay/inventory> |
 | io-kit-sys | 0.4.1 | MIT OR Apache-2.0 | <https://github.com/jtakakura/io-kit-rs> |
 | ipnet | 2.12.2 | MIT OR Apache-2.0 | <https://github.com/krisprice/ipnet> |
+| ironrdp | 0.19.0 | MIT OR Apache-2.0 | <https://github.com/Devolutions/IronRDP> |
+| ironrdp-async | 0.14.0 | MIT OR Apache-2.0 | <https://github.com/Devolutions/IronRDP> |
+| ironrdp-bulk | 0.2.0 | MIT OR Apache-2.0 | <https://github.com/Devolutions/IronRDP> |
+| ironrdp-connector | 0.14.0 | MIT OR Apache-2.0 | <https://github.com/Devolutions/IronRDP> |
+| ironrdp-core | 0.3.1 | MIT OR Apache-2.0 | <https://github.com/Devolutions/IronRDP> |
+| ironrdp-displaycontrol | 0.12.0 | MIT OR Apache-2.0 | <https://github.com/Devolutions/IronRDP> |
+| ironrdp-dvc | 0.11.0 | MIT OR Apache-2.0 | <https://github.com/Devolutions/IronRDP> |
+| ironrdp-egfx | 0.6.0 | MIT OR Apache-2.0 | <https://github.com/Devolutions/IronRDP> |
+| ironrdp-error | 0.2.1 | MIT OR Apache-2.0 | <https://github.com/Devolutions/IronRDP> |
+| ironrdp-graphics | 0.12.0 | MIT OR Apache-2.0 | <https://github.com/Devolutions/IronRDP> |
+| ironrdp-input | 0.10.0 | MIT OR Apache-2.0 | <https://github.com/Devolutions/IronRDP> |
+| ironrdp-pdu | 0.12.0 | MIT OR Apache-2.0 | <https://github.com/Devolutions/IronRDP> |
+| ironrdp-rdpei | 0.4.0 | MIT OR Apache-2.0 | <https://github.com/Devolutions/IronRDP> |
+| ironrdp-rdpsec | 0.1.0 | MIT OR Apache-2.0 | <https://github.com/Devolutions/IronRDP> |
+| ironrdp-session | 0.15.0 | MIT OR Apache-2.0 | <https://github.com/Devolutions/IronRDP> |
+| ironrdp-str | 0.2.2 | MIT OR Apache-2.0 | <https://github.com/Devolutions/IronRDP> |
+| ironrdp-svc | 0.11.0 | MIT OR Apache-2.0 | <https://github.com/Devolutions/IronRDP> |
+| ironrdp-tokio | 0.14.0 | MIT OR Apache-2.0 | <https://github.com/Devolutions/IronRDP> |
 | is-docker | 0.2.0 | MIT | <https://github.com/TheLarkInn/is-docker> |
 | is-wsl | 0.4.0 | MIT | <https://github.com/TheLarkInn/is-wsl> |
+| iso7816 | 0.1.4 | Apache-2.0 OR MIT | <https://github.com/trussed-dev/iso7816> |
+| iso7816-tlv | 0.4.4 | ISC | <https://github.com/jkowalsk/iso7816-tlv> |
 | itertools | 0.13.0 | MIT OR Apache-2.0 | <https://github.com/rust-itertools/itertools> |
 | itertools | 0.14.0 | MIT OR Apache-2.0 | <https://github.com/rust-itertools/itertools> |
 | itoa | 1.0.18 | MIT OR Apache-2.0 | <https://github.com/dtolnay/itoa> |
@@ -324,6 +356,7 @@ means the crate is available under either license.
 | libloading | 0.8.9 | ISC | <https://github.com/nagisa/rust_libloading/> |
 | libm | 0.2.16 | MIT | <https://github.com/rust-lang/compiler-builtins> |
 | libsqlite3-sys | 0.39.1 | MIT | <https://github.com/rusqlite/rusqlite> |
+| libz-sys | 1.1.33 | MIT OR Apache-2.0 | <https://github.com/rust-lang/libz-sys> |
 | linebender_resource_handle | 0.1.1 | Apache-2.0 OR MIT | <https://github.com/linebender/raw_resource_handle> |
 | link-section | 0.19.3 | Apache-2.0 OR MIT | <https://github.com/mmastrac/linktime> |
 | linux-raw-sys | 0.12.1 | Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT | <https://github.com/sunfishcode/linux-raw-sys> |
@@ -345,11 +378,14 @@ means the crate is available under either license.
 | markup5ever_rcdom | 0.3.0 | MIT OR Apache-2.0 | <https://github.com/servo/html5ever> |
 | matchers | 0.2.0 | MIT | <https://github.com/hawkw/matchers> |
 | md-5 | 0.10.6 | MIT OR Apache-2.0 | <https://github.com/RustCrypto/hashes> |
+| md-5 | 0.11.0 | MIT OR Apache-2.0 | <https://github.com/RustCrypto/hashes> |
+| md4 | 0.11.0 | MIT OR Apache-2.0 | <https://github.com/RustCrypto/hashes> |
 | md5 | 0.8.1 | Apache-2.0 OR MIT | <https://github.com/stainless-steel/md5> |
 | memchr | 2.8.3 | Unlicense OR MIT | <https://github.com/BurntSushi/memchr> |
 | memmap2 | 0.9.11 | MIT OR Apache-2.0 | <https://github.com/RazrFalcon/memmap2-rs> |
 | memoffset | 0.9.1 | MIT | <https://github.com/Gilnaa/memoffset> |
 | metal | 0.33.0 | MIT OR Apache-2.0 | <https://github.com/gfx-rs/metal-rs> |
+| minimal-lexical | 0.2.1 | MIT OR Apache-2.0 | <https://github.com/Alexhuszagh/minimal-lexical> |
 | miniz_oxide | 0.8.9 | MIT OR Zlib OR Apache-2.0 | <https://github.com/Frommi/miniz_oxide/tree/master/miniz_oxide> |
 | miniz_oxide | 0.9.1 | MIT OR Zlib OR Apache-2.0 | <https://github.com/Frommi/miniz_oxide/tree/master/miniz_oxide> |
 | mio | 1.2.4 | MIT | <https://github.com/tokio-rs/mio> |
@@ -363,6 +399,7 @@ means the crate is available under either license.
 | nix | 0.28.0 | MIT | <https://github.com/nix-rust/nix> |
 | nix | 0.29.0 | MIT | <https://github.com/nix-rust/nix> |
 | nix | 0.31.3 | MIT | <https://github.com/nix-rust/nix> |
+| nom | 7.1.3 | MIT | <https://github.com/Geal/nom> |
 | notify | 8.2.0 | CC0-1.0 | <https://github.com/notify-rs/notify.git> |
 | notify-rust | 4.18.2 | MIT OR Apache-2.0 | <https://github.com/hoodie/notify-rust> |
 | notify-types | 2.1.0 | MIT OR Apache-2.0 | <https://github.com/notify-rs/notify.git> |
@@ -398,6 +435,7 @@ means the crate is available under either license.
 | objc2-security | 0.3.2 | Zlib OR Apache-2.0 OR MIT | <https://github.com/madsmtm/objc2> |
 | objc2-user-notifications | 0.3.2 | Zlib OR Apache-2.0 OR MIT | <https://github.com/madsmtm/objc2> |
 | object | 0.37.3 | Apache-2.0 OR MIT | <https://github.com/gimli-rs/object> |
+| oid | 0.2.1 | MIT OR Apache-2.0 | <https://github.com/UnnecessaryEngineering/oid> |
 | once_cell | 1.21.4 | MIT OR Apache-2.0 | <https://github.com/matklad/once_cell> |
 | oo7 | 0.6.0 | MIT | <https://github.com/linux-credentials/oo7> |
 | open | 5.4.4 | MIT | <https://github.com/Byron/open-rs> |
@@ -422,9 +460,15 @@ means the crate is available under either license.
 | phf | 0.13.1 | MIT | <https://github.com/rust-phf/rust-phf> |
 | phf_shared | 0.11.3 | MIT | <https://github.com/rust-phf/rust-phf> |
 | phf_shared | 0.13.1 | MIT | <https://github.com/rust-phf/rust-phf> |
+| picky | 7.0.0-rc.31 | MIT OR Apache-2.0 | <https://github.com/Devolutions/picky-rs> |
+| picky-asn1 | 0.10.3 | MIT OR Apache-2.0 | <https://github.com/Devolutions/picky-rs> |
+| picky-asn1-der | 0.5.9 | MIT OR Apache-2.0 | <https://github.com/Devolutions/picky-rs> |
+| picky-asn1-x509 | 0.16.2 | MIT OR Apache-2.0 | <https://github.com/Devolutions/picky-rs> |
+| picky-krb | 0.13.3 | MIT OR Apache-2.0 | <https://github.com/Devolutions/picky-rs> |
 | pico-args | 0.5.0 | MIT | <https://github.com/RazrFalcon/pico-args> |
 | pin-project | 1.1.13 | Apache-2.0 OR MIT | <https://github.com/taiki-e/pin-project> |
 | pin-project-lite | 0.2.19 | Apache-2.0 OR MIT | <https://github.com/taiki-e/pin-project-lite> |
+| pin-utils | 0.1.1 | MIT OR Apache-2.0 | <https://github.com/rust-lang/pin-utils> |
 | piper | 0.2.5 | MIT OR Apache-2.0 | <https://github.com/smol-rs/piper> |
 | pkcs1 | 0.8.0 | Apache-2.0 OR MIT | <https://github.com/RustCrypto/formats> |
 | pkcs5 | 0.8.1 | Apache-2.0 OR MIT | <https://github.com/RustCrypto/formats> |
@@ -453,6 +497,7 @@ means the crate is available under either license.
 | qrcode | 0.14.1 | MIT OR Apache-2.0 | <https://github.com/kennytm/qrcode-rust> |
 | quick-error | 2.0.1 | MIT OR Apache-2.0 | <http://github.com/tailhook/quick-error> |
 | quote | 1.0.47 | MIT OR Apache-2.0 | <https://github.com/dtolnay/quote> |
+| radium | 0.7.0 | MIT | <https://github.com/bitvecto-rs/radium> |
 | rand | 0.8.8 | MIT OR Apache-2.0 | <https://github.com/rust-random/rand> |
 | rand | 0.9.5 | MIT OR Apache-2.0 | <https://github.com/rust-random/rand> |
 | rand | 0.10.3 | MIT OR Apache-2.0 | <https://github.com/rust-random/rand> |
@@ -466,6 +511,8 @@ means the crate is available under either license.
 | raw-window-handle | 0.6.2 | MIT OR Apache-2.0 OR Zlib | <https://github.com/rust-windowing/raw-window-handle> |
 | rayon | 1.12.0 | MIT OR Apache-2.0 | <https://github.com/rayon-rs/rayon> |
 | rayon-core | 1.13.0 | MIT OR Apache-2.0 | <https://github.com/rayon-rs/rayon> |
+| rc2 | 0.9.0 | MIT OR Apache-2.0 | <https://github.com/RustCrypto/block-ciphers> |
+| rc4 | 0.2.0 | MIT OR Apache-2.0 | <https://github.com/RustCrypto/stream-ciphers> |
 | read-fonts | 0.37.0 | MIT OR Apache-2.0 | <https://github.com/googlefonts/fontations> |
 | read-fonts | 0.41.0 | MIT OR Apache-2.0 | <https://github.com/googlefonts/fontations> |
 | reborrow | 0.5.5 | MIT | <https://github.com/sarah-ek/reborrow/> |
@@ -496,17 +543,20 @@ means the crate is available under either license.
 | rustc-demangle | 0.1.28 | MIT OR Apache-2.0 | <https://github.com/rust-lang/rustc-demangle> |
 | rustc-hash | 1.1.0 | Apache-2.0 OR MIT | <https://github.com/rust-lang-nursery/rustc-hash> |
 | rustc-hash | 2.1.3 | Apache-2.0 OR MIT | <https://github.com/rust-lang/rustc-hash> |
+| rusticata-macros | 4.1.0 | MIT OR Apache-2.0 | <https://github.com/rusticata/rusticata-macros.git> |
 | rustix | 1.1.5 | Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT | <https://github.com/bytecodealliance/rustix> |
 | rustix-openpty | 0.2.0 | Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT | <https://github.com/sunfishcode/rustix-openpty> |
-| rustls | 0.23.46 | Apache-2.0 OR ISC OR MIT | <https://github.com/rustls/rustls> |
+| rustls | 0.23.49 | Apache-2.0 OR ISC OR MIT | <https://github.com/rustls/rustls> |
 | rustls-native-certs | 0.8.5 | Apache-2.0 OR ISC OR MIT | <https://github.com/rustls/rustls-native-certs> |
 | rustls-pki-types | 1.15.1 | MIT OR Apache-2.0 | <https://github.com/rustls/pki-types> |
 | rustls-platform-verifier | 0.7.1 | MIT OR Apache-2.0 | <https://github.com/rustls/rustls-platform-verifier> |
 | rustls-webpki | 0.103.16 | ISC | <https://github.com/rustls/webpki> |
 | rustybuzz | 0.20.1 | MIT | <https://github.com/harfbuzz/rustybuzz> |
 | ryu | 1.0.23 | Apache-2.0 OR BSL-1.0 | <https://github.com/dtolnay/ryu> |
+| safe_arch | 0.7.4 | Zlib OR Apache-2.0 OR MIT | <https://github.com/Lokathor/safe_arch> |
 | salsa20 | 0.11.0 | MIT OR Apache-2.0 | <https://github.com/RustCrypto/stream-ciphers> |
 | same-file | 1.0.6 | Unlicense OR MIT | <https://github.com/BurntSushi/same-file> |
+| schannel | 0.1.30 | MIT | <https://github.com/steffengy/schannel-rs> |
 | schemars | 1.2.3 | MIT | <https://github.com/GREsau/schemars> |
 | scoped-tls | 1.0.1 | MIT OR Apache-2.0 | <https://github.com/alexcrichton/scoped-tls> |
 | scopeguard | 1.2.0 | MIT OR Apache-2.0 | <https://github.com/bluss/scopeguard> |
@@ -561,6 +611,7 @@ means the crate is available under either license.
 | ssh-cipher | 0.3.0 | Apache-2.0 OR MIT | <https://github.com/RustCrypto/SSH> |
 | ssh-encoding | 0.3.0 | Apache-2.0 OR MIT | <https://github.com/RustCrypto/SSH> |
 | ssh-key | 0.7.0-rc.12 | Apache-2.0 OR MIT | <https://github.com/RustCrypto/SSH> |
+| sspi | 0.24.0 | MIT OR Apache-2.0 | <https://github.com/devolutions/sspi-rs> |
 | stable_deref_trait | 1.2.1 | MIT OR Apache-2.0 | <https://github.com/storyyeller/stable_deref_trait> |
 | static_assertions | 1.1.0 | MIT OR Apache-2.0 | <https://github.com/nvzqz/static-assertions-rs> |
 | str_indices | 0.4.4 | MIT OR Apache-2.0 | <https://github.com/cessen/str_indices> |
@@ -576,6 +627,7 @@ means the crate is available under either license.
 | sync_wrapper | 1.0.2 | Apache-2.0 | <https://github.com/Actyx/sync_wrapper> |
 | sys-locale | 0.3.2 | MIT OR Apache-2.0 | <https://github.com/1Password/sys-locale> |
 | taffy | 0.13.0 | MIT | <https://github.com/DioxusLabs/taffy> |
+| tap | 1.0.1 | MIT | <https://github.com/myrrlyn/tap> |
 | tendril | 0.4.3 | MIT OR Apache-2.0 | <https://github.com/servo/tendril> |
 | thiserror | 1.0.69 | MIT OR Apache-2.0 | <https://github.com/dtolnay/thiserror> |
 | thiserror | 2.0.21 | MIT OR Apache-2.0 | <https://github.com/dtolnay/thiserror> |
@@ -646,6 +698,8 @@ means the crate is available under either license.
 | wgpu-naga-bridge | 29.0.4 | MIT OR Apache-2.0 | <https://github.com/gfx-rs/wgpu> |
 | wgpu-types | 29.0.4 | MIT OR Apache-2.0 | <https://github.com/gfx-rs/wgpu> |
 | which | 8.0.6 | MIT | <https://github.com/harryfei/which-rs.git> |
+| wide | 0.7.33 | Zlib OR Apache-2.0 OR MIT | <https://github.com/Lokathor/wide> |
+| widestring | 1.2.1 | MIT OR Apache-2.0 | <https://github.com/VoidStarKat/widestring-rs> |
 | winapi | 0.3.9 | MIT OR Apache-2.0 | <https://github.com/retep998/winapi-rs> |
 | winapi-util | 0.1.11 | Unlicense OR MIT | <https://github.com/BurntSushi/winapi-util> |
 | windows | 0.58.0 | MIT OR Apache-2.0 | <https://github.com/microsoft/windows-rs> |
@@ -674,12 +728,15 @@ means the crate is available under either license.
 | windows-threading | 0.2.1 | MIT OR Apache-2.0 | <https://github.com/microsoft/windows-rs> |
 | winnow | 1.0.4 | MIT | <https://github.com/winnow-rs/winnow> |
 | winreg | 0.10.1 | MIT | <https://github.com/gentoo90/winreg-rs> |
+| winscard | 0.5.0 | MIT OR Apache-2.0 | <https://github.com/devolutions/sspi-rs> |
 | wnaf | 0.14.1 | Apache-2.0 OR MIT | <https://github.com/RustCrypto/elliptic-curves> |
 | writeable | 0.6.4 | Unicode-3.0 | <https://github.com/unicode-org/icu4x> |
+| wyz | 0.5.1 | MIT | <https://github.com/myrrlyn/wyz> |
 | x11rb | 0.13.2 | MIT OR Apache-2.0 | <https://github.com/psychon/x11rb> |
 | x11rb-protocol | 0.13.2 | MIT OR Apache-2.0 | <https://github.com/psychon/x11rb> |
 | x25519-dalek | 3.0.0 | BSD-3-Clause | <https://github.com/dalek-cryptography/curve25519-dalek/tree/main/x25519-dalek> |
 | x509-cert | 0.2.5 | Apache-2.0 OR MIT | <https://github.com/RustCrypto/formats/tree/master/x509-cert> |
+| x509-cert | 0.3.2 | Apache-2.0 OR MIT | <https://github.com/RustCrypto/formats> |
 | xcursor | 0.3.11 | MIT | <https://github.com/esposm03/xcursor-rs> |
 | xdg-home | 1.3.0 | MIT | <https://github.com/zeenix/xdg-home> |
 | xim-ctext | 0.3.0 | MIT | <https://github.com/Riey/xim-rs> |
@@ -691,6 +748,7 @@ means the crate is available under either license.
 | yazi | 0.2.1 | Apache-2.0 OR MIT | <https://github.com/dfrg/yazi> |
 | yeslogic-fontconfig-sys | 6.0.1 | MIT | <https://github.com/yeslogic/fontconfig-rs> |
 | yoke | 0.8.3 | Unicode-3.0 | <https://github.com/unicode-org/icu4x> |
+| yuv | 0.8.23 | BSD-3-Clause OR Apache-2.0 | <https://github.com/awxkee/yuvutils-rs> |
 | zbus | 4.4.0 | MIT | <https://github.com/dbus2/zbus/> |
 | zbus | 5.19.0 | MIT | <https://github.com/z-galaxy/zbus/> |
 | zbus_names | 3.0.0 | MIT | <https://github.com/dbus2/zbus/> |
@@ -991,7 +1049,7 @@ which never ship in the app.
 | russh-util | 0.52.0 | Apache-2.0 | <https://github.com/warp-tech/russh> |
 | rustix | 1.1.5 | Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT | <https://github.com/bytecodealliance/rustix> |
 | rustix-openpty | 0.2.0 | Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT | <https://github.com/sunfishcode/rustix-openpty> |
-| rustls | 0.23.46 | Apache-2.0 OR ISC OR MIT | <https://github.com/rustls/rustls> |
+| rustls | 0.23.49 | Apache-2.0 OR ISC OR MIT | <https://github.com/rustls/rustls> |
 | rustls-pki-types | 1.15.1 | MIT OR Apache-2.0 | <https://github.com/rustls/pki-types> |
 | rustls-platform-verifier | 0.7.1 | MIT OR Apache-2.0 | <https://github.com/rustls/rustls-platform-verifier> |
 | rustls-platform-verifier-android | 0.2.0 | MIT OR Apache-2.0 | <https://github.com/rustls/rustls-platform-verifier> |

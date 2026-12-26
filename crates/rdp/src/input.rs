@@ -1,0 +1,71 @@
+use ironrdp::input::{Database, MouseButton, MousePosition, Operation, Scancode};
+use ironrdp::pdu::input::fast_path::FastPathInputEvent;
+
+use crate::Input;
+
+pub(super) fn translate(db: &mut Database, event: Input) -> Vec<FastPathInputEvent> {
+    use Operation::*;
+    match event {
+        Input::MouseMove { x, y } => db.apply([MouseMove(MousePosition { x, y })]),
+        Input::MouseButton { button, down, x, y } => {
+            let button = match button {
+                1 => MouseButton::Left,
+                2 => MouseButton::Right,
+                3 => MouseButton::Middle,
+                _ => return Vec::new(),
+            };
+            let action = if down {
+                MouseButtonPressed(button)
+            } else {
+                MouseButtonReleased(button)
+            };
+            db.apply([MouseMove(MousePosition { x, y }), action])
+        }
+        Input::Wheel {
+            x,
+            y,
+            delta,
+            horizontal,
+        } => db.apply([
+            MouseMove(MousePosition { x, y }),
+            WheelRotations(ironrdp::input::WheelRotations {
+                is_vertical: !horizontal,
+                rotation_units: delta,
+            }),
+        ]),
+        Input::Key {
+            code,
+            extended,
+            down,
+        } => {
+            let key = Scancode::from_u8(extended, code);
+            db.apply([if down {
+                KeyPressed(key)
+            } else {
+                KeyReleased(key)
+            }])
+        }
+        Input::Unicode { ch, down } => db.apply([if down {
+            UnicodeKeyPressed(ch)
+        } else {
+            UnicodeKeyReleased(ch)
+        }]),
+        Input::ReleaseAll => db.release_all(),
+        Input::CtrlAltDel => {
+            let mut events = db.release_all();
+            let ctrl = Scancode::from_u8(false, 0x1d);
+            let alt = Scancode::from_u8(false, 0x38);
+            let delete = Scancode::from_u8(true, 0x53);
+            events.extend(db.apply([
+                KeyPressed(ctrl),
+                KeyPressed(alt),
+                KeyPressed(delete),
+                KeyReleased(delete),
+                KeyReleased(alt),
+                KeyReleased(ctrl),
+            ]));
+            events
+        }
+    }
+    .into_vec()
+}

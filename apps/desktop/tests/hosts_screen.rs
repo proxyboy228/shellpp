@@ -461,6 +461,7 @@ fn context_menu_items_and_order(cx: &mut TestAppContext) {
                 "menu-connect-ssh",
                 "menu-connect-sftp",
                 "menu-connect-telnet",
+                "menu-connect-rdp",
                 "menu-connect-window",
                 "menu-connect-alt-hint"
             ]

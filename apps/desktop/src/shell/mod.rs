@@ -6,8 +6,7 @@
 //! - SSH and local terminal tabs: their panes ([`PaneGroup`], UI 4.7), each
 //!   with its session (`crate::session_ui`), and the terminal sidebar on the
 //!   right when it is shown (UI 4.2; `crate::terminal_sidebar`);
-//! - SFTP (and the tabs of later stages): the "In development" placeholder
-//!   (audit decisions 1 and 6; D30).
+//! - SFTP and RDP: standalone views without terminal panes.
 //!
 //! Session tabs (UI 1.1, 4.4, 4.6, 4.7, 12.5): a session opens from a
 //! double click or Enter on a card, Quick Connect, the host panel's Connect
@@ -44,6 +43,7 @@ mod command_status;
 pub mod details;
 pub mod notifications;
 mod palette;
+mod rdp_tabs;
 mod recovery;
 mod sftp_background;
 mod tab_drag;
@@ -373,6 +373,7 @@ pub fn release_all_sessions(cx: &mut App) {
     for shell in all_shells(cx) {
         shell.update(cx, |shell, cx| {
             shell.shutdown_sftp(cx);
+            shell.lock_rdp_tabs(cx);
             for group in shell.groups() {
                 group.update(cx, |group, cx| group.release(cx));
             }
@@ -512,7 +513,13 @@ enum TabContent {
         initial_folder: Option<String>,
         screen: Option<Entity<crate::sftp::SftpScreen>>,
     },
-    /// The tabs of later stages (serial).
+    /// A direct RDP form. The saved host id supplies the initial address
+    /// once, never a username, password, SSH port or terminal target.
+    Rdp {
+        prefill: Option<Uuid>,
+        view: Option<(Entity<crate::rdp::RdpTab>, [Subscription; 2])>,
+    },
+    /// A request missing its target or configuration.
     Placeholder,
 }
 
@@ -596,8 +603,7 @@ pub struct Shell {
     /// Give the keyboard focus back to the shell at the next render (the
     /// active tab changed to one without a terminal).
     focus_shell: bool,
-    /// Put the keyboard focus in the active new tab page's search at the
-    /// next render.
+    /// Focus the active new tab page or RDP tab at the next render.
     focus_page: bool,
     _subscriptions: Vec<Subscription>,
     /// Subscriptions to the open details panel (replaced with the panel).
@@ -847,7 +853,7 @@ impl Shell {
             self.recent.retain(|other| *other != id);
             self.recent.push(id);
         }
-        self.top_tab = tab;
+        self.switch_content(tab, cx);
         self.reveal_active_tab();
         // Into a session tab, or out of one whose terminal had the focus.
         let session = |tab: TopTab| matches!(tab, TopTab::Session(_));
@@ -881,10 +887,14 @@ impl Shell {
     /// back to the shell, so that the shortcuts keep working when the
     /// focused terminal is no longer shown.
     fn focus_active_tab(&mut self, cx: &mut Context<Self>) {
+        self.focus_shell = false;
+        self.focus_page = false;
         match self.top_tab {
             TopTab::Session(id) => match (self.group(id).cloned(), self.content(id)) {
                 (Some(group), _) => group.update(cx, |group, cx| group.request_focus(cx)),
-                (None, Some(TabContent::NewTab { .. })) => self.focus_page = true,
+                (None, Some(TabContent::NewTab { .. } | TabContent::Rdp { .. })) => {
+                    self.focus_page = true
+                }
                 (None, _) => self.focus_shell = true,
             },
             TopTab::Vaults | TopTab::Sftp => self.focus_shell = true,
@@ -895,7 +905,10 @@ impl Shell {
     pub fn group(&self, id: SessionId) -> Option<&Entity<PaneGroup>> {
         match self.content(id)? {
             TabContent::Panes { group, .. } => Some(group),
-            TabContent::NewTab { .. } | TabContent::Sftp { .. } | TabContent::Placeholder => None,
+            TabContent::NewTab { .. }
+            | TabContent::Sftp { .. }
+            | TabContent::Rdp { .. }
+            | TabContent::Placeholder => None,
         }
     }
 
@@ -904,7 +917,10 @@ impl Shell {
     pub fn pane(&self, id: SessionId) -> Option<&Entity<SessionPane>> {
         match self.content(id)? {
             TabContent::Panes { active, .. } => active.as_ref(),
-            TabContent::NewTab { .. } | TabContent::Sftp { .. } | TabContent::Placeholder => None,
+            TabContent::NewTab { .. }
+            | TabContent::Sftp { .. }
+            | TabContent::Rdp { .. }
+            | TabContent::Placeholder => None,
         }
     }
 
@@ -929,13 +945,19 @@ impl Shell {
         &self.terminal_sidebar
     }
 
-    /// The state dot of tab `id` (UI 1.1, 4.7): the worst state of its
-    /// panes; `None` without a live or dropped session.
+    /// State dot: the RDP connection or the worst state of a tab's panes.
     pub fn tab_status(&self, id: SessionId, cx: &App) -> Option<PaneStatus> {
         if self.sleeping.contains(&id) {
             return None;
         }
-        self.group(id)?.read(cx).worst_status(cx)
+        match self.content(id)? {
+            TabContent::Panes { group, .. } => group.read(cx).worst_status(cx),
+            TabContent::Rdp {
+                view: Some((tab, _)),
+                ..
+            } => rdp_tabs::status(tab.read(cx)),
+            _ => None,
+        }
     }
 
     /// Whether tab `id` waits for the answer to a signature question
@@ -971,7 +993,8 @@ impl Shell {
     /// Sessions that count for the exit confirmation (UI 4.6): connecting,
     /// connected, reconnecting, or dropped with automatic attempts ahead.
     pub fn active_sessions(&self, cx: &App) -> usize {
-        self.groups()
+        let panes = self
+            .groups()
             .iter()
             .flat_map(|group| group.read(cx).sessions().into_iter().cloned())
             .filter(|pane| {
@@ -985,11 +1008,17 @@ impl Shell {
                     Phase::Failed(_) | Phase::Ended(_) | Phase::Closed => false,
                 }
             })
-            .count()
+            .count();
+        panes
+            + self
+                .rdp_tabs()
+                .filter(|tab| tab.read(cx).is_connected())
+                .count()
     }
 
     /// Ends every session of this window (it closes).
     pub fn shutdown_sessions(&mut self, cx: &mut Context<Self>) {
+        self.lock_rdp_tabs(cx);
         self.shutdown_sftp(cx);
         for group in self.groups() {
             group.update(cx, |group, cx| group.shutdown(cx));
@@ -1015,7 +1044,7 @@ impl Shell {
     }
 
     pub fn set_section(&mut self, section: Section, cx: &mut Context<Self>) {
-        self.top_tab = TopTab::Vaults;
+        self.switch_content(TopTab::Vaults, cx);
         self.section = section;
         self.persist_layout(cx);
         if section != Section::Hosts {
@@ -1109,17 +1138,15 @@ impl Shell {
         });
     }
 
-    /// Opens a session tab and makes it active. SSH and local terminal tabs
-    /// get a [`PaneGroup`] whose first pane connects at the next render;
-    /// the tabs of later stages (SFTP, serial) and the new tab page show
-    /// the "In development" placeholder.
+    /// Opens a session tab and makes it active. The first render starts
+    /// terminal panes and creates the window-bound SFTP, RDP or new tab page.
     pub fn open_session(&mut self, request: SessionRequest, cx: &mut Context<Self>) -> SessionId {
         self.open_session_at(request, None, cx)
     }
 
     fn open_session_at(
         &mut self,
-        request: SessionRequest,
+        mut request: SessionRequest,
         initial_folder: Option<String>,
         cx: &mut Context<Self>,
     ) -> SessionId {
@@ -1133,6 +1160,15 @@ impl Shell {
                 initial_folder,
                 screen: None,
             },
+            (SessionKind::Rdp, prefill) => {
+                // The editable destination is independent of the saved
+                // SSH host. Don't associate the tab or its title with it.
+                request = SessionRequest::new(SessionKind::Rdp);
+                TabContent::Rdp {
+                    prefill,
+                    view: None,
+                }
+            }
             _ => TabContent::Placeholder,
         };
         let id = self.sessions.open(request);
@@ -1408,6 +1444,12 @@ impl Shell {
             } = content
             {
                 screen.update(cx, |screen, cx| screen.shutdown(cx));
+            } else if let TabContent::Rdp {
+                view: Some((tab, _)),
+                ..
+            } = content
+            {
+                tab.update(cx, |tab, cx| tab.lock(cx));
             }
         }
         if self
@@ -1730,7 +1772,7 @@ impl Shell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.top_tab = TopTab::Vaults;
+        self.switch_content(TopTab::Vaults, cx);
         if let (Some(Panel::Host(panel)), Some(id)) = (&self.panel, record_id)
             && panel.read(cx).record_id() == Some(id)
         {
@@ -1759,7 +1801,7 @@ impl Shell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.top_tab = TopTab::Vaults;
+        self.switch_content(TopTab::Vaults, cx);
         self.flush_panel(cx);
         let state = self.state.clone();
         let panel = cx.new(|cx| GroupPanel::new(state, record_id, window, cx));
@@ -1811,6 +1853,7 @@ impl Shell {
     }
 
     pub fn suspend_panel(&mut self, cx: &mut Context<Self>) {
+        self.lock_rdp_tabs(cx);
         self.hide_tab_switcher(cx);
         self.close_search(cx);
         let target = match &self.panel {
@@ -1902,6 +1945,7 @@ impl Shell {
                 let kind = match request.kind {
                     hosts::SessionKind::Ssh => SessionKind::Ssh,
                     hosts::SessionKind::Sftp => SessionKind::Sftp,
+                    hosts::SessionKind::Rdp => SessionKind::Rdp,
                     hosts::SessionKind::Terminal => SessionKind::Local,
                     hosts::SessionKind::Serial => SessionKind::Serial,
                     hosts::SessionKind::Telnet => SessionKind::Telnet,
@@ -2185,7 +2229,15 @@ impl Shell {
                             });
                         })
                     };
-                    tab_menu::build(menu, tab_menu::entries(facts), handler, window, cx)
+                    let can_transfer = shell.read(cx).transferable(id, cx).is_some();
+                    tab_menu::build(
+                        menu,
+                        tab_menu::entries(facts),
+                        can_transfer,
+                        handler,
+                        window,
+                        cx,
+                    )
                 })
                 .into_any_element()
             })
@@ -2418,7 +2470,7 @@ impl Shell {
         });
         // The terminal sidebar button, on session tabs only (UI 1.1, 4.2).
         let sidebar_shown = self.terminal_sidebar.read(cx).is_visible();
-        let terminal_sidebar = matches!(self.top_tab, TopTab::Session(_)).then(|| {
+        let terminal_sidebar = self.supports_terminal_sidebar().then(|| {
             title_bar::icon_button("top-bar-terminal-sidebar", IconName::PanelRight, cx)
                 .accessibility_label(i18n::top_bar::TERMINAL_SIDEBAR)
                 .tooltip(i18n::top_bar::TERMINAL_SIDEBAR)
@@ -2654,10 +2706,8 @@ impl Shell {
         )
     }
 
-    /// A session tab: its panes (SSH and local terminals, UI 4.1, 4.7) or
-    /// the "In development" placeholder (the new tab page and the tabs of
-    /// later stages), with the terminal sidebar on the right when it is
-    /// shown (UI 4.2: the terminal narrows instead of being covered).
+    /// A session tab's panes or its standalone view, with the terminal
+    /// sidebar on the right when supported and visible.
     fn render_session(
         &self,
         id: SessionId,
@@ -2672,6 +2722,10 @@ impl Shell {
                 screen: Some(screen),
                 ..
             }) => Some(screen.clone().into_any_element()),
+            Some(TabContent::Rdp {
+                view: Some((tab, _)),
+                ..
+            }) => Some(tab.clone().into_any_element()),
             _ => None,
         };
         let content = match (self.group(id), page) {
@@ -2704,7 +2758,8 @@ impl Shell {
                 placeholder::placeholder("session-placeholder", title, cx).into_any_element()
             }
         };
-        let sidebar = self.terminal_sidebar.read(cx).is_visible();
+        let sidebar =
+            self.supports_terminal_sidebar() && self.terminal_sidebar.read(cx).is_visible();
         h_flex()
             .size_full()
             .when(self.vertical_strip(window, cx), |area| {
@@ -3148,10 +3203,17 @@ impl Shell {
 
     // -- Terminal sidebar ------------------------------------------------------------
 
+    fn supports_terminal_sidebar(&self) -> bool {
+        let TopTab::Session(id) = self.top_tab else {
+            return false;
+        };
+        !matches!(self.content(id), Some(TabContent::Rdp { .. }))
+    }
+
     /// The top bar button (UI 4.2): shows or hides the terminal sidebar of
     /// this window; only on a session tab.
     pub fn toggle_terminal_sidebar(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if !matches!(self.top_tab, TopTab::Session(_)) {
+        if !self.supports_terminal_sidebar() {
             return;
         }
         let visible = !self.terminal_sidebar.read(cx).is_visible();
@@ -3169,7 +3231,7 @@ impl Shell {
     /// Ctrl+Shift+F (UI 4.2, 12.5): the sidebar opens on Tools with the
     /// search field focused; only on a session tab.
     pub fn find_in_terminal(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if !matches!(self.top_tab, TopTab::Session(_)) {
+        if !self.supports_terminal_sidebar() {
             return;
         }
         self.sync_sidebar_target(window, cx);
@@ -3435,7 +3497,7 @@ impl Shell {
         self.take_rename(cx);
         // Into the tab without a focus request for its pane: the field takes
         // the focus, and a pane taking it back would end the edit.
-        self.top_tab = TopTab::Session(id);
+        self.switch_content(TopTab::Session(id), cx);
         self.reveal_active_tab();
         self.focus_page = false;
         // At most the length Restore keeps, without control characters
@@ -3535,11 +3597,6 @@ impl Shell {
             .into_any_element()
     }
 
-    // -- Restore (UI 6) ----------------------------------------------------------------
-
-    /// This window's tabs for Restore (lead decision L5): their pane trees
-    /// with each session's target and the titles set with Rename. Tabs
-    /// without a session (the new tab page, SFTP, serial) are left out.
     fn move_tab(&mut self, id: SessionId, anchor: SessionId, cx: &mut Context<Self>) {
         if self.pinned.contains(&id) == self.pinned.contains(&anchor) {
             self.sessions.move_to(id, anchor);
@@ -3608,6 +3665,8 @@ impl Shell {
         }
         self.reveal_active_tab();
     }
+    /// Only restorable pane trees enter a workspace. Standalone forms,
+    /// including RDP, and their custom titles stay in this window.
     pub fn snapshot(&self, cx: &App) -> restore::WindowSnapshot {
         self.sessions
             .tabs()
@@ -3837,6 +3896,7 @@ impl Render for Shell {
         // get the open tabs and the Restore flag.
         self.prepare_new_tab_pages(window, cx);
         self.prepare_sftp_tabs(window, cx);
+        self.prepare_rdp_tab(window, cx);
         // Sessions need the window to start: the panes of tabs in the
         // background connect all the same.
         if let TopTab::Session(id) = self.top_tab {
@@ -4012,6 +4072,9 @@ impl Render for Shell {
             .on_action(cx.listener(|this, _: &NewSerialConnection, window, cx| {
                 this.open_serial_dialog(window, cx);
             }))
+            .on_action(cx.listener(|this, _: &NewRdpConnection, _, cx| {
+                this.open_session(SessionRequest::new(SessionKind::Rdp), cx);
+            }))
             // "+", Ctrl+T outside a terminal, Ctrl+Shift+T (UI 6).
             .on_action(cx.listener(|this, _: &NewTab, window, cx| {
                 this.new_tab(window, cx);
@@ -4105,7 +4168,7 @@ impl Render for Shell {
                 this.toggle_terminal_sidebar(window, cx)
             }))
             .on_action(cx.listener(|this, _: &FindInTerminal, window, cx| {
-                if matches!(this.top_tab, TopTab::Session(_)) {
+                if this.supports_terminal_sidebar() {
                     this.find_in_terminal(window, cx);
                 } else {
                     // Cmd+F is also the focused list's local search key.

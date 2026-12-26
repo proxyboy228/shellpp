@@ -6,7 +6,7 @@
 //! Narrow windows (owner's step 1.4, stage 2a step 0.1): the action bar is
 //! planned from the widths of its parts, measured with the window's text
 //! system ([`layout::plan_action_bar`]): the tag chips collapse into "+N"
-//! first, down to one chip; then Terminal and Serial, then New host lose
+//! first, down to one chip; then the connection buttons, then New host lose
 //! their labels, and at last the right group wraps to a second row. "+N"
 //! lists the hidden tags in its tooltip. Breadcrumbs truncate, the empty
 //! state's buttons wrap, and cards narrow below 240 px only when the content
@@ -61,14 +61,14 @@ const INNER_BUTTON_HEIGHT: gpui::Rems = metrics::rpx(28.);
 /// kit's own size): the search hint ends before it.
 const SEARCH_INPUT_PAD_RIGHT: f32 = 10.;
 
-/// The width of Terminal and Serial with their labels: one group, as wide
-/// as the wider of the two (design-system 6 [decision]).
+/// Connection buttons share the width of the widest label (design-system 6).
 fn local_group_width(window: &Window) -> gpui::Rems {
     controls::group_width(
         window,
         &[
             crate::language::label(strings::TERMINAL),
             crate::language::label(strings::SERIAL),
+            crate::i18n::sessions::RDP,
         ],
     )
 }
@@ -265,12 +265,12 @@ impl HostsScreen {
         // The split button: New host, the 1 px divider, the arrow.
         let split = |new_host: f32| new_host + 1. + icon;
         let new_host = label(crate::language::label(strings::NEW_HOST));
-        // Terminal and Serial are one group: both as wide as the wider.
+        // Terminal, Serial and RDP share a width and collapse together.
         let local = metrics::design_px(local_group_width(window));
         let left = [
-            split(new_host) + gap + local + gap + local,
-            split(new_host) + gap + icon + gap + icon,
-            split(icon) + gap + icon + gap + icon,
+            split(new_host) + 3. * (gap + local),
+            split(new_host) + 3. * (gap + icon),
+            split(icon) + 3. * (gap + icon),
         ];
         // View toggle (two buttons 4 px apart), tag button, sort.
         let right = (icon * 2. + metrics::design_px(metrics::SPACE_1)) + gap + icon + gap + icon;
@@ -455,9 +455,9 @@ impl HostsScreen {
             .into_any_element()
     }
 
-    /// Split New host (▾: New Group, Import), Terminal, Serial; labels as
+    /// Split New host (▾: New Group, Import), Terminal, Serial, RDP; labels as
     /// the plan allows (icon buttons carry their names as tooltips).
-    /// Terminal and Serial with labels are `local_width` wide each.
+    /// Connection buttons with labels are `local_width` wide each.
     fn render_bar_left(
         &self,
         plan: BarPlan,
@@ -513,43 +513,45 @@ impl HostsScreen {
                     .bg(theme.border),
             )
             .child(new_host_menu);
-        let local_labels = plan.labels == BarLabels::Full;
-        let terminal = ControlButton::new("terminal", ControlKind::Neutral)
-            .icon(Lucide::SquareTerminal)
-            .map(|button| {
-                if local_labels {
-                    button
-                        .label(crate::language::label(strings::TERMINAL))
-                        .min_w(local_width)
-                } else {
-                    button.tooltip(crate::language::label(strings::TERMINAL))
-                }
-            })
-            .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
-                this.open_local(SessionKind::Terminal, cx)
-            }));
-        let serial = ControlButton::new("serial", ControlKind::Neutral)
-            .icon(Lucide::Usb)
-            .map(|button| {
-                if local_labels {
-                    button
-                        .label(crate::language::label(strings::SERIAL))
-                        .min_w(local_width)
-                } else {
-                    button.tooltip(crate::language::label(strings::SERIAL))
-                }
-            })
-            .on_click(
-                cx.listener(|this, _: &ClickEvent, _, cx| this.open_local(SessionKind::Serial, cx)),
-            );
+        let connection = |id: &'static str, icon, label: &'static str, kind| {
+            let label = crate::language::label(label);
+            ControlButton::new(id, ControlKind::Neutral)
+                .icon(icon)
+                .map(|button| {
+                    if plan.labels == BarLabels::Full {
+                        button.label(label).min_w(local_width)
+                    } else {
+                        button.tooltip(label)
+                    }
+                })
+                .on_click(cx.listener(move |this, event: &ClickEvent, _, cx| {
+                    this.open_connection(kind, event.modifiers().alt, cx)
+                }))
+        };
         h_flex()
             .id("action-bar-left")
             .test_support()
             .flex_none()
             .gap(metrics::SPACE_2)
             .child(split)
-            .child(terminal)
-            .child(serial)
+            .child(connection(
+                "terminal",
+                Lucide::SquareTerminal,
+                strings::TERMINAL,
+                SessionKind::Terminal,
+            ))
+            .child(connection(
+                "serial",
+                Lucide::Usb,
+                strings::SERIAL,
+                SessionKind::Serial,
+            ))
+            .child(connection(
+                "rdp",
+                Lucide::Monitor,
+                crate::i18n::sessions::RDP,
+                SessionKind::Rdp,
+            ))
     }
 
     fn render_view_toggle(&self, cx: &mut Context<Self>) -> impl IntoElement {

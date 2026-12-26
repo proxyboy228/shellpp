@@ -80,7 +80,7 @@ impl TlsServer {
 }
 
 fn server_config(cert: &Cert) -> Arc<rustls::ServerConfig> {
-    let provider = Arc::new(rustls::crypto::ring::default_provider());
+    let provider = shellpp_core::sync::tls::provider();
     let config = rustls::ServerConfig::builder_with_provider(provider)
         .with_safe_default_protocol_versions()
         .expect("versions")

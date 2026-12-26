@@ -89,6 +89,7 @@ fn all_static_ui_labels_have_a_russian_translation() {
         "P-256",
         "P-384",
         "P-521",
+        "RDP",
         "RSA",
         "RTS/CTS",
         "SFTP",

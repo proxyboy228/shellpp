@@ -52,6 +52,7 @@ pub enum MenuCommand {
     CopySsh,
     ConnectSsh,
     ConnectSftp,
+    ConnectRdp,
     /// Connect ▸ via Telnet: the hosts that have a Telnet block (D87).
     ConnectTelnet,
     EditHost,
@@ -374,6 +375,12 @@ pub fn host_menu(
                     MenuCommand::ConnectTelnet,
                 )
                 .enabled(telnet),
+                MenuEntry::command(
+                    "menu-connect-rdp",
+                    crate::language::label(strings::MENU_VIA_RDP),
+                    MenuCommand::ConnectRdp,
+                )
+                .enabled(single),
                 MenuEntry::command(
                     "menu-connect-window",
                     crate::language::tr("Open in new window", "Открыть в новом окне"),
@@ -802,21 +809,34 @@ mod tests {
                 "Remove",
             ]
         );
-        // Connect ▸: via SSH, via SFTP, via Telnet (D87), a separator, the
-        // Alt hint.
+        // Connect ▸: protocols, a new window, a separator and the Alt hint.
         let connect = submenu(&entries, "menu-connect");
-        assert_eq!(connect.len(), 6);
+        assert_eq!(connect.len(), 7);
         assert_eq!(
             entry_ids(connect),
             [
                 "menu-connect-ssh",
                 "menu-connect-sftp",
                 "menu-connect-telnet",
+                "menu-connect-rdp",
                 "menu-connect-window",
                 "menu-connect-alt-hint"
             ]
         );
-        assert_eq!(connect[4], MenuEntry::Separator);
+        assert_eq!(connect[5], MenuEntry::Separator);
+        assert!(matches!(
+            &connect[3],
+            MenuEntry::Command {
+                command: MenuCommand::ConnectRdp,
+                enabled: true,
+                ..
+            }
+        ));
+        let multiple = host_menu(2, &targets(), &[], false);
+        assert!(matches!(
+            &submenu(&multiple, "menu-connect")[3],
+            MenuEntry::Command { enabled: false, .. }
+        ));
         // Telnet only for hosts with a Telnet block.
         assert!(matches!(
             &connect[2],

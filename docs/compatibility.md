@@ -136,3 +136,28 @@ state checks what the program shows before the capture.
 Typing, mouse reporting (mc, htop), bracketed paste and resizing are also
 covered by the terminal tests and the stage 2 screenshots; this section
 adds the programs above.
+
+## 3. Direct RDP on desktop
+
+The [connection form](guide/04-terminal.md#remote-desktop-rdp) requests
+1280 × 720. The tab fits the remote image to the available space. Server
+display resets can change the remote resolution. Changing the local window
+size only changes the scale.
+
+| Server | Transport | Observed on Windows |
+|---|---|---|
+| IronRDP server 0.15.0 on loopback | TLS with NLA (CredSSP and NTLM), also TLS alone by explicit opt-in | Login, image, keyboard, mouse, display reset and disconnect passed in both modes. |
+| xrdp 0.10.1-3.1+deb13u2 with xorgxrdp on Debian 13 | TLS without NLA | Received the full 1280 × 720 X11 desktop. The server recorded key and mouse button presses and releases. |
+| xrdp 0.9.21.1-1+deb12u3 on Debian 12 | TLS without NLA | TLS succeeded. The client rejected the licensing key and stopped before the desktop opened. |
+
+`cargo test --locked -p shellpp-rdp` runs the loopback tests with an
+ephemeral certificate. The xrdp checks ran separately in temporary Docker
+containers on localhost with a generated account and a certificate whose
+fingerprint was checked against the container. These checks cover the
+protocol backend. GPUI tests cover the form, focus, coordinate mapping,
+keyboard handling and frame replacement separately. Windows Remote Desktop
+Services has yet to be tested.
+
+The first version has no SSH tunnel, RD Gateway, Kerberos, shared clipboard,
+audio or drive redirection. RDP sessions are independent of SSH credentials
+and workspace restore.

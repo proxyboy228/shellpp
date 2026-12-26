@@ -33,6 +33,8 @@ mod drag_tests;
 mod lifecycle_stress;
 #[path = "palette_tests.rs"]
 mod palette_tests;
+#[path = "rdp_tests.rs"]
+mod rdp_tests;
 #[path = "recovery_tests.rs"]
 mod recovery_tests;
 #[path = "restore_tests.rs"]

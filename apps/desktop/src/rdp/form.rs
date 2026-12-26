@@ -1,0 +1,364 @@
+//! Direct connection details never enter the saved host or workspace models.
+
+use super::*;
+use gpui_kit::component::checkbox::Checkbox;
+use gpui_kit::component::input::{Input, InputEvent, InputState};
+use shellpp_rdp::Config;
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Field {
+    Host,
+    Port,
+    Username,
+    Domain,
+    Password,
+}
+
+impl Field {
+    fn label(self) -> &'static str {
+        match self {
+            Self::Host => tr("Host or IP address", "Имя хоста или IP-адрес"),
+            Self::Port => tr("Port", "Порт"),
+            Self::Username => tr("Username", "Имя пользователя"),
+            Self::Domain => tr("Domain (optional)", "Домен (необязательно)"),
+            Self::Password => tr("Password", "Пароль"),
+        }
+    }
+
+    fn error(self) -> &'static str {
+        match self {
+            Self::Host => tr(
+                "Enter a host without a scheme or port.",
+                "Укажите адрес без схемы и порта.",
+            ),
+            Self::Port => tr("Use 1–65535.", "От 1 до 65535."),
+            Self::Username => tr("Enter a username.", "Укажите имя пользователя."),
+            Self::Domain => tr(
+                "Specify the domain only once.",
+                "Укажите домен только один раз.",
+            ),
+            Self::Password => tr("Enter a password.", "Введите пароль."),
+        }
+    }
+}
+
+struct Entry {
+    input: Entity<InputState>,
+    _subscription: Subscription,
+}
+
+impl Entry {
+    fn new(field: Field, value: String, window: &mut Window, cx: &mut Context<RdpTab>) -> Self {
+        let input = cx.new(|cx| {
+            InputState::new(window, cx)
+                .default_value(value)
+                .masked(field == Field::Password)
+        });
+        let subscription = cx.subscribe_in(
+            &input,
+            window,
+            move |tab, _, event: &InputEvent, window, cx| match event {
+                InputEvent::PressEnter { .. } => tab.connect(window, cx),
+                InputEvent::Change => {
+                    if tab.form.invalid == Some(field) {
+                        tab.form.invalid = None;
+                        cx.notify();
+                    }
+                    if field != Field::Password && tab.failure.take().is_some() {
+                        cx.notify();
+                    }
+                    // A compatibility choice belongs only to this endpoint.
+                    if matches!(field, Field::Host | Field::Port) && tab.form.allow_tls_only {
+                        tab.form.allow_tls_only = false;
+                        cx.notify();
+                    }
+                }
+                _ => {}
+            },
+        );
+        Self {
+            input,
+            _subscription: subscription,
+        }
+    }
+
+    fn text(&self, cx: &App) -> String {
+        self.input.read(cx).value().trim().to_owned()
+    }
+}
+
+pub(super) struct Form {
+    host: Entry,
+    port: Entry,
+    username: Entry,
+    domain: Entry,
+    password: Option<Entry>,
+    allow_tls_only: bool,
+    invalid: Option<Field>,
+}
+
+impl Form {
+    pub(super) fn new(host: String, window: &mut Window, cx: &mut Context<RdpTab>) -> Self {
+        Self {
+            host: Entry::new(Field::Host, host, window, cx),
+            port: Entry::new(Field::Port, "3389".into(), window, cx),
+            username: Entry::new(Field::Username, String::new(), window, cx),
+            domain: Entry::new(Field::Domain, String::new(), window, cx),
+            password: Some(Entry::new(Field::Password, String::new(), window, cx)),
+            allow_tls_only: false,
+            invalid: None,
+        }
+    }
+
+    pub(super) fn lock(&mut self) {
+        // Lock can arrive without a Window. Discard both the masked editor
+        // (including its undo history) and its Enter subscription.
+        self.password = None;
+        self.allow_tls_only = false;
+        self.invalid = None;
+    }
+
+    pub(super) fn focus_handle(&self, cx: &App) -> FocusHandle {
+        if self.host.text(cx).is_empty() {
+            self.host.input.focus_handle(cx)
+        } else if let Some(password) = &self.password
+            && !self.username.text(cx).is_empty()
+        {
+            password.input.focus_handle(cx)
+        } else {
+            self.username.input.focus_handle(cx)
+        }
+    }
+
+    fn input(&self, field: Field) -> &Entity<InputState> {
+        let entry = match field {
+            Field::Host => &self.host,
+            Field::Port => &self.port,
+            Field::Username => &self.username,
+            Field::Domain => &self.domain,
+            Field::Password => self.password.as_ref().expect("visible RDP form"),
+        };
+        &entry.input
+    }
+
+    fn config(&self, cx: &App) -> Result<Config, Field> {
+        let host = self.host.text(cx);
+        let host = match host.strip_prefix('[').and_then(|v| v.strip_suffix(']')) {
+            Some(ip) if ip.parse::<std::net::Ipv6Addr>().is_ok() => ip.to_owned(),
+            _ => host,
+        };
+        if host.is_empty()
+            || host.contains(['/', '@', '[', ']'])
+            || host.contains(char::is_whitespace)
+            || (host.contains(':') && host.parse::<std::net::Ipv6Addr>().is_err())
+        {
+            return Err(Field::Host);
+        }
+        let port = self
+            .port
+            .text(cx)
+            .parse::<u16>()
+            .ok()
+            .filter(|p| *p != 0)
+            .ok_or(Field::Port)?;
+        let username = self.username.text(cx);
+        if username.is_empty() || username.contains(char::is_control) {
+            return Err(Field::Username);
+        }
+        let domain = self.domain.text(cx);
+        if !domain.is_empty() && username.contains('\\') {
+            return Err(Field::Domain);
+        }
+        let password = self.input(Field::Password).read(cx);
+        if password.text().len() == 0 {
+            return Err(Field::Password);
+        }
+        Ok(Config {
+            host,
+            port,
+            username,
+            domain: (!domain.is_empty()).then_some(domain),
+            password: crate::lock::secret_text(password),
+            allow_tls_only: self.allow_tls_only,
+            width: 1280,
+            height: 720,
+        })
+    }
+
+    pub(super) fn take_config(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<RdpTab>,
+    ) -> Option<Config> {
+        self.password.as_ref()?;
+        match self.config(cx) {
+            Ok(config) => {
+                self.invalid = None;
+                self.input(Field::Password)
+                    .update(cx, |input, cx| input.set_value("", window, cx));
+                Some(config)
+            }
+            Err(field) => {
+                self.invalid = Some(field);
+                self.input(field)
+                    .update(cx, |input, cx| input.focus(window, cx));
+                None
+            }
+        }
+    }
+
+    pub(super) fn render(
+        &mut self,
+        failure: Option<Failure>,
+        window: &mut Window,
+        cx: &mut Context<RdpTab>,
+    ) -> impl IntoElement + use<> {
+        self.password
+            .get_or_insert_with(|| Entry::new(Field::Password, String::new(), window, cx));
+        let field = |key: Field, id: &'static str| {
+            let input = self.input(key);
+            let invalid = self.invalid == Some(key);
+            let control = widgets::text_input_with(
+                Input::new(input).aria_label(key.label()),
+                input,
+                id,
+                invalid,
+                window,
+                cx,
+            );
+            widgets::field(key.label(), control, invalid.then(|| key.error()), cx)
+        };
+        let endpoint = h_flex()
+            .items_start()
+            .gap(metrics::SPACE_3)
+            .child(
+                div()
+                    .min_w_0()
+                    .flex_1()
+                    .child(field(Field::Host, "rdp-host")),
+            )
+            .child(
+                div()
+                    .w(metrics::rpx(100.))
+                    .flex_none()
+                    .child(field(Field::Port, "rdp-port")),
+            );
+        let label = if failure.is_some() {
+            tr("Reconnect", "Переподключиться")
+        } else {
+            tr("Connect", "Подключиться")
+        };
+        let submit = dialog::button("rdp-connect", label, dialog::Kind::Accent, true, cx)
+            .on_click(cx.listener(|tab, _: &ClickEvent, window, cx| tab.connect(window, cx)));
+        let compatibility = v_flex()
+            .gap(metrics::SPACE_1)
+            .child(
+                Checkbox::new("rdp-allow-tls-only")
+                    .label(tr("Allow TLS without NLA", "Разрешить TLS без NLA"))
+                    .checked(self.allow_tls_only)
+                    .on_click(cx.listener(|tab, checked: &bool, _, cx| {
+                        tab.form.allow_tls_only = *checked;
+                        cx.notify();
+                    })),
+            )
+            .child(
+                widgets::caption(
+                    tr(
+                        "For older servers only. Without Network Level Authentication (NLA), the client sends the password to the server over TLS.",
+                        "Для старых серверов. Без предварительной сетевой аутентификации (NLA) клиент отправляет пароль серверу по защищённому соединению TLS.",
+                    ),
+                    cx,
+                )
+                .when(self.allow_tls_only, |hint| hint.text_color(cx.theme().warning)),
+            );
+        v_flex()
+            .id("rdp-form")
+            .test_support()
+            .gap(metrics::SPACE_3)
+            .child(dialog::title(
+                tr("Remote desktop · RDP", "Удалённый рабочий стол · RDP"),
+                cx,
+            ))
+            .child(endpoint)
+            .child(field(Field::Username, "rdp-username"))
+            .child(field(Field::Domain, "rdp-domain"))
+            .child(field(Field::Password, "rdp-password"))
+            .child(compatibility)
+            .when_some(failure, |view, failure| {
+                view.child(
+                    dialog::body(message(failure), cx)
+                        .id("rdp-message")
+                        .test_support()
+                        .when(failure != Failure::Closed, |label| {
+                            label.text_color(cx.theme().danger)
+                        }),
+                )
+            })
+            .child(
+                h_flex()
+                    .flex_wrap()
+                    .justify_between()
+                    .gap(metrics::SPACE_2)
+                    .child(widgets::caption(
+                        tr("Password is not saved", "Пароль не сохраняется"),
+                        cx,
+                    ))
+                    .child(submit),
+            )
+    }
+}
+
+fn message(failure: Failure) -> &'static str {
+    match failure {
+        Failure::InvalidAddress => tr(
+            "Check the server address and credentials.",
+            "Проверьте адрес сервера и данные для входа.",
+        ),
+        Failure::Network => tr(
+            "Cannot reach the server. Check the address and port.",
+            "Сервер недоступен. Проверьте адрес и порт.",
+        ),
+        Failure::Timeout => tr(
+            "Connection timed out. Try again.",
+            "Время подключения истекло. Повторите попытку.",
+        ),
+        Failure::Certificate => tr(
+            "Certificate verification failed. Check the server name and certificate.",
+            "Не удалось проверить сертификат. Проверьте имя сервера и сертификат.",
+        ),
+        Failure::Authentication => tr(
+            "Sign-in failed. Check the username, domain and password.",
+            "Не удалось войти. Проверьте имя пользователя, домен и пароль.",
+        ),
+        Failure::Licensing => tr(
+            "The RDP licensing exchange failed. Check the server version and licensing settings.",
+            "Не удалось согласовать лицензирование RDP. Проверьте версию сервера и настройки лицензирования.",
+        ),
+        Failure::Protocol => tr(
+            "RDP session failed. Check the RDP, TLS and NLA settings on the server.",
+            "Ошибка сеанса RDP. Проверьте настройки RDP, TLS и NLA на сервере.",
+        ),
+        Failure::Closed => tr(
+            "Session ended. Enter your password to reconnect.",
+            "Сеанс завершён. Чтобы подключиться заново, введите пароль.",
+        ),
+        Failure::Unavailable => tr(
+            "Could not start the RDP client. Try again.",
+            "Не удалось запустить клиент RDP. Повторите попытку.",
+        ),
+    }
+}
+
+#[cfg(test)]
+impl RdpTab {
+    pub(crate) fn host_value(&self, cx: &App) -> String {
+        self.form.host.text(cx)
+    }
+
+    pub(crate) fn password_is_empty(&self, cx: &App) -> bool {
+        self.form
+            .password
+            .as_ref()
+            .is_none_or(|entry| entry.input.read(cx).text().len() == 0)
+    }
+}

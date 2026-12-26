@@ -3,7 +3,8 @@ name = "shellpp-desktop"
 description = "Shell++ desktop application on GPUI Kit: windows, screens, theme and the platform services around shellpp-core."
 version.workspace = true
 edition.workspace = true
-rust-version.workspace = true
+# Native RDP (IronRDP 0.19) requires Rust 1.94. Mobile keeps the workspace MSRV.
+rust-version = "1.94"
 license.workspace = true
 repository.workspace = true
 authors.workspace = true
@@ -84,6 +85,8 @@ async-channel.workspace = true
 # terminal are also used directly (SFTP, forwarding, shell detection).
 shellpp-sessions.workspace = true
 shellpp-ssh.workspace = true
+shellpp-rdp.workspace = true
+image = { version = "0.25.10", default-features = false }
 shellpp-term-local.workspace = true
 tokio = { workspace = true, features = ["rt-multi-thread", "net", "io-util", "time", "sync", "macros"] }
 encoding_rs.workspace = true

@@ -99,8 +99,8 @@ impl PaneTarget {
     }
 
     /// The target of a session tab request (SSH to a saved host or a quick
-    /// connect, a local terminal); `None` for the kinds without panes (SFTP,
-    /// serial, the new tab page) and an SSH request without a target.
+    /// connect, a local terminal); `None` for non-terminal pages, serial
+    /// (which needs a port configuration) and SSH without a target.
     pub fn from_request(request: &SessionRequest, state: &AppState) -> Option<Self> {
         match request.kind() {
             SessionKind::Ssh => {
@@ -115,7 +115,9 @@ impl PaneTarget {
             }
             SessionKind::Local => Some(PaneTarget::Local { shell_id: None }),
             SessionKind::Telnet => Self::telnet(state, request.host_id()?),
-            SessionKind::Sftp | SessionKind::Serial | SessionKind::NewTab => None,
+            SessionKind::Sftp | SessionKind::Rdp | SessionKind::Serial | SessionKind::NewTab => {
+                None
+            }
         }
     }
 

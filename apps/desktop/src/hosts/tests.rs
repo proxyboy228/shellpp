@@ -1067,6 +1067,7 @@ fn action_bar_ids(tags: &[&str]) -> Vec<SharedString> {
         "new-host-menu",
         "terminal",
         "serial",
+        "rdp",
         "view-tiles",
         "view-list",
         "tag-filter",
@@ -1825,11 +1826,15 @@ fn empty_state_and_action_bar(cx: &mut TestAppContext) {
     ui.frame(cx, |window, cx| window.click("new-host", cx));
     assert_eq!(ui.take_events(), vec![HostsEvent::NewHost]);
 
-    // Terminal and Serial open placeholder session tabs.
+    // The connection buttons request independent session types.
     ui.frame(cx, |window, cx| window.click("terminal", cx));
     ui.frame(cx, |window, cx| window.click("serial", cx));
+    ui.frame(cx, |window, cx| window.click("rdp", cx));
     let kinds: Vec<SessionKind> = ui.sessions().iter().map(|session| session.kind).collect();
-    assert_eq!(kinds, vec![SessionKind::Terminal, SessionKind::Serial]);
+    assert_eq!(
+        kinds,
+        vec![SessionKind::Terminal, SessionKind::Serial, SessionKind::Rdp]
+    );
 
     // Import (empty state) opens the import dialog (UI 2.5).
     ui.frame(cx, |window, cx| window.click("import-ssh-config", cx));
@@ -1845,7 +1850,7 @@ fn empty_state_and_action_bar(cx: &mut TestAppContext) {
 }
 
 /// Buttons of one group that stand side by side are as wide as the widest
-/// of them (design-system 6 [decision]): Terminal and Serial in the action
+/// of them (design-system 6 [decision]): the connection buttons in the action
 /// bar, Create host and Import OpenSSH config in the empty state.
 #[gpui_kit::test]
 fn buttons_of_a_group_are_equally_wide(cx: &mut TestAppContext) {
@@ -1855,6 +1860,7 @@ fn buttons_of_a_group_are_equally_wide(cx: &mut TestAppContext) {
     };
     let terminal = width(&ui, cx, "terminal");
     assert_eq!(terminal, width(&ui, cx, "serial"));
+    assert_eq!(terminal, width(&ui, cx, "rdp"));
     assert!(
         terminal > metrics::at_100(metrics::HEIGHT_CONTROL),
         "with its label"

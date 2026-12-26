@@ -53,6 +53,34 @@ for the other restore modes.
   on the Hosts screen, or Ctrl+Alt+S (outside a terminal). Choose the port (for example COM3),
   the baud rate and the line settings; they are remembered on this device.
 
+### Remote Desktop (RDP)
+
+In desktop builds with RDP, choose **RDP** on Hosts or **New RDP Connection**
+in the app menu. To reuse a saved address, right-click one host and choose
+**Connect** > **via RDP…**. Hold Alt to open a separate window. Only the
+address is copied. The connection goes directly to the RDP server.
+
+1. Enter a DNS name or IP address that matches the server certificate. Set
+   the port separately (default 3389). Enter the username and password.
+   Use the **Domain** field or enter `DOMAIN\user`, once.
+2. Leave **Allow TLS without NLA** off unless your administrator confirms
+   the server needs it. Shell++ uses CredSSP with NTLM for NLA. Servers
+   that require Kerberos are unsupported. Compatibility mode allows the
+   server to receive the password over TLS without NLA. TLS is required
+   in both modes.
+3. If the certificate issuer is unknown, check the entire SHA-256 fingerprint
+   with the administrator over a trusted channel before choosing **Connect
+   once**. Cancel if you cannot verify it. A name mismatch, an expired
+   certificate or a system rejection can block the connection. For a server
+   with a private certificate, include the DNS name or IP in the certificate's
+   Subject Alternative Name.
+
+Click the desktop to send input to it. Press **Ctrl+Alt+Home** to return
+keyboard control to Shell++. The toolbar can send **Ctrl+Alt+Del** or
+disconnect. The client requests 1280 × 720 and scales the image to fit.
+Locking Shell++ or closing the tab disconnects the session. RDP tabs are
+excluded from workspace restore and the password must be entered again.
+
 ### Connecting, host keys and passwords
 
 While connecting, the tab shows the steps (resolving, connecting, checking

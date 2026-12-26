@@ -1,0 +1,310 @@
+//! Direct, per-tab RDP connections. No profile, disk cache or SSH transport.
+//! The network worker owns the decoder and never calls into the UI thread.
+
+mod input;
+mod session;
+#[cfg(test)]
+mod tests;
+mod tls;
+
+use std::fmt;
+use std::net::{IpAddr, Ipv6Addr};
+use std::sync::{Arc, Mutex};
+
+use async_channel::{Receiver, Sender, TrySendError};
+use secrecy::{ExposeSecret, SecretString};
+use tokio::sync::oneshot;
+
+pub struct Config {
+    pub host: String,
+    pub port: u16,
+    pub username: String,
+    pub domain: Option<String>,
+    pub password: SecretString,
+    /// Explicit per-endpoint compatibility opt-in. TLS itself is mandatory.
+    pub allow_tls_only: bool,
+    pub width: u16,
+    pub height: u16,
+}
+
+impl Config {
+    fn validate(&mut self) -> Result<(), Failure> {
+        let host = self.host.trim();
+        let host = if let Some(inner) = host.strip_prefix('[').and_then(|s| s.strip_suffix(']')) {
+            inner
+                .parse::<Ipv6Addr>()
+                .map_err(|_| Failure::InvalidAddress)?;
+            inner
+        } else {
+            host
+        };
+        if self.port == 0
+            || !valid_size(self.width, self.height)
+            || (host.parse::<IpAddr>().is_err()
+                && (host.len() > 253
+                    || host.split('.').any(|label| {
+                        label.is_empty()
+                            || label.len() > 63
+                            || label.starts_with('-')
+                            || label.ends_with('-')
+                            || !label
+                                .bytes()
+                                .all(|b| b.is_ascii_alphanumeric() || b == b'-')
+                    })))
+        {
+            return Err(Failure::InvalidAddress);
+        }
+        self.host = host.to_owned();
+        self.domain = self
+            .domain
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_owned);
+        let mut user = self.username.trim();
+        if let Some((domain, account)) = user.split_once('\\') {
+            if self.domain.is_some() {
+                return Err(Failure::InvalidAddress);
+            }
+            self.domain = Some(domain.trim().to_owned());
+            user = account.trim();
+        }
+        let invalid = |v: &str| {
+            v.is_empty() || v.len() > 512 || v.contains('\\') || v.contains(char::is_control)
+        };
+        let password = self.password.expose_secret();
+        if invalid(user)
+            || self.domain.as_deref().is_some_and(invalid)
+            || password.is_empty()
+            || password.contains('\0')
+            || password.len() > 4096
+        {
+            return Err(Failure::InvalidAddress);
+        }
+        self.username = user.to_owned();
+        Ok(())
+    }
+}
+
+fn valid_size(width: u16, height: u16) -> bool {
+    (1..=4096).contains(&width)
+        && (1..=4096).contains(&height)
+        && u32::from(width) * u32::from(height) <= 4096 * 2160
+}
+
+pub struct Frame {
+    pub width: u16,
+    pub height: u16,
+    pub bgra: Vec<u8>,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Input {
+    MouseMove {
+        x: u16,
+        y: u16,
+    },
+    /// Buttons 1, 2 and 3 are left, right and middle.
+    MouseButton {
+        button: u8,
+        down: bool,
+        x: u16,
+        y: u16,
+    },
+    Wheel {
+        x: u16,
+        y: u16,
+        delta: i16,
+        horizontal: bool,
+    },
+    Key {
+        code: u8,
+        extended: bool,
+        down: bool,
+    },
+    Unicode {
+        ch: char,
+        down: bool,
+    },
+    ReleaseAll,
+    CtrlAltDel,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Failure {
+    InvalidAddress,
+    Network,
+    Timeout,
+    Certificate,
+    Authentication,
+    Licensing,
+    Protocol,
+    Closed,
+    Unavailable,
+}
+
+#[derive(Debug)]
+pub enum Event {
+    CheckingCertificate { sha256: String },
+    Authenticating,
+    Connected,
+    FrameReady,
+    Disconnected,
+    Failed(Failure),
+}
+
+#[derive(Clone)]
+pub struct InputSender {
+    tx: Sender<Input>,
+    cancel: Sender<()>,
+}
+
+impl InputSender {
+    pub fn send(&self, input: Input) -> bool {
+        match self.tx.try_send(input) {
+            Ok(()) => true,
+            Err(TrySendError::Full(Input::MouseMove { .. }) | TrySendError::Closed(_)) => false,
+            Err(TrySendError::Full(_)) => {
+                // A lost key-up could leave a remote modifier or mouse button down.
+                self.cancel.close();
+                false
+            }
+        }
+    }
+}
+
+#[derive(Default)]
+struct Shared {
+    frame: Mutex<Option<Frame>>,
+    prompt: Mutex<Option<oneshot::Sender<()>>>,
+}
+
+struct Worker {
+    shared: Arc<Shared>,
+    events: Sender<Event>,
+    input: Receiver<Input>,
+}
+
+impl Worker {
+    fn notify(&self, event: Event) -> Result<(), Failure> {
+        self.events.try_send(event).map_err(|_| Failure::Closed)
+    }
+
+    fn publish(&self, frame: Frame) -> Result<(), Failure> {
+        let previous = self
+            .shared
+            .frame
+            .lock()
+            .map_err(|_| Failure::Closed)?
+            .replace(frame);
+        if previous.is_none() {
+            self.notify(Event::FrameReady)?;
+        }
+        Ok(())
+    }
+
+    async fn approve(&self, sha256: String) -> Result<(), Failure> {
+        let (tx, rx) = oneshot::channel();
+        *self.shared.prompt.lock().map_err(|_| Failure::Closed)? = Some(tx);
+        self.notify(Event::CheckingCertificate { sha256 })?;
+        tokio::time::timeout(std::time::Duration::from_secs(120), rx)
+            .await
+            .map_err(|_| Failure::Timeout)?
+            .map_err(|_| Failure::Closed)
+    }
+}
+
+/// Drop closes the connection, including during negotiation or certificate review.
+pub struct Connection {
+    input: InputSender,
+    events: Receiver<Event>,
+    shared: Arc<Shared>,
+}
+
+impl Connection {
+    pub fn start(mut config: Config) -> Result<Self, Failure> {
+        config.validate()?;
+        let (tx, input) = async_channel::bounded(256);
+        let (cancel, cancelled) = async_channel::bounded(1);
+        // Only state transitions and a single outstanding FrameReady are queued.
+        let (events, rx) = async_channel::unbounded();
+        let shared = Arc::new(Shared::default());
+        let worker = Worker {
+            shared: shared.clone(),
+            input,
+            events,
+        };
+        std::thread::Builder::new()
+            .name("shellpp-rdp".into())
+            .spawn(move || {
+                // Third-party wire traces may contain credentials, input or screen contents.
+                let _silent =
+                    tracing::subscriber::set_default(tracing::subscriber::NoSubscriber::default());
+                let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                    let runtime = tokio::runtime::Builder::new_current_thread()
+                        .enable_all()
+                        .build()
+                        .map_err(|_| Failure::Unavailable)?;
+                    let result = runtime.block_on(async {
+                        tokio::select! {
+                            biased;
+                            _ = cancelled.recv() => Err(Failure::Closed),
+                            result = session::run(config, &worker) => result,
+                        }
+                    });
+                    runtime.shutdown_background();
+                    result
+                }))
+                .unwrap_or(Err(Failure::Protocol));
+                let _ = worker.notify(match result {
+                    Ok(()) => Event::Disconnected,
+                    Err(failure) => Event::Failed(failure),
+                });
+            })
+            .map_err(|_| Failure::Unavailable)?;
+        Ok(Self {
+            input: InputSender { tx, cancel },
+            events: rx,
+            shared,
+        })
+    }
+
+    pub fn input(&self) -> InputSender {
+        self.input.clone()
+    }
+
+    pub fn events(&self) -> Receiver<Event> {
+        self.events.clone()
+    }
+
+    pub fn accept_certificate(&self) -> bool {
+        self.shared
+            .prompt
+            .lock()
+            .ok()
+            .and_then(|mut request| request.take())
+            .is_some_and(|tx| tx.send(()).is_ok())
+    }
+
+    pub fn take_frame(&self) -> Option<Frame> {
+        self.shared.frame.lock().ok()?.take()
+    }
+}
+
+impl Drop for Connection {
+    fn drop(&mut self) {
+        self.input.cancel.close();
+        self.input.tx.close();
+    }
+}
+
+macro_rules! redacted {
+    ($($name:ident),*) => {$(
+        impl fmt::Debug for $name {
+            fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+                f.debug_struct(stringify!($name)).finish_non_exhaustive()
+            }
+        }
+    )*};
+}
+redacted!(Config, Frame, Input, InputSender, Connection);

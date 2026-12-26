@@ -34,9 +34,9 @@ pub fn card_width(width: f32, columns: usize) -> f32 {
 /// How the buttons on the left of the action bar show their labels.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum BarLabels {
-    /// New host, Terminal and Serial with icon and label.
+    /// New host and all connection buttons with icon and label.
     Full,
-    /// Terminal and Serial as icon buttons (their names in tooltips).
+    /// Connection icons only (names in tooltips).
     LocalIcons,
     /// New host too (the narrowest).
     Icons,
@@ -60,7 +60,7 @@ impl BarLabels {
 pub struct BarMeasure {
     /// The width of the bar.
     pub available: f32,
-    /// The left group (split New host, Terminal, Serial) for each of
+    /// The left group (split New host, Terminal, Serial, RDP) for each of
     /// [`BarLabels::ALL`].
     pub left: [f32; 3],
     /// The right group without chips: the view toggle, the tag button, the
@@ -86,8 +86,8 @@ pub struct BarPlan {
 
 /// Plans the action bar so nothing overlaps or is clipped (owner's step 0.1):
 /// one row with every label while it fits, the tag chips that do not fit
-/// collapsing into "+N" but at least one chip staying; then Terminal and
-/// Serial as icons, then New host as an icon too; when even that leaves no
+/// collapsing into "+N" but at least one chip staying; then the connection
+/// buttons as icons, then New host as an icon too; when even that leaves no
 /// room for one chip, the right group wraps to a second row (the left group
 /// keeps the widest labels that fit its row) and shows the chips that fit
 /// that row. "+N" stands alone only when not even one chip fits the second

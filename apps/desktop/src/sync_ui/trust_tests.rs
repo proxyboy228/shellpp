@@ -298,7 +298,7 @@ fn tls_server() -> (u16, Vec<u8>) {
     let params = rcgen::CertificateParams::new(vec!["localhost".to_owned()]).expect("params");
     let cert = params.self_signed(&key).expect("cert");
     let der = cert.der().to_vec();
-    let provider = std::sync::Arc::new(rustls::crypto::ring::default_provider());
+    let provider = shellpp_core::sync::tls::provider();
     let config = std::sync::Arc::new(
         rustls::ServerConfig::builder_with_provider(provider)
             .with_safe_default_protocol_versions()

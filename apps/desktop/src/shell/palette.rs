@@ -44,6 +44,7 @@ impl Shell {
         let mut cmds = vec![
             ("new_tab", "New SSH connection"),
             ("new_local_terminal", "Open local terminal"),
+            ("new_rdp", i18n::menu::NEW_RDP_CONNECTION),
             ("show_sftp", "Open SFTP"),
             ("session_recovery", recovery::command()),
             ("vertical_tabs", vertical_tabs_label()),
@@ -461,6 +462,9 @@ impl Shell {
                     }
                     "new_local_terminal" => {
                         self.open_session(SessionRequest::new(SessionKind::Local), cx);
+                    }
+                    "new_rdp" => {
+                        self.open_session(SessionRequest::new(SessionKind::Rdp), cx);
                     }
                     "open_search" => self.open_search(window, cx),
                     "open_settings" => crate::settings::open(self.state.clone(), window, cx),

@@ -46,6 +46,8 @@ pub enum SessionKind {
     Ssh,
     /// SFTP session tab ("Connect via SFTP", UI 5.1).
     Sftp,
+    /// Direct Remote Desktop connection. Never a terminal pane or a saved session.
+    Rdp,
     /// Local terminal (Terminal button, New Local Terminal).
     Local,
     /// Serial port connection (Serial button, New Serial Connection).
@@ -57,7 +59,7 @@ pub enum SessionKind {
 }
 
 impl SessionKind {
-    /// The icon on the right side of the tab: terminal or SFTP (UI 1.1).
+    /// The icon on the right side of the tab: terminal, SFTP or RDP.
     /// The new tab page has none.
     pub fn type_icon(self) -> Option<Lucide> {
         match self {
@@ -65,6 +67,7 @@ impl SessionKind {
                 Some(Lucide::SquareTerminal)
             }
             SessionKind::Sftp => Some(Lucide::FolderOpen),
+            SessionKind::Rdp => Some(Lucide::Monitor),
             SessionKind::NewTab => None,
         }
     }
@@ -72,7 +75,9 @@ impl SessionKind {
     /// The icon on the left when the tab has no host OS icon.
     pub fn default_icon(self) -> Lucide {
         match self {
-            SessionKind::Ssh | SessionKind::Sftp | SessionKind::Telnet => Lucide::Server,
+            SessionKind::Ssh | SessionKind::Sftp | SessionKind::Rdp | SessionKind::Telnet => {
+                Lucide::Server
+            }
             SessionKind::Local => Lucide::Monitor,
             SessionKind::Serial => Lucide::Usb,
             SessionKind::NewTab => Lucide::LayoutGrid,
@@ -84,6 +89,7 @@ impl SessionKind {
         match self {
             SessionKind::Ssh => i18n::sessions::SSH,
             SessionKind::Sftp => i18n::sessions::SFTP,
+            SessionKind::Rdp => i18n::sessions::RDP,
             SessionKind::Local => i18n::sessions::LOCAL_TERMINAL,
             SessionKind::Serial => i18n::sessions::SERIAL,
             SessionKind::Telnet => i18n::sessions::TELNET,
@@ -442,6 +448,7 @@ mod tests {
         assert_eq!(tab.icon(), Lucide::Server);
         assert_eq!(tab.kind().type_icon(), Some(Lucide::SquareTerminal));
         assert_eq!(SessionKind::Sftp.type_icon(), Some(Lucide::FolderOpen));
+        assert_eq!(SessionKind::Rdp.type_icon(), Some(Lucide::Monitor));
         assert_eq!(SessionKind::NewTab.type_icon(), None);
     }
 
@@ -452,6 +459,7 @@ mod tests {
         for kind in [
             SessionKind::Ssh,
             SessionKind::Sftp,
+            SessionKind::Rdp,
             SessionKind::Local,
             SessionKind::Serial,
             SessionKind::NewTab,

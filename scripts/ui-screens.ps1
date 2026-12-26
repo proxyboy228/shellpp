@@ -46,7 +46,7 @@
     terminal-scrollback, broadcast-tabs, broadcast-marks, sidebar-snippets,
     sidebar-history, sidebar-appearance, sidebar-font,
     and those of stage 9: telnet-tab, serial-tab (and, without a session,
-    host-panel-telnet and serial-dialog);
+    host-panel-telnet, serial-dialog and rdp-form);
     and those of stage 3: keychain, keychain-key-panel, keychain-generate,
     keychain-import-unknown, keychain-conflict, keychain-empty;
   - 960x600 (the minimum window size): root, host-panel, first-run, and the
@@ -117,8 +117,8 @@
   both themes. Only the PNGs of those states at the run's sizes are
   replaced in the output folder.
 
-  Output: target\ui-screens\<W>x<H>-<theme>-<state>.png (274 files for the
-  default sizes against OpenSSH, 254 on the russh server, which leaves the
+  Output: target\ui-screens\<W>x<H>-<theme>-<state>.png (276 files for the
+  default sizes against OpenSSH, 256 on the russh server, which leaves the
   ten terminal program states out; -Zoom other than 100 puts the zoom in the names:
   <W>x<H>-<theme>-<zoom>-<state>.png). Exits with 1 when the build, the run or
   a file check fails.

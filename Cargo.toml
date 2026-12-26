@@ -6,6 +6,7 @@ members = [
     "crates/core",
     "crates/sync-api",
     "crates/ssh",
+    "crates/rdp",
     "crates/term-local",
     "crates/private-file",
     "crates/sessions",
@@ -33,6 +34,7 @@ publish = false
 shellpp-core = { path = "crates/core" }
 shellpp-sync-api = { path = "crates/sync-api" }
 shellpp-ssh = { path = "crates/ssh" }
+shellpp-rdp = { path = "crates/rdp" }
 shellpp-term-local = { path = "crates/term-local" }
 shellpp-private-file = { path = "crates/private-file" }
 shellpp-sessions = { path = "crates/sessions" }

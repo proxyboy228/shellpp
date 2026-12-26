@@ -27,6 +27,7 @@ Shell++ 1.0.0-rc.4 is the release candidate of release 1.0, for Windows and Linu
 - a keychain: SSH keys (generated or imported), identities, FIDO2 security keys on Windows, a built-in SSH agent, agent forwarding and Known Hosts;
 - an SSH terminal with tabs, split panes, workspaces and broadcast input, a local terminal, Telnet and serial connections, highlighting rules, autocomplete from the host's history (off by default), connection logs and session recordings;
 - SFTP with a local and a remote panel and a transfer queue;
+- [direct RDP in a desktop tab](docs/guide/04-terminal.md#remote-desktop-rdp) (unreleased);
 - port forwarding (local, remote and dynamic), jump hosts and proxies;
 - snippets and scripts on many hosts, and optional script generation through an OpenAI-compatible API or a local model you set up yourself (off by default; a description goes only to the address you set);
 - import from `~/.ssh/config`, `known_hosts`, PuTTY sessions, CSV and its own JSON; export to JSON (plain or encrypted), `~/.ssh/config`, OpenSSH keys and `known_hosts`;

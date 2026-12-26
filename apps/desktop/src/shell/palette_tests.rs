@@ -29,6 +29,16 @@ fn command(ui: &Ui, title: &str, expected: &'static str, cx: &mut TestAppContext
 }
 
 #[gpui_kit::test]
+fn palette_opens_a_blank_rdp_form_without_a_terminal(cx: &mut TestAppContext) {
+    let ui = Ui::open(cx);
+    command(&ui, "new rdp connection", "new_rdp", cx);
+    assert_eq!(ui.tabs(cx)[0].kind(), SessionKind::Rdp);
+    assert!(ui.focused("rdp-host", cx));
+    assert!(ui.launches().is_empty());
+    ui.finish(cx);
+}
+
+#[gpui_kit::test]
 fn palette_opens_host_history_and_linux_monitor(cx: &mut TestAppContext) {
     let ui = Ui::open(cx);
     let host = ui.save_host(web(), cx);

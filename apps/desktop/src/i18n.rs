@@ -45,6 +45,7 @@ pub mod menu {
     pub const SETTINGS: &str = "Settings";
     pub const NEW_LOCAL_TERMINAL: &str = "New Local Terminal";
     pub const NEW_SERIAL_CONNECTION: &str = "New Serial Connection";
+    pub const NEW_RDP_CONNECTION: &str = "New RDP Connection";
     pub const IMPORT_DATA: &str = "Import Data…";
     pub const EXPORT_DATA: &str = "Export Data…";
     pub const EDIT: &str = "Edit";
@@ -104,6 +105,7 @@ pub mod sessions {
     pub const SSH: &str = "SSH";
     pub const SFTP: &str = "SFTP";
     pub const LOCAL_TERMINAL: &str = "Local terminal";
+    pub const RDP: &str = "RDP";
     pub const SERIAL: &str = "Serial";
     pub const TELNET: &str = "Telnet";
     pub const NEW_TAB: &str = "New Tab";

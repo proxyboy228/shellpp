@@ -96,6 +96,8 @@ pub enum SessionKind {
     Ssh,
     /// SFTP session tab (Connect ▸ via SFTP).
     Sftp,
+    /// Open an RDP form, optionally prefilled with a single host address.
+    Rdp,
     /// Local terminal (Terminal button).
     Terminal,
     /// Serial port (Serial button).
@@ -105,8 +107,7 @@ pub enum SessionKind {
     Telnet,
 }
 
-/// A session tab to open. Until terminals exist the shell shows an "In
-/// development" placeholder in the tab (lead decision 6).
+/// A session tab to open.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SessionRequest {
     pub kind: SessionKind,
@@ -1398,7 +1399,7 @@ impl HostsScreen {
                     "SSH / Telnet"
                 }
             }
-            Some(SessionKind::Terminal | SessionKind::Serial) => return,
+            Some(SessionKind::Terminal | SessionKind::Serial | SessionKind::Rdp) => return,
         };
         let generation = self.state.read(cx).records_generation();
         let vault = self.state.read(cx).vault_id();
@@ -1434,10 +1435,11 @@ impl HostsScreen {
                 .all(|id| self.host(*id).is_some_and(HostItem::has_telnet))
     }
 
-    /// Opens a local terminal tab, or asks the shell for the Serial dialog.
-    fn open_local(&mut self, kind: SessionKind, cx: &mut Context<Self>) {
+    /// Opens a terminal, the serial port dialog or a blank RDP form.
+    fn open_connection(&mut self, kind: SessionKind, alt: bool, cx: &mut Context<Self>) {
         let title = match kind {
             SessionKind::Serial => crate::language::label(strings::SERIAL),
+            SessionKind::Rdp => crate::i18n::sessions::RDP,
             _ => crate::language::label(strings::TERMINAL),
         };
         cx.emit(HostsRequest::OpenSession(SessionRequest {
@@ -1445,7 +1447,7 @@ impl HostsScreen {
             host: None,
             target: None,
             title: title.into(),
-            new_window: false,
+            new_window: kind == SessionKind::Rdp && alt,
         }));
     }
 
@@ -1536,6 +1538,11 @@ impl HostsScreen {
             }
             MenuCommand::ConnectSftp => {
                 self.connect_selection(hosts, Some(SessionKind::Sftp), alt, window, cx)
+            }
+            MenuCommand::ConnectRdp => {
+                if hosts.len() == 1 && records.len() == 1 {
+                    self.connect_hosts(&hosts, SessionKind::Rdp, alt, cx);
+                }
             }
             MenuCommand::ConnectTelnet => {
                 self.connect_selection(hosts, Some(SessionKind::Telnet), alt, window, cx)
