@@ -111,6 +111,8 @@ fn the_full_set_covers_every_state_in_both_themes() {
         // Run 5, plan 9 (D87, D88).
         "host-panel-telnet",
         "serial-dialog",
+        "rdp-form",
+        "rdp-ssh-form",
         "telnet-tab",
         "serial-tab",
         // Run 6, plan 5 (D94).
@@ -212,7 +214,7 @@ fn the_full_set_covers_every_state_in_both_themes() {
             assert!(files.contains(&name), "{name}");
         }
     }
-    assert_eq!(ShotState::ALL.len(), 125);
+    assert_eq!(ShotState::ALL.len(), 127);
     assert_eq!(
         files.len(),
         2 * (ShotState::BASE.len() + ShotState::ALL.len() + ShotState::MINIMUM.len())
