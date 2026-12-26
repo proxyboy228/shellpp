@@ -300,7 +300,7 @@ impl RdpTab {
         }
         if gateway != self.form.route.selected {
             self.form.route.selected = gateway;
-            self.form.reset_options();
+            self.form.endpoint_changed(window, cx);
             self.failure = None;
         }
         self.form.route.close();

@@ -31,6 +31,9 @@ pub struct Config {
     pub username: String,
     pub domain: Option<String>,
     pub password: SecretString,
+    /// Full SHA-256 of the DER leaf from a trusted source, for this attempt only.
+    /// A configured pin is mandatory even if the operating system trusts the leaf.
+    pub certificate_sha256: Option<[u8; 32]>,
     /// Explicit per-endpoint compatibility opt-in. TLS itself is mandatory.
     pub allow_tls_only: bool,
     /// Negotiate text clipboard redirection only for this connection.
@@ -152,6 +155,7 @@ pub enum Failure {
     TlsHandshake,
     Certificate,
     CertificateName,
+    CertificatePinMismatch,
     CertificateTime,
     CertificatePurpose,
     CertificateRevoked,

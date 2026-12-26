@@ -12,6 +12,7 @@ enum Field {
     Username,
     Domain,
     Password,
+    Fingerprint,
 }
 
 impl Field {
@@ -22,6 +23,7 @@ impl Field {
             Self::Username => tr("Username", "Имя пользователя"),
             Self::Domain => tr("Domain (optional)", "Домен (необязательно)"),
             Self::Password => tr("Password", "Пароль"),
+            Self::Fingerprint => tr("Certificate SHA-256", "SHA-256 сертификата"),
         }
     }
 
@@ -38,8 +40,39 @@ impl Field {
                 "Укажите домен только один раз.",
             ),
             Self::Password => tr("Enter a password.", "Введите пароль."),
+            Self::Fingerprint => tr(
+                "Enter all 64 hexadecimal digits of the SHA-256 fingerprint.",
+                "Введите все 64 шестнадцатеричные цифры отпечатка SHA-256.",
+            ),
         }
     }
+}
+
+// Accept Windows console output and the colon-separated OpenSSL format.
+// No partial hashes, algorithm prefixes or ignored non-hex characters.
+fn parse_fingerprint(text: &str) -> Option<[u8; 32]> {
+    let text = text.trim();
+    if !text.is_ascii() {
+        return None;
+    }
+    let step = match text.len() {
+        64 => 2,
+        95 if matches!(text.as_bytes()[2], b':' | b'-') => 3,
+        _ => return None,
+    };
+    let mut bytes = [0; 32];
+    for (i, byte) in bytes.iter_mut().enumerate() {
+        let start = i * step;
+        if step == 3 && i > 0 && text.as_bytes()[start - 1] != text.as_bytes()[2] {
+            return None;
+        }
+        let pair = &text[start..start + 2];
+        if !pair.bytes().all(|b| b.is_ascii_hexdigit()) {
+            return None;
+        }
+        *byte = u8::from_str_radix(pair, 16).ok()?;
+    }
+    Some(bytes)
 }
 
 struct Entry {
@@ -68,9 +101,11 @@ impl Entry {
                         cx.notify();
                     }
                     if matches!(field, Field::Host | Field::Port)
-                        && (tab.form.allow_tls_only || tab.form.clipboard)
+                        && (tab.form.allow_tls_only
+                            || tab.form.clipboard
+                            || tab.form.fingerprint.is_some())
                     {
-                        tab.form.reset_options();
+                        tab.form.endpoint_changed(window, cx);
                         cx.notify();
                     }
                 }
@@ -95,6 +130,7 @@ pub(super) struct Form {
     username: Entry,
     domain: Entry,
     password: Option<Entry>,
+    fingerprint: Option<Entry>,
     allow_tls_only: bool,
     clipboard: bool,
     invalid: Option<Field>,
@@ -114,6 +150,7 @@ impl Form {
             username: Entry::new(Field::Username, String::new(), window, cx),
             domain: Entry::new(Field::Domain, String::new(), window, cx),
             password: Some(Entry::new(Field::Password, String::new(), window, cx)),
+            fingerprint: None,
             allow_tls_only: false,
             clipboard: false,
             invalid: None,
@@ -125,14 +162,28 @@ impl Form {
         // (including its undo history) and its Enter subscription.
         self.password = None;
         self.route.close();
-        self.reset_options();
+        self.allow_tls_only = false;
+        self.clipboard = false;
+        self.fingerprint = None;
         self.invalid = None;
     }
 
     /// Permissions belong to this endpoint and route alone.
-    pub(super) fn reset_options(&mut self) {
+    pub(super) fn endpoint_changed(&mut self, window: &mut Window, cx: &mut Context<RdpTab>) {
         self.allow_tls_only = false;
         self.clipboard = false;
+        self.clear_pin(window, cx);
+    }
+
+    fn clear_pin(&mut self, window: &mut Window, cx: &mut Context<RdpTab>) {
+        // Clear the value, never the requirement. Only an explicit user
+        // action or a vault lock can leave pin mode.
+        if self.fingerprint.is_some() {
+            self.fingerprint = Some(Entry::new(Field::Fingerprint, String::new(), window, cx));
+        }
+        if self.invalid == Some(Field::Fingerprint) {
+            self.invalid = None;
+        }
     }
 
     pub(super) fn focus_handle(&self, cx: &App) -> FocusHandle {
@@ -156,6 +207,7 @@ impl Form {
             Field::Username => &self.username,
             Field::Domain => &self.domain,
             Field::Password => self.password.as_ref().expect("visible RDP form"),
+            Field::Fingerprint => self.fingerprint.as_ref().expect("enabled certificate pin"),
         };
         &entry.input
     }
@@ -192,12 +244,18 @@ impl Form {
         if password.text().len() == 0 {
             return Err(Field::Password);
         }
+        let certificate_sha256 = self
+            .fingerprint
+            .as_ref()
+            .map(|entry| parse_fingerprint(&entry.text(cx)).ok_or(Field::Fingerprint))
+            .transpose()?;
         Ok(Config {
             host,
             port,
             username,
             domain: (!domain.is_empty()).then_some(domain),
             password: crate::lock::secret_text(password),
+            certificate_sha256,
             allow_tls_only: self.allow_tls_only,
             clipboard: self.clipboard,
             width: 1280,
@@ -219,6 +277,7 @@ impl Form {
                 self.invalid = None;
                 self.input(Field::Password)
                     .update(cx, |input, cx| input.set_value("", window, cx));
+                self.clear_pin(window, cx);
                 Some(config)
             }
             Err(field) => {
@@ -283,6 +342,30 @@ impl Form {
                     .child(field(Field::Domain, "rdp-domain")),
             );
         let password = field(Field::Password, "rdp-password");
+        let pin = v_flex()
+            .gap(metrics::SPACE_1)
+            .child(
+                Checkbox::new("rdp-pin")
+                    .label(tr("Verify certificate by SHA-256", "Проверить сертификат по SHA-256"))
+                    .checked(self.fingerprint.is_some())
+                    .on_click(cx.listener(|tab, checked: &bool, window, cx| {
+                        tab.form.fingerprint = checked.then(|| Entry::new(Field::Fingerprint, String::new(), window, cx));
+                        if let Some(entry) = &tab.form.fingerprint {
+                            window.focus(&entry.input.focus_handle(cx), cx);
+                        }
+                        if tab.form.invalid == Some(Field::Fingerprint) {
+                            tab.form.invalid = None;
+                        }
+                        cx.notify();
+                    })),
+            )
+            .when(self.fingerprint.is_some(), |panel| {
+                panel.child(field(Field::Fingerprint, "rdp-sha256"))
+                    .child(widgets::caption(tr(
+                        "Paste the SHA-256 from a trusted server console. Applies once. A mismatch stops the connection.",
+                        "Вставьте SHA-256 из доверенной консоли сервера. Отпечаток действует один раз. При несовпадении подключение прервётся.",
+                    ), cx))
+            });
         let label = if failure.is_some() {
             tr("Reconnect", "Переподключиться")
         } else {
@@ -341,6 +424,7 @@ impl Form {
             .child(endpoint)
             .child(account)
             .child(password)
+            .child(pin)
             .child(clipboard)
             .child(compatibility)
             .when_some(failure, |view, failure| {
@@ -404,8 +488,12 @@ fn message(failure: Failure) -> &'static str {
             "Не удалось согласовать TLS. Проверьте порт RDP и настройки TLS на сервере.",
         ),
         Failure::CertificateName => tr(
-            "The RDP certificate does not cover this address. Use the DNS name in the certificate or ask the administrator to add the address to its Subject Alternative Name (SAN).",
-            "В сертификате RDP нет этого адреса. Укажите DNS-имя из сертификата или попросите администратора добавить адрес в поле Subject Alternative Name (SAN).",
+            "The RDP certificate does not cover this address. Check the DNS name. For a self-issued Windows certificate without a SAN, verify by SHA-256 from a trusted console.",
+            "В сертификате RDP нет этого адреса. Проверьте DNS-имя. Для собственного сертификата Windows без SAN можно указать SHA-256 из доверенной консоли.",
+        ),
+        Failure::CertificatePinMismatch => tr(
+            "The RDP certificate does not match your SHA-256. Sign-in stopped. Verify the certificate in a trusted server console.",
+            "SHA-256 сертификата RDP не совпадает. Вход остановлен. Проверьте сертификат через доверенную консоль сервера.",
         ),
         Failure::CertificateTime => tr(
             "The RDP certificate is expired or not yet valid. Check your clock and the certificate dates.",
@@ -443,6 +531,32 @@ fn message(failure: Failure) -> &'static str {
             "Could not start the RDP client. Try again.",
             "Не удалось запустить клиент RDP. Повторите попытку.",
         ),
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn pin_parser_requires_a_complete_unambiguous_sha256() {
+    let digest = "aB".repeat(32);
+    assert_eq!(parse_fingerprint(&digest), Some([0xab; 32]));
+    for separator in [":", "-"] {
+        let formatted = ["AB"; 32].join(separator);
+        assert_eq!(parse_fingerprint(&formatted), Some([0xab; 32]));
+        assert_eq!(
+            parse_fingerprint(&formatted.replacen(separator, " ", 1)),
+            None
+        );
+    }
+    for text in [
+        "",
+        "ab",
+        &digest[..40],
+        &digest[..63],
+        &"ef".repeat(33),
+        &"+1".repeat(32),
+        &"я".repeat(32),
+    ] {
+        assert_eq!(parse_fingerprint(text), None);
     }
 }
 

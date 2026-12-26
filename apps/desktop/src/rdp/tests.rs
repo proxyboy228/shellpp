@@ -84,6 +84,55 @@ fn direct_form_takes_a_secret_once_and_preserves_a_passwords_spaces(cx: &mut Tes
 }
 
 #[gpui_kit::test]
+fn pin_is_required_when_enabled_and_consumed_on_each_attempt(cx: &mut TestAppContext) {
+    let (handle, tab) = open("192.0.2.5", cx);
+    cx.update_window(handle, |_, window, cx| {
+        window.input("alex", cx);
+        window.click("rdp-password", cx);
+        window.input("temporary", cx);
+        window.click("rdp-pin", cx);
+        window.render_frame(cx);
+        assert_eq!(window.find("rdp-sha256").focused(), Some(true));
+        window.input("ab", cx);
+        tab.update(cx, |tab, cx| {
+            assert!(tab.form.take_config(window, cx).is_none());
+            assert!(!tab.password_is_empty(cx));
+        });
+        window.input(&"ab".repeat(31), cx);
+        tab.update(cx, |tab, cx| {
+            let config = tab.form.take_config(window, cx).unwrap();
+            assert_eq!(config.certificate_sha256, Some([0xab; 32]));
+            assert!(tab.password_is_empty(cx));
+        });
+        window.render_frame(cx);
+        window.click("rdp-password", cx);
+        window.input("temporary", cx);
+        tab.update(cx, |tab, cx| {
+            assert!(tab.form.take_config(window, cx).is_none());
+        });
+        window.input(&"ac".repeat(32), cx);
+        window.click("rdp-host", cx);
+        window.input("1", cx);
+        window.press("backspace", cx);
+    })
+    .unwrap();
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        assert!(window.find("rdp-sha256").visible());
+        tab.update(cx, |tab, cx| {
+            assert_eq!(tab.host_value(cx), "192.0.2.5");
+            assert!(tab.form.take_config(window, cx).is_none());
+            assert!(!tab.password_is_empty(cx));
+        });
+        tab.update(cx, |tab, cx| tab.lock(cx));
+        window.render_frame(cx);
+        assert!(window.try_find("rdp-sha256").is_none());
+        close(&tab, window, cx);
+    })
+    .unwrap();
+}
+
+#[gpui_kit::test]
 fn locking_discards_an_unsubmitted_password_and_its_undo_history(cx: &mut TestAppContext) {
     let (handle, tab) = open("desktop.example", cx);
     cx.update_window(handle, |_, window, cx| {

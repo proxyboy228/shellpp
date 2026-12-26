@@ -12,6 +12,10 @@ version (`docs/release.md`). The Android app has versions of its own
   tab, directly or through a saved SSH host. The SSH host resolves the
   destination. RDP uses TLS and requires NLA by default. RDP passwords
   and certificate approvals apply to one connection.
+- Verify a standalone Windows RDP certificate without a Subject Alternative
+  Name using its full SHA-256 from a trusted console. A mismatch stops sign-in.
+- RDP tabs can now present up to 60 frame updates per second when the server
+  and network can supply them.
 - Opt in to copying and pasting text between Shell++ and an RDP desktop.
   The local clipboard stays private until you paste or click **Send text**.
 - Try the Apple Silicon build on macOS. This preview uses an ad-hoc app

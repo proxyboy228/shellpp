@@ -35,12 +35,20 @@ const RESIZED: DesktopSize = DesktopSize {
 struct Display {
     resize: async_channel::Receiver<()>,
     first: bool,
+    motion: Option<u16>,
 }
 
 #[async_trait::async_trait]
 impl RdpServerDisplay for Display {
     async fn size(&mut self) -> DesktopSize {
-        SIZE
+        if self.motion.is_some() {
+            DesktopSize {
+                width: 1280,
+                height: 720,
+            }
+        } else {
+            SIZE
+        }
     }
 
     async fn updates(
@@ -50,6 +58,7 @@ impl RdpServerDisplay for Display {
         Ok(Box::new(Self {
             resize: self.resize.clone(),
             first: true,
+            motion: self.motion,
         }))
     }
 }
@@ -57,6 +66,19 @@ impl RdpServerDisplay for Display {
 #[async_trait::async_trait]
 impl RdpServerDisplayUpdates for Display {
     async fn next_update(&mut self) -> ServerResult<Option<DisplayUpdate>> {
+        if let Some(x) = &mut self.motion {
+            tokio::time::sleep(Duration::from_millis(6)).await;
+            *x = (*x + 8) % 1024;
+            return Ok(Some(DisplayUpdate::Bitmap(BitmapUpdate {
+                x: *x,
+                y: 120,
+                width: 256.try_into().unwrap(),
+                height: 144.try_into().unwrap(),
+                stride: NonZeroUsize::new(256 * 4).unwrap(),
+                format: PixelFormat::BgrA32,
+                data: [24, (*x / 8) as u8, 196, 255].repeat(256 * 144).into(),
+            })));
+        }
         if !self.first {
             return Ok(self
                 .resize
@@ -113,6 +135,7 @@ fn config(port: u16) -> Config {
         username: "test-rdp".into(),
         domain: None,
         password: "local-fixture".into(),
+        certificate_sha256: None,
         allow_tls_only: false,
         clipboard: false,
         width: SIZE.width,
@@ -122,6 +145,14 @@ fn config(port: u16) -> Config {
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Scenario {
+    Motion,
+    MissingSan,
+    Pin,
+    PinSsh,
+    PinMismatch,
+    PinWrongName,
+    PinExpired,
+    PinWrongUsage,
     SshClipboard,
     TunnelClipboard,
     Connect,
@@ -137,11 +168,21 @@ enum Scenario {
 async fn exercise(scenario: Scenario) {
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let addr = listener.local_addr().unwrap();
-    let name = if scenario == Scenario::WrongName {
+    let standalone = matches!(
+        scenario,
+        Scenario::MissingSan
+            | Scenario::Pin
+            | Scenario::PinSsh
+            | Scenario::PinMismatch
+            | Scenario::PinExpired
+            | Scenario::PinWrongUsage
+    );
+    let ssh = matches!(scenario, Scenario::SshClipboard | Scenario::PinSsh);
+    let name = if matches!(scenario, Scenario::WrongName | Scenario::PinWrongName) {
         "other.invalid"
     } else if scenario == Scenario::TunnelClipboard {
         "desktop.private.invalid"
-    } else if scenario == Scenario::SshClipboard {
+    } else if ssh {
         "localhost"
     } else {
         "127.0.0.1"
@@ -154,17 +195,45 @@ async fn exercise(scenario: Scenario) {
         .push(DnType::CommonName, "Shell++ loopback CA");
     let issuer = Issuer::new(ca, KeyPair::generate().unwrap());
     let key = KeyPair::generate().unwrap();
-    let mut leaf = CertificateParams::new(vec![name.to_owned()]).unwrap();
-    leaf.distinguished_name.push(DnType::CommonName, name);
-    leaf.insert_extended_key_usage(if scenario == Scenario::WrongUsage {
-        ExtendedKeyUsagePurpose::ClientAuth
+    let mut leaf = CertificateParams::new(if standalone {
+        vec![]
     } else {
-        ExtendedKeyUsagePurpose::ServerAuth
-    });
+        vec![name.to_owned()]
+    })
+    .unwrap();
+    leaf.distinguished_name.push(
+        DnType::CommonName,
+        if standalone { "WIN-LAB" } else { name },
+    );
+    leaf.insert_extended_key_usage(
+        if matches!(scenario, Scenario::WrongUsage | Scenario::PinWrongUsage) {
+            ExtendedKeyUsagePurpose::ClientAuth
+        } else {
+            ExtendedKeyUsagePurpose::ServerAuth
+        },
+    );
     let now = time::OffsetDateTime::now_utc();
     leaf.not_before = now - time::Duration::days(2);
-    leaf.not_after = now + time::Duration::days(if scenario == Scenario::Expired { -1 } else { 1 });
-    let der = leaf.signed_by(&key, &issuer).unwrap().der().clone();
+    leaf.not_after = now
+        + time::Duration::days(
+            if matches!(scenario, Scenario::Expired | Scenario::PinExpired) {
+                -1
+            } else {
+                1
+            },
+        );
+    let der = if standalone || scenario == Scenario::PinWrongName {
+        leaf.self_signed(&key)
+    } else {
+        leaf.signed_by(&key, &issuer)
+    }
+    .unwrap()
+    .der()
+    .clone();
+    let mut pin: [u8; 32] = Sha256::digest(der.as_ref()).into();
+    if scenario == Scenario::PinMismatch {
+        pin[31] ^= 1;
+    }
     let digest = Sha256::digest(der.as_ref())
         .iter()
         .map(|b| format!("{b:02X}"))
@@ -195,6 +264,7 @@ async fn exercise(scenario: Scenario) {
         .with_display_handler(Display {
             resize,
             first: false,
+            motion: (scenario == Scenario::Motion).then_some(0),
         })
         .with_cliprdr_factory(Some(Box::new(clipboard::Peer::new(observed))))
         .build();
@@ -204,15 +274,22 @@ async fn exercise(scenario: Scenario) {
         domain: None,
     }));
     let mut settings = config(addr.port());
+    if scenario == Scenario::Motion {
+        settings.width = 1280;
+        settings.height = 720;
+    }
+    if (standalone && scenario != Scenario::MissingSan) || scenario == Scenario::PinWrongName {
+        settings.certificate_sha256 = Some(pin);
+    }
     settings.allow_tls_only = scenario == Scenario::TlsOnly;
     if scenario == Scenario::WrongPassword {
         settings.password = "incorrect".into();
     }
     let clipboard_sender = server.event_sender().clone();
-    let sharing = matches!(scenario, Scenario::TunnelClipboard | Scenario::SshClipboard);
+    let sharing = ssh || scenario == Scenario::TunnelClipboard;
     settings.clipboard = sharing;
     let mut gateway = None;
-    let connection = if scenario == Scenario::SshClipboard {
+    let connection = if ssh {
         settings.host = name.into();
         let (sshd, login) = ssh::gateway().await;
         let stream = login.open_direct_tcpip(name, addr.port()).await.unwrap();
@@ -257,9 +334,12 @@ async fn exercise(scenario: Scenario) {
             return;
         }
         let rejection = match scenario {
-            Scenario::WrongName => Some(Failure::CertificateName),
-            Scenario::WrongUsage => Some(Failure::CertificatePurpose),
-            Scenario::Expired => Some(Failure::CertificateTime),
+            Scenario::WrongName | Scenario::PinWrongName | Scenario::MissingSan => {
+                Some(Failure::CertificateName)
+            }
+            Scenario::WrongUsage | Scenario::PinWrongUsage => Some(Failure::CertificatePurpose),
+            Scenario::Expired | Scenario::PinExpired => Some(Failure::CertificateTime),
+            Scenario::PinMismatch => Some(Failure::CertificatePinMismatch),
             _ => None,
         };
         if let Some(expected) = rejection {
@@ -267,31 +347,36 @@ async fn exercise(scenario: Scenario) {
             // for time or EKU failures. Neither case may prompt or log in.
             assert!(
                 matches!(first, Event::Failed(reason) if reason == expected
-                || (expected != Failure::CertificateName && reason == Failure::Certificate && !cfg!(windows))),
+                || (matches!(expected, Failure::CertificatePurpose | Failure::CertificateTime) && reason == Failure::Certificate && !cfg!(windows))),
                 "{first:?}"
             );
             return;
         }
-        let Event::CheckingCertificate { sha256 } = first else {
-            panic!("expected prompt, got {first:?}")
-        };
-        assert_eq!(sha256, digest);
-        assert!(
-            timeout(Duration::from_millis(100), events.recv())
-                .await
-                .is_err()
-        );
-        if scenario == Scenario::CancelPrompt {
-            drop(connection);
-            assert!(matches!(
-                events.recv().await,
-                Ok(Event::Failed(Failure::Closed))
-            ));
-            return;
+        if matches!(scenario, Scenario::Pin | Scenario::PinSsh) {
+            assert!(matches!(first, Event::Authenticating), "{first:?}");
+            assert!(!connection.accept_certificate());
+        } else {
+            let Event::CheckingCertificate { sha256 } = first else {
+                panic!("expected prompt, got {first:?}")
+            };
+            assert_eq!(sha256, digest);
+            assert!(
+                timeout(Duration::from_millis(100), events.recv())
+                    .await
+                    .is_err()
+            );
+            if scenario == Scenario::CancelPrompt {
+                drop(connection);
+                assert!(matches!(
+                    events.recv().await,
+                    Ok(Event::Failed(Failure::Closed))
+                ));
+                return;
+            }
+            assert!(connection.accept_certificate());
+            assert!(!connection.accept_certificate());
+            assert!(matches!(events.recv().await, Ok(Event::Authenticating)));
         }
-        assert!(connection.accept_certificate());
-        assert!(!connection.accept_certificate());
-        assert!(matches!(events.recv().await, Ok(Event::Authenticating)));
         let event = events.recv().await.unwrap();
         if scenario == Scenario::WrongPassword {
             assert!(
@@ -301,6 +386,29 @@ async fn exercise(scenario: Scenario) {
             return;
         }
         assert!(matches!(event, Event::Connected), "{event:?}");
+        if scenario == Scenario::Motion {
+            let mut deltas = Vec::new();
+            let start = std::time::Instant::now();
+            let mut last = start;
+            while start.elapsed() < Duration::from_secs(3) {
+                assert!(matches!(events.recv().await, Ok(Event::FrameReady)));
+                let frame = connection.take_frame().unwrap();
+                assert_eq!((frame.width, frame.height), (1280, 720));
+                let now = std::time::Instant::now();
+                deltas.push(now.duration_since(last).as_secs_f64() * 1000.);
+                last = now;
+            }
+            deltas.sort_by(f64::total_cmp);
+            let n = deltas.len();
+            println!(
+                "RDP loopback 720p: {:.1} frames/s, delivery p50 {:.1} ms, p95 {:.1} ms",
+                n as f64 / start.elapsed().as_secs_f64(),
+                deltas[n / 2],
+                deltas[n * 95 / 100]
+            );
+            drop(connection);
+            return;
+        }
         let mut frame_ready = false;
         let mut clip_ready = !sharing;
         while !frame_ready || !clip_ready {
@@ -409,6 +517,31 @@ async fn exercise(scenario: Scenario) {
         login.disconnect().await;
         server.shutdown().await;
     }
+}
+
+#[tokio::test]
+#[ignore = "manual timing on a local NLA server, excludes GPU presentation"]
+async fn frame_delivery_benchmark() {
+    exercise(Scenario::Motion).await;
+}
+
+#[tokio::test]
+async fn standalone_listener_requires_the_exact_out_of_band_sha256() {
+    exercise(Scenario::MissingSan).await;
+    exercise(Scenario::PinMismatch).await;
+    exercise(Scenario::Pin).await;
+}
+
+#[tokio::test]
+async fn pinned_listener_over_ssh_supports_nla_display_input_and_clipboard() {
+    exercise(Scenario::PinSsh).await;
+}
+
+#[tokio::test]
+async fn pin_cannot_override_conflicting_san_expiry_or_client_only_usage() {
+    exercise(Scenario::PinWrongName).await;
+    exercise(Scenario::PinExpired).await;
+    exercise(Scenario::PinWrongUsage).await;
 }
 
 #[tokio::test]

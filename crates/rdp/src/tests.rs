@@ -9,6 +9,7 @@ fn config() -> Config {
         username: r"EXAMPLE\alice".to_owned(),
         domain: None,
         password: "example-secret".into(),
+        certificate_sha256: None,
         allow_tls_only: false,
         clipboard: false,
         width: 1280,

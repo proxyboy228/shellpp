@@ -87,10 +87,32 @@ address is copied.
 If you connect by IP and the certificate only covers a DNS name, enter
 that name in **Host or IP address**. Confirm the name with the administrator.
 For an SSH tunnel, the gateway must be able to resolve it. If the certificate
-has no matching name or IP, ask the administrator to reissue it and configure
+lists a different name or IP, ask the administrator to reissue it and configure
 it on the RDP listener. Changing the account domain or disabling NLA will
 not fix a certificate error. Shell++ clears the password on each attempt
 and only sends RDP credentials after verifying the server.
+
+**Windows RDP certificate without a SAN**. For a standalone server with a
+self-issued server certificate, you can authenticate the exact certificate
+for one connection. From a trusted console (for example, the provider’s
+console), run this read-only PowerShell command on the Windows server.
+
+```powershell
+Get-ChildItem 'Cert:\LocalMachine\Remote Desktop' | ForEach-Object {
+    $_.Subject
+    [BitConverter]::ToString([Security.Cryptography.SHA256]::Create().ComputeHash($_.RawData)).Replace('-', '')
+}
+```
+
+Confirm which certificate the RDP listener uses. If there are multiple
+certificates or you cannot verify the source, stop and check with the
+administrator. Never take the hash from an unverified connection. Enable
+**Verify certificate by SHA-256** and paste the 64 hex digits. The usual
+Windows SHA-1 thumbprint will not work. The fingerprint is cleared on every
+attempt and whenever the address, port or SSH route changes. A different
+certificate, a conflicting SAN, invalid dates or the wrong certificate
+purpose will block sign-in even if a fingerprint was provided. System trust
+policies may still reject a certificate.
 
 Click the desktop to send input to it. Press **Ctrl+Alt+Home** to return
 keyboard control to Shell++. The toolbar can send **Ctrl+Alt+Del** or

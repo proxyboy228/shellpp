@@ -170,7 +170,7 @@ async fn connect(
         if !extra.is_empty() {
             return Err(Failure::Protocol);
         }
-        let transport = tls::upgrade(tcp, &config.host).await?;
+        let transport = tls::upgrade(tcp, &config.host, config.certificate_sha256).await?;
         Ok((client, upgrade, transport))
     }).await.map_err(|_| Failure::Timeout)??;
 
@@ -225,15 +225,26 @@ fn framebuffer(size: DesktopSize) -> Result<DecodedImage, Failure> {
     ))
 }
 
-fn snapshot(image: &DecodedImage) -> Frame {
-    let mut bgra = image.data().to_owned();
-    for alpha in bgra.iter_mut().skip(3).step_by(4) {
-        *alpha = 255;
+// GPUI takes ownership of an opaque BGRA image. Copy and make four pixels
+// opaque in the same pass, including when a decoder leaves alpha at zero.
+fn opaque_bgra(source: &[u8]) -> Vec<u8> {
+    let (blocks, tail) = source.as_chunks::<16>();
+    let mut pixels = Vec::with_capacity(source.len().div_ceil(16));
+    pixels.extend(blocks.iter().map(|block| {
+        (u128::from_le_bytes(*block) | 0xff000000_ff000000_ff000000_ff000000).to_le_bytes()
+    }));
+    let mut bgra = pixels.into_flattened();
+    for pixel in tail.chunks_exact(4) {
+        bgra.extend_from_slice(&[pixel[0], pixel[1], pixel[2], 255]);
     }
+    bgra
+}
+
+fn snapshot(image: &DecodedImage) -> Frame {
     Frame {
         width: image.width(),
         height: image.height(),
-        bgra,
+        bgra: opaque_bgra(image.data()),
     }
 }
 
@@ -300,7 +311,9 @@ pub(super) async fn run(
     }
     .build();
     let mut keyboard = Database::new();
-    let mut refresh = interval(Duration::from_millis(33));
+    // At most one pending frame. Coalesce graphics PDUs until the next
+    // refresh, skip missed ticks and do no snapshot work on an idle screen.
+    let mut refresh = interval(Duration::from_nanos(1_000_000_000 / 60));
     refresh.set_missed_tick_behavior(MissedTickBehavior::Skip);
     let mut dirty = false;
     worker.notify(Event::Connected)?;
@@ -380,5 +393,17 @@ pub(super) async fn run(
         if sharing && let Some(bytes) = clipboard::drain(&mut stage, worker)? {
             write(&mut stream, &bytes).await?;
         }
+    }
+}
+
+#[test]
+fn opaque_snapshot_preserves_every_color_including_odd_width_tails() {
+    for count in 1..=35 {
+        let mut bytes: Vec<u8> = (0..count * 4).collect();
+        let result = opaque_bgra(&bytes);
+        for alpha in bytes.iter_mut().skip(3).step_by(4) {
+            *alpha = 255;
+        }
+        assert_eq!(result, bytes);
     }
 }

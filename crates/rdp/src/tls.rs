@@ -1,6 +1,6 @@
-//! Only an unknown issuer can trigger the one-connection trust prompt.
-//! TLS verifies the signature before we offer the leaf fingerprint. No RDP
-//! authentication or application traffic is allowed until consent.
+//! A pre-supplied SHA-256 authenticates the exact leaf for one connection.
+//! Only a name-matching leaf with an unknown issuer can trigger a prompt.
+//! TLS still verifies possession of the private key before any RDP login.
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -13,14 +13,49 @@ use tokio_rustls::{TlsConnector, client::TlsStream};
 use x509_cert::Certificate;
 use x509_cert::der::Decode;
 use x509_cert::der::oid::db::rfc5280::ID_KP_SERVER_AUTH;
-use x509_cert::ext::pkix::ExtendedKeyUsage;
+use x509_cert::ext::pkix::{BasicConstraints, ExtendedKeyUsage, SubjectAltName};
 
 use crate::{Failure, Socket};
 
 #[derive(Debug)]
 struct Verifier {
     system: rustls_platform_verifier::Verifier,
+    expected: Option<[u8; 32]>,
     needs_prompt: AtomicBool,
+}
+
+// A standalone Windows RDP listener can generate a self-issued server
+// certificate with no SAN. The independently obtained pin is its identity.
+// Never use CN as a DNS name or turn a conflicting SAN into a match.
+fn standalone_listener(leaf: &Certificate, intermediates: &[CertificateDer<'_>]) -> bool {
+    let cert = &leaf.tbs_certificate;
+    intermediates.is_empty()
+        && cert.issuer == cert.subject
+        && matches!(cert.get::<SubjectAltName>(), Ok(None))
+        && matches!(
+            cert.get::<BasicConstraints>(),
+            Ok(None) | Ok(Some((_, BasicConstraints { ca: false, .. })))
+        )
+        && matches!(cert.get::<ExtendedKeyUsage>(), Ok(Some((_, usage))) if usage.0.contains(&ID_KP_SERVER_AUTH))
+}
+
+fn check_leaf(leaf: &Certificate, now: UnixTime) -> Result<(), Error> {
+    let cert = &leaf.tbs_certificate;
+    if let Some((_, purposes)) = cert
+        .get::<ExtendedKeyUsage>()
+        .map_err(|_| Error::InvalidCertificate(CertificateError::BadEncoding))?
+        && !purposes.0.contains(&ID_KP_SERVER_AUTH)
+    {
+        return Err(Error::InvalidCertificate(CertificateError::InvalidPurpose));
+    }
+    let validity = cert.validity;
+    if now.as_secs() < validity.not_before.to_unix_duration().as_secs() {
+        return Err(Error::InvalidCertificate(CertificateError::NotValidYet));
+    }
+    if now.as_secs() > validity.not_after.to_unix_duration().as_secs() {
+        return Err(Error::InvalidCertificate(CertificateError::Expired));
+    }
+    Ok(())
 }
 
 impl ServerCertVerifier for Verifier {
@@ -32,39 +67,44 @@ impl ServerCertVerifier for Verifier {
         ocsp_response: &[u8],
         now: UnixTime,
     ) -> Result<ServerCertVerified, Error> {
-        match self.system.verify_server_cert(
+        if let Some(expected) = self.expected {
+            let actual: [u8; 32] = Sha256::digest(end_entity.as_ref()).into();
+            if actual != expected {
+                return Err(Error::InvalidCertificate(
+                    CertificateError::ApplicationVerificationFailure,
+                ));
+            }
+        }
+        let result = self.system.verify_server_cert(
             end_entity,
             intermediates,
             server_name,
             ocsp_response,
             now,
-        ) {
-            Err(Error::InvalidCertificate(CertificateError::UnknownIssuer)) => {
-                let parsed = rustls::server::ParsedCertificate::try_from(end_entity)?;
-                rustls::client::verify_server_name(&parsed, server_name)?;
-                let leaf = decode(end_entity)?;
-                // Some platforms stop checking at the first trust failure.
-                // Never offer a certificate explicitly restricted to other uses.
-                if let Some((_, purposes)) = leaf
-                    .tbs_certificate
-                    .get::<ExtendedKeyUsage>()
-                    .map_err(|_| Error::InvalidCertificate(CertificateError::BadEncoding))?
-                    && !purposes.0.contains(&ID_KP_SERVER_AUTH)
-                {
-                    return Err(Error::InvalidCertificate(CertificateError::InvalidPurpose));
-                }
-                let validity = leaf.tbs_certificate.validity;
-                if now.as_secs() < validity.not_before.to_unix_duration().as_secs() {
-                    return Err(Error::InvalidCertificate(CertificateError::NotValidYet));
-                }
-                if now.as_secs() > validity.not_after.to_unix_duration().as_secs() {
-                    return Err(Error::InvalidCertificate(CertificateError::Expired));
-                }
-                self.needs_prompt.store(true, Ordering::Release);
-                Ok(ServerCertVerified::assertion())
-            }
-            result => result,
+        );
+        match &result {
+            Err(Error::InvalidCertificate(CertificateError::UnknownIssuer)) => {}
+            Err(Error::InvalidCertificate(
+                CertificateError::NotValidForName | CertificateError::NotValidForNameContext { .. },
+            )) if self.expected.is_some() => {}
+            _ => return result,
         }
+        let parsed = rustls::server::ParsedCertificate::try_from(end_entity)?;
+        let leaf = decode(end_entity)?;
+        check_leaf(&leaf, now)?;
+        if self.expected.is_some() && standalone_listener(&leaf, intermediates) {
+            return Ok(ServerCertVerified::assertion());
+        }
+        if !matches!(
+            result,
+            Err(Error::InvalidCertificate(CertificateError::UnknownIssuer))
+        ) {
+            return result;
+        }
+        rustls::client::verify_server_name(&parsed, server_name)?;
+        self.needs_prompt
+            .store(self.expected.is_none(), Ordering::Release);
+        Ok(ServerCertVerified::assertion())
     }
 
     fn verify_tls12_signature(
@@ -117,6 +157,7 @@ fn handshake_failure(error: std::io::Error) -> Failure {
                 Failure::CertificatePurpose
             }
             Cert::Revoked => Failure::CertificateRevoked,
+            Cert::ApplicationVerificationFailure => Failure::CertificatePinMismatch,
             _ => Failure::Certificate,
         },
         Some(Error::NoCertificatesPresented) => Failure::Certificate,
@@ -129,7 +170,11 @@ fn handshake_failure(error: std::io::Error) -> Failure {
     }
 }
 
-pub(super) async fn upgrade(tcp: Socket, host: &str) -> Result<Transport, Failure> {
+pub(super) async fn upgrade(
+    tcp: Socket,
+    host: &str,
+    expected: Option<[u8; 32]>,
+) -> Result<Transport, Failure> {
     #[allow(
         deprecated,
         reason = "use the project's ring provider, as in sync (D4)"
@@ -138,6 +183,7 @@ pub(super) async fn upgrade(tcp: Socket, host: &str) -> Result<Transport, Failur
     let verifier = Arc::new(Verifier {
         system: rustls_platform_verifier::Verifier::new(provider.clone())
             .map_err(|_| Failure::Unavailable)?,
+        expected,
         needs_prompt: AtomicBool::new(false),
     });
     let config = ClientConfig::builder_with_provider(provider)
