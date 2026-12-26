@@ -2,14 +2,33 @@
 
 [English](README.md) | Русский
 
-Shell++ — SSH-клиент для Windows и Linux с тестовой версией для Mac на Apple Silicon. В нём есть хосты и группы, связка ключей для SSH-ключей и учётных данных, терминал с вкладками и разделением на панели, удалённый рабочий стол, сниппеты, SFTP и проброс портов. Синхронизация между устройствами необязательна, защищена сквозным шифрованием и работает через сервер, который вы размещаете сами. Приложение для Android в работе.
+Shell++ — клиент SSH и RDP для Windows, Linux и Mac на Apple Silicon. Управляйте хостами, открывайте терминалы и удалённые рабочие столы во вкладках, передавайте файлы по SFTP. Хранилище работает локально без учётной записи. Для синхронизации со сквозным шифрованием можно развернуть [свой сервер](server/README.ru.md).
 
-| | |
+## Скачать Shell++ 1.0.0-rc.5
+
+| Платформа | Скачать | Что важно знать |
+|---|---|---|
+| Windows x64 | [Установщик (.exe)](https://github.com/proxyboy228/shellpp/releases/download/v1.0.0-rc.5/shellpp-1.0.0-rc.5-windows-x64-setup.exe) · [Portable ZIP](https://github.com/proxyboy228/shellpp/releases/download/v1.0.0-rc.5/shellpp-1.0.0-rc.5-windows-x64.zip) | В обоих пакетах одно и то же приложение. Установщик добавляет ярлык в меню «Пуск». |
+| Linux x64 | [Приложение (.tar.gz)](https://github.com/proxyboy228/shellpp/releases/download/v1.0.0-rc.5/shellpp-1.0.0-rc.5-linux-x64.tar.gz) | glibc 2.35 или новее, X11 или Wayland |
+| macOS | [Тестовая версия (.zip)](https://github.com/proxyboy228/shellpp/releases/download/v1.0.0-rc.5/shellpp-1.0.0-rc.5-macos-arm64.zip) | Только Apple Silicon. Сборка без нотарификации Apple. |
+| Сервер синхронизации | [Docker-образ](https://github.com/proxyboy228/shellpp/releases/download/v1.0.0-rc.5/shellpp-server-1.0.0-rc.5-docker-image.tar.gz) · [Бинарный файл для Linux x64](https://github.com/proxyboy228/shellpp/releases/download/v1.0.0-rc.5/shellpp-server-1.0.0-rc.5-linux-x64.tar.gz) | Для локальной работы сервер не нужен. |
+
+[Описание релиза и подписи](https://github.com/proxyboy228/shellpp/releases/tag/v1.0.0-rc.5) · [SHA256SUMS](https://github.com/proxyboy228/shellpp/releases/download/v1.0.0-rc.5/SHA256SUMS) · [Проверка загрузки](docs/release.md#checking-a-download) · [Установка](#установка)
+
+Если у вас предыдущая RC-версия, скачайте RC5 вручную. По умолчанию приложение предлагает только стабильные релизы.
+
+## SSH и RDP в одном списке хостов
+
+В разделе **Хосты** нажмите **RDP** и выберите подключение напрямую или через сохранённый SSH-хост. Нажмите **Сохранить в «Хосты»…**, чтобы запомнить учётную запись и маршрут. Поиск `protocol:rdp` покажет только удалённые рабочие столы. Двойной щелчок по профилю откроет форму подключения.
+
+Пароль RDP нужно вводить при каждом подключении. Shell++ хранит профили и отпечатки доверенных сертификатов в зашифрованном виде на этом устройстве. Они не попадают в синхронизацию и экспорт. [Как проверить сертификат RDP](docs/guide/ru/04-terminal.md#проверка-сертификата-rdp).
+
+| Тёмная тема | Светлая тема |
 |---|---|
-| ![Хосты, тёмная тема](docs/assets/screens/hosts-dark.png) | ![Хосты, светлая тема](docs/assets/screens/hosts-light.png) |
+| ![Карточки SSH и RDP в разделе «Хосты»](docs/assets/screens/rdp-hosts-dark.png) | ![Сохранённый профиль RDP с подключением через SSH-шлюз](docs/assets/screens/rdp-profile-light.png) |
 | ![Терминал, тёмная тема](docs/assets/screens/terminal-dark.png) | ![Связка ключей, светлая тема](docs/assets/screens/keychain-light.png) |
 
-На скриншотах демонстрационные данные: вымышленные хосты на документационных адресах и тестовый SSH-сервер.
+На скриншотах показаны вымышленные хосты и учётные записи в тестовой сети.
 
 ## Принципы
 
@@ -21,16 +40,16 @@ Shell++ — SSH-клиент для Windows и Linux с тестовой вер�
 
 ## Статус
 
-Shell++ 1.0.0-rc.5 — [кандидат в релиз](CHANGELOG.md) для Windows, Linux и macOS на Apple Silicon. В настольном приложении есть
+В [RC5](https://github.com/proxyboy228/shellpp/releases/tag/v1.0.0-rc.5) входят настольные приложения и сервер синхронизации. В настольном приложении есть
 
 - хосты и группы с тегами, поиском и быстрым подключением (`ssh user@host`), «Недавно удалённые»;
 - связка ключей: SSH-ключи (созданные или импортированные), учётные данные, ключи безопасности FIDO2 на Windows, встроенный SSH-агент, проброс агента и Known Hosts;
 - SSH-терминал с вкладками, разделением на панели, рабочими пространствами и вводом во все сессии сразу, локальный терминал, Telnet и последовательный порт, правила подсветки, автодополнение из истории хоста (по умолчанию выключено), журналы подключений и запись сессий;
 - SFTP с локальной и удалённой панелью и очередью передач;
-- [RDP во вкладке](docs/guide/ru/04-terminal.md#удалённый-рабочий-стол-rdp) напрямую или через SSH, с обменом текстом через буфер по выбору пользователя,
+- [RDP во вкладке](docs/guide/ru/04-terminal.md#удалённый-рабочий-стол-rdp) с сохранёнными профилями, проверкой сертификата для каждого маршрута и обменом текстом через буфер по выбору пользователя.
 - проброс портов (локальный, удалённый и динамический), промежуточные хосты и прокси;
 - сниппеты и скрипты на многих хостах, а также необязательная генерация скриптов через OpenAI-совместимый API или локальную модель, которые вы настраиваете сами (по умолчанию выключена; описание уходит только на заданный вами адрес);
-- импорт из `~/.ssh/config`, `known_hosts`, сессий PuTTY, CSV и собственного JSON; экспорт в JSON (открытый или зашифрованный), `~/.ssh/config`, ключи OpenSSH и `known_hosts`;
+- импорт из `~/.ssh/config`, `known_hosts`, сессий PuTTY, Termix JSON, CSV и собственного JSON. Экспорт в JSON (открытый или зашифрованный), `~/.ssh/config`, ключи OpenSSH и `known_hosts`.
 - синхронизация личного хранилища между устройствами через свой сервер ([установка и проверка](server/README.ru.md)): сквозное шифрование, копии при конфликтах, ключ восстановления и необязательный TOTP;
 - проверка обновлений, которая только сообщает о новом релизе и проверяет его подпись.
 
@@ -49,11 +68,11 @@ Shell++ 1.0.0-rc.5 — [кандидат в релиз](CHANGELOG.md) для Win
 
 [Версия для Android](docs/mobile/README.md) готовится отдельно. Перед публикацией APK требуется подпись владельца.
 
-**Форматы данных:** кандидаты в релиз сохраняют форматы 1.0, так что 1.0.0 откроет то, что записал 1.0.0-rc.1. Более ранняя версия, чем та, что записала данные, отказывается их открывать и ничего не меняет.
+**Совместимость данных.** Версия 1.0.0 сможет открыть данные, созданные в 1.0.0-rc.1. Если схема базы данных новее поддерживаемой, Shell++ оставит базу без изменений и попросит обновить приложение.
 
 ## Установка
 
-Релизы — на странице [Releases](https://github.com/proxyboy228/shellpp/releases). У каждого есть `SHA256SUMS` и подпись minisign для каждого файла; как проверить ими скачанное, показывает [docs/release.md](docs/release.md#checking-a-download).
+К каждому [релизу](https://github.com/proxyboy228/shellpp/releases) прилагаются `SHA256SUMS` и отдельная подпись minisign для каждого файла. [Проверьте подпись](docs/release.md#checking-a-download) перед запуском установщика или распаковкой архива.
 
 ### macOS на Apple Silicon
 
@@ -94,8 +113,9 @@ Shell++ 1.0.0-rc.5 — [кандидат в релиз](CHANGELOG.md) для Win
 Установка для своего пользователя:
 
 ```sh
-tar -xzf shellpp-<version>-linux-x64.tar.gz
-cd shellpp-<version>-linux-x64
+version=1.0.0-rc.5
+tar -xzf "shellpp-$version-linux-x64.tar.gz"
+cd "shellpp-$version-linux-x64"
 install -Dm755 shellpp ~/.local/bin/shellpp
 install -Dm644 shellpp.desktop ~/.local/share/applications/shellpp.desktop
 install -Dm644 shellpp.png ~/.local/share/icons/hicolor/128x128/apps/shellpp.png
@@ -109,7 +129,7 @@ install -Dm644 shellpp.png ~/.local/share/icons/hicolor/128x128/apps/shellpp.png
 
 ### Обновления
 
-Help > **Check for Updates** (и, если включить, ежедневная проверка при запуске) читает манифест последнего релиза и показывает новую версию, только если её подпись minisign совпадает с ключом, встроенным в приложение. Проверка ничего не скачивает и не устанавливает: она открывает страницу релиза. Кандидат в релиз не предлагается как обновление стабильной версии, а сборки кандидата в релиз не видят обновлений, пока не опубликован 1.0.0 ([docs/release.md](docs/release.md#how-the-app-checks-for-updates)).
+Команда **Help → Check for Updates** проверяет подпись minisign у манифеста обновления и предлагает открыть страницу релиза. Скачивать и устанавливать приложение нужно вручную. В настройках можно включить ежедневную проверку при запуске. [Стандартный источник на GitHub](docs/release.md#how-the-app-checks-for-updates) публикует только стабильные версии.
 
 ## Сборка из исходного кода
 
@@ -124,6 +144,7 @@ cargo run -p shellpp-desktop
 Постоянный профиль — это папка данных из [docs/storage-format.md](docs/storage-format.md), раздел 2.1:
 
 - Windows: `%LOCALAPPDATA%\shellpp\`
+- macOS: `~/Library/Application Support/shellpp/`
 - Linux: `${XDG_DATA_HOME:-~/.local/share}/shellpp/`
 
 Тестовые данные во временной папке (300 хостов, 5 групп, у части хостов теги и цвета):
@@ -144,7 +165,7 @@ $env:SHELLPP_DATA_DIR = "D:\shellpp-data"; cargo run -p shellpp-desktop
 
 Переменная действует до конца сеанса PowerShell; `Remove-Item Env:SHELLPP_DATA_DIR` возвращает постоянный профиль.
 
-Пакет для Windows собирает `scripts\package-windows.ps1`; как собираются и подписываются релизы — в [docs/release.md](docs/release.md).
+Чтобы собрать оба пакета Windows, добавьте NSIS (`makensis.exe`) в `PATH` и запустите `scripts\package-windows.ps1 -Installer`. Без флага `-Installer` скрипт пропустит сборку установщика. См. также [скрипт для Linux](scripts/package-linux.sh), [скрипт для Mac на Apple Silicon](scripts/package-macos.sh) и [руководство по выпуску](docs/release.md).
 
 ## Известные ограничения
 
@@ -188,6 +209,7 @@ D-номера — записи в [docs/decisions.md](docs/decisions.md).
 
 - Настольное приложение: [GPUI Kit](https://crates.io/crates/gpui-kit), нативный интерфейс на Rust без webview.
 - Терминал: alacritty_terminal с собственным GPUI-элементом.
+- Удалённый рабочий стол работает на IronRDP и rustls.
 - SSH и SFTP: russh (с двумя заплатками в `third_party/russh`) и russh-sftp; ключи — через ssh-key.
 - Локальное хранилище: SQLite с шифрованием на уровне записей (XChaCha20-Poly1305, ключи из Argon2id), ключ устройства — в связке ключей ОС.
 - Синхронизация: HTTPS через rustls; сервер на Rust (axum) с SQLite или PostgreSQL, поставляется как Docker-образ и статический исполняемый файл.

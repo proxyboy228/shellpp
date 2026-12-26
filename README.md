@@ -2,14 +2,33 @@
 
 English | [Русский](README.ru.md)
 
-Shell++ is a local-first SSH client for Windows and Linux, with a preview for Apple Silicon Macs. It covers hosts and groups, a keychain for SSH keys and identities, a terminal with tabs and split panes, Remote Desktop, snippets, SFTP, and port forwarding. Sync between devices is optional and end-to-end encrypted, and it runs through a server you host yourself. An Android app is in progress.
+Shell++ is an SSH and RDP client for Windows, Linux and Apple Silicon Macs. Manage hosts, open terminals and remote desktops in tabs, and transfer files over SFTP. Your vault works locally without an account. For end-to-end encrypted sync, you can run your own [sync server](server/README.md).
 
-| | |
+## Download Shell++ 1.0.0-rc.5
+
+| Platform | Download | Notes |
+|---|---|---|
+| Windows x64 | [Installer (.exe)](https://github.com/proxyboy228/shellpp/releases/download/v1.0.0-rc.5/shellpp-1.0.0-rc.5-windows-x64-setup.exe) · [Portable ZIP](https://github.com/proxyboy228/shellpp/releases/download/v1.0.0-rc.5/shellpp-1.0.0-rc.5-windows-x64.zip) | Both include the same app. The installer adds a Start menu shortcut. |
+| Linux x64 | [Desktop (.tar.gz)](https://github.com/proxyboy228/shellpp/releases/download/v1.0.0-rc.5/shellpp-1.0.0-rc.5-linux-x64.tar.gz) | glibc 2.35 or later, X11 or Wayland |
+| macOS | [Preview (.zip)](https://github.com/proxyboy228/shellpp/releases/download/v1.0.0-rc.5/shellpp-1.0.0-rc.5-macos-arm64.zip) | Apple Silicon only. No Apple notarization. |
+| Sync server | [Docker image](https://github.com/proxyboy228/shellpp/releases/download/v1.0.0-rc.5/shellpp-server-1.0.0-rc.5-docker-image.tar.gz) · [Linux x64 binary](https://github.com/proxyboy228/shellpp/releases/download/v1.0.0-rc.5/shellpp-server-1.0.0-rc.5-linux-x64.tar.gz) | Optional for desktop users |
+
+[Release notes and signatures](https://github.com/proxyboy228/shellpp/releases/tag/v1.0.0-rc.5) · [SHA256SUMS](https://github.com/proxyboy228/shellpp/releases/download/v1.0.0-rc.5/SHA256SUMS) · [Verify a download](docs/release.md#checking-a-download) · [Installation](#installing)
+
+If you're using an earlier release candidate, download RC5 manually. By default, the app only offers stable releases.
+
+## SSH and RDP in one host list
+
+In **Hosts**, choose **RDP** to connect directly or through a saved SSH host. Choose **Save to Hosts…** to keep the account and route. Search for `protocol:rdp` to see only remote desktops, then double-click a profile to open it.
+
+Enter the RDP password each time you connect. Shell++ encrypts saved profiles and trusted certificate fingerprints on this device and excludes them from sync and export. [Learn how to verify an RDP certificate](docs/guide/04-terminal.md#verify-the-rdp-certificate).
+
+| Dark theme | Light theme |
 |---|---|
-| ![Hosts, dark theme](docs/assets/screens/hosts-dark.png) | ![Hosts, light theme](docs/assets/screens/hosts-light.png) |
+| ![SSH and RDP cards in Hosts, dark theme](docs/assets/screens/rdp-hosts-dark.png) | ![Saved RDP profile with an SSH gateway, light theme](docs/assets/screens/rdp-profile-light.png) |
 | ![A terminal, dark theme](docs/assets/screens/terminal-dark.png) | ![The keychain, light theme](docs/assets/screens/keychain-light.png) |
 
-The screenshots show demo data: made-up hosts on documentation addresses and a test SSH server.
+The screenshots use fictional hosts and accounts on a test network.
 
 ## Principles
 
@@ -21,16 +40,16 @@ The screenshots show demo data: made-up hosts on documentation addresses and a t
 
 ## Status
 
-Shell++ 1.0.0-rc.5 is a [release candidate](CHANGELOG.md) for Windows, Linux and macOS on Apple Silicon. Desktop features include
+The [RC5 release](https://github.com/proxyboy228/shellpp/releases/tag/v1.0.0-rc.5) includes the desktop apps and the sync server. Desktop features include
 
 - hosts and groups with tags, search and quick connect (`ssh user@host`), and Recently deleted;
 - a keychain: SSH keys (generated or imported), identities, FIDO2 security keys on Windows, a built-in SSH agent, agent forwarding and Known Hosts;
 - an SSH terminal with tabs, split panes, workspaces and broadcast input, a local terminal, Telnet and serial connections, highlighting rules, autocomplete from the host's history (off by default), connection logs and session recordings;
 - SFTP with a local and a remote panel and a transfer queue;
-- [RDP in a desktop tab](docs/guide/04-terminal.md#remote-desktop-rdp), directly or through SSH, with optional text clipboard sharing,
+- [RDP in a desktop tab](docs/guide/04-terminal.md#remote-desktop-rdp) with saved profiles, per-route certificate verification and optional text clipboard sharing.
 - port forwarding (local, remote and dynamic), jump hosts and proxies;
 - snippets and scripts on many hosts, and optional script generation through an OpenAI-compatible API or a local model you set up yourself (off by default; a description goes only to the address you set);
-- import from `~/.ssh/config`, `known_hosts`, PuTTY sessions, CSV and its own JSON; export to JSON (plain or encrypted), `~/.ssh/config`, OpenSSH keys and `known_hosts`;
+- import from `~/.ssh/config`, `known_hosts`, PuTTY sessions, Termix JSON, CSV and Shell++ JSON. Export to JSON (plain or encrypted), `~/.ssh/config`, OpenSSH keys and `known_hosts`.
 - sync of your personal vault between devices through your own server ([server/README.md](server/README.md)): end-to-end encrypted, with conflict copies, a recovery key and optional TOTP;
 - an update check that only tells you about a new release and checks its signature.
 
@@ -49,11 +68,11 @@ Not in 1.0:
 
 The [Android candidate](docs/mobile/README.md) is prepared separately and requires the owner's APK signature before distribution.
 
-**Data formats:** release candidates keep the formats of 1.0, so 1.0.0 opens what 1.0.0-rc.1 wrote. A version older than the data refuses to open it and changes nothing.
+**Data compatibility.** Version 1.0.0 will open data created in 1.0.0-rc.1. If the database schema is newer than the app supports, Shell++ leaves the database unchanged and asks you to update.
 
 ## Installing
 
-Releases are on the [Releases](https://github.com/proxyboy228/shellpp/releases) page. Each one has `SHA256SUMS` and a minisign signature of every file; [docs/release.md](docs/release.md#checking-a-download) shows how to check a download with them.
+Each [release](https://github.com/proxyboy228/shellpp/releases) includes `SHA256SUMS` and a separate minisign signature for every file. [Check the signature](docs/release.md#checking-a-download) before running the installer or unpacking an archive.
 
 ### macOS on Apple Silicon
 
@@ -93,8 +112,9 @@ What it needs:
 Install for your user:
 
 ```sh
-tar -xzf shellpp-<version>-linux-x64.tar.gz
-cd shellpp-<version>-linux-x64
+version=1.0.0-rc.5
+tar -xzf "shellpp-$version-linux-x64.tar.gz"
+cd "shellpp-$version-linux-x64"
 install -Dm755 shellpp ~/.local/bin/shellpp
 install -Dm644 shellpp.desktop ~/.local/share/applications/shellpp.desktop
 install -Dm644 shellpp.png ~/.local/share/icons/hicolor/128x128/apps/shellpp.png
@@ -108,7 +128,7 @@ The server is optional: the app works without it. A release has it as a Docker i
 
 ### Updates
 
-Help > **Check for Updates** (and, if you turn it on, a daily check at launch) reads the latest release's manifest and shows a new version only when its minisign signature matches the key built into the app. It downloads and installs nothing: it opens the release page. A release candidate is not offered as an update to a stable version, and builds of a release candidate see no update until 1.0.0 is published ([docs/release.md](docs/release.md#how-the-app-checks-for-updates)).
+**Help → Check for Updates** verifies the update manifest's minisign signature and offers to open the release page. You download and install the app yourself. You can enable a daily check at startup in Settings. The [default GitHub update source](docs/release.md#how-the-app-checks-for-updates) only lists stable releases.
 
 ## Building from source
 
@@ -123,6 +143,7 @@ cargo run -p shellpp-desktop
 The permanent profile is the data directory from [docs/storage-format.md](docs/storage-format.md), section 2.1:
 
 - Windows: `%LOCALAPPDATA%\shellpp\`
+- macOS: `~/Library/Application Support/shellpp/`
 - Linux: `${XDG_DATA_HOME:-~/.local/share}/shellpp/`
 
 Test data in a temporary folder (300 hosts, 5 groups, some hosts with tags and colors):
@@ -143,7 +164,7 @@ $env:SHELLPP_DATA_DIR = "D:\shellpp-data"; cargo run -p shellpp-desktop
 
 The variable stays set until the PowerShell session ends; `Remove-Item Env:SHELLPP_DATA_DIR` returns to the permanent profile.
 
-The Windows package is built by `scripts\package-windows.ps1`; how releases are built and signed is in [docs/release.md](docs/release.md).
+To build both Windows packages, put NSIS (`makensis.exe`) on your `PATH` and run `scripts\package-windows.ps1 -Installer`. Without `-Installer`, the script skips the installer. See also the packaging scripts for [Linux](scripts/package-linux.sh) and [Apple Silicon Macs](scripts/package-macos.sh) and the [release guide](docs/release.md).
 
 ## Known limitations
 
@@ -184,6 +205,7 @@ Design documents:
 
 - Desktop app: [GPUI Kit](https://crates.io/crates/gpui-kit), a native Rust UI without a webview.
 - Terminal: alacritty_terminal with our own GPUI element.
+- Remote Desktop uses IronRDP and rustls.
 - SSH and SFTP: russh (with two patches in `third_party/russh`) and russh-sftp; keys through ssh-key.
 - Local storage: SQLite with record-level encryption (XChaCha20-Poly1305, keys from Argon2id), the device key in the OS keychain.
 - Sync: HTTPS with rustls; the server in Rust (axum) with SQLite or PostgreSQL, shipped as a Docker image and a static binary.
