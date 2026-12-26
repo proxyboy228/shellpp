@@ -11,6 +11,7 @@ pre-release) builds, in a **draft** release:
 
 | File | What it is |
 |---|---|
+| `shellpp-<version>-windows-x64-setup.exe` | NSIS installer for the current Windows user, available from 1.0.0-rc.5. Installs the same `shellpp.exe` as the portable ZIP, `LICENSE` and `THIRD_PARTY_NOTICES.md`. |
 | `shellpp-<version>-windows-x64.zip` | the portable app for Windows (`scripts/package-windows.ps1`, default features; FIDO2 keys sign through Windows' WebAuthn): `shellpp.exe`, `LICENSE`, `THIRD_PARTY_NOTICES.md`, `README-portable.txt` |
 | `shellpp.pdb` | the symbols of that `shellpp.exe`, for crash reports |
 | `shellpp-<version>-macos-arm64.zip` | the Apple Silicon preview, `Shell++.app`, signed ad hoc and checked on a macOS runner. No Developer ID signature or Apple notarization. Available from 1.0.0-rc.5. |
@@ -30,25 +31,28 @@ Nothing is published by the workflow: the owner checks the draft and
 publishes it. GitHub adds the source archives of the tag, which the
 server's license (AGPL-3.0) asks for.
 
-The release builds without a build cache, from the tag alone. The Windows
-executable is not code-signed (D7): SmartScreen may ask once. The Linux
-package is built in a pinned Ubuntu 22.04 image, not on the runner's newer
-system, so it runs on Ubuntu 22.04 and later and Debian 12 and later
+The release builds without a build cache, from the tag alone. Both Windows
+downloads have separate minisign signatures. The installer and `shellpp.exe`
+have no Authenticode signatures, so SmartScreen may warn during installation
+or at first launch.
+
+The Linux package is built in a pinned Ubuntu 22.04 image so it runs on
+Ubuntu 22.04 and later and Debian 12 and later
 (`scripts/package-linux.sh` refuses an executable that needs a newer glibc).
 
 ### A dry run
 
-`scripts\release-dry-run.ps1` builds the Windows, Linux and server files locally from a clean
-checkout of a commit (default `HEAD`), **without signing or publishing**:
-the Windows zip and its symbols, the Linux package in the workflow's image,
-the server image and its archive, `latest.json`, `SHA256SUMS` and the
-CHANGELOG part of the draft's notes (`notes.md`; the workflow adds the list
-of files). It checks what the workflow checks (the versions, the public
-key, the notes), that the table above has a row for every file, and that
-each archive holds exactly the files the script lists for it (lists written
-after the table, kept in step with it by hand). It needs Docker and the network; the
-files land in `target\release-dry-run\dist`. Unlike the workflow it keeps
-its build folders between runs (`-Fresh` empties them).
+`scripts\release-dry-run.ps1` builds the Windows, Linux and server files
+locally from a clean checkout of a commit (default `HEAD`), **without signing
+or publishing**. It needs Docker, network access and NSIS (`makensis.exe`
+on `PATH`).
+
+The Windows installer, portable ZIP, symbols, Linux package, server image,
+server archive, `latest.json` and `SHA256SUMS` go in
+`target\release-dry-run\dist`. The script also extracts the release notes
+from the changelog into `notes.md`. It checks the versions, public key,
+notes, file names in the table above and archive contents. It keeps build
+folders between runs. Use `-Fresh` to empty them.
 
 On Apple Silicon, run `bash scripts/package-macos.sh --smoke` to build,
 unpack, verify and launch the app with a disposable profile. The release
@@ -121,12 +125,13 @@ with a new app version, and older versions then report every update as
    git push origin v0.2.0
    ```
 
-4. The workflow "Release" checks that the tag matches both versions, that
-   `release/minisign.pub` holds a key and that `CHANGELOG.md` has the
-   version's notes, builds the Windows zip, the Linux package and the
-   server, writes `latest.json` and `SHA256SUMS`, waits for your approval
-   of the environment `release`, signs every file, verifies every
-   signature with `release/minisign.pub`, and creates the draft release.
+4. The **Release** workflow checks that the tag matches both versions,
+   `release/minisign.pub` holds a key and `CHANGELOG.md` has the version's
+   notes. It builds the Windows installer and portable ZIP, the macOS and
+   Linux packages and the server. It writes `latest.json` and `SHA256SUMS`
+   and waits for approval of the `release` environment. It then signs every
+   file, verifies every signature with `release/minisign.pub` and creates
+   the draft release.
 5. Check the draft: download the files and check them as below, read the
    notes, then **Publish release**. A tag with a `-` (for example
    `v0.2.0-rc.1`) makes a pre-release.
@@ -174,18 +179,26 @@ page.
 
 ## Checking a download
 
-With minisign and the public key from the repository
-([`release/minisign.pub`](../release/minisign.pub)):
+Download the package and its matching `<file>.minisig` into the same
+folder. Put the repository's [`release/minisign.pub`](../release/minisign.pub)
+there as well. Run the minisign command for the file you chose.
+
+For the Windows installer in 1.0.0-rc.5, run
 
 ```
-minisign -V -p minisign.pub -m shellpp-0.2.0-windows-x64.zip
+minisign -V -p minisign.pub -m shellpp-1.0.0-rc.5-windows-x64-setup.exe
 ```
 
-It prints `Signature and comment signature verified` and the trusted
-comment, which names the version and the file. Without minisign, compare
-the SHA-256 with `SHA256SUMS` (whose own signature `SHA256SUMS.minisig`
-you then trust): in PowerShell `Get-FileHash shellpp-0.2.0-windows-x64.zip`,
-on Linux `sha256sum -c SHA256SUMS --ignore-missing`.
+For the portable Windows ZIP, run
+
+```
+minisign -V -p minisign.pub -m shellpp-1.0.0-rc.5-windows-x64.zip
+```
+
+Look for `Signature and comment signature verified` and check that the
+trusted comment names the expected version and file. To compare the file's
+SHA-256 with `SHA256SUMS`, use `Get-FileHash <file>` in PowerShell or
+`sha256sum -c SHA256SUMS --ignore-missing` on Linux.
 
 ## Going public
 
@@ -252,27 +265,32 @@ owner's own installation (D225, item 15; ROADMAP 2.3, "Not obtained"):
 
 ### Local Windows installer
 
-With NSIS available on PATH, run:
+With NSIS (`makensis.exe`) on `PATH`, run
 
 ```powershell
 powershell -ExecutionPolicy Bypass -File scripts\package-windows.ps1 -Installer
 ```
 
-The script also produces an unsigned `shellpp-<version>-windows-x64-setup.exe`
-in `target\package`. It installs for the current user, adds a Start menu
-shortcut and appears in Windows Settings under Installed apps. Uninstalling
-keeps the vault and other application data. Public releases follow the signing
-decision in D83.
+The script packages a single build of `shellpp.exe` into both the portable
+ZIP and the installer in `target\package`. Without `-Installer` it skips the
+NSIS step. Only the release workflow adds minisign signatures.
+
+The [NSIS installer](../release/windows-installer.nsi) installs Shell++
+for the current user in `%LOCALAPPDATA%\Programs\Shell++` by default.
+It adds a Start menu shortcut and registers Shell++ under **Installed apps**
+in Windows Settings. Close Shell++ before updating or uninstalling it.
+Uninstalling keeps the vault and other application data.
 
 ## Public download check
 
 Publish the draft produced by the tag workflow. Creating a second release
 for the same tag can leave the downloadable files in the original draft.
-The build checks all seven files and their signatures before creating the
-draft. After publication, **Public release files** checks the release
-anonymously, downloads all fourteen assets and verifies signatures, checksums
-and the version. Once the workflow is on the default branch, run it manually
-with the tag to recheck an existing release.
+The build checks every file and its signature before creating the draft.
+After publication, **Public release files** downloads the assets anonymously
+and verifies signatures, checksums and the version. Starting with 1.0.0-rc.5,
+the check covers nine files and nine signatures, including the Windows
+installer and macOS package. Run the workflow manually with a tag to recheck
+an existing release.
 
 If an empty release already exists, first compare its tag and commit with
 the draft. Download the draft by its release ID and verify every signature,

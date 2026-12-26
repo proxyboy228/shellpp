@@ -384,16 +384,11 @@ jobs:
           SHELLPP_TEST: "1"
         run: ./scripts/measure-startup.ps1 -Scenario first-run
 
-  # The Windows release artifact (run 4, plan 9.5;
-  # scripts/package-windows.ps1): the portable zip of the dist profile
-  # (fat LTO, one codegen unit; the version resource from Cargo.toml) with
-  # its SHA-256, and the PDB apart, kept for 14 days. Pushes to main only
-  # (two fat-LTO builds per pull request would cost too much). No signing,
-  # no publishing; the MSI waits for the owner's choice of installer tool
-  # (docs/decisions.md, D82).
+  # Test the installer and portable zip from one dist build on main and
+  # on release candidate branches before tagging. No signing or publishing.
   windows-release:
     name: Windows release artifact
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    if: github.event_name == 'push' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/heads/codex/rc'))
     runs-on: windows-2025
     timeout-minutes: 90
     steps:
@@ -412,9 +407,9 @@ jobs:
         with:
           save-if: ${{ github.ref == 'refs/heads/main' }}
 
-      - name: Build and package
+      - name: Build and test both Windows packages
         shell: pwsh
-        run: ./scripts/package-windows.ps1
+        run: ./scripts/package-windows-ci.ps1
 
       - name: Keep the artifact
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -422,6 +417,7 @@ jobs:
           name: shellpp-windows-x64
           path: |
             target/package/*.zip
+            target/package/*-windows-x64-setup.exe
             target/package/*.sha256
           retention-days: 14
           if-no-files-found: error

@@ -92,7 +92,8 @@ try {
         }
     } finally { $reader.Dispose() }
     $exe = Join-Path $portable 'shellpp.exe'
-    $dist = Join-Path $repo 'target/dist/shellpp.exe'
+    $targetDir = if ($env:CARGO_TARGET_DIR) { $env:CARGO_TARGET_DIR } else { Join-Path $repo 'target' }
+    $dist = Join-Path $targetDir 'dist/shellpp.exe'
     if ((Get-FileHash -LiteralPath $exe).Hash -ne (Get-FileHash -LiteralPath $dist).Hash) {
         throw 'Portable EXE differs from local dist. Refusing to run it.'
     }

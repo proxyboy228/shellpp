@@ -7,8 +7,8 @@
   From a clean checkout of one commit (a detached worktree of -Commit, by
   default HEAD, in <OutDir>\src) it builds what .github/workflows/release.yml
   builds:
-  - shellpp-<version>-windows-x64.zip and shellpp.pdb
-    (scripts\package-windows.ps1);
+  - shellpp-<version>-windows-x64.zip, shellpp-<version>-windows-x64-setup.exe
+    and shellpp.pdb (scripts\package-windows.ps1 -Installer, NSIS on PATH);
   - shellpp-<version>-linux-x64.tar.gz (scripts/package-linux.sh in the image
     of tests/linux/package.Dockerfile, the workflow's image);
   - shellpp-server-<version>-docker-image.tar.gz and
@@ -160,11 +160,13 @@ try {
     $savedTarget = $env:CARGO_TARGET_DIR
     $env:CARGO_TARGET_DIR = $windowsTarget
     try {
-        $null = Step 'windows' 'powershell' @('-NoProfile', '-File', (Join-Path $src 'scripts\package-windows.ps1'), '-OutDir', $windowsOut)
+        $null = Step 'windows' 'powershell' @('-NoProfile', '-File', (Join-Path $src 'scripts\package-windows.ps1'), '-Installer', '-OutDir', $windowsOut)
+        $null = Step 'windows-check' 'powershell' @('-NoProfile', '-File', (Join-Path $src 'scripts\test-windows-package.ps1'), '-PackageDir', $windowsOut)
     } finally {
         $env:CARGO_TARGET_DIR = $savedTarget
     }
     Copy-Item -LiteralPath (Join-Path $windowsOut "shellpp-$version-windows-x64.zip") -Destination $dist
+    Copy-Item -LiteralPath (Join-Path $windowsOut "shellpp-$version-windows-x64-setup.exe") -Destination $dist
     Copy-Item -LiteralPath (Join-Path $windowsOut 'shellpp.pdb') -Destination $dist
 
     # Linux: the workflow's image and script.
@@ -223,7 +225,8 @@ try {
 
     # What each archive holds, against the table of docs/release.md.
     $releaseDoc = Get-Content -LiteralPath (Join-Path $src 'docs\release.md') -Raw
-    foreach ($name in @('shellpp-<version>-windows-x64.zip', 'shellpp-<version>-linux-x64.tar.gz', 'shellpp.pdb',
+    foreach ($name in @('shellpp-<version>-windows-x64.zip', 'shellpp-<version>-windows-x64-setup.exe',
+            'shellpp-<version>-linux-x64.tar.gz', 'shellpp.pdb',
             'shellpp-server-<version>-docker-image.tar.gz', 'shellpp-server-<version>-linux-x64.tar.gz', 'latest.json', 'SHA256SUMS')) {
         if (-not $releaseDoc.Contains("| ``$name`` |")) { Fail "the table of docs/release.md has no row for $name" }
     }

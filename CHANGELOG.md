@@ -11,9 +11,11 @@ version (`docs/release.md`). The Android app has versions of its own
 - Open [Remote Desktop](https://github.com/proxyboy228/shellpp/blob/v1.0.0-rc.5/docs/guide/04-terminal.md#remote-desktop-rdp) in a
   tab, directly or through a saved SSH host. The SSH host resolves the
   destination. RDP uses TLS and requires NLA by default.
-- Save, search, edit and delete RDP profiles. **Hosts** → **Connect** →
-  **via RDP…** fills in the form if one profile matches the address and
-  asks you to choose if several match. Enter the RDP password each time.
+- Save RDP profiles alongside SSH hosts. Search for `protocol:rdp` to see
+  desktops, then double-click a card to open that account and route.
+  **Connect** → **via RDP…** on an SSH host fills in the form if one profile
+  matches the address and asks you to choose if several match. Enter the
+  RDP password each time.
 - Verify the full SHA-256 fingerprint of an unfamiliar RDP certificate,
   including a standalone Windows server's certificate without a SAN.
   Choose **Connect once** or **Trust and remember** for this address, port
@@ -25,6 +27,10 @@ version (`docs/release.md`). The Android app has versions of its own
   and network can supply them.
 - Opt in to copying and pasting text between Shell++ and an RDP desktop.
   The local clipboard stays private until you paste or click **Send text**.
+- Choose the Windows x64 installer (`-setup.exe`) or the portable ZIP.
+  Both contain the same `shellpp.exe` and have separate minisign signatures.
+  The installer adds Shell++ to the Start menu for your Windows account.
+  The installer and app have no Authenticode signatures.
 - Try the Apple Silicon build on macOS. This preview uses an ad-hoc app
   signature and has no Apple notarization. Verify the archive before opening.
   Saving the device key in Keychain is disabled in this build.

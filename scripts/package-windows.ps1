@@ -12,8 +12,8 @@
   - README-portable.txt: where the data lives and how to keep it next to
     the program (SHELLPP_DATA_DIR).
   and <zip>.sha256 next to it, and shellpp.pdb (line tables, for crash
-  reports; not in the zip). -Installer adds an unsigned NSIS setup EXE for
-  local testing (docs/release.md).
+  reports; not in the zip). -Installer also builds the per-user NSIS setup
+  EXE from the same application files (docs/release.md).
 
 .EXAMPLE
   powershell -ExecutionPolicy Bypass -File scripts\package-windows.ps1
@@ -26,7 +26,7 @@ param(
     [string] $OutDir,
     # Use the existing target\dist\shellpp.exe.
     [switch] $NoBuild,
-    # Also build a local, unsigned NSIS installer.
+    # Also build the NSIS installer. Neither executable has Authenticode.
     [switch] $Installer
 )
 

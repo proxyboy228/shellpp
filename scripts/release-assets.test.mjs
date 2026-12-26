@@ -4,19 +4,29 @@ import { required, check } from './release-assets.mjs'
 
 const tag = 'v1.0.0-rc.2'
 const full = required(tag).map(name => ({ name, size: 10, state: 'uploaded' }))
-test('all seven files have signatures', () => {
-  assert.equal(full.length, 14)
-  check(tag, full)
+test('historical releases through RC4 still require seven signed files', () => {
+  for (const tag of ['v0.2.0', 'v1.0.0-rc.1', 'v1.0.0-rc.2', 'v1.0.0-rc.3', 'v1.0.0-rc.4']) {
+    const files = required(tag)
+    assert.equal(files.length, 14)
+    assert.ok(files.includes(`shellpp-${tag.slice(1)}-windows-x64.zip`))
+    assert.ok(!files.some(name => name.includes('-setup.exe') || name.includes('-macos-')))
+    check(tag, files.map(name => ({ name, size: 10, state: 'uploaded' })))
+  }
 })
-test('RC5 and later require the Apple Silicon zip and its signature', () => {
-  assert.equal(required('v1.0.0-rc.4').length, 14)
+test('RC5 and later require all nine signed files, including both Windows packages', () => {
   for (const tag of ['v1.0.0-rc.5', 'v1.0.0-rc.10', 'v1.0.0', 'v1.0.1']) {
-    const zip = `shellpp-${tag.slice(1)}-macos-arm64.zip`
-    const assets = required(tag).map(name => ({ name, size: 10, state: 'uploaded' }))
-    assert.equal(assets.length, 16)
+    const v = tag.slice(1)
+    const files = [
+      `shellpp-${v}-windows-x64.zip`, `shellpp-${v}-windows-x64-setup.exe`,
+      `shellpp-${v}-macos-arm64.zip`, `shellpp-${v}-linux-x64.tar.gz`,
+      `shellpp-server-${v}-docker-image.tar.gz`, `shellpp-server-${v}-linux-x64.tar.gz`,
+      'shellpp.pdb', 'latest.json', 'SHA256SUMS'
+    ].flatMap(name => [name, name + '.minisig'])
+    assert.equal(required(tag).length, 18)
+    const assets = files.map(name => ({ name, size: 10, state: 'uploaded' }))
     check(tag, assets)
-    for (const missing of [zip, zip + '.minisig']) {
-      assert.throws(() => check(tag, assets.filter(a => a.name !== missing)))
+    for (const missing of files) {
+      assert.throws(() => check(tag, assets.filter(a => a.name !== missing)), missing)
     }
   }
 })

@@ -64,18 +64,21 @@ password handy because the preview cannot remember the device key in Keychain.
 
 ### Windows
 
-1. Download `shellpp-<version>-windows-x64.zip` and check it (above).
-2. Unpack it anywhere and run `shellpp.exe`; nothing is installed.
-3. The executable is not code-signed, so SmartScreen may warn the first time ("Windows protected your PC"): choose **More info**, then **Run anyway**. That is why the checksums and signatures matter.
+Starting with 1.0.0-rc.5, choose one of two Windows x64 downloads. Both contain the same `shellpp.exe`. [Verify the minisign signature](docs/release.md#checking-a-download) of the file you choose. SmartScreen may warn because the installer and the app have no Authenticode signatures.
 
-There is no installer: the portable zip is the only package (`docs/decisions.md`, D83). Where the data lives on Windows (`docs/storage-format.md`, section 2):
+- **Installer** — Run `shellpp-<version>-windows-x64-setup.exe` to install Shell++ for your Windows account and add a Start menu shortcut. Uninstall it through **Settings → Apps → Installed apps**. Your vault and other data stay in place.
+- **Portable ZIP** — Extract `shellpp-<version>-windows-x64.zip` to a folder of your choice and run `shellpp.exe`. To remove the app, close it and delete the extracted files.
+
+Both use the same default data locations on Windows ([storage format](docs/storage-format.md), section 2).
 
 - `%LOCALAPPDATA%\shellpp\`: the encrypted database `shellpp.db`, session recordings in `recordings\`, database backups before upgrades in `backups\`;
 - `%LOCALAPPDATA%\shellpp\logs\`: diagnostic logs (no secrets, addresses, user names or terminal text);
 - `%LOCALAPPDATA%\shellpp\tmp\`: files opened from SFTP while they are open;
 - the Windows Credential Manager: the device key, only while "Remember on this device" is on, and the API keys of script generation, if you saved any (entries named `shellpp`).
 
-To keep everything next to the program (a portable setup), start it with `SHELLPP_DATA_DIR` set to a folder, as `README-portable.txt` in the zip shows. Uninstalling is turning "Remember on this device" off (or deleting the `shellpp` entries in the Credential Manager), then deleting the program's folder and, for the default location, `%LOCALAPPDATA%\shellpp\`.
+To keep the data next to the portable app, set `SHELLPP_DATA_DIR` as shown in `README-portable.txt` in the ZIP. Back up that data before deleting the folder.
+
+To erase local data as well, turn off **Remember on this device**, close Shell++, remove any remaining `shellpp` entries in Credential Manager and delete the data folder. This affects both versions if they share that folder.
 
 ### Linux
 
