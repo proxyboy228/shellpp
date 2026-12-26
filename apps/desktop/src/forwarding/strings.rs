@@ -8,6 +8,13 @@ pub const NEW_REMOTE: &str = "Remote forwarding";
 pub const NEW_DYNAMIC: &str = "Dynamic (SOCKS) forwarding";
 pub const SEARCH_PLACEHOLDER: &str = "Search rules";
 
+pub(super) fn selected(count: usize) -> String {
+    if crate::language::russian_ui() {
+        return format!("Выбрано {count}");
+    }
+    format!("{count} selected")
+}
+
 // Cards (8.2).
 pub const STOPPED: &str = "Stopped";
 pub const STARTING: &str = "Starting";
@@ -101,6 +108,57 @@ pub fn remove_body(title: &str, running: bool) -> String {
     } else {
         format!("Remove \"{title}\"?")
     }
+}
+
+pub(super) fn remove_many_body(count: usize, active: usize) -> String {
+    if crate::language::russian_ui() {
+        let rules = crate::language::counted(count, ["правило", "правила", "правил"]);
+        let mut body = format!("Будет удалено {rules}. Активных правил — {active}.");
+        if active > 0 {
+            body.push_str(" Их порты сразу закроются.");
+        }
+        return body;
+    }
+    let mut body = format!("This will remove {count} forwarding rules.");
+    match active {
+        0 => body.push_str(" None are active."),
+        1 => body.push_str(" 1 active rule will stop immediately."),
+        _ => body.push_str(&format!(
+            " The {active} active rules will stop immediately."
+        )),
+    }
+    body
+}
+
+pub(super) fn removed(count: usize) -> String {
+    if count == 1 {
+        return crate::language::label(REMOVED).to_owned();
+    }
+    if crate::language::russian_ui() {
+        let rules = crate::language::counted(count, ["правило", "правила", "правил"]);
+        return format!("Удалено {rules}");
+    }
+    format!("{count} forwarding rules removed")
+}
+
+pub(super) fn remove_failed(count: usize) -> &'static str {
+    if count == 1 {
+        return crate::language::label(REMOVE_FAILED);
+    }
+    crate::language::tr(
+        "The rules could not be removed",
+        "Не удалось удалить правила",
+    )
+}
+
+pub(super) fn undo_failed(count: usize) -> &'static str {
+    if count == 1 {
+        return crate::language::label(UNDO_FAILED);
+    }
+    crate::language::tr(
+        "The rules could not be restored",
+        "Не удалось восстановить правила",
+    )
 }
 
 // Form (8.4).

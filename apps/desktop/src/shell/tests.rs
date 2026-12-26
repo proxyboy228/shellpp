@@ -432,6 +432,16 @@ fn session_tabs_open_and_close(cx: &mut TestAppContext) {
     assert_eq!(ui.top_tab(cx), TopTab::Session(tabs[2].id()));
     assert!(ui.visible("session-pane", cx));
 
+    // Ctrl+Tab wraps in both directions, including the two fixed tabs.
+    ui.press("ctrl-tab", cx);
+    assert_eq!(ui.top_tab(cx), TopTab::Vaults);
+    ui.press("ctrl-tab", cx);
+    assert_eq!(ui.top_tab(cx), TopTab::Sftp);
+    ui.press("ctrl-shift-tab", cx);
+    assert_eq!(ui.top_tab(cx), TopTab::Vaults);
+    ui.press("ctrl-shift-tab", cx);
+    assert_eq!(ui.top_tab(cx), TopTab::Session(tabs[2].id()));
+
     // Alt+Left / Alt+Right move between tabs; Ctrl+3 is the first session tab.
     ui.press("alt-left", cx);
     assert_eq!(ui.top_tab(cx), TopTab::Session(tabs[1].id()));
@@ -802,6 +812,29 @@ fn many_session_tabs_scroll_into_view(cx: &mut TestAppContext) {
     );
     assert!(!in_view(&tabs[11], cx), "scrolled partly out of view");
 
+    // A physical wheel sends lines. Native horizontal trackpad input must
+    // keep its own direction, with exactly one scroll owner in either case.
+    let target = tabs[10].element_id();
+    cx.update_window(ui.handle, move |_, window, cx| {
+        window.scroll(target.clone(), gpui::ScrollDelta::Lines(point(0., 1.)), cx);
+    })
+    .unwrap();
+    ui.frame(cx);
+    let moved = left(&tabs[11], cx);
+    assert!(moved > after);
+    let target = tabs[10].element_id();
+    cx.update_window(ui.handle, move |_, window, cx| {
+        window.scroll(
+            target.clone(),
+            gpui::ScrollDelta::Pixels(point(px(-12.), px(0.))),
+            cx,
+        );
+    })
+    .unwrap();
+    ui.frame(cx);
+    assert!((moved - left(&tabs[11], cx) - px(12.)).abs() < px(1.));
+    assert_eq!(ui.top_tab(cx), TopTab::Session(tabs[11].id()));
+
     // A click on the partly hidden active tab scrolls it back into view.
     ui.click(tabs[11].element_id().as_ref(), cx);
     ui.next_frame(cx);
@@ -877,6 +910,33 @@ fn toasts_and_notification_center(cx: &mut TestAppContext) {
     ui.finish(cx);
 }
 
+#[gpui_kit::test]
+fn undo_prefers_a_newer_batch_and_skips_unrelated_actions(cx: &mut TestAppContext) {
+    let ui = Ui::open(cx);
+    let actions = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
+    cx.update_window(ui.handle, |_, window, cx| {
+        for id in ["toast-undo", "batch-undo", "toast-save-host"] {
+            let actions = actions.clone();
+            show_toast(
+                Toast::new("test")
+                    .action_with_id(id, "action", move |_, _| actions.borrow_mut().push(id)),
+                window,
+                cx,
+            );
+        }
+    })
+    .unwrap();
+    ui.frame(cx);
+    for _ in 0..3 {
+        cx.update_window(ui.handle, |_, window, cx| undo_last(window, cx))
+            .unwrap();
+        ui.frame(cx);
+    }
+    assert_eq!(&*actions.borrow(), &["batch-undo", "toast-undo"]);
+    assert!(ui.visible("toast-save-host", cx));
+    ui.finish(cx);
+}
+
 /// A toast action runs its handler and closes the toast.
 #[gpui_kit::test]
 fn toast_action_runs_and_closes(cx: &mut TestAppContext) {
@@ -897,6 +957,56 @@ fn toast_action_runs_and_closes(cx: &mut TestAppContext) {
     ui.click("toast-save-host", cx);
     assert!(clicked.get());
     assert!(!ui.visible("toast-1", cx));
+    ui.finish(cx);
+}
+
+#[gpui_kit::test]
+fn hosts_f6_visits_the_open_form_and_returns_without_editing(cx: &mut TestAppContext) {
+    let ui = Ui::open(cx);
+    let shell = ui.shell(cx);
+    let focused = |id: &'static str, cx: &mut TestAppContext| {
+        cx.update_window(ui.handle, |_, window, cx| {
+            window.render_frame(cx);
+            if id == "hosts-content" {
+                gpui::Focusable::focus_handle(shell.read(cx).hosts.read(cx), cx).is_focused(window)
+            } else {
+                window.find(id).focused() == Some(true)
+            }
+        })
+        .unwrap()
+    };
+    for (group, field) in [(false, "host-address"), (true, "group-name")] {
+        cx.update_window(ui.handle, |_, window, cx| {
+            shell.update(cx, |shell, cx| {
+                if group {
+                    shell.open_group_panel(None, window, cx);
+                } else {
+                    shell.open_host_panel(None, window, cx);
+                }
+            });
+        })
+        .unwrap();
+        ui.frame(cx);
+        assert!(focused(field, cx));
+        if !group {
+            ui.click("host-label", cx);
+            ui.press("ctrl-f6", cx);
+            assert!(focused("host-label", cx));
+        }
+        for target in ["hosts-content", "search", field] {
+            ui.press("f6", cx);
+            assert!(focused(target, cx), "F6 should focus {target}");
+        }
+        for target in ["search", "hosts-content", field] {
+            ui.press("shift-f6", cx);
+            assert!(focused(target, cx), "Shift+F6 should focus {target}");
+        }
+    }
+    ui.press("secondary-,", cx);
+    ui.press("f6", cx);
+    assert!(ui.visible("settings", cx));
+    assert!(!focused("search", cx));
+    assert!(!focused("hosts-content", cx));
     ui.finish(cx);
 }
 
@@ -1192,6 +1302,22 @@ fn closing_the_window_saves_a_pending_panel_edit(cx: &mut TestAppContext) {
     ui.frame(cx);
     cx.update(flush_all_panels);
     assert_eq!(label(cx).as_deref(), Some("Closed fast again"));
+    ui.finish(cx);
+}
+
+#[gpui_kit::test]
+fn shortcuts_help_jumps_directly_to_bindings(cx: &mut TestAppContext) {
+    let ui = Ui::open(cx);
+    ui.press(
+        if cfg!(target_os = "macos") {
+            "cmd-/"
+        } else {
+            "ctrl-/"
+        },
+        cx,
+    );
+    assert!(ui.visible("settings-shortcuts", cx));
+    assert!(ui.visible("shortcut-search", cx));
     ui.finish(cx);
 }
 

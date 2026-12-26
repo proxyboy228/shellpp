@@ -424,6 +424,113 @@ fn clicks_select_open_and_connect(cx: &mut TestAppContext) {
     ui.finish(cx);
 }
 
+#[gpui_kit::test]
+fn host_list_shortcuts_select_visible_hosts_and_confirm_only_the_remaining_subset(
+    cx: &mut TestAppContext,
+) {
+    let (ui, ids) = Screen::open(
+        cx,
+        1280.,
+        &[
+            json!({"address": "db-a.example.com"}),
+            json!({"address": "db-b.example.com"}),
+            json!({"address": "db-c.example.com"}),
+            json!({"address": "web.example.com"}),
+            json!({"name": "Lab"}),
+        ],
+    );
+    let [a, b, c, web, lab] = ids[..] else {
+        unreachable!()
+    };
+    let select_all = if cfg!(target_os = "macos") {
+        "cmd-a"
+    } else {
+        "ctrl-a"
+    };
+    ui.frame(cx, |window, cx| window.click("view-list", cx));
+    ui.frame(cx, |window, cx| window.click(host_card_id(a), cx));
+    ui.frame(cx, |window, cx| window.press(select_all, cx));
+    assert_eq!(ui.selected(cx), [a, b, c, web]);
+    let primary = if cfg!(target_os = "macos") {
+        "cmd"
+    } else {
+        "ctrl"
+    };
+    let press = |key: &str, cx: &mut TestAppContext| {
+        ui.frame(cx, |window, cx| {
+            window.press(&format!("{primary}-{key}"), cx)
+        });
+    };
+    press("space", cx);
+    assert_eq!(ui.selected(cx), [a, b, c]);
+    press("i", cx);
+    assert_eq!(ui.selected(cx), [web]);
+    ui.frame(cx, |window, cx| window.press("f2", cx));
+    assert!(matches!(ui.take_requests().last(), Some(HostsRequest::Rename(id)) if *id == web));
+    ui.frame(cx, |window, cx| window.press("f6", cx));
+    press("a", cx);
+    assert_eq!(ui.selected(cx), [web]);
+    ui.frame(cx, |window, cx| window.press("f6", cx));
+    press("shift-a", cx);
+    assert!(ui.selected(cx).is_empty());
+    press("a", cx);
+    ui.frame(cx, |window, cx| window.press("escape", cx));
+    assert!(ui.selected(cx).is_empty());
+    ui.type_search(cx, "db-");
+    ui.frame(cx, |window, cx| window.press(select_all, cx));
+    assert!(
+        ui.selected(cx).is_empty(),
+        "search field owns its selection"
+    );
+    ui.frame(cx, |window, cx| window.click(host_card_id(a), cx));
+    ui.frame(cx, |window, cx| window.press(select_all, cx));
+    assert_eq!(ui.selected(cx), [a, b, c]);
+    ui.frame(cx, |window, cx| {
+        click_with(window, host_card_id(b), Modifiers::secondary_key(), cx)
+    });
+    assert_eq!(ui.selected(cx), [a, c]);
+    ui.frame(cx, |window, cx| window.press("delete", cx));
+    assert!(ui.visible(cx, "remove-dialog"));
+    assert!(ui.state.read_with(cx, |state, _| state.host(a).is_some()));
+    ui.frame(cx, |window, cx| window.click("remove-confirm", cx));
+    ui.state.read_with(cx, |state, _| {
+        assert!(state.host(a).is_none() && state.host(c).is_none());
+        assert!(state.host(b).is_some() && state.host(web).is_some());
+        assert!(state.group(lab).is_some());
+    });
+    ui.finish(cx);
+}
+
+#[gpui_kit::test]
+fn host_ranges_follow_the_moving_end_and_support_disjoint_ranges(cx: &mut TestAppContext) {
+    let records: Vec<_> = (0..5)
+        .map(|n| json!({"address":format!("db-{n}.example.com")}))
+        .collect();
+    let (ui, ids) = Screen::open(cx, 1280., &records);
+    ui.frame(cx, |window, cx| window.click("view-list", cx));
+    ui.frame(cx, |window, cx| window.click(host_card_id(ids[0]), cx));
+    for key in ["shift-down", "shift-down", "shift-up"] {
+        ui.frame(cx, |window, cx| window.press(key, cx));
+    }
+    assert_eq!(ui.selected(cx), ids[..2]);
+    ui.frame(cx, |window, cx| {
+        click_with(window, host_card_id(ids[3]), Modifiers::secondary_key(), cx)
+    });
+    ui.frame(cx, |window, cx| {
+        click_with(
+            window,
+            host_card_id(ids[4]),
+            Modifiers {
+                shift: true,
+                ..Modifiers::secondary_key()
+            },
+            cx,
+        )
+    });
+    assert_eq!(ui.selected(cx), [ids[0], ids[1], ids[3], ids[4]]);
+    ui.finish(cx);
+}
+
 /// Commands and drags act on the selected cards that are on screen, in
 /// screen order: a search drops hidden cards from the selection, a card that
 /// left the view elsewhere is not a target, and Ctrl+clicks in any order
@@ -1504,6 +1611,161 @@ fn min_window_at_200_percent_keeps_the_bars_whole(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn marquee_in_tiles_hits_only_intersecting_cards_and_blank_click_clears(cx: &mut TestAppContext) {
+    let records = (0..5)
+        .map(|ix| json!({"address": format!("host-{ix}.example")}))
+        .collect::<Vec<_>>();
+    let (ui, ids) = Screen::open(cx, 1280., &records);
+    ui.frame(cx, |window, cx| {
+        let first = window.find(host_card_id(ids[0])).bounds();
+        let third = window.find(host_card_id(ids[2])).bounds();
+        let last = window.find(host_card_id(ids[4])).bounds();
+        // Go up and left from empty space in the partial second row.
+        let from = gpui::point(third.left() - px(6.), last.center().y);
+        window.drag(from, first.center(), cx);
+    });
+    assert_eq!(ui.selected(cx), [ids[0], ids[1], ids[4]]);
+    assert!(ui.take_events().is_empty());
+    ui.frame(cx, |window, cx| window.click("hosts-content", cx));
+    assert!(ui.selected(cx).is_empty());
+    ui.finish(cx);
+}
+
+#[gpui_kit::test]
+fn marquee_in_list_previews_toggles_and_cancels_without_moving_rows(cx: &mut TestAppContext) {
+    let records = (0..4)
+        .map(|ix| json!({"address": format!("host-{ix}.example")}))
+        .collect::<Vec<_>>();
+    let (ui, ids) = Screen::open(cx, 1280., &records);
+    ui.frame(cx, |window, cx| window.click("view-list", cx));
+    ui.frame(cx, |window, cx| {
+        let first = window.find(host_card_id(ids[0])).bounds();
+        let second = window.find(host_card_id(ids[1])).bounds();
+        // Free space in Tags, before the hover actions.
+        let from = gpui::point(first.right() - px(160.), first.center().y);
+        window.drag(from, second.center(), cx);
+    });
+    assert_eq!(ui.selected(cx), ids[..2]);
+
+    let drag = |cx: &mut TestAppContext, modifiers: Modifiers, cancel: bool| {
+        ui.frame(cx, |window, cx| {
+            let second = window.find(host_card_id(ids[1])).bounds();
+            let third = window.find(host_card_id(ids[2])).bounds();
+            let start = gpui::point(second.left() - px(8.), second.center().y);
+            window.dispatch_event(
+                MouseDownEvent {
+                    position: start,
+                    button: MouseButton::Left,
+                    modifiers,
+                    click_count: 1,
+                    first_mouse: false,
+                }
+                .to_platform_input(),
+                cx,
+            );
+            window.dispatch_event(
+                MouseMoveEvent {
+                    position: third.center(),
+                    pressed_button: Some(MouseButton::Left),
+                    modifiers,
+                }
+                .to_platform_input(),
+                cx,
+            );
+            window.render_frame(cx);
+            assert_eq!(window.find(host_card_id(ids[2])).selected(), Some(true));
+            if cancel {
+                window.press("escape", cx);
+            }
+            window.dispatch_event(
+                MouseUpEvent {
+                    position: third.center(),
+                    button: MouseButton::Left,
+                    modifiers,
+                    click_count: 1,
+                }
+                .to_platform_input(),
+                cx,
+            );
+        });
+    };
+    drag(cx, Modifiers::default(), true);
+    assert_eq!(ui.selected(cx), ids[..2]);
+    drag(cx, Modifiers::secondary_key(), false);
+    assert_eq!(ui.selected(cx), [ids[0], ids[2]]);
+    drag(cx, Modifiers::shift(), false);
+    assert_eq!(ui.selected(cx), ids[..3]);
+    assert_eq!(
+        ui.screen
+            .read_with(cx, |screen, _| screen.visible_host_ids()),
+        ids
+    );
+    assert!(ui.take_events().is_empty());
+    ui.finish(cx);
+}
+
+#[gpui_kit::test]
+fn marquee_autoscroll_keeps_the_offscreen_anchor_until_release(cx: &mut TestAppContext) {
+    let records = (0..24)
+        .map(|ix| json!({"address": format!("host-{ix}.example")}))
+        .collect::<Vec<_>>();
+    let (ui, ids) = Screen::open(cx, 1280., &records);
+    ui.frame(cx, |window, cx| window.click("view-list", cx));
+    let (end, first_bottom) = ui.frame(cx, |window, cx| {
+        let first = window.find(host_card_id(ids[0])).bounds();
+        let viewport = ui.screen.read(cx).scroll.bounds();
+        let start = gpui::point(first.left() - px(8.), first.center().y);
+        let end = gpui::point(first.center().x, viewport.bottom() + px(40.));
+        window.dispatch_event(
+            MouseDownEvent {
+                position: start,
+                button: MouseButton::Left,
+                ..Default::default()
+            }
+            .to_platform_input(),
+            cx,
+        );
+        window.dispatch_event(
+            MouseMoveEvent {
+                position: end,
+                pressed_button: Some(MouseButton::Left),
+                ..Default::default()
+            }
+            .to_platform_input(),
+            cx,
+        );
+        (end, first.bottom() - viewport.top())
+    });
+    for _ in 0..4 {
+        cx.executor().advance_clock(Duration::from_millis(40));
+        cx.run_until_parked();
+    }
+    let offset = ui.screen.read_with(cx, |view, _| view.scroll.offset());
+    assert!(offset.y < -first_bottom);
+    ui.frame(cx, |window, cx| {
+        window.dispatch_event(
+            MouseUpEvent {
+                position: end,
+                button: MouseButton::Left,
+                ..Default::default()
+            }
+            .to_platform_input(),
+            cx,
+        );
+    });
+    let selection = ui.selected(cx);
+    assert!(selection.len() > 1);
+    assert_eq!(selection, ids[..selection.len()]);
+    cx.executor().advance_clock(Duration::from_millis(100));
+    cx.run_until_parked();
+    assert_eq!(
+        ui.screen.read_with(cx, |view, _| view.scroll.offset()),
+        offset
+    );
+    ui.finish(cx);
+}
+
+#[gpui_kit::test]
 fn drag_moves_into_a_group_and_reorders(cx: &mut TestAppContext) {
     let (ui, ids) = Screen::open(
         cx,
@@ -2503,6 +2765,156 @@ fn the_primary_protocol_decides_the_session(cx: &mut TestAppContext) {
         (sessions[1].host, sessions[1].kind),
         (Some(web), SessionKind::Ssh),
         "Telnet only as the primary protocol"
+    );
+    ui.finish(cx);
+}
+
+/// This isolated screen logs session requests. There is no shell to open
+/// windows, start an SSH client or contact any of these hosts.
+#[gpui_kit::test]
+fn large_host_selection_waits_for_confirmation_and_rechecks_the_selection(cx: &mut TestAppContext) {
+    use gpui::{KeyDownEvent, KeyUpEvent, Keystroke};
+    use gpui_kit::component::WindowExt as _;
+
+    let records: Vec<_> = (0..11)
+        .map(|n| json!({"address":format!("h{n:02}.example.org")}))
+        .collect();
+    let (ui, ids) = Screen::open(cx, 1280., &records);
+    let down = |key: &str, is_held: bool, cx: &mut TestAppContext| {
+        ui.frame(cx, |window, cx| {
+            window.dispatch_event(
+                KeyDownEvent {
+                    keystroke: Keystroke::parse(key).unwrap(),
+                    is_held,
+                    prefer_character_input: false,
+                }
+                .to_platform_input(),
+                cx,
+            );
+        });
+    };
+    let up = |key: &str, cx: &mut TestAppContext| {
+        ui.frame(cx, |window, cx| {
+            window.dispatch_event(
+                KeyUpEvent {
+                    keystroke: Keystroke::parse(key).unwrap(),
+                }
+                .to_platform_input(),
+                cx,
+            );
+        });
+    };
+    ui.frame(cx, |window, cx| window.click(host_card_id(ids[0]), cx));
+    for key in ["s", "n", "f", "c"] {
+        down(key, true, cx);
+        up(key, cx);
+    }
+    assert!(ui.sessions().is_empty());
+    assert!(cx.read_from_clipboard().is_none());
+    assert!(
+        ui.state
+            .read_with(cx, |state, _| state.host(ids[0]).unwrap().tags.is_empty())
+    );
+    ui.frame(cx, |window, cx| {
+        window.press(
+            if cfg!(target_os = "macos") {
+                "cmd-a"
+            } else {
+                "ctrl-a"
+            },
+            cx,
+        );
+    });
+    assert_eq!(ui.selected(cx).len(), 11);
+    let answer = |key: &str, cx: &mut TestAppContext| {
+        cx.executor().advance_clock(Duration::from_millis(500));
+        cx.run_until_parked();
+        ui.frame(cx, |window, cx| {
+            assert!(window.has_active_dialog(cx));
+            window.press(key, cx);
+        });
+        // The next shortcut belongs to the grid after focus restoration.
+        cx.executor().advance_clock(Duration::from_millis(500));
+        cx.run_until_parked();
+        ui.frame(cx, |window, cx| {
+            assert!(!window.has_active_dialog(cx));
+            assert!(ui.screen.read(cx).focus.is_focused(window));
+        });
+    };
+    // The opening keystroke is still physically held when the modal has
+    // focus. Neither auto-repeat nor releasing that key confirms the batch.
+    down("enter", false, cx);
+    cx.executor().advance_clock(Duration::from_millis(500));
+    cx.run_until_parked();
+    assert!(ui.visible(cx, "connect-confirm"));
+    down("enter", true, cx);
+    down("enter", true, cx);
+    up("enter", cx);
+    assert!(ui.sessions().is_empty());
+    answer("escape", cx);
+    assert!(ui.sessions().is_empty());
+    ui.frame(cx, |window, cx| window.press("s", cx));
+    assert!(ui.sessions().is_empty());
+    answer("enter", cx);
+    let requests = ui.sessions();
+    assert_eq!(requests.len(), 11);
+    assert!(
+        requests
+            .iter()
+            .all(|r| r.kind == SessionKind::Sftp && !r.new_window)
+    );
+    ui.take_requests();
+    ui.frame(cx, |window, cx| window.press("n", cx));
+    ui.state.update(cx, |state, cx| state.clear_selection(cx));
+    answer("enter", cx);
+    assert!(ui.sessions().is_empty());
+    ui.finish(cx);
+}
+
+#[gpui_kit::test]
+fn keyboard_context_menu_restores_focus_and_drops_stale_targets(cx: &mut TestAppContext) {
+    let (ui, ids) = Screen::open(cx, 1280., &hosts_with_group());
+    let [web, ip, _, group] = ids[..] else {
+        unreachable!()
+    };
+    let press = |key: &str, cx: &mut TestAppContext| {
+        ui.frame(cx, |window, cx| window.press(key, cx));
+    };
+    ui.frame(cx, |window, cx| window.click(host_card_id(web), cx));
+    press("shift-f10", cx);
+    assert!(ui.visible(cx, "menu-quick-connect"));
+    press("escape", cx);
+    assert!(!ui.visible(cx, "menu-quick-connect"));
+    assert_eq!(ui.selected(cx), [web]);
+    press("shift-f10", cx);
+    assert!(ui.visible(cx, "menu-quick-connect"));
+    // A replacement selection invalidates the keyboard menu without
+    // dispatching its command or stealing focus from a different panel.
+    ui.state.update(cx, |state, cx| {
+        state.select(group, SelectMode::Replace, &ids, cx);
+    });
+    assert!(!ui.visible(cx, "menu-quick-connect"));
+    press("shift-f10", cx);
+    assert!(ui.visible(cx, "menu-open-group"));
+    press("down", cx);
+    press("enter", cx);
+    assert_eq!(
+        ui.state.read_with(cx, |state, _| state.location()),
+        Some(group)
+    );
+    assert!(ui.sessions().is_empty());
+    ui.state.update(cx, |state, cx| {
+        state.set_location(None, cx);
+        state.select(ip, SelectMode::Replace, &ids, cx);
+    });
+    press("shift-f10", cx);
+    assert!(ui.visible(cx, "menu-copy-address"));
+    ui.frame(cx, |window, cx| window.click("menu-copy-address", cx));
+    assert_eq!(
+        cx.read_from_clipboard()
+            .and_then(|item| item.text())
+            .as_deref(),
+        Some("192.0.2.10")
     );
     ui.finish(cx);
 }

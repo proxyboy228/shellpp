@@ -54,6 +54,8 @@ impl Cidr {
 pub struct Config {
     pub database_url: String,
     pub bind: SocketAddr,
+    /// Optional Prometheus listener. Its address is always IPv4 loopback.
+    pub metrics_port: Option<std::num::NonZeroU16>,
     /// The https origin the clients use (normalized).
     pub public_url: String,
     /// At least 32 bytes: the root of the server-only keys (wiped on drop).
@@ -108,6 +110,14 @@ impl Config {
         };
         let public_url = normalize_origin(&required("SHELLPP_PUBLIC_URL")?)
             .ok_or_else(|| ConfigError("SHELLPP_PUBLIC_URL is not an http(s) origin".to_owned()))?;
+        let metrics_port = get("SHELLPP_METRICS_PORT")
+            .filter(|value| !value.is_empty())
+            .map(|value| {
+                value.parse().map_err(|_| {
+                    ConfigError("SHELLPP_METRICS_PORT must be a port from 1 to 65535".to_owned())
+                })
+            })
+            .transpose()?;
         // The secret from a file (Docker secrets), or for compatibility from
         // the environment with a warning; both at once is refused, so no one
         // has to guess which of two secrets derives the keys (D177).
@@ -174,6 +184,7 @@ impl Config {
         Ok(Config {
             database_url,
             bind,
+            metrics_port,
             public_url,
             server_secret,
             registration,
@@ -331,6 +342,16 @@ mod tests {
         .unwrap();
         assert_eq!(ok.public_url, "https://sync.example.com");
         assert_eq!(ok.registration, Registration::Invite);
+        assert_eq!(ok.metrics_port, None);
+        for port in ["0", "65536", "0.0.0.0:9090"] {
+            let bad = Config::from_env(|name| match name {
+                "SHELLPP_DATABASE_URL" => Some("sqlite::memory:".into()),
+                "SHELLPP_PUBLIC_URL" => Some("https://x".into()),
+                "SHELLPP_METRICS_PORT" => Some(port.into()),
+                _ => None,
+            });
+            assert!(bad.unwrap_err().0.contains("SHELLPP_METRICS_PORT"));
+        }
         assert_eq!(ok.quota_max_records, None);
         assert_eq!(ok.bind, SocketAddr::from(([127, 0, 0, 1], 8080)));
         let _ = secret;

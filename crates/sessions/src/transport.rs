@@ -153,7 +153,11 @@ pub trait RemoteConnection: Send + Sync + 'static {
     /// The username and the prompted secrets; the secrets are handed out
     /// once (later calls return none).
     fn take_auth(&self) -> AuthResult;
-    fn open_shell(&self, request: ShellRequest) -> BoxFuture<'_, Result<TermParts, SshError>>;
+    fn open_shell(
+        &self,
+        request: ShellRequest,
+        tmux: Option<shellpp_ssh::TmuxSession>,
+    ) -> BoxFuture<'_, Result<TermParts, SshError>>;
     /// A separate exec channel (OS detection), never the shell.
     fn exec(
         &self,
@@ -230,9 +234,13 @@ impl RemoteConnection for SshConnection {
         }
     }
 
-    fn open_shell(&self, request: ShellRequest) -> BoxFuture<'_, Result<TermParts, SshError>> {
+    fn open_shell(
+        &self,
+        request: ShellRequest,
+        tmux: Option<shellpp_ssh::TmuxSession>,
+    ) -> BoxFuture<'_, Result<TermParts, SshError>> {
         Box::pin(async move {
-            let shell = self.0.open_shell(request).await?;
+            let shell = self.0.open_terminal(request, tmux).await?;
             let writer = shell.writer();
             let refused_env = shell.refused_env().to_vec();
             Ok(TermParts {

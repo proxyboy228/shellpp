@@ -9,6 +9,8 @@
 //! - A snippet card shows the label, else the first line of the script,
 //!   and its targets. A click opens the snippet in the panel, a double click
 //!   runs it on its targets; the menu has Run, Edit and Remove (with Undo).
+//!   Ctrl and Shift select multiple snippets in display order. Packages
+//!   remain navigation targets and are never part of a bulk removal.
 //! - The panel (9.3): description, package, tags, the script in a
 //!   monospaced multi-line field and the targets with Add targets; Run is
 //!   pinned at the bottom with Save (Create for a new snippet). It saves
@@ -45,7 +47,7 @@ pub use history::ShellHistory;
 pub use run::{RunResults, RunRow, RunState, ask_script_values, ask_values};
 
 use crate::shell::Toast;
-use crate::state::{AppState, AppStateEvent};
+use crate::state::{AppState, AppStateEvent, SelectMode, Selection};
 use crate::sync_ui::duplicates::DuplicatesHint;
 use crate::theme::metrics;
 
@@ -109,7 +111,8 @@ pub fn matches_search(snippet: &SnippetView, text: &str) -> bool {
 
 /// A removal that can still be undone.
 struct PendingUndo {
-    id: Uuid,
+    batch: Uuid,
+    ids: Vec<Uuid>,
     _expiry: Task<()>,
 }
 
@@ -123,16 +126,20 @@ pub struct SnippetsScreen {
     /// Indices of `snippets` and `packages` on display.
     shown: Vec<usize>,
     shown_packages: Vec<usize>,
+    /// The open editor can outlive a filter change. Delete in the grid
+    /// acts on its own selection, which only includes visible cards.
     selected: Option<Uuid>,
+    selection: Selection,
     /// The folder card the arrow keys stand on (Enter opens it).
     package_cursor: Option<Uuid>,
     form: Option<Entity<SnippetForm>>,
     panel_width: Pixels,
     measured_width: Option<f32>,
     grid_width: Option<f32>,
+    grid_scroll: gpui::ScrollHandle,
     columns: usize,
     focus: FocusHandle,
-    undo: Option<PendingUndo>,
+    undo: Vec<PendingUndo>,
     /// The results of the last run, while its dialog is open.
     results: Option<Entity<RunResults>>,
     /// Shell History, while it is shown instead of the snippets.
@@ -175,10 +182,11 @@ impl SnippetsScreen {
             cx.subscribe(&state, |this: &mut Self, _, event, cx| match event {
                 AppStateEvent::RecordsChanged => this.reload(cx),
                 AppStateEvent::LockChanged(_) => {
-                    this.undo = None;
+                    this.undo.clear();
                     if !this.state.read(cx).is_unlocked() {
                         this.form = None;
                         this.selected = None;
+                        this.selection.clear();
                         this.results = None;
                         this.history = None;
                     }
@@ -206,14 +214,16 @@ impl SnippetsScreen {
             shown: Vec::new(),
             shown_packages: Vec::new(),
             selected: None,
+            selection: Selection::default(),
             package_cursor: None,
             form: None,
             panel_width: metrics::at_100(metrics::WIDTH_DETAILS),
             measured_width: None,
             grid_width: None,
+            grid_scroll: gpui::ScrollHandle::new(),
             columns: 1,
             focus: cx.focus_handle().tab_stop(true),
-            undo: None,
+            undo: Vec::new(),
             results: None,
             history: None,
             duplicates_hint,
@@ -302,6 +312,8 @@ impl SnippetsScreen {
         if show == self.history.is_some() {
             return;
         }
+        self.selection.clear();
+        self.package_cursor = None;
         self.history = show.then(|| {
             let state = self.state.clone();
             let screen = cx.entity().downgrade();
@@ -321,7 +333,7 @@ impl SnippetsScreen {
     ) {
         let command = command.to_owned();
         self.leave_then(window, cx, move |screen, window, cx| {
-            screen.selected = None;
+            screen.close_panel(cx);
             let state = screen.state.clone();
             let host = host.filter(|id| screen.state.read(cx).host(*id).is_some());
             screen.form =
@@ -331,7 +343,7 @@ impl SnippetsScreen {
     }
 
     pub fn can_undo(&self) -> bool {
-        self.undo.is_some()
+        !self.undo.is_empty()
     }
 
     /// The snippets of a package.
@@ -418,7 +430,61 @@ impl SnippetsScreen {
                 .filter(|&index| self.packages[index].name.to_lowercase().contains(&text))
                 .collect()
         };
+        self.retain_shown();
         cx.notify();
+    }
+
+    fn retain_shown(&mut self) {
+        if !self.selection.is_empty() || self.selection.cursor().is_some() {
+            let visible: std::collections::HashSet<_> = self.shown_ids().into_iter().collect();
+            self.selection.retain(|id| visible.contains(id));
+        }
+        if self
+            .package_cursor
+            .is_some_and(|id| !self.shown_package_ids().contains(&id))
+        {
+            self.package_cursor = None;
+        }
+    }
+
+    fn grid_cursor(&self) -> Option<Uuid> {
+        self.package_cursor
+            .or_else(|| self.selection.cursor())
+            .or_else(|| self.selection.ids().first().copied())
+    }
+
+    fn extend_selection(
+        &mut self,
+        id: Uuid,
+        modifiers: gpui::Modifiers,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let mut selection = self.selection.clone();
+        if modifiers.shift {
+            let order = self.shown_ids();
+            if modifiers.secondary() {
+                selection.add_range(id, &order);
+            } else {
+                selection.apply(id, SelectMode::Range, &order);
+            }
+        } else {
+            selection.apply(id, SelectMode::Toggle, &[]);
+        }
+        self.select_cards(selection, window, cx);
+    }
+
+    fn select_cards(&mut self, selection: Selection, window: &mut Window, cx: &mut Context<Self>) {
+        if self.selection == selection {
+            return;
+        }
+        self.leave_then(window, cx, move |screen, window, cx| {
+            screen.close_panel(cx);
+            screen.selection = selection;
+            // Saving before leaving may have moved a snippet out of this package.
+            screen.retain_shown();
+            screen.focus.focus(window, cx);
+        });
     }
 
     // -- Commands --------------------------------------------------------------------
@@ -426,6 +492,7 @@ impl SnippetsScreen {
     /// Opens a package (`None`: back to the top level).
     pub fn enter_package(&mut self, id: Option<Uuid>, cx: &mut Context<Self>) {
         self.package_cursor = None;
+        self.selection.clear();
         self.package = id.filter(|id| self.package_view(*id).is_some());
         self.refilter(cx);
     }
@@ -436,6 +503,8 @@ impl SnippetsScreen {
     pub fn select(&mut self, id: Option<Uuid>, window: &mut Window, cx: &mut Context<Self>) {
         let id = id.filter(|id| self.snippet(*id).is_some());
         if id.is_some() && id == self.selected && self.form.is_some() {
+            self.select_for_editor(id);
+            cx.notify();
             return;
         }
         self.leave_then(window, cx, move |screen, window, cx| {
@@ -443,9 +512,24 @@ impl SnippetsScreen {
         });
     }
 
+    fn select_for_editor(&mut self, id: Option<Uuid>) {
+        self.selection.clear();
+        self.package_cursor = None;
+        if self.history.is_none()
+            && let Some(id) = id
+            && self
+                .shown
+                .iter()
+                .any(|ix| self.snippets[*ix].record.record_id == id)
+        {
+            self.selection.apply(id, SelectMode::Replace, &[]);
+        }
+    }
+
     /// Opens the snippet in the panel with its saved values.
     fn open_snippet(&mut self, id: Option<Uuid>, window: &mut Window, cx: &mut Context<Self>) {
         self.selected = id;
+        self.select_for_editor(id);
         self.form = id.and_then(|id| self.snippet(id).cloned()).map(|snippet| {
             let state = self.state.clone();
             cx.new(|cx| SnippetForm::edit(&snippet, state, window, cx))
@@ -456,6 +540,8 @@ impl SnippetsScreen {
     /// Closes the panel; what is typed in it is dropped.
     pub fn close_panel(&mut self, cx: &mut Context<Self>) {
         self.selected = None;
+        self.selection.clear();
+        self.package_cursor = None;
         self.form = None;
         cx.notify();
     }
@@ -522,7 +608,7 @@ impl SnippetsScreen {
     /// New snippet: in the package open, if any.
     pub fn new_snippet(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.leave_then(window, cx, |screen, window, cx| {
-            screen.selected = None;
+            screen.close_panel(cx);
             let state = screen.state.clone();
             let package = screen.package;
             screen.form = Some(cx.new(|cx| SnippetForm::new(package, state, window, cx)));
@@ -776,59 +862,156 @@ impl SnippetsScreen {
         run::open_results(results, window, cx);
     }
 
+    fn removal_revision(&self, cx: &App) -> (Option<Uuid>, u64) {
+        let state = self.state.read(cx);
+        (state.vault_id(), state.records_generation())
+    }
+
+    fn review_removal(window: &mut Window, cx: &mut Context<Self>) {
+        crate::shell::show_toast(
+            crate::language::tr(
+                "List changed. Review your selection before removing.",
+                "Список изменился. Проверьте выделение перед удалением.",
+            ),
+            window,
+            cx,
+        );
+    }
+
+    fn removal_message(&self, mut body: String, ids: &[Uuid], cx: &App) -> String {
+        if self.selected.is_some_and(|id| ids.contains(&id)) && self.has_unsaved_changes(cx) {
+            body.push_str(crate::language::tr(
+                " Unsaved changes will be lost.",
+                " Несохранённые изменения будут потеряны.",
+            ));
+        }
+        body
+    }
+
     /// Remove (with Undo for 5 s).
     pub fn confirm_remove(&mut self, id: Uuid, window: &mut Window, cx: &mut Context<Self>) {
+        if self.selection.contains(&id) {
+            self.confirm_selected(window, cx);
+            return;
+        }
+        // The panel has its own explicit Remove command even when a search
+        // has hidden its card. The grid's Delete key never takes this path.
+        if self.selected != Some(id) {
+            return;
+        }
         let Some(snippet) = self.snippet(id) else {
             return;
         };
         let body = strings::remove_body(&card_title(snippet));
+        let revision = self.removal_revision(cx);
         let screen = cx.entity().downgrade();
         view::open_confirmation(
             "snippet-remove",
             crate::language::label(strings::REMOVE_SNIPPET_TITLE),
-            body,
+            self.removal_message(body, &[id], cx),
             window,
             cx,
             move |window, cx| {
-                let _ = screen.update(cx, |screen, cx| screen.remove(id, window, cx));
+                let _ = screen.update(cx, |screen, cx| {
+                    if screen.selected == Some(id) && screen.removal_revision(cx) == revision {
+                        screen.remove(id, window, cx);
+                    } else {
+                        Self::review_removal(window, cx);
+                    }
+                });
+            },
+        );
+    }
+
+    fn confirm_selected(&self, window: &mut Window, cx: &mut Context<Self>) {
+        let revision = self.removal_revision(cx);
+        let ids = self.selection.ids().to_vec();
+        let (title, body) = match ids.as_slice() {
+            [] => return,
+            [id] => {
+                let Some(snippet) = self.snippet(*id) else {
+                    return;
+                };
+                (
+                    strings::REMOVE_SNIPPET_TITLE,
+                    strings::remove_body(&card_title(snippet)),
+                )
+            }
+            _ => (strings::REMOVE, strings::remove_selected(ids.len())),
+        };
+        let screen = cx.entity().downgrade();
+        view::open_confirmation(
+            "snippet-remove",
+            crate::language::label(title),
+            self.removal_message(body, &ids, cx),
+            window,
+            cx,
+            move |window, cx| {
+                let _ = screen.update(cx, |screen, cx| {
+                    // A filter change or reload may have dropped some of the
+                    // selected cards since the dialog opened.
+                    if screen.history.is_none()
+                        && screen.selection.ids() == ids.as_slice()
+                        && screen.removal_revision(cx) == revision
+                    {
+                        screen.remove_many(ids.clone(), window, cx);
+                    } else {
+                        Self::review_removal(window, cx);
+                    }
+                });
             },
         );
     }
 
     pub fn remove(&mut self, id: Uuid, window: &mut Window, cx: &mut Context<Self>) {
+        self.remove_many(vec![id], window, cx);
+    }
+
+    fn remove_many(&mut self, ids: Vec<Uuid>, window: &mut Window, cx: &mut Context<Self>) {
         let removed = self
             .state
-            .update(cx, |state, cx| state.delete_records(vec![id], cx));
-        if let Err(error) = removed {
-            tracing::warn!(code = error.code(), "snippet not removed");
-            crate::shell::show_toast(crate::language::label(strings::REMOVE_FAILED), window, cx);
-            return;
-        }
-        if self.selected == Some(id) {
+            .update(cx, |state, cx| state.delete_records(ids, cx));
+        let ids = match removed {
+            Ok(result) => result.deleted,
+            Err(error) => {
+                tracing::warn!(code = error.code(), "snippet not removed");
+                crate::shell::show_toast(
+                    crate::language::label(strings::REMOVE_FAILED),
+                    window,
+                    cx,
+                );
+                return;
+            }
+        };
+        let count = ids.len();
+        if self.selected.is_some_and(|id| ids.contains(&id)) {
             self.close_panel(cx);
         }
+        let batch = Uuid::new_v4();
         let expiry = cx.spawn(async move |this, cx| {
             cx.background_executor()
                 .timer(crate::known_hosts::UNDO_WINDOW)
                 .await;
             let _ = this.update(cx, |screen, _| {
-                if screen.undo.as_ref().is_some_and(|undo| undo.id == id) {
-                    screen.undo = None;
-                }
+                screen.undo.retain(|undo| undo.batch != batch);
             });
         });
-        self.undo = Some(PendingUndo {
-            id,
+        self.undo.push(PendingUndo {
+            batch,
+            ids,
             _expiry: expiry,
         });
         self.reload(cx);
+        if self.history.is_none() {
+            self.focus.focus(window, cx);
+        }
         let screen = cx.entity().downgrade();
         crate::shell::show_toast(
-            Toast::new(crate::language::label(strings::REMOVED)).action_with_id(
+            Toast::new(strings::removed(count)).action_with_id(
                 "toast-undo",
                 crate::language::label(crate::i18n::notifications::UNDO),
                 move |window, cx| {
-                    let _ = screen.update(cx, |screen, cx| screen.undo_remove(window, cx));
+                    let _ = screen.update(cx, |screen, cx| screen.undo_batch(batch, window, cx));
                 },
             ),
             window,
@@ -837,13 +1020,22 @@ impl SnippetsScreen {
     }
 
     pub fn undo_remove(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(undo) = self.undo.take() else {
+        if let Some(undo) = self.undo.last() {
+            self.undo_batch(undo.batch, window, cx);
+        } else {
+            crate::shell::show_toast(crate::language::label(strings::UNDO_FAILED), window, cx);
+        }
+    }
+
+    fn undo_batch(&mut self, batch: Uuid, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(index) = self.undo.iter().position(|undo| undo.batch == batch) else {
             crate::shell::show_toast(crate::language::label(strings::UNDO_FAILED), window, cx);
             return;
         };
+        let undo = self.undo.remove(index);
         let restored = self
             .state
-            .update(cx, |state, cx| state.restore_records(vec![undo.id], cx));
+            .update(cx, |state, cx| state.restore_records(undo.ids, cx));
         if let Err(error) = restored {
             tracing::warn!(code = error.code(), "undo of snippet removal failed");
             crate::shell::show_toast(crate::language::label(strings::UNDO_FAILED), window, cx);
@@ -915,6 +1107,7 @@ impl SnippetsScreen {
             return;
         };
         let body = strings::remove_package_body(&package.name, self.package_size(id));
+        let revision = self.removal_revision(cx);
         let screen = cx.entity().downgrade();
         view::open_confirmation(
             "package-remove",
@@ -924,6 +1117,10 @@ impl SnippetsScreen {
             cx,
             move |window, cx| {
                 let _ = screen.update(cx, |screen, cx| {
+                    if screen.removal_revision(cx) != revision {
+                        Self::review_removal(window, cx);
+                        return;
+                    }
                     let removed = screen
                         .state
                         .update(cx, |state, cx| state.delete_records(vec![id], cx));

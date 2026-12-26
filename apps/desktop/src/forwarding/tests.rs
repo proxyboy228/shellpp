@@ -500,7 +500,17 @@ fn cards_show_statuses_search_duplicate_and_remove(cx: &mut TestAppContext) {
     );
 
     // Duplicate opens a new rule with the values and "<title> Copy".
-    ui.act(cx, |screen, window, cx| screen.duplicate(db_id, window, cx));
+    ui.click(cx, card_id(db_id));
+    ui.frame(cx, |window, cx| {
+        window.press(
+            if cfg!(target_os = "macos") {
+                "cmd-d"
+            } else {
+                "ctrl-d"
+            },
+            cx,
+        );
+    });
     let form = ui.form(cx);
     assert_eq!(form.read_with(cx, |form, _| form.mode()), FormMode::New);
     assert_eq!(

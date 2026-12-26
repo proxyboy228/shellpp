@@ -50,6 +50,10 @@ impl Review {
     pub(super) fn current(&self, request: &OpenRequest, state: &AppState) -> bool {
         let target = match request {
             OpenRequest::Ssh(target) => target.clone(),
+            OpenRequest::Tmux { host, .. } => SessionTarget::Host {
+                vault_id: host.vault_id,
+                record_id: host.record_id,
+            },
             OpenRequest::Telnet {
                 vault_id,
                 record_id,

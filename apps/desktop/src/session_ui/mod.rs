@@ -427,12 +427,60 @@ impl SessionPane {
             .unwrap_or_default()
     }
 
+    pub(crate) fn ssh_timings(&self) -> Vec<(crate::sessions::SshStage, Duration)> {
+        self.control
+            .as_ref()
+            .map(|control| control.ssh_timings())
+            .unwrap_or_default()
+    }
+
+    pub(crate) fn stage_label(stage: crate::sessions::SshStage) -> &'static str {
+        use crate::{language::tr, sessions::SshStage::*};
+        match stage {
+            Prepare => tr("Preparation", "Подготовка"),
+            Resolve => tr("Address resolution", "Поиск адреса"),
+            Transport => tr("TCP or tunnel", "TCP или туннель"),
+            Handshake => tr("SSH handshake", "Согласование SSH"),
+            HostKey => tr("Host key", "Ключ хоста"),
+            Authenticate => tr("Authentication", "Аутентификация"),
+            OpenChannel => tr("Open channel", "Открытие канала"),
+        }
+    }
+
+    pub(crate) fn timing_text((stage, elapsed): (crate::sessions::SshStage, Duration)) -> String {
+        format!(
+            "{}   {:.1} {}",
+            Self::stage_label(stage),
+            elapsed.as_secs_f64() * 1000.,
+            crate::language::tr("ms", "мс")
+        )
+    }
+
     pub fn info(&self) -> &TabInfo {
         &self.info
     }
 
     pub fn request(&self) -> &OpenRequest {
         &self.request
+    }
+
+    pub(crate) fn is_input_locked(&self, cx: &App) -> bool {
+        self.terminal
+            .as_ref()
+            .is_some_and(|t| t.read(cx).is_input_locked())
+    }
+
+    pub(crate) fn set_input_locked(&mut self, locked: bool, cx: &mut Context<Self>) {
+        if self.phase != Phase::Running || !self.request.is_ssh() || self.closed {
+            return;
+        }
+        if let Some(terminal) = &self.terminal {
+            terminal.update(cx, |t, cx| t.set_input_locked(locked, cx));
+            self.paste = None;
+            self.run_task = None;
+            self.startup_pending = None;
+            self.request_focus(cx);
+        }
     }
 
     /// A local terminal opened with the default shell learns which shell
@@ -665,6 +713,14 @@ impl SessionPane {
         ask: Option<&crate::sessions::StartupAsk>,
         cx: &mut Context<Self>,
     ) {
+        if self.is_input_locked(cx) {
+            self.startup_live = None;
+            self.startup_pending = None;
+            if let Some(ask) = ask {
+                self.startup_asked = ask.login;
+            }
+            return;
+        }
         self.startup_live = ask.map(|ask| ask.login);
         match ask {
             Some(ask)
@@ -1035,13 +1091,19 @@ impl SessionPane {
     fn render_content(&self, cx: &mut Context<Self>) -> gpui::AnyElement {
         match &self.phase {
             Phase::Connecting(step) => {
-                screens::connecting(&self.info, *step, self.focus.clone(), cx).into_any_element()
+                let stage = self
+                    .ssh_timings()
+                    .last()
+                    .map(|(stage, _)| Self::stage_label(*stage));
+                screens::connecting(&self.info, *step, stage, self.focus.clone(), cx)
+                    .into_any_element()
             }
             Phase::Failed(reason) => screens::failed(
                 &self.info,
                 *reason,
                 self.place.clone(),
                 self.revoked.as_ref(),
+                self.ssh_timings().last().copied().map(Self::timing_text),
                 self.focus.clone(),
                 cx,
             )
@@ -1052,7 +1114,7 @@ impl SessionPane {
                 .size_full()
                 .track_focus(&self.focus)
                 .when(
-                    matches!(self.request, OpenRequest::Ssh(_)) && self.phase == Phase::Running,
+                    self.request.is_ssh() && self.phase == Phase::Running,
                     |root| {
                         root.key_context(linux_monitor::CONTEXT)
                             .on_action(cx.listener(
@@ -1157,6 +1219,49 @@ impl Render for SessionPane {
             });
         }
         let content = self.render_content(cx);
+        let content = if self.phase == Phase::Running && self.is_input_locked(cx) {
+            use crate::{language::tr, theme::metrics};
+            use gpui_kit::component::{
+                Icon, Sizable as _,
+                button::{Button, ButtonVariants as _},
+                h_flex, v_flex,
+            };
+            v_flex()
+                .size_full()
+                .child(
+                    h_flex()
+                        .id("input-locked")
+                        .test_support()
+                        .flex_none()
+                        .px(metrics::SPACE_2)
+                        .py(metrics::SPACE_1)
+                        .gap(metrics::SPACE_2)
+                        .bg(crate::theme::tokens(cx).warning_subtle.hsla())
+                        .text_color(cx.theme().warning)
+                        .text_sm()
+                        .child(Icon::new(IconName::Lock).size(metrics::rpx(14.)))
+                        .child(
+                            div()
+                                .min_w_0()
+                                .flex_1()
+                                .truncate()
+                                .child(tr("Input locked", "Ввод заблокирован")),
+                        )
+                        .child(
+                            Button::new("unlock-input")
+                                .ghost()
+                                .small()
+                                .label(tr("Unlock", "Разблокировать"))
+                                .on_click(
+                                    cx.listener(|pane, _, _, cx| pane.set_input_locked(false, cx)),
+                                ),
+                        ),
+                )
+                .child(div().flex_1().min_h_0().child(content))
+                .into_any_element()
+        } else {
+            content
+        };
         let overlay = overlays::render(self, cx);
         let dialog = match &self.ask {
             Some(Ask::Prompt { form, .. }) => form.clone().map(|form| form.into_any_element()),

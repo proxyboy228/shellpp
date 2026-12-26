@@ -11,6 +11,11 @@ pub(crate) enum Action {
     Duplicate,
     Split,
     Sftp,
+    SftpHere,
+    SftpSetup,
+    Tmux,
+    LockInput,
+    UnlockInput,
     Save,
     Settings,
     Info,
@@ -24,8 +29,10 @@ pub(crate) struct Availability {
     pub reconnect: bool,
     pub duplicate: bool,
     pub split: bool,
-    pub sftp: bool,
-    pub snapshot: bool,
+    pub saved_host: bool,
+    pub input_locked: bool,
+    pub sftp_here: bool,
+    pub live_ssh: bool,
     pub monitoring: bool,
 }
 #[derive(Default, Clone, Copy, Serialize, Deserialize)]
@@ -117,7 +124,11 @@ pub(super) fn menu(
     use Action::*;
     for (action, title, enabled) in [
         (Copy, tr("Copy", "Копировать"), terminal.selection.is_some()),
-        (Paste, tr("Paste", "Вставить"), !terminal.dimmed),
+        (
+            Paste,
+            tr("Paste", "Вставить"),
+            !terminal.dimmed && !terminal.is_input_locked(),
+        ),
         (Select, tr("Select all", "Выделить всё"), true),
         (Search, tr("Search", "Поиск"), status.active),
         (Clear, tr("Clear screen", "Очистить экран"), true),
@@ -133,7 +144,32 @@ pub(super) fn menu(
         ),
         (Duplicate, tr("Duplicate", "Дублировать"), status.duplicate),
         (Split, tr("Split right", "Разделить справа"), status.split),
-        (Sftp, tr("Open SFTP", "Открыть SFTP"), status.sftp),
+        (Sftp, tr("Open SFTP", "Открыть SFTP"), status.saved_host),
+        (
+            SftpHere,
+            tr("Open folder in SFTP", "Открыть папку в SFTP"),
+            status.sftp_here,
+        ),
+        (
+            SftpSetup,
+            tr("Set up SFTP folders…", "Настроить переход в SFTP…"),
+            status.live_ssh && status.saved_host && !status.sftp_here,
+        ),
+        (
+            Tmux,
+            tr("Open tmux in new tab…", "Открыть tmux в новой вкладке…"),
+            status.saved_host,
+        ),
+        (
+            LockInput,
+            tr("Lock terminal input", "Заблокировать ввод"),
+            status.live_ssh && !status.input_locked,
+        ),
+        (
+            UnlockInput,
+            tr("Unlock terminal input", "Разблокировать ввод"),
+            status.live_ssh && status.input_locked,
+        ),
         (Save, tr("Save output…", "Сохранить вывод…"), true),
         (
             Info,
@@ -146,7 +182,7 @@ pub(super) fn menu(
                 "Linux monitor  ·  Ctrl+Shift+M",
                 "Мониторинг Linux  ·  Ctrl+Shift+M",
             ),
-            status.snapshot,
+            status.live_ssh,
         ),
         (
             Settings,
@@ -164,6 +200,13 @@ pub(super) fn menu(
             true,
         ),
     ] {
+        if matches!(
+            action,
+            SftpHere | SftpSetup | Tmux | LockInput | UnlockInput
+        ) && !enabled
+        {
+            continue;
+        }
         if matches!(action, Clear | Reconnect | Save | Notifications) {
             menu = menu.separator();
         }

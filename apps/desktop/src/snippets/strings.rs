@@ -80,6 +80,24 @@ pub fn remove_body(title: &str) -> String {
     format!("Remove \"{title}\"?")
 }
 
+pub(super) fn remove_selected(count: usize) -> String {
+    if crate::language::russian_ui() {
+        format!("Удалить выбранные сниппеты ({count})?")
+    } else {
+        format!("Remove {count} selected snippets?")
+    }
+}
+
+pub(super) fn removed(count: usize) -> String {
+    if count == 1 {
+        crate::language::label(REMOVED).to_owned()
+    } else if crate::language::russian_ui() {
+        format!("Удалено сниппетов: {count}")
+    } else {
+        format!("{count} snippets removed")
+    }
+}
+
 /// "Remove "Deploy"? Its 3 snippets stay, outside any package."
 pub fn remove_package_body(name: &str, snippets: usize) -> String {
     if crate::language::russian_ui() {

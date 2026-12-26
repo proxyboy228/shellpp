@@ -90,11 +90,14 @@ with code N" with **Reconnect**.
 
 ## Tabs
 
-- **Switch**: click a tab; Ctrl+1 is Vaults, Ctrl+2 is SFTP, Ctrl+3 to
-  Ctrl+9 are the session tabs; Alt+→ and Alt+← go to the next and previous
-  tab.
-- **Close**: the × on the tab, or Ctrl+Shift+W (on a split tab it closes
-  the active pane).
+- Hold **Ctrl** after **Ctrl+Tab** to see a list of nearby tabs.
+  Release **Ctrl** to hide it. Hover over a session tab to check its
+  connection state and pane layout. The preview omits terminal output.
+- **Ctrl+Tab** switches to the next tab and **Ctrl+Shift+Tab** to the previous
+  one. Both wrap around and include Vaults and SFTP. Alt+→ and Alt+← still
+  work. Ctrl+1 opens Vaults, Ctrl+2 opens SFTP and Ctrl+3 to Ctrl+9 select sessions.
+- Middle-click a session tab or click × to close the whole tab.
+  **Ctrl+Shift+W** closes the active pane and closes the tab with its last pane.
 - The dot on a tab shows its state: amber while connecting, green when
   connected, red when the connection dropped.
 
@@ -267,6 +270,34 @@ the duration and exit code without the command text. A pause in output
 never triggers an alert. The markers come from terminal output and a
 remote program can imitate them.
 
+### From the terminal to an SFTP folder
+
+1. Connect to a saved SSH host and change directory, for example with `cd /var/log`.
+2. Press **Ctrl+Shift+P** or Ctrl+right-click and choose **Open folder in SFTP**. A new tab opens the active pane's folder on the right. **Open SFTP** still uses your usual start folder.
+3. If you see **Set up SFTP folders…**, the shell hasn't reported its folder yet. For Bash 5.1 or later, choose **Copy Bash script**, review [the script](../../scripts/shellpp-osc7.bash) and paste it at the remote Bash prompt with broadcast input off. It lasts until you exit Bash. To make it permanent, add it to the remote `~/.bashrc`.
+
+Shell++ uses the last path received via OSC 7. Any terminal program can report a path. Check it before editing files. The SFTP connection always goes to the saved host. A nested SSH session, container or tmux may show another filesystem or hide directory reports. If the folder is unavailable, **Alt+Home** opens the SFTP home. After reconnecting, wait for a new prompt. Subsequent `cd` commands leave existing SFTP tabs alone.
+
+### Rejoin tmux after an interruption
+
+On a saved SSH host, choose **Open tmux in new tab…** from the menu or palette. Enter a name such as `build-1`. The host needs tmux installed. Shell++ joins the named session or creates one, leaving the original tab open. The host's startup snippet is skipped.
+
+Enable **Autoreconnect** for automatic retries after a connection drops. To detach manually with the default tmux bindings, press **Ctrl+B**, then **D**. Duplicating the tab opens a separate SSH shell.
+
+### Rejoin tmux after restarting Shell++
+
+1. Use **Open tmux in new tab…**. Shell++ remembers the host and session name for each pane, including panes in a split tab. It does not track `tmux` commands typed into an ordinary shell.
+2. Choose **Settings → Appearance → Workspace after unlock → Reconnect automatically**. Leave the tabs open when quitting Shell++. The first unlock on the next launch restores the panes and attaches to their sessions. This setting applies to all saved tabs. With **Offer restore**, use **Restore** on the New tab page. With **Layout only**, start the tab manually.
+3. To reopen the same set of tabs on demand, save a workspace containing these panes. Check the host and tmux name in its preview, then choose **Connect**. Save older workspaces again with tmux tabs to include their names.
+
+Restore requires the exact session name on the saved host. If the session has ended, Shell++ leaves it closed. Use the menu to start a new one. If you rename a session in tmux, open it under the new name and update the workspace. The last launch snapshot stays on this device. Session names in named workspaces travel with them during sync and export.
+
+### Protect input and inspect the connection
+
+- **Lock terminal input** keeps selection, copy and search available. It blocks typing, pastes, snippets and history insertion. Locking a broadcast participant stops the broadcast. The lock survives reconnects. Choose **Unlock** above the terminal to resume input. This guard applies to one pane. Permissions, previously submitted commands, other panes and SFTP are unaffected.
+- **Session information** shows stage timings for the latest SSH attempt. They include time spent answering prompts and combine repeated stages across jump hosts. The failure screen shows the last stage reached.
+- The palette also offers **Search host command history** and **Open Linux monitor**. **Ctrl+Shift+M** toggles the monitor. To edit an SFTP file, press **F4**, then **Ctrl+S** and **Save with backup** to keep the previous version.
+
 ## Settings > Terminal
 
 The main options: **Autoreconnect**, **Record command history**, **Copy on
@@ -286,7 +317,9 @@ limitation (`docs/compatibility.md`).
 
 ## Keyboard shortcuts
 
-Settings > **Shortcuts** lists every shortcut. Click an action's keys and
+Search Settings > **Shortcuts** by action name or keys such as `Ctrl+Tab`.
+The **Conflicts** filter lists actions that share keys. Each row names
+the other actions using those keys. Click an action's keys and
 press new ones (with Ctrl, Alt or an F-key); × leaves an action without
 keys; **Reset all** goes back to the defaults. While a terminal has the
 focus, keys without Shift (such as Ctrl+L or Ctrl+K) go to the program in
@@ -298,11 +331,14 @@ the terminal.
 | Search tabs, workspaces, hosts and commands | Ctrl+K, Ctrl+Shift+K |
 | Command palette | Ctrl+Shift+P |
 | Close tab or pane | Ctrl+Shift+W |
-| Next / previous tab | Alt+→ / Alt+← |
+| Rename the session tab | Ctrl+Shift+R |
+| Open another session to the same target (except serial ports) | Ctrl+Shift+N |
+| Next / previous tab | Ctrl+Tab / Ctrl+Shift+Tab, Alt+→ / Alt+← |
 | Vaults, SFTP, tabs 3–9 | Ctrl+1, Ctrl+2, Ctrl+3–9 |
 | New local terminal | Ctrl+L |
 | New serial connection | Ctrl+Alt+S |
 | Lock Shell++ | Ctrl+Shift+L |
+| Search keyboard shortcuts outside the terminal | Ctrl+/ |
 | Settings | Ctrl+, |
 | Zoom in / out / actual size | Ctrl+= / Ctrl+- / Ctrl+0 |
 | Copy / paste / select all | Ctrl+Shift+C / Ctrl+Shift+V / Ctrl+Shift+A |

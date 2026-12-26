@@ -2,7 +2,8 @@
 //! private bytes under the soak's SFTP load), against OpenSSH in Docker
 //! (`SHELLPP_TEST_SSHD=openssh`; skipped with a printed reason otherwise).
 //! A counting allocator measures the peak of live heap bytes while files
-//! of the soak's sizes go up and down, above what was live before. With
+//! of the soak's sizes go up and down, above what was live before. It
+//! also checks that the large buffers are released on disconnect. With
 //! `SHELLPP_SFTP_MEMORY=1` it also prints where the largest allocations
 //! were made.
 
@@ -202,7 +203,7 @@ async fn sftp_transfers_hold_little_heap() {
         );
     }
     eprintln!(
-        "sftp memory: live before {:.1} MiB, after {:.1} MiB",
+        "sftp memory: live before {:.1} MiB, after transfers (still open) {:.1} MiB",
         before as f64 / 1048576.0,
         after as f64 / 1048576.0
     );
@@ -239,8 +240,27 @@ async fn sftp_transfers_hold_little_heap() {
         .unwrap_or(0);
     sftp.remove_tree(&dir).await.unwrap();
     sftp.close().await;
+    drop(sftp);
     connection.disconnect().await;
+    drop(connection);
     drop(server);
+    // The transport can keep reusable buffers while the connection is
+    // open. Let background channel tasks finish before judging retention.
+    // This test has its own binary, so no other test shares this counter.
+    let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(5);
+    let closed = loop {
+        let live = LIVE.load(Ordering::Relaxed);
+        if live <= before + LARGE_ALLOCATION || tokio::time::Instant::now() >= deadline {
+            break live;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(25)).await;
+    };
+    eprintln!("sftp memory: after disconnect {} KiB", closed / 1024);
+    assert!(
+        closed <= before + LARGE_ALLOCATION,
+        "SFTP retained {} heap bytes above baseline after disconnect",
+        closed.saturating_sub(before)
+    );
     assert!(
         worst <= PEAK_LIMIT,
         "an SFTP transfer held {worst} bytes of heap above what was live before"

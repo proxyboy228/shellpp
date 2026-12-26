@@ -51,7 +51,7 @@ Fill in `.env` (all commands below run in `server/deploy`):
 
 | Setting | What to put there |
 |---|---|
-| `POSTGRES_PASSWORD` | a long random password: `openssl rand -base64 32` |
+| `POSTGRES_PASSWORD` | a URL-safe random password, e.g. `openssl rand -hex 32` |
 | `SHELLPP_PUBLIC_URL` | the address your devices will type, for example `https://sync.example.com` |
 | the server secret | not in `.env`: a file, `secrets/server_secret`, made with `openssl rand -base64 48` (`server/README.md`, "Install"; Compose hands it to the server as a Docker secret). Keep a copy with your backup key: a restored server needs the same secret, or two-step sign-in has to be set up again for every account |
 | `BACKUP_AGE_RECIPIENT` | the public key of an `age` key pair made **on another machine** with `age-keygen -o shellpp-backup.key`; the private key never goes on the server |
@@ -302,14 +302,19 @@ without a sync server. They stay there for 90 days, on this device only.
 
 ![Recently deleted](images/recently-deleted.png)
 
-- **Search by name** and **Filter by type** narrow the list; the table
-  shows each item's name, type, vault, when it was deleted and where (this
-  device or another one).
-- Select items (click, Ctrl+click, Shift+click, Ctrl+A), then **Restore**
-  (it comes back where it was, and syncs), **Export…** (saves them to a
-  file with Export Data) or **Delete forever**. **Empty trash** deletes
-  everything. Both ask first. The same actions are in a row's right-click
-  menu.
+- **Search by name** and **Filter by type** narrow the list. Press Ctrl+F
+  in the table to focus search. Each row shows the item's name, type,
+  vault, when it was deleted and where (this device or another one).
+- Ctrl+click toggles a row. Shift+click or Shift+arrow selects a range.
+  Ctrl+Shift+click adds a range. Home and End go to the first and last
+  row. Ctrl+A selects only the rows matching the filters. Esc clears
+  the selection.
+- Press Ctrl+R and confirm, or use **Restore**, to return selected items
+  to their original locations and sync them. **Export…** saves the
+  selection to a file with Export Data. **Delete forever** removes
+  selected items permanently. These actions are also in the right-click menu.
+- **Empty trash** deletes everything, including hidden rows. Both
+  **Delete forever** and **Empty trash** ask for confirmation.
 - Click one item to see its details, read-only, with secrets masked.
 
 ## Signing out and deleting the account

@@ -68,6 +68,7 @@ gpui_kit::assets::icon_assets!(pub AppIcons, [
     Upload,
     Usb,
     Wrench,
+    X,
 ]);
 
 /// The app's vault (safe) icon, served under the path of [`IconName::Vault`].
@@ -190,7 +191,7 @@ mod tests {
                     // Variants only: `IconName::ALL`, `IconName::path` and
                     // the like are not icons.
                     if name.starts_with(|c: char| c.is_ascii_uppercase())
-                        && name.chars().any(|c| c.is_ascii_lowercase())
+                        && (name.len() == 1 || name.chars().any(|c| c.is_ascii_lowercase()))
                     {
                         named.insert(name.to_owned());
                     }
@@ -198,7 +199,7 @@ mod tests {
             }
         }
         assert!(
-            named.contains("Import") && named.contains("Trash"),
+            named.contains("Import") && named.contains("Trash") && named.contains("X"),
             "{named:?}"
         );
 

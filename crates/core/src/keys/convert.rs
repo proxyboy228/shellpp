@@ -241,7 +241,7 @@ fn from_putty(text: &str, passphrase: Option<&SecretString>) -> Result<PrivateKe
     check_ppk_kdf(text)?;
     let encrypted = passphrase.is_some();
     // ssh-key takes the passphrase as a `String` and does not wipe it (nor
-    // the decrypted key bytes of a .ppk, ssh-key 0.7.0-rc.11): this copy
+    // the decrypted key bytes of a .ppk, ssh-key 0.7.0-rc.12): this copy
     // stays in freed memory. A known gap (docs/security.md, RR11).
     let passphrase = passphrase.map(|value| value.expose_secret().to_owned());
     PrivateKey::from_ppk(text, passphrase).map_err(|error| match error {
@@ -433,7 +433,7 @@ pub(crate) fn evp_bytes_to_key(passphrase: &[u8], salt: &[u8], len: usize) -> Ze
 fn from_pem(pem: &Pem<'_>, passphrase: Option<&SecretString>) -> Result<PrivateKey, KeyProblem> {
     let der = pem.der(passphrase)?;
     let data = match pem.label {
-        PEM_RSA => rsa_keypair(&pkcs1::RsaPrivateKey::from_der(&der).map_err(|_| {
+        PEM_RSA => rsa_keypair(&pkcs1::RsaPrivateKeyRef::from_der(&der).map_err(|_| {
             // A legacy-encrypted body that decrypts to garbage: a wrong
             // passphrase whose padding happened to be valid.
             if pem.legacy_encrypted() {
@@ -503,9 +503,9 @@ fn check_pbes2(scheme: &pkcs8::pkcs5::EncryptionScheme) -> Result<(), KeyProblem
 }
 
 /// An RSA key from its PKCS#1 structure.
-fn rsa_keypair(key: &pkcs1::RsaPrivateKey<'_>) -> Result<KeypairData, KeyProblem> {
+fn rsa_keypair(key: &pkcs1::RsaPrivateKeyRef<'_>) -> Result<KeypairData, KeyProblem> {
     let uint = |value: pkcs1::UintRef<'_>| rsa::BoxedUint::from_be_slice_vartime(value.as_bytes());
-    let private = rsa::RsaPrivateKey::from_components(
+    let private = rsa::PrivateKey::from_components(
         uint(key.modulus),
         uint(key.public_exponent),
         uint(key.private_exponent),
@@ -526,7 +526,7 @@ fn pkcs8_keypair(der: &[u8]) -> Result<KeypairData, KeyProblem> {
     let info = pkcs8::PrivateKeyInfoRef::from_der(der).map_err(|_| KeyProblem::Damaged)?;
     let oid = info.algorithm.oid;
     if oid == pkcs1::ALGORITHM_OID {
-        let key = pkcs1::RsaPrivateKey::from_der(info.private_key.as_bytes())
+        let key = pkcs1::RsaPrivateKeyRef::from_der(info.private_key.as_bytes())
             .map_err(|_| KeyProblem::Damaged)?;
         return rsa_keypair(&key);
     }

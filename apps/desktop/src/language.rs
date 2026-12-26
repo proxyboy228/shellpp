@@ -65,6 +65,7 @@ fn russian(en: &str) -> &str {
         "Vault" => "Хранилище",
         "Personal" => "Личное",
         "Personal Vault" => "Личное хранилище",
+        "Keyboard shortcuts" => "Горячие клавиши",
         "Settings" => "Настройки",
         "Command palette" => "Палитра команд",
         "New SSH connection" => "Новое подключение SSH",
@@ -79,6 +80,32 @@ fn russian(en: &str) -> &str {
         "Move left" => "Влево",
         "Move right" => "Вправо",
         "Previous tab" => "Предыдущая вкладка",
+        "Next tab" => "Следующая вкладка",
+        "Go to Vaults" => "Перейти к хранилищам",
+        "Go to SFTP" => "Перейти к SFTP",
+        "Go to tab 3" => "Перейти к вкладке 3",
+        "Go to tab 4" => "Перейти к вкладке 4",
+        "Go to tab 5" => "Перейти к вкладке 5",
+        "Go to tab 6" => "Перейти к вкладке 6",
+        "Go to tab 7" => "Перейти к вкладке 7",
+        "Go to tab 8" => "Перейти к вкладке 8",
+        "Go to tab 9" => "Перейти к вкладке 9",
+        "New local terminal" => "Новый локальный терминал",
+        "Lock the app" => "Заблокировать приложение",
+        "New serial connection" => "Открыть COM-порт",
+        "Close tab or pane" => "Закрыть вкладку или панель",
+        "Search hosts and tabs" => "Поиск по хостам и вкладкам",
+        "Zoom in" => "Увеличить масштаб",
+        "Zoom out" => "Уменьшить масштаб",
+        "Actual size" => "Исходный масштаб",
+        "Open the Hosts screen" => "Открыть список хостов",
+        "Split to the right" => "Разделить вправо",
+        "Pane on the left" => "Панель слева",
+        "Pane on the right" => "Панель справа",
+        "Pane above" => "Панель сверху",
+        "Pane below" => "Панель снизу",
+        "Search in the terminal" => "Поиск в терминале",
+        "Broadcast input on or off" => "Включить или выключить групповой ввод",
         "Pin or unpin tab" => "Закрепить или открепить",
         "Rename tab" => "Переименовать вкладку",
         "Duplicate session" => "Дублировать сеанс",
@@ -293,6 +320,12 @@ fn russian(en: &str) -> &str {
         "Clear the log" => "Очистить журнал",
         "Set of keys" => "Набор сочетаний",
         "PC" => "ПК",
+        "The PC preset uses Ctrl. The Mac preset maps Cmd to Win on Windows. Windows may reserve Win+number. Custom shortcuts stay." => {
+            "В наборе ПК используется Ctrl. В Windows клавише Cmd из набора Mac соответствует Win. Сочетания Win+цифра может перехватить система. Ваши сочетания сохранятся."
+        }
+        "The PC preset uses Ctrl. The Mac preset maps Cmd to Super on Linux. Custom shortcuts stay." => {
+            "В наборе ПК используется Ctrl. В Linux клавише Cmd из набора Mac соответствует Super. Ваши сочетания сохранятся."
+        }
         "PC uses Ctrl (Ctrl+Shift in the terminal), Mac uses Cmd. Keys you set yourself stay." => {
             "На ПК используется Ctrl (в терминале Ctrl+Shift), на Mac — Cmd. Ваши сочетания сохранятся."
         }

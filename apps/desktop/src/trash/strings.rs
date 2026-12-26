@@ -3,6 +3,17 @@
 pub const HINT: &str = "Deleted objects stay here for 90 days, on this device only.";
 pub const SEARCH_PLACEHOLDER: &str = "Search by name";
 
+pub fn shortcuts() -> String {
+    let key = if cfg!(target_os = "macos") {
+        "Cmd"
+    } else {
+        "Ctrl"
+    };
+    let range = crate::language::tr("Select range", "Выделить диапазон");
+    let restore = crate::language::tr("Restore selection", "Восстановить выбранное");
+    format!("Shift+↑/↓ — {range} · {key}+R — {restore}")
+}
+
 // The action bar.
 pub const RESTORE: &str = "Restore";
 pub const EXPORT: &str = "Export…";
@@ -36,6 +47,16 @@ pub const FIELDS: &str = "Fields";
 pub const CANCEL: &str = "Cancel";
 pub const DELETE_TITLE: &str = "Delete forever?";
 pub const EMPTY_TITLE: &str = "Empty trash?";
+
+pub fn restore_body(count: usize) -> String {
+    if crate::language::russian_ui() {
+        return format!("Восстановить {} на прежнем месте?", objects(count));
+    }
+    if count == 1 {
+        return "Restore 1 object to its original location?".to_owned();
+    }
+    format!("Restore {} to their original locations?", objects(count))
+}
 
 pub fn delete_body(count: usize) -> String {
     if crate::language::russian_ui() {

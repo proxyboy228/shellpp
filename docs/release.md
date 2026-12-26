@@ -15,7 +15,7 @@ pre-release) builds, in a **draft** release:
 | `shellpp.pdb` | the symbols of that `shellpp.exe`, for crash reports |
 | `shellpp-<version>-linux-x64.tar.gz` | the app for Linux, x86-64, glibc 2.35 or later (`scripts/package-linux.sh` in the Ubuntu 22.04 image of `tests/linux/package.Dockerfile`, default features: without `fido2-hid`, D173, D225): one folder `shellpp-<version>-linux-x64/` with `shellpp`, `shellpp.desktop`, `shellpp.png`, `LICENSE`, `THIRD_PARTY_NOTICES.md`, `README-linux.txt` |
 | `shellpp-server-<version>-docker-image.tar.gz` | the sync server image (`server/Dockerfile`), tagged `shellpp-server:<version>` and `shellpp-server:latest`, with the server's license and notices in `/usr/share/doc/shellpp-server/`; `docker load -i` it |
-| `shellpp-server-<version>-linux-x64.tar.gz` | the same server as a static Linux binary (taken from the image; `scripts/package-server.sh`), with `LICENSE`, `README.md`, `THIRD_PARTY_NOTICES.md` and `deploy/` |
+| `shellpp-server-<version>-linux-x64.tar.gz` | the same server as a static Linux binary (taken from the image; `scripts/package-server.sh`), with `LICENSE`, `README.md`, `README.ru.md`, `THIRD_PARTY_NOTICES.md`, `install.py` and `deploy/`. The Compose installer in the archive requires the matching Docker image and `--image shellpp-server:<version>`. |
 | `latest.json` | the update manifest the app reads (D97): `version`, `url` of the release page, `published`, and every file with its SHA-256 and size |
 | `SHA256SUMS` | the SHA-256 of every file above |
 | `<file>.minisig` | the minisign signature of each file above, `SHA256SUMS` and `latest.json` included |

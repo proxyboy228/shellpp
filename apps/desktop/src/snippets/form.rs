@@ -355,6 +355,10 @@ impl SnippetForm {
         self.mode
     }
 
+    pub(crate) fn select_label(&self, window: &mut Window, cx: &mut Context<Self>) {
+        crate::hosts::controls::focus_label(&self.label, window, cx);
+    }
+
     pub fn package(&self) -> Option<Uuid> {
         self.package
     }

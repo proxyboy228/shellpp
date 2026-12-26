@@ -1,6 +1,6 @@
 //! What every request shares: the database, the configuration, the server
 //! keys, the rate limiters, the dummy verifier of unknown emails and the
-//! slots of Argon2id checks.
+//! slots for Argon2id checks and incoming pushes.
 
 use std::num::NonZeroUsize;
 use std::sync::Arc;
@@ -12,11 +12,16 @@ use crate::db::Db;
 use crate::ratelimit::Limiters;
 use crate::secrets::{self, ServerKeys};
 
+/// At most eight 16 MiB push bodies in progress, including those waiting
+/// for a transaction. Decoded records and responses have separate costs.
+pub(crate) const MAX_PUSHES: usize = 8;
+
 pub struct Shared {
     pub db: Db,
     pub config: Config,
     pub keys: ServerKeys,
     pub limiters: Limiters,
+    pub(crate) push_slots: Arc<Semaphore>,
     /// A PHC string of a random key, computed at startup: unknown emails are
     /// checked against it so they take as long as known ones (section 4.4).
     pub dummy_verifier: String,
@@ -53,6 +58,7 @@ impl Shared {
             config,
             keys,
             limiters,
+            push_slots: Arc::new(Semaphore::new(MAX_PUSHES)),
             dummy_verifier,
             argon2_slots: Arc::new(Semaphore::new(argon2_slot_count())),
             argon2_waiting: std::sync::atomic::AtomicUsize::new(0),

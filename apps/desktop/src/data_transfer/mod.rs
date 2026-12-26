@@ -55,6 +55,7 @@ use gpui_kit::component::radio::Radio;
 use gpui_kit::component::switch::Switch;
 use gpui_kit::component::{ActiveTheme as _, Disableable as _, WindowExt as _, h_flex, v_flex};
 use secrecy::{ExposeSecret, SecretString};
+use shellpp_core::service::DeletedVersion;
 use shellpp_core::service::dto::{
     DataExportInput, DataImportContents, DataImportContentsInput, DataImportInput,
     DataImportSummary,
@@ -126,6 +127,9 @@ pub struct ExportDialog {
     /// Stage 7 (UI 14): entries of Recently deleted to export instead of
     /// the vault; empty for an ordinary export.
     pub recently_deleted: Vec<uuid::Uuid>,
+    /// The versions reviewed in the trash screen stay fixed while this
+    /// dialog is open, including across retries.
+    deleted_versions: Option<Vec<DeletedVersion>>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -178,6 +182,7 @@ impl ExportDialog {
             error: None,
             task: None,
             recently_deleted: Vec::new(),
+            deleted_versions: None,
             _subscriptions: subscriptions,
         }
     }
@@ -188,6 +193,17 @@ impl ExportDialog {
 
     pub fn format(&self) -> ExportFormat {
         self.format
+    }
+
+    pub(crate) fn set_deleted_selection(
+        &mut self,
+        ids: Vec<uuid::Uuid>,
+        versions: Vec<DeletedVersion>,
+        cx: &mut Context<Self>,
+    ) {
+        self.recently_deleted = ids;
+        self.deleted_versions = Some(versions);
+        cx.notify();
     }
 
     pub fn set_format(&mut self, format: ExportFormat, cx: &mut Context<Self>) {
@@ -324,21 +340,33 @@ impl ExportDialog {
         cx.notify();
         let trash = !self.recently_deleted.is_empty();
         let backup = self.backup;
-        let input = DataExportInput {
-            password,
-            include_history: self.include_history && !trash,
-            include_connection_log: self.include_connection_log && !trash,
-            recently_deleted: self.recently_deleted.clone(),
+        let built = if let Some(versions) = self.deleted_versions.clone() {
+            cx.background_spawn(async move {
+                core.recently_deleted_export_if_current(&versions, password)
+            })
+        } else {
+            let input = DataExportInput {
+                password,
+                include_history: self.include_history && !trash,
+                include_connection_log: self.include_connection_log && !trash,
+                recently_deleted: self.recently_deleted.clone(),
+            };
+            cx.background_spawn(async move { core.data_export(input) })
         };
-        let built = cx.background_spawn(async move { core.data_export(input) });
         self.task = Some(cx.spawn_in(window, async move |this, cx| {
             let export = match built.await {
                 Ok(export) => export,
                 Err(error) => {
                     tracing::warn!(code = error.code(), "data not exported");
-                    let _ = this.update(cx, |dialog, cx| {
-                        dialog.fail(crate::language::label(strings::EXPORT_FAILED), cx)
-                    });
+                    let message = if trash && matches!(error, CoreError::NotFound) {
+                        tr(
+                            "Trash changed. Close this dialog and review the entries.",
+                            "Корзина изменилась. Закройте окно экспорта и проверьте записи.",
+                        )
+                    } else {
+                        crate::language::label(strings::EXPORT_FAILED)
+                    };
+                    let _ = this.update(cx, |dialog, cx| dialog.fail(message, cx));
                     return;
                 }
             };

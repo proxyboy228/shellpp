@@ -18,6 +18,7 @@ gpui_kit::actions!(
         ShowSftp,
         /// Ctrl+,: the Settings window (UI 12.1).
         OpenSettings,
+        OpenShortcuts,
         /// Ctrl+L: new local terminal tab.
         NewLocalTerminal,
         /// Ctrl+Alt+S: new serial connection tab.
@@ -37,6 +38,8 @@ gpui_kit::actions!(
         RecentTab,
         MoveTabLeft,
         MoveTabRight,
+        RenameTab,
+        DuplicateSession,
         ZoomIn,
         ZoomOut,
         ActualSize,
@@ -83,10 +86,13 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new("secondary-1", ShowVaults, context),
         KeyBinding::new("secondary-2", ShowSftp, context),
         KeyBinding::new("secondary-,", OpenSettings, context),
+        KeyBinding::new("secondary-/", OpenShortcuts, context),
         KeyBinding::new("secondary-l", NewLocalTerminal, context),
         KeyBinding::new("secondary-shift-l", LockApp, None),
         KeyBinding::new("secondary-alt-s", NewSerialConnection, context),
         KeyBinding::new("secondary-shift-w", CloseTab, context),
+        KeyBinding::new("secondary-shift-r", RenameTab, context),
+        KeyBinding::new("secondary-shift-n", DuplicateSession, context),
         KeyBinding::new("secondary-shift-b", ToggleBroadcast, context),
         // Ctrl+T and Ctrl+K reach the shell only outside a terminal (the
         // terminal keeps Ctrl+letter for the shell); the Ctrl+Shift keys
@@ -102,6 +108,8 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new("secondary-shift-k", OpenSearch, context),
         KeyBinding::new("alt-right", NextTab, context),
         KeyBinding::new("alt-left", PreviousTab, context),
+        KeyBinding::new("ctrl-tab", NextTab, context),
+        KeyBinding::new("ctrl-shift-tab", PreviousTab, context),
     ];
     for number in 3..=9 {
         bindings.push(KeyBinding::new(

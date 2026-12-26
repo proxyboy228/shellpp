@@ -444,6 +444,7 @@ impl PaneGroup {
                 (*session.phase() == Phase::Running)
                     .then(|| session.terminal().cloned())
                     .flatten()
+                    .filter(|terminal| !terminal.read(cx).is_input_locked())
             }
             Content::Picker { .. } => None,
         }

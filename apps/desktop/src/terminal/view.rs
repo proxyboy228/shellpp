@@ -114,7 +114,7 @@ pub fn bind_keys(cx: &mut App) {
         bindings.push(KeyBinding::new("cmd-a", SelectAll, context));
     }
     // The interface zoom keys go to the program too (D96).
-    for keys in ["ctrl-=", "ctrl--", "ctrl-0"] {
+    for keys in ["ctrl-=", "ctrl--", "ctrl-0", "ctrl-/"] {
         bindings.push(KeyBinding::new(keys, NoAction, context));
     }
     for letter in 'a'..='z' {
@@ -511,7 +511,7 @@ impl TerminalView {
     /// While the shell edits its own line (bracketed paste on) no program
     /// asks a password: a typed `TOKEN:` is mirrored.
     fn broadcast_targets(&mut self, bytes: &[u8]) -> Vec<gpui::Entity<TerminalView>> {
-        if self.broadcast.is_empty() {
+        if self.is_input_locked() || self.broadcast.is_empty() {
             self.broadcast_paused = false;
             return Vec::new();
         }
@@ -547,8 +547,24 @@ impl TerminalView {
     }
 
     fn mirrored_bytes(&mut self, bytes: Vec<u8>, cx: &mut Context<Self>) {
+        if self.is_input_locked() {
+            return;
+        }
         self.prepare_input(cx);
         self.handle.inject_input(bytes);
+    }
+
+    pub(crate) fn is_input_locked(&self) -> bool {
+        self.handle.is_input_locked()
+    }
+
+    pub(crate) fn set_input_locked(&mut self, locked: bool, cx: &mut Context<Self>) {
+        self.handle.set_input_locked(locked);
+        self.marked_text = None;
+        self.shown_suggestion = None;
+        self.drag = None;
+        self.autoscroll = None;
+        cx.notify();
     }
 
     /// A dropped session: dimmed, its cursor hidden.
@@ -693,9 +709,10 @@ impl TerminalView {
         let state = {
             let term = self.handle.term().lock();
             let origin = self.handle.search_origin(&term);
+            let scope = selected.then(|| self.current_selection(&term)).flatten();
             self.handle.with_lines(&term, |lines| {
                 let range = if selected {
-                    Some(self.selection?.range(lines, origin.evicted)?)
+                    Some(scope?.range(lines, origin.evicted)?)
                 } else {
                     None
                 };
@@ -834,8 +851,8 @@ impl TerminalView {
 
     /// The selected text, if any.
     pub fn selected_text(&self) -> Option<String> {
-        let selection = self.selection?;
         let term = self.handle.term().lock();
+        let selection = self.current_selection(&term)?;
         let evicted = self.handle.evicted_lines();
         self.handle
             .with_lines(&term, |lines| selection.text(lines, evicted))
@@ -863,6 +880,8 @@ impl TerminalView {
                 .with_lines(&term, |lines| selection.mirror(lines, evicted))
         });
         term.selection = mirror;
+        // A compaction of the previous selection cannot affect this one.
+        self.handle.outbox().take_selection_moved();
         self.selection_mirror = self.mirrored_range(&term);
         self.selection_grid = (
             term.mode().contains(TermMode::ALT_SCREEN),
@@ -887,35 +906,54 @@ impl TerminalView {
         Some((point(range.start), point(range.end)))
     }
 
+    /// The parser can scroll or erase the text before a throttled UI wake.
+    /// Resolve copy and search against the same locked grid they read.
+    fn current_selection(
+        &self,
+        term: &alacritty_terminal::Term<super::model::Listener>,
+    ) -> Option<Selection> {
+        self.selection?;
+        self.selection_on_grid(term, self.mirrored_range(term))
+    }
+
     /// Follows the emulator's copy of the selection: it ends when output
     /// wrote over it, a reset or the other screen; it moves with text that
     /// scrolled on the screen (a scroll region, the alternate screen). A
     /// copy that only moved into the journal (D85) leaves the selection as
     /// it is; a new width (rows that reflowed) ends it.
-    fn check_selection(&mut self) {
-        let Some(selection) = self.selection else {
-            return;
-        };
-        let term = self.handle.term().lock();
+    fn selection_on_grid(
+        &self,
+        term: &alacritty_terminal::Term<super::model::Listener>,
+        now: Option<(BufferPoint, BufferPoint)>,
+    ) -> Option<Selection> {
+        let selection = self.selection?;
         let grid = (
             term.mode().contains(TermMode::ALT_SCREEN),
             term.grid().cols(),
         );
-        let moved = self.handle.outbox().take_selection_moved();
-        let now = self.mirrored_range(&term);
         match (self.selection_mirror, now) {
-            _ if grid != self.selection_grid => self.selection = None,
-            (Some(_), None) if !moved => self.selection = None,
+            _ if grid != self.selection_grid => None,
+            (Some(_), None) if !self.handle.outbox().selection_moved() => None,
             (Some(before), Some(after)) if before != after => {
                 // An end the emulator clamped (at the edge of the screen or
                 // of a scroll region) moved less: the other one tells.
                 let start = after.0.line as i64 - before.0.line as i64;
                 let end = after.1.line as i64 - before.1.line as i64;
                 let lines = if start.abs() >= end.abs() { start } else { end };
-                self.selection = Some(selection.shifted(lines));
+                Some(selection.shifted(lines))
             }
-            _ => {}
+            _ => Some(selection),
         }
+    }
+
+    fn check_selection(&mut self) {
+        if self.selection.is_none() {
+            return;
+        }
+        let term = self.handle.term().lock();
+        let now = self.mirrored_range(&term);
+        self.selection = self.selection_on_grid(&term, now);
+        self.handle.outbox().take_selection_moved();
         self.selection_mirror = now;
     }
 
@@ -1056,6 +1094,9 @@ impl TerminalView {
     }
 
     fn send_input(&mut self, bytes: Vec<u8>, cx: &mut Context<Self>) {
+        if self.is_input_locked() {
+            return;
+        }
         self.prepare_input(cx);
         // Typed input: watched by the history capture.
         self.handle.send_typed(bytes);
@@ -1108,6 +1149,9 @@ impl TerminalView {
     }
 
     fn paste_clipboard(&mut self, cx: &mut Context<Self>) {
+        if self.is_input_locked() {
+            return;
+        }
         if let Some(text) = cx.read_from_clipboard().and_then(|item| item.text()) {
             self.paste_text(&text, cx);
         }
@@ -1127,6 +1171,9 @@ impl TerminalView {
     /// Pastes `text` (UI 4.3): cleaned; with a line break, after the user
     /// confirms (when `terminal.confirm_multiline_paste` is on).
     pub fn paste_text(&mut self, text: &str, cx: &mut Context<Self>) {
+        if self.is_input_locked() {
+            return;
+        }
         let cleaned = paste::sanitize(text);
         if cleaned.is_empty() {
             return;
@@ -1220,7 +1267,7 @@ impl TerminalView {
     }
 
     fn reports_mouse(&self, modifiers: Modifiers) -> bool {
-        !modifiers.shift && mouse::reporting(self.mode())
+        !self.is_input_locked() && !modifiers.shift && mouse::reporting(self.mode())
     }
 
     fn mouse_down(&mut self, event: &MouseDownEvent, window: &mut Window, cx: &mut Context<Self>) {
@@ -1523,7 +1570,11 @@ impl TerminalView {
 impl Render for TerminalView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let mut style = self.frame_style(window);
-        style.ghost_text = self.visible_suggestion(cx);
+        style.ghost_text = if self.is_input_locked() {
+            None
+        } else {
+            self.visible_suggestion(cx)
+        };
         self.shown_suggestion = style.ghost_text.clone();
         let background = rgb_token(self.palette.background()).hsla();
         let handle = self.handle.clone();
@@ -1700,7 +1751,8 @@ impl EntityInputHandler for TerminalView {
         _window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.marked_text = (!new_text.is_empty()).then(|| new_text.to_owned());
+        self.marked_text =
+            (!self.is_input_locked() && !new_text.is_empty()).then(|| new_text.to_owned());
         cx.notify();
     }
 

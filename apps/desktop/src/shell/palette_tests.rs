@@ -29,6 +29,112 @@ fn command(ui: &Ui, title: &str, expected: &'static str, cx: &mut TestAppContext
 }
 
 #[gpui_kit::test]
+fn palette_opens_host_history_and_linux_monitor(cx: &mut TestAppContext) {
+    let ui = Ui::open(cx);
+    let host = ui.save_host(web(), cx);
+    let id = ui.open_tab(SessionRequest::new(SessionKind::Ssh).host(host), cx);
+    let pane = ui.pane(id, cx);
+    ui.set_phase(&pane, Phase::Running, cx);
+    command(&ui, "search host command history", "host_history", cx);
+    assert!(ui.visible("history-search", cx));
+    command(&ui, "open linux monitor", "linux_monitor", cx);
+    assert!(cx.update(|cx| pane.read(cx).monitoring_linux()));
+    command(&ui, "close linux monitor", "linux_monitor", cx);
+    assert!(!cx.update(|cx| pane.read(cx).monitoring_linux()));
+    ui.finish(cx);
+}
+
+#[gpui_kit::test]
+fn input_lock_stops_broadcast_and_survives_reconnect(cx: &mut TestAppContext) {
+    let ui = Ui::open(cx);
+    let host = ui.save_host(web(), cx);
+    let other = ui.open_tab(SessionRequest::new(SessionKind::Ssh).host(host), cx);
+    ui.set_phase(&ui.pane(other, cx), Phase::Running, cx);
+    let id = ui.open_tab(SessionRequest::new(SessionKind::Ssh).host(host), cx);
+    let pane = ui.pane(id, cx);
+    ui.set_phase(&pane, Phase::Running, cx);
+    let shell = ui.shell(cx);
+    assert!(shell.update(cx, |s, cx| s.start_broadcast(vec![other, id], cx)));
+    command(&ui, "lock terminal input", "lock_input", cx);
+    assert!(ui.visible("input-locked", cx));
+    let terminal = cx.update(|cx| pane.read(cx).terminal().cloned().unwrap());
+    assert!(!shell.update(cx, |s, cx| s.start_broadcast(vec![other, id], cx)));
+    let handle = cx.update(|cx| terminal.read(cx).handle());
+    assert!(handle.is_input_locked());
+    assert!(cx.update(|cx| shell.read(cx).broadcast_tabs.is_empty()));
+    terminal.update(cx, |view, cx| {
+        view.type_for_test("abc", cx);
+        view.paste_text("paste\nrun", cx);
+        view.insert_injected("history", cx);
+        assert!(!view.insert_snippet("command", true, cx));
+    });
+    assert!(cx.update(|cx| pane.read(cx).pending_paste().is_none()));
+    ui.set_phase(&pane, Phase::Dropped(Failure::Network), cx);
+    ui.set_phase(&pane, Phase::Running, cx);
+    assert!(handle.is_input_locked());
+    command(&ui, "unlock terminal input", "unlock_input", cx);
+    assert!(!handle.is_input_locked());
+    assert!(!ui.visible("input-locked", cx));
+    ui.finish(cx);
+}
+
+#[gpui_kit::test]
+fn tmux_opens_a_dedicated_tab_with_the_requested_name(cx: &mut TestAppContext) {
+    let ui = Ui::open(cx);
+    let host = ui.save_host(web(), cx);
+    let id = ui.open_tab(SessionRequest::new(SessionKind::Ssh).host(host), cx);
+    let pane = ui.pane(id, cx);
+    ui.set_phase(&pane, Phase::Running, cx);
+    command(&ui, "open tmux", "tmux", cx);
+    ui.input("work-2", cx);
+    ui.press("enter", cx);
+    assert_eq!(ui.launches().len(), 2);
+    assert!(
+        matches!(ui.launches().last(), Some(OpenRequest::Tmux { host: target, session })
+        if target.record_id == host && session.name() == "work-2")
+    );
+    assert_ne!(ui.top_tab(cx), TopTab::Session(id));
+    ui.finish(cx);
+}
+
+#[gpui_kit::test]
+fn terminal_folder_requires_a_live_saved_host_and_opens_its_sftp_tab(cx: &mut TestAppContext) {
+    let ui = Ui::open(cx);
+    let host = ui.save_host(web(), cx);
+    let id = ui.open_tab(SessionRequest::new(SessionKind::Ssh).host(host), cx);
+    let pane = ui.pane(id, cx);
+    ui.set_phase(&pane, Phase::Running, cx);
+    let terminal = cx.update(|cx| pane.read(cx).terminal().cloned().unwrap());
+    let shell = ui.shell(cx);
+    let available = |cx: &mut TestAppContext| {
+        cx.update(|cx| {
+            shell
+                .read(cx)
+                .terminal_actions(terminal.entity_id(), cx)
+                .sftp_here
+        })
+    };
+    assert!(!available(cx));
+    command(&ui, "set up sftp folders", "sftp_setup", cx);
+    ui.press("escape", cx);
+    assert_eq!(ui.tabs(cx).len(), 1);
+    let handle = cx.update(|cx| terminal.read(cx).handle());
+    handle
+        .feed_blocking(b"\x1b]7;file://other.example/var/log/web%20server\x07")
+        .unwrap();
+    handle.flush_blocking();
+    assert!(available(cx));
+    command(&ui, "open folder in sftp", "sftp_here", cx);
+    let TopTab::Session(opened) = ui.top_tab(cx) else {
+        panic!("no SFTP tab")
+    };
+    assert!(cx.update(|cx| matches!(shell.read(cx).content(opened),
+        Some(TabContent::Sftp { host: target, .. }) if *target == host)));
+    assert!(!available(cx));
+    ui.finish(cx);
+}
+
+#[gpui_kit::test]
 fn palette_groups_tabs_and_preserves_vertical_layout(cx: &mut TestAppContext) {
     let ui = Ui::open(cx);
     let first = ui.open_tab(SessionRequest::new(SessionKind::Local), cx);

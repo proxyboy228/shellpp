@@ -237,7 +237,7 @@ try {
     $deploy = @(& git -C $src ls-files server/deploy | ForEach-Object { $_ -replace '^server/', '' })
     $serverArchive = Join-Path $dist "shellpp-server-$version-linux-x64.tar.gz"
     Assert-Names 'the server archive' (Get-TarNames $serverArchive) (
-        @('shellpp-server', 'LICENSE', 'README.md', 'THIRD_PARTY_NOTICES.md') + $deploy)
+        @('shellpp-server', 'LICENSE', 'README.md', 'README.ru.md', 'THIRD_PARTY_NOTICES.md', 'install.py') + $deploy)
     # Its "./" entry gives its mode to the folder it is unpacked into.
     $topEntry = @(& $tar -tvzf $serverArchive) | Select-Object -First 1
     if (-not "$topEntry".StartsWith('drwxr-xr-x')) { Fail "the server archive's top entry is not drwxr-xr-x: $topEntry" }

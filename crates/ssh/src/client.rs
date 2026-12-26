@@ -304,6 +304,8 @@ impl std::fmt::Debug for PromptAnswer {
 pub trait Interaction: Send + Sync {
     /// Progress for the connection screen.
     fn step(&self, step: ConnectStep);
+    /// Transport (including any proxy tunnel) is ready for SSH negotiation.
+    fn transport_ready(&self) {}
     /// Decides the presented host key (known hosts lookup, TOFU dialog,
     /// changed or revoked key). Called once per handshake.
     fn verify_host_key<'a>(&'a self, key: &'a HostKeyInfo) -> BoxFuture<'a, HostKeyDecision>;
@@ -609,6 +611,7 @@ async fn attempt(
     ));
 
     let transport = open_transport(spec, interaction, via, deadline).await?;
+    interaction.transport_ready();
 
     let switch = Arc::new(KillSwitch::default());
     let stream = KillableStream::new(transport, Arc::clone(&switch));
@@ -931,6 +934,59 @@ impl std::fmt::Debug for ShellRequest {
     }
 }
 
+/// A named tmux session on a POSIX host. Only this narrow alphabet can
+/// reach the SSH exec request, which the server passes to a login shell.
+#[derive(Clone, PartialEq, Eq)]
+pub struct TmuxSession {
+    name: String,
+    attach_only: bool,
+}
+
+impl std::fmt::Debug for TmuxSession {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("TmuxSession")
+            .field("attach_only", &self.attach_only)
+            .finish_non_exhaustive()
+    }
+}
+
+impl TmuxSession {
+    pub fn new(name: &str) -> Option<Self> {
+        if name.is_empty()
+            || name.len() > 48
+            || name.starts_with('-')
+            || !name
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-'))
+        {
+            return None;
+        }
+        Some(Self {
+            name: name.into(),
+            attach_only: false,
+        })
+    }
+
+    pub fn name(&self) -> &str {
+        &self.name
+    }
+
+    /// Once the first channel has opened, never silently create a fresh
+    /// session or attach by prefix if the old session has gone away.
+    pub fn reattach(mut self) -> Self {
+        self.attach_only = true;
+        self
+    }
+
+    fn command(&self) -> String {
+        if self.attach_only {
+            format!("tmux attach-session -t '={}'", self.name)
+        } else {
+            format!("tmux new-session -A -s '{}'", self.name)
+        }
+    }
+}
+
 /// Output of an exec channel (OS detection, snippets on many hosts).
 /// `Debug` shows sizes only: the output is the host's (docs/security.md,
 /// section 9.1).
@@ -1058,6 +1114,16 @@ impl Connection {
     /// Session channel with a PTY, env requests, agent forwarding if
     /// requested, then the shell.
     pub async fn open_shell(&self, request: ShellRequest) -> Result<Shell, SshError> {
+        self.open_terminal(request, None).await
+    }
+
+    /// Open an interactive PTY, optionally running tmux as its initial
+    /// program. Never type a command into an existing shell or TUI.
+    pub async fn open_terminal(
+        &self,
+        request: ShellRequest,
+        tmux: Option<TmuxSession>,
+    ) -> Result<Shell, SshError> {
         let core = &self.core;
         let timeout = core.request_timeout;
         let mut channel = core.open_session_channel().await?;
@@ -1131,10 +1197,11 @@ impl Connection {
             }
         }
 
-        channel
-            .request_shell(true)
-            .await
-            .map_err(|_| core.failure(FailureKind::ChannelFailed))?;
+        match tmux {
+            Some(session) => channel.exec(true, session.command()).await,
+            None => channel.request_shell(true).await,
+        }
+        .map_err(|_| core.failure(FailureKind::ChannelFailed))?;
         if !wait_reply(&mut channel, &mut pending, timeout)
             .await
             .map_err(|kind| core.failure(kind))?
@@ -1625,6 +1692,31 @@ mod tests {
         let future = connect(spec, Arc::new(Nothing));
         assert_send(&future);
         drop(future);
+    }
+
+    #[test]
+    fn tmux_names_are_literal_and_reconnect_only_attaches_by_exact_name() {
+        for invalid in [
+            "",
+            "-new",
+            "a b",
+            "a:b",
+            "a.b",
+            "x\n",
+            "a'b",
+            "$HOME",
+            "a;b",
+            &"a".repeat(49),
+        ] {
+            assert!(TmuxSession::new(invalid).is_none());
+        }
+        let tmux = TmuxSession::new("prod_db-2").unwrap();
+        assert_eq!(tmux.command(), "tmux new-session -A -s 'prod_db-2'");
+        assert!(!format!("{tmux:?}").contains("prod_db"));
+        assert_eq!(
+            tmux.reattach().command(),
+            "tmux attach-session -t '=prod_db-2'"
+        );
     }
 
     #[test]

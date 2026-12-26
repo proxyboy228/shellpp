@@ -18,6 +18,8 @@ pub struct ApiError {
     pub details: Map<String, Value>,
     /// Seconds for `Retry-After` (`429`).
     pub retry_after: Option<u64>,
+    /// Local monitoring only. No driver information goes on the wire.
+    db_failure: bool,
 }
 
 impl ApiError {
@@ -28,6 +30,7 @@ impl ApiError {
             message,
             details: Map::new(),
             retry_after: None,
+            db_failure: false,
         }
     }
 
@@ -98,7 +101,7 @@ impl ApiError {
 
 impl From<DbError> for ApiError {
     fn from(error: DbError) -> Self {
-        match error {
+        let mut response = match error {
             DbError::Unavailable => Self::new(
                 StatusCode::SERVICE_UNAVAILABLE,
                 code::UNAVAILABLE,
@@ -116,7 +119,9 @@ impl From<DbError> for ApiError {
                 tracing::error!(%reason, "database error");
                 Self::internal()
             }
-        }
+        };
+        response.db_failure = response.status.is_server_error();
+        response
     }
 }
 
@@ -130,6 +135,9 @@ impl IntoResponse for ApiError {
             },
         };
         let mut response = (self.status, Json(body)).into_response();
+        if self.db_failure {
+            response.extensions_mut().insert(crate::metrics::DbFailure);
+        }
         if let Some(seconds) = self.retry_after
             && let Ok(value) = HeaderValue::from_str(&seconds.to_string())
         {

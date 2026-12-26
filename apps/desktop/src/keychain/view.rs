@@ -22,6 +22,7 @@ use gpui_kit::component::{
     WindowExt as _, h_flex, v_flex, v_virtual_list,
 };
 use shellpp_core::service::dto::{KeyView, TagColor};
+use shellpp_core::service::keychain::KeyUsers;
 
 use super::forms::{GenerateForm, ImportForm, Inspection, KeyFamily};
 use super::panel::KeyPanel;
@@ -33,6 +34,7 @@ use super::{
 };
 use crate::hosts::controls::{self, ControlButton, ControlKind, ICON_SIZE};
 use crate::hosts::layout as grid;
+use crate::language::tr;
 use crate::panels::widgets;
 use crate::shell::details::{self, DetailsHeader, ResizeDetails, ResizePreview};
 use crate::state::records_edit::{IdentityView, KeyKind};
@@ -92,19 +94,22 @@ fn menu_item(id: &'static str, label: &'static str, enabled: bool, cx: &App) -> 
 /// Width of the Remove confirmation (as Known Hosts').
 const REMOVE_DIALOG_WIDTH: gpui::Rems = metrics::rpx(420.);
 
-/// "Remove key?" (D50): the key's label, then the hosts, groups and
-/// identities that use it with the warning that they lose it, or that
-/// nothing uses it; Cancel and Remove (`--danger`). Remove or Enter
-/// confirms; Esc and Cancel close without removing.
+/// D50: identify the selection and every affected host, group and identity.
+/// Keep the warning and count ahead of potentially long lists.
 pub(super) fn open_remove_confirmation(
-    label: &str,
-    users: &shellpp_core::service::keychain::KeyUsers,
+    labels: &[String],
+    users: KeyUsers,
     window: &mut Window,
     cx: &mut App,
-    on_confirm: impl Fn(&mut Window, &mut App) + 'static,
+    on_confirm: impl Fn(&KeyUsers, &mut Window, &mut App) + 'static,
 ) {
-    let on_confirm = Rc::new(on_confirm);
-    let body: SharedString = strings::remove_body(label).into();
+    let multiple = labels.len() > 1;
+    let body: SharedString = match labels {
+        [label] => strings::remove_body(label),
+        _ => strings::remove_many_body(labels.len()),
+    }
+    .into();
+    let names = multiple.then(|| SharedString::from(labels.join(", ")));
     let used = !users.is_empty();
     let lists: Vec<(&'static str, &'static str, SharedString)> = [
         (
@@ -130,6 +135,9 @@ pub(super) fn open_remove_confirmation(
         (id, heading, names.join(", ").into())
     })
     .collect();
+    let on_confirm = Rc::new(move |window: &mut Window, cx: &mut App| {
+        on_confirm(&users, window, cx);
+    });
     window.open_dialog(cx, move |dialog, _, cx| {
         let confirm = on_confirm.clone();
         let on_ok = on_confirm.clone();
@@ -137,6 +145,7 @@ pub(super) fn open_remove_confirmation(
         let mut content = v_flex()
             .id("kc-remove-dialog")
             .test_support()
+            .flex_none()
             .gap(metrics::SPACE_2)
             .text_size(metrics::FONT_SIZE_BODY)
             .text_color(theme.muted_foreground)
@@ -147,7 +156,14 @@ pub(super) fn open_remove_confirmation(
                     .id("kc-remove-warning")
                     .test_support()
                     .text_color(theme.warning)
-                    .child(crate::language::label(strings::REMOVE_USED)),
+                    .child(if multiple {
+                        tr(
+                            "These entries use the selected keys. Connections may need another sign-in method.",
+                            "Эти записи используют выбранные ключи. Для подключения может понадобиться другой способ входа.",
+                        )
+                    } else {
+                        crate::language::label(strings::REMOVE_USED)
+                    }),
             );
             for (id, heading, names) in &lists {
                 content = content.child(
@@ -164,7 +180,28 @@ pub(super) fn open_remove_confirmation(
                 );
             }
         } else {
-            content = content.child(div().child(crate::language::label(strings::REMOVE_UNUSED)));
+            content = content.child(div().child(if multiple {
+                tr(
+                    "No hosts, groups or identities use these keys.",
+                    "Эти ключи не используются хостами, группами или профилями доступа.",
+                )
+            } else {
+                crate::language::label(strings::REMOVE_UNUSED)
+            }));
+        }
+        if let Some(names) = &names {
+            content = content.child(
+                div()
+                    .id("kc-remove-keys")
+                    .test_support()
+                    .child(
+                        div()
+                            .font_weight(FontWeight::MEDIUM)
+                            .text_color(theme.foreground)
+                            .child(crate::language::label(strings::KEYS)),
+                    )
+                    .child(div().child(names.clone())),
+            );
         }
         dialog
             .w(metrics::to_px(REMOVE_DIALOG_WIDTH, cx))
@@ -175,7 +212,11 @@ pub(super) fn open_remove_confirmation(
                 div()
                     .text_size(metrics::FONT_SIZE_TITLE)
                     .font_weight(FontWeight::SEMIBOLD)
-                    .child(crate::language::label(strings::REMOVE_TITLE)),
+                    .child(if multiple {
+                        tr("Remove selected keys?", "Удалить выбранные ключи?")
+                    } else {
+                        crate::language::label(strings::REMOVE_TITLE)
+                    }),
             )
             .child(content)
             .on_ok(move |_, window, cx| {
@@ -237,6 +278,33 @@ impl KeychainScreen {
         h_flex()
             .id("kc-search-field")
             .test_support()
+            .map(|bar| {
+                controls::list_search_keys(
+                    bar,
+                    &self.search,
+                    &self.focus,
+                    cx,
+                    |this, window, cx| {
+                        let Some(&first) = this.shown_keys.first() else {
+                            return;
+                        };
+                        // A form has no selection, so focusing the grid already places
+                        // its cursor on the first result without replacing the draft.
+                        if !this.preserve_panel_draft(cx) {
+                            this.open_key(this.keys[first].record_id, window, cx);
+                        }
+                        this.focus.focus(window, cx);
+                        this.scroll.scroll_to_item(0, gpui::ScrollStrategy::Top);
+                        cx.notify();
+                    },
+                    |this, window, cx| {
+                        this.search
+                            .update(cx, |search, cx| search.set_value("", window, cx));
+                        this.refilter(cx);
+                        this.focus.focus(window, cx);
+                    },
+                )
+            })
             .relative()
             .flex_1()
             .min_w(SEARCH_MIN_WIDTH)
@@ -485,6 +553,22 @@ impl KeychainScreen {
             .items_center()
             .gap(metrics::SPACE_2)
             .child(self.render_bar_left(compact, window, cx))
+            .when(
+                !self.selection.is_empty() && self.key_panel().is_none(),
+                |bar| {
+                    bar.child(
+                        ControlButton::new("kc-remove-selection", ControlKind::Neutral)
+                            .label(format!(
+                                "{} ({})",
+                                crate::language::label(strings::REMOVE),
+                                self.selection.len()
+                            ))
+                            .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
+                                this.confirm_selected(window, cx)
+                            })),
+                    )
+                },
+            )
             .child(
                 h_flex()
                     .id("kc-action-bar-right")
@@ -742,14 +826,18 @@ impl KeychainScreen {
                     .w(metrics::rpx(self.card_width))
                     .h(metrics::HEIGHT_HOST_CARD)
                     .rounded(metrics::RADIUS_CARD)
-                    .bg(theme.secondary)
+                    .bg(if selected {
+                        tokens.accent_subtle.hsla()
+                    } else {
+                        theme.secondary
+                    })
                     .border_1()
                     .border_color(if selected {
                         theme.primary
                     } else {
                         theme.border
                     })
-                    .when(interactive, |this| {
+                    .when(interactive && !selected, |this| {
                         this.hover(move |style| style.bg(hover))
                             .active(move |style| style.bg(pressed))
                     }),
@@ -828,14 +916,17 @@ impl KeychainScreen {
     fn render_key(&self, index: usize, window: &Window, cx: &mut Context<Self>) -> AnyElement {
         let view = &self.keys[index];
         let id = view.record_id;
-        let selected = self.selected == Some(id);
+        let selected = self.selection.contains(&id);
         let cursor = self.cursor_key() == Some(id);
         let theme = cx.theme();
         let frame = self
             .item_frame(key_card_id(id), selected, cursor, true, window, cx)
-            .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
+            .role(gpui::Role::Button)
+            .aria_label(key_title(view))
+            .aria_selected(selected)
+            .on_click(cx.listener(move |this, event: &ClickEvent, window, cx| {
                 this.focus.focus(window, cx);
-                this.open_key(id, window, cx);
+                this.select_card(id, event.modifiers(), window, cx);
             }));
         let frame = gpui_kit::TestSupportExt::test_support(frame);
         let conflict = self.conflict_badge(key_conflict_badge_id(id), id, true, window, cx);
@@ -1264,8 +1355,11 @@ impl Render for KeychainScreen {
             .relative()
             // A panel over the grid (D100) closes with Esc wherever the focus is.
             .when(self.has_panel() && details::overlays_in(window), |screen| {
-                screen.on_key_down(cx.listener(|this, event: &KeyDownEvent, _, cx| {
-                    if event.keystroke.key == "escape" && !event.keystroke.modifiers.modified() {
+                screen.on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
+                    if event.keystroke.key == "escape"
+                        && !event.keystroke.modifiers.modified()
+                        && !window.has_active_dialog(cx)
+                    {
                         cx.stop_propagation();
                         this.close_panel(cx);
                     }

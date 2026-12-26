@@ -2,11 +2,13 @@
 //! the empty states, the rule panel and the removal confirmation. Cards and
 //! the panel follow the Hosts and Known Hosts screens (design-system 6).
 
+use std::cell::RefCell;
+use std::collections::HashSet;
 use std::rc::Rc;
 
 use gpui::{
     AnyElement, App, AppContext as _, ClickEvent, Context, DragMoveEvent, Focusable as _,
-    FontWeight, Hsla, InteractiveElement as _, IntoElement, KeyDownEvent, MouseButton,
+    FontWeight, Hsla, InteractiveElement as _, IntoElement, KeyDownEvent, Modifiers, MouseButton,
     ParentElement as _, Render, SharedString, StatefulInteractiveElement as _, Styled as _, Window,
     canvas, div, prelude::FluentBuilder as _, px,
 };
@@ -14,18 +16,22 @@ use gpui_kit::TestSupportExt as _;
 use gpui_kit::assets::IconName as Lucide;
 use gpui_kit::component::input::Input;
 use gpui_kit::component::menu::{ContextMenuExt as _, DropdownMenu as _, PopupMenu, PopupMenuItem};
-use gpui_kit::component::{ActiveTheme as _, Icon, IconName, WindowExt as _, h_flex, v_flex};
+use gpui_kit::component::{
+    ActiveTheme as _, Icon, IconName, WindowExt as _, button::ButtonVariant, h_flex, v_flex,
+};
 use shellpp_core::service::dto::TagColor;
 use shellpp_core::service::snippets::{ForwardType, ForwardingRuleView};
 use uuid::Uuid;
 
 use super::{
-    FormMode, ForwardingScreen, StatusTone, card_id, card_title, conflict_badge_id, status_id,
-    status_text, strings, type_letter,
+    FormMode, ForwardingScreen, RemovalSource, StatusTone, card_id, card_title, conflict_badge_id,
+    status_id, status_text, strings, type_letter,
 };
 use crate::hosts::controls::{self, ControlButton, ControlKind, ICON_SIZE};
 use crate::hosts::layout as grid;
+use crate::language::tr;
 use crate::shell::details::{self, DetailsHeader, ResizeDetails, ResizePreview};
+use crate::state::selection::{SelectMode, Selection};
 use crate::theme::focus::FocusRingExt as _;
 use crate::theme::{self, metrics, palette};
 
@@ -137,6 +143,7 @@ fn card_menu(
     screen: gpui::WeakEntity<ForwardingScreen>,
     id: Uuid,
     started: bool,
+    removal: Option<RemovalSource>,
 ) -> PopupMenu {
     let toggle = screen.clone();
     let edit = screen.clone();
@@ -189,14 +196,79 @@ fn card_menu(
                     cx,
                 )
             })
+            .disabled(removal.is_none())
             .on_click(move |_, window, cx| {
-                let _ = screen.update(cx, |screen, cx| screen.confirm_remove(id, window, cx));
+                let _ = screen.update(cx, |screen, cx| match removal {
+                    Some(RemovalSource::Panel) => screen.confirm_remove(id, window, cx),
+                    Some(RemovalSource::Grid) if screen.selected() == Some(id) => {
+                        screen.confirm_selected(window, cx);
+                    }
+                    _ => {}
+                });
             }),
         )
 }
 
+/// Only deletion applies to the whole selection. Starting and stopping
+/// remain single-rule operations.
+fn selection_menu(
+    menu: PopupMenu,
+    screen: gpui::WeakEntity<ForwardingScreen>,
+    ids: Vec<Uuid>,
+) -> PopupMenu {
+    menu.item(
+        PopupMenuItem::element(|_, cx| {
+            menu_item(
+                "fwd-menu-remove",
+                tr("Remove selected…", "Удалить выбранные…"),
+                true,
+                cx,
+            )
+        })
+        .on_click(move |_, window, cx| {
+            let _ = screen.update(cx, |screen, cx| {
+                if screen.selected_ids() == ids.as_slice() {
+                    screen.confirm_selected(window, cx);
+                }
+            });
+        }),
+    )
+}
+
+pub(super) fn confirm_discard(
+    window: &mut Window,
+    cx: &mut App,
+    on_discard: impl FnOnce(&mut Window, &mut App) + 'static,
+) {
+    let on_discard = Rc::new(RefCell::new(Some(on_discard)));
+    window.open_alert_dialog(cx, move |dialog, _, _| {
+        let on_discard = on_discard.clone();
+        dialog
+            .title(tr(
+                "Discard changes to this rule?",
+                "Отменить изменения правила?",
+            ))
+            .description(tr(
+                "Leaving this form will discard your unsaved changes.",
+                "При закрытии формы несохранённые изменения пропадут.",
+            ))
+            .show_cancel(true)
+            .cancel_text(tr("Keep editing", "Остаться"))
+            .ok_text(tr("Discard changes", "Отменить изменения"))
+            .ok_variant(ButtonVariant::Danger)
+            .on_ok(move |_, window, cx| {
+                let discard = on_discard.borrow_mut().take();
+                if let Some(discard) = discard {
+                    discard(window, cx);
+                }
+                true
+            })
+    });
+}
+
 /// "Remove forwarding rule?" with Cancel and Remove (`--danger`).
 pub(super) fn open_remove_confirmation(
+    count: usize,
     body: String,
     window: &mut Window,
     cx: &mut App,
@@ -216,7 +288,14 @@ pub(super) fn open_remove_confirmation(
                 div()
                     .text_size(metrics::FONT_SIZE_TITLE)
                     .font_weight(FontWeight::SEMIBOLD)
-                    .child(crate::language::label(strings::REMOVE_TITLE)),
+                    .child(if count == 1 {
+                        crate::language::label(strings::REMOVE_TITLE)
+                    } else {
+                        tr(
+                            "Remove forwarding rules?",
+                            "Удалить правила проброса портов?",
+                        )
+                    }),
             )
             .child(
                 div()
@@ -255,6 +334,22 @@ pub(super) fn open_remove_confirmation(
 impl ForwardingScreen {
     // -- Action bar --------------------------------------------------------------
 
+    fn focus_first_result(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(&first) = self.shown.first() else {
+            return;
+        };
+        let id = self.items[first].record.record_id;
+        if self.dirty_form(cx) {
+            // Navigate the results without replacing the open draft.
+            self.selection.apply(id, SelectMode::Replace, &[]);
+            self.reveal_cursor();
+            cx.notify();
+        } else {
+            self.select(Some(id), window, cx);
+        }
+        self.focus.focus(window, cx);
+    }
+
     fn render_search(&self, window: &Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = cx.theme();
         let tokens = theme::tokens(cx);
@@ -266,6 +361,22 @@ impl ForwardingScreen {
         h_flex()
             .id("fwd-search-field")
             .test_support()
+            .map(|bar| {
+                controls::list_search_keys(
+                    bar,
+                    &self.search,
+                    &self.focus,
+                    cx,
+                    Self::focus_first_result,
+                    |this, window, cx| {
+                        this.search
+                            .update(cx, |input, cx| input.set_value("", window, cx));
+                        this.refilter(cx);
+                        this.reveal_cursor();
+                        this.focus.focus(window, cx);
+                    },
+                )
+            })
             .relative()
             .flex_1()
             .min_w(SEARCH_MIN_WIDTH)
@@ -370,10 +481,32 @@ impl ForwardingScreen {
                     )
                     .child(new_menu),
             )
+            .when(!self.selection.is_empty() && self.form.is_none(), |bar| {
+                bar.child(
+                    h_flex()
+                        .flex_none()
+                        .gap(metrics::SPACE_2)
+                        .child(
+                            div()
+                                .id("fwd-selection-count")
+                                .test_support()
+                                .text_size(metrics::FONT_SIZE_BODY)
+                                .child(strings::selected(self.selection.len())),
+                        )
+                        .child(
+                            ControlButton::new("fwd-remove-selection", ControlKind::Neutral)
+                                .icon(Lucide::Trash)
+                                .label(tr("Remove…", "Удалить…"))
+                                .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
+                                    this.confirm_selected(window, cx);
+                                })),
+                        ),
+                )
+            })
             .child(
                 h_flex()
                     .flex_1()
-                    .min_w_0()
+                    .min_w(SEARCH_MIN_WIDTH)
                     .justify_end()
                     .child(self.render_search(window, cx)),
             )
@@ -394,21 +527,27 @@ impl ForwardingScreen {
     fn render_card(
         &self,
         rule: &ForwardingRuleView,
+        selected: bool,
         width: f32,
         window: &Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let id = rule.record.record_id;
         let theme = cx.theme();
-        let selected = self.selected == Some(id);
+        let current = self.selection.cursor() == Some(id);
         let keyboard_cursor =
-            selected && self.focus.is_focused(window) && window.last_input_was_keyboard();
+            current && self.focus.is_focused(window) && window.last_input_was_keyboard();
         let hover = theme.secondary_hover;
         let pressed = theme.secondary_active;
         let (tone, text) = self.rule_status_text(id);
+        let title = card_title(rule);
         let screen = cx.entity().downgrade();
         div()
             .id(card_id(id))
+            .role(gpui::Role::ListBoxOption)
+            .aria_label(title.clone())
+            .aria_selected(selected)
+            .when(current, |this| this.aria_active_descendant())
             .test_support()
             .relative()
             .flex_none()
@@ -420,7 +559,11 @@ impl ForwardingScreen {
             .px(metrics::SPACE_3)
             .py(metrics::SPACE_2)
             .rounded(metrics::RADIUS_CARD)
-            .bg(theme.secondary)
+            .bg(if selected {
+                theme::tokens(cx).accent_subtle.hsla()
+            } else {
+                theme.secondary
+            })
             .border_1()
             .border_color(if selected {
                 theme.primary
@@ -442,7 +585,7 @@ impl ForwardingScreen {
                             .font_weight(FontWeight::MEDIUM)
                             .text_color(theme.foreground)
                             .truncate()
-                            .child(card_title(rule)),
+                            .child(title),
                     )
                     .child(
                         div()
@@ -480,23 +623,33 @@ impl ForwardingScreen {
             })
             .on_click(cx.listener(move |this, event: &ClickEvent, window, cx| {
                 this.focus.focus(window, cx);
-                if event.click_count() >= 2 {
+                let modifiers = event.modifiers();
+                if event.click_count() >= 2 && !modifiers.modified() && this.selected() == Some(id)
+                {
                     this.toggle(id, window, cx);
-                } else if this.selected != Some(id) {
-                    this.select(Some(id), window, cx);
+                } else {
+                    this.select_card(id, modifiers, window, cx);
                 }
             }))
             .context_menu(move |menu, window, cx| {
-                // The menu acts on this card and shows it in the panel.
-                let started = screen
+                let (group, started, removal) = screen
                     .update(cx, |screen, cx| {
-                        if screen.selected != Some(id) {
+                        if screen.selection.len() > 1 && screen.selection.contains(&id) {
+                            return (Some(screen.selected_ids().to_vec()), false, None);
+                        }
+                        // Opening a context menu must never replace a draft.
+                        if screen.selected() != Some(id) && !screen.dirty_form(cx) {
                             screen.select(Some(id), window, cx);
                         }
-                        screen.is_running(id)
+                        let removal =
+                            (screen.selected() == Some(id)).then_some(RemovalSource::Grid);
+                        (None, screen.is_running(id), removal)
                     })
-                    .unwrap_or(false);
-                card_menu(menu, screen.clone(), id, started)
+                    .unwrap_or_default();
+                match group {
+                    Some(ids) => selection_menu(menu, screen.clone(), ids),
+                    None => card_menu(menu, screen.clone(), id, started, removal),
+                }
             })
             .into_any_element()
     }
@@ -573,6 +726,7 @@ impl ForwardingScreen {
                     {
                         screen.grid_width = Some(width);
                         screen.columns = grid::columns_for(width);
+                        screen.reveal_cursor();
                         cx.notify();
                     }
                 });
@@ -580,35 +734,39 @@ impl ForwardingScreen {
             |_, _, _, _| {},
         )
         .absolute()
-        .size_full();
-        let rules: Vec<ForwardingRuleView> = self
-            .shown
-            .iter()
-            .map(|index| self.items[*index].clone())
-            .collect();
+        .top(metrics::FOCUS_RING_OFFSET + metrics::FOCUS_RING_WIDTH)
+        .left(CONTENT_PADDING)
+        .right(CONTENT_PADDING)
+        .h(CARD_HEIGHT);
+        let selected: HashSet<_> = self.selected_ids().iter().copied().collect();
         div()
             .id("fwd-grid")
             .test_support()
+            .relative()
+            .flex()
+            .flex_wrap()
+            .content_start()
+            .gap(metrics::HOST_CARD_GAP)
             .flex_1()
             .min_h_0()
             .w_full()
             .overflow_y_scroll()
+            .track_scroll(&self.scroll)
             .px(CONTENT_PADDING)
+            .pt(metrics::FOCUS_RING_OFFSET + metrics::FOCUS_RING_WIDTH)
             .pb(metrics::SPACE_4)
-            .child(
-                div()
-                    .relative()
-                    .w_full()
-                    .flex()
-                    .flex_wrap()
-                    .gap(metrics::HOST_CARD_GAP)
-                    .child(measure)
-                    .children(
-                        rules
-                            .iter()
-                            .map(|rule| self.render_card(rule, card_width, window, cx)),
-                    ),
-            )
+            .children(self.shown.iter().map(|&index| {
+                let rule = &self.items[index];
+                self.render_card(
+                    rule,
+                    selected.contains(&rule.record.record_id),
+                    card_width,
+                    window,
+                    cx,
+                )
+            }))
+            // ScrollHandle indices correspond to the visible cards above.
+            .child(measure)
             .into_any_element()
     }
 
@@ -629,14 +787,22 @@ impl ForwardingScreen {
         };
         let mut header = DetailsHeader::new(title).on_collapse({
             let screen = screen.clone();
-            move |_, _, cx| {
-                let _ = screen.update(cx, |screen, cx| screen.close_panel(cx));
+            move |_, window, cx| {
+                let _ = screen.update(cx, |screen, cx| screen.select(None, window, cx));
             }
         });
         if let Some(id) = edited {
             let started = self.is_running(id);
             let screen = screen.clone();
-            header = header.menu(move |menu, _, _| card_menu(menu, screen.clone(), id, started));
+            header = header.menu(move |menu, _, _| {
+                card_menu(
+                    menu,
+                    screen.clone(),
+                    id,
+                    started,
+                    Some(RemovalSource::Panel),
+                )
+            });
         }
         // The rule's status with Start or Stop.
         let status = edited.map(|id| {
@@ -832,6 +998,15 @@ impl ForwardingScreen {
                                 .px(metrics::SPACE_4)
                                 .pb(metrics::SPACE_4)
                                 .gap(metrics::SPACE_3)
+                                .when(form.read(cx).recovered(), |body| {
+                                    body.child(crate::panels::widgets::caption(
+                                        tr(
+                                            "The original rule was removed. You can save your changes as a new rule.",
+                                            "Исходное правило удалено. Изменения можно сохранить как новое правило.",
+                                        ),
+                                        cx,
+                                    ))
+                                })
                                 .children(status)
                                 .child(form),
                         )
@@ -870,53 +1045,116 @@ impl ForwardingScreen {
         )
     }
 
-    /// Arrows move the selection; Enter starts or stops the selected rule;
-    /// Delete removes it; Esc closes the panel.
+    /// Only the grid owns these commands. Enter never toggles a group.
     fn on_key_down(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
-        let keystroke = &event.keystroke;
-        if keystroke.modifiers.modified() {
+        if !self.focus.is_focused(window) || window.has_active_dialog(cx) {
             return;
         }
-        let ids = self.shown_ids();
-        let current = self
-            .selected
-            .and_then(|id| ids.iter().position(|shown| *shown == id));
-        let columns = self.columns.max(1) as isize;
-        let step = match keystroke.key.as_str() {
-            "left" => -1,
-            "right" => 1,
-            "up" => -columns,
-            "down" => columns,
-            "enter" => {
-                if let Some(id) = self.selected {
-                    cx.stop_propagation();
-                    self.toggle(id, window, cx);
+        if crate::hosts::controls::list_navigation(
+            self,
+            event,
+            window,
+            cx,
+            |screen| &screen.search,
+            Self::reload,
+        ) {
+            return;
+        }
+        let edit = crate::hosts::controls::edit_label_key(&event.keystroke);
+        let duplicate = event.keystroke.key == "d"
+            && event.keystroke.modifiers == gpui::Modifiers::secondary_key();
+        if edit || duplicate {
+            cx.stop_propagation();
+            if !event.is_held
+                && let Some(id) = self.selection.single()
+            {
+                if duplicate {
+                    self.duplicate(id, window, cx);
+                } else {
+                    self.select(Some(id), window, cx);
+                    if self.selected() == Some(id)
+                        && let Some(form) = &self.form
+                    {
+                        let label = form.read(cx).label_input().clone();
+                        crate::hosts::controls::focus_label(&label, window, cx);
+                    }
                 }
-                return;
             }
-            "delete" | "backspace" => {
-                if let Some(id) = self.selected {
-                    cx.stop_propagation();
-                    self.confirm_remove(id, window, cx);
-                }
-                return;
+            return;
+        }
+        let selection_key = crate::state::selection::SelectionKey::parse(&event.keystroke);
+        if let Some(action) = selection_key {
+            cx.stop_propagation();
+            if !event.is_held {
+                let mut selection = self.selection.clone();
+                action.apply(&mut selection, &self.shown_ids());
+                self.select_cards(selection, window, cx);
             }
-            "escape" if self.form.is_some() => {
+            return;
+        }
+        let key = event.keystroke.key.as_str();
+        let modifiers = event.keystroke.modifiers;
+        let primary = Modifiers::secondary_key();
+        let additive = modifiers
+            == Modifiers {
+                shift: true,
+                ..primary
+            };
+        match key {
+            "f" if modifiers == primary => {
+                self.search.update(cx, |input, cx| input.focus(window, cx));
+            }
+            "a" if modifiers == primary && !self.shown.is_empty() => {
+                let mut selection = Selection::default();
+                selection.select_all(self.shown_ids());
+                self.select_cards(selection, window, cx);
+            }
+            "enter" if !modifiers.modified() && event.is_held => {
                 cx.stop_propagation();
-                self.close_panel(cx);
                 return;
+            }
+            "enter" if !modifiers.modified() => {
+                let Some(id) = self
+                    .selected()
+                    .filter(|id| self.visible_index(*id).is_some())
+                else {
+                    return;
+                };
+                self.toggle(id, window, cx);
+            }
+            "delete" | "backspace" if !modifiers.modified() && !self.selection.is_empty() => {
+                self.confirm_selected(window, cx);
+            }
+            "escape"
+                if !modifiers.modified()
+                    && (self.form.is_some()
+                        || !self.selection.is_empty()
+                        || self.selection.cursor().is_some()) =>
+            {
+                self.select(None, window, cx);
+            }
+            "up" | "down" | "left" | "right" | "home" | "end"
+                if !modifiers.modified() || modifiers == Modifiers::shift() || additive =>
+            {
+                let ids = self.shown_ids();
+                let current = self
+                    .selection
+                    .cursor()
+                    .or_else(|| self.selected_ids().last().copied())
+                    .and_then(|id| ids.iter().position(|row| *row == id));
+                let target = match key {
+                    "home" => (!ids.is_empty()).then_some(0),
+                    "end" => ids.len().checked_sub(1),
+                    _ => grid::Arrow::from_key(key).and_then(|arrow| {
+                        grid::arrow_target(current, ids.len(), self.columns, arrow)
+                    }),
+                };
+                let Some(index) = target else { return };
+                self.select_card(ids[index], modifiers, window, cx);
             }
             _ => return,
-        };
-        if ids.is_empty() {
-            return;
         }
         cx.stop_propagation();
-        let next = match current {
-            None => 0,
-            Some(index) => (index as isize + step).clamp(0, ids.len() as isize - 1) as usize,
-        };
-        self.select(Some(ids[next]), window, cx);
     }
 }
 
@@ -972,18 +1210,21 @@ impl Render for ForwardingScreen {
             .child(
                 div()
                     .id("fwd-content")
+                    .role(gpui::Role::ListBox)
+                    .aria_label(crate::language::label(crate::i18n::nav::PORT_FORWARDING))
                     .test_support()
                     .key_context("ForwardingGrid")
                     .track_focus(&self.focus)
+                    .when(self.selection.cursor().is_none(), |this| {
+                        this.focus_ring_visible(cx.theme().colors.list, cx)
+                    })
                     .relative()
                     .flex()
                     .flex_col()
                     .flex_1()
                     .min_h_0()
                     .w_full()
-                    .on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
-                        this.on_key_down(event, window, cx)
-                    }))
+                    .on_key_down(cx.listener(Self::on_key_down))
                     .on_mouse_down(
                         MouseButton::Left,
                         cx.listener(|this, _, window, cx| this.focus.focus(window, cx)),
@@ -999,11 +1240,13 @@ impl Render for ForwardingScreen {
             .when(
                 self.form.is_some() && details::overlays_in(window),
                 |screen| {
-                    screen.on_key_down(cx.listener(|this, event: &KeyDownEvent, _, cx| {
-                        if event.keystroke.key == "escape" && !event.keystroke.modifiers.modified()
+                    screen.on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
+                        if event.keystroke.key == "escape"
+                            && !event.keystroke.modifiers.modified()
+                            && !window.has_active_dialog(cx)
                         {
                             cx.stop_propagation();
-                            this.close_panel(cx);
+                            this.select(None, window, cx);
                         }
                     }))
                 },

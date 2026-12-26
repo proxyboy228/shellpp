@@ -25,6 +25,8 @@ services:
 
   migrate:
     image: ${SHELLPP_IMAGE:-shellpp-server:latest}
+    # Use the same locally built or verified image for both processes.
+    pull_policy: never
     command: ["migrate"]
     environment: &server-env
       SHELLPP_DATABASE_URL: postgres://shellpp:${POSTGRES_PASSWORD}@postgres:5432/shellpp
@@ -41,16 +43,19 @@ services:
 
   server:
     image: ${SHELLPP_IMAGE:-shellpp-server:latest}
+    pull_policy: never
     restart: unless-stopped
     command: ["serve"]
     environment:
       <<: *server-env
       # A Docker secret, not the environment, which `docker inspect` shows.
       SHELLPP_SERVER_SECRET_FILE: /run/secrets/server_secret
+      # Loopback inside this container only. No published metrics port.
+      SHELLPP_METRICS_PORT: "9090"
     secrets:
       - server_secret
     ports:
-      - "127.0.0.1:8080:8080"
+      - "127.0.0.1:${SHELLPP_HTTP_PORT:-8080}:8080"
     depends_on:
       migrate:
         condition: service_completed_successfully
@@ -61,7 +66,7 @@ services:
     build:
       context: .
       dockerfile: backup.Dockerfile
-    image: shellpp-backup:latest
+    image: ${SHELLPP_BACKUP_IMAGE:-shellpp-backup:latest}
     # A small init, so `docker compose stop` ends a running dump at once.
     init: true
     restart: unless-stopped
@@ -81,6 +86,9 @@ services:
     depends_on:
       postgres:
         condition: service_healthy
+      # The first dump must already include the application schema.
+      migrate:
+        condition: service_completed_successfully
 
 secrets:
   server_secret:

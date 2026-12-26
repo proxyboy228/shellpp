@@ -12,6 +12,8 @@ between them.
 
 ### Opening a host
 
+From a saved SSH host you can [open the terminal folder](04-terminal.md#from-the-terminal-to-an-sftp-folder) in a new SFTP tab.
+
 1. In an empty panel, click **Choose host…** (or, in a panel that shows
    files, its source button > **Host…**).
 2. Pick a saved host; the search filters by label or address.
@@ -149,7 +151,7 @@ cannot be replaced. Basic coloring covers shell scripts, Dockerfiles,
 JSON and common configuration formats up to 256 KiB.
 
 Press **Ctrl+S** to review differences by line number and **Save** to
-confirm. The preview shows excerpts from up to 80 differing lines.
+confirm. Choose **Save with backup** to keep the previous version in the same folder. The editor shows the backup name. The preview shows excerpts from up to 80 differing lines.
 Closing a changed draft asks before discarding it. **Save before locking
 or quitting.** A lock closes dialogs and discards unsaved drafts.
 
@@ -248,6 +250,13 @@ connect to the host** or **When the app starts**.
 - Click a card to edit the rule; saving a running rule restarts it.
 - The right-click menu has **Start**/**Stop**, **Edit**, **Duplicate** and
   **Remove** (with **Undo**).
+- In the rule list, Ctrl+F focuses search. Ctrl+click toggles a card.
+  Shift+click or Shift+arrow selects a range. Ctrl+A selects all rules
+  matching the search. Esc clears the selection.
+- To remove several rules, press Delete or Backspace, or click **Remove…**.
+  Check how many rules are active before confirming. Their ports close
+  immediately. **Undo** restores the selected rules. Start and stop one
+  rule at a time.
 
 > A rule connects without a tab, so it cannot ask you anything. Before you
 > start one, connect to its host (and its jump hosts) once in a tab and
@@ -264,6 +273,15 @@ screen (in the sidebar), in a session's terminal sidebar, and on several
 hosts at once.
 
 ![Snippets](images/snippets.png)
+
+### Selecting and removing snippets
+
+Click a snippet, then Ctrl+click to toggle individual cards. Shift+click
+or Shift+arrow selects a range. Ctrl+Shift+click adds a range. Ctrl+A
+selects the snippets in the current view, leaving packages unselected.
+Ctrl+F focuses search across all packages. Check the selection count before
+pressing Delete or Backspace. Confirm to remove the selection. **Undo**
+restores the whole batch. Esc clears the selection.
 
 ### Creating a snippet
 
@@ -355,6 +373,16 @@ show as SSH): when, to which host and as whom, and how each one ended.
 Port forwarding rules and snippet runs on several hosts are not listed. Click an entry for its details.
 Settings > **Logs** sets how long entries are kept (90 days by default;
 entries you mark as saved stay).
+
+Press Ctrl+F to search by host title, protocol or local date. Enter or
+Down selects the first result. Esc in the search field clears the query.
+Search also works with the saved filter enabled.
+
+Click a row, then Ctrl+click individual entries. Use Shift+click or
+Shift+arrow for a range. Ctrl+A selects all rows in the current view.
+The saved filter limits the selection to saved entries. Ctrl+C copies one line
+per selected session in display order, with the date, times, host title
+and protocol. Recordings stay out of the clipboard. Esc clears the selection.
 
 **Record session output** (Settings > **Logs**, off by default) records the
 output of SSH sessions, encrypted and on this device only. A recording

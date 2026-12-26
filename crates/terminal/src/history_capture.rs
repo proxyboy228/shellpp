@@ -903,6 +903,9 @@ impl TerminalHandle {
     /// Typed input (keys, pastes, IME text) for the session: watched by the
     /// history capture, then sent.
     pub fn send_typed(&self, bytes: Vec<u8>) {
+        if self.is_input_locked() {
+            return;
+        }
         self.outbox().autocomplete.typed();
         self.watch_input(&bytes, InputOrigin::Typed);
         self.send_input(bytes);
@@ -918,6 +921,9 @@ impl TerminalHandle {
     /// Keep the same history suppression when the caller needs to send
     /// through a specific login's input queue.
     pub fn inject_input_with(&self, bytes: Vec<u8>, send: impl FnOnce(Vec<u8>)) {
+        if self.is_input_locked() {
+            return;
+        }
         self.outbox().autocomplete.typed();
         self.watch_input(&bytes, InputOrigin::Injected);
         send(bytes);
@@ -929,6 +935,9 @@ impl TerminalHandle {
     /// wiped once written to the session ([`TerminalSink::send_secret`]);
     /// `false` when the session did not take it.
     pub fn inject_secret(&self, bytes: zeroize::Zeroizing<Vec<u8>>) -> bool {
+        if self.is_input_locked() {
+            return false;
+        }
         self.outbox().autocomplete.typed();
         self.watch_input(&bytes, InputOrigin::Injected);
         self.outbox().send_secret(bytes)

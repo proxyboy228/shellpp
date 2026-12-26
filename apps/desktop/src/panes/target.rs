@@ -5,7 +5,8 @@
 //!
 //! On disk a target is the `session` object of docs/data-model.md, section
 //! 12: `{"kind": "ssh", "host": {"vault_id", "record_id"}}` for a saved
-//! host, `{"kind": "ssh", "address", "port"?, "username"?}` for a quick
+//! host, `{"kind": "tmux", "host": host_link, "name": string}` for a
+//! named attachment, `{"kind": "ssh", "address", "port"?, "username"?}` for a quick
 //! connect and `{"kind": "local", "shell"?}` for a local terminal (no
 //! `shell`: the default shell of the device that restores it). A serial
 //! port is never saved (port names belong to one device, D88): snapshots
@@ -13,7 +14,11 @@
 
 use gpui::SharedString;
 use serde::{Deserialize, Serialize};
-use shellpp_core::service::dto::SessionTarget;
+use shellpp_core::service::{
+    dto::{RecordRef, SessionTarget},
+    last_session::{SavedSession, TmuxName},
+};
+use shellpp_ssh::TmuxSession;
 use shellpp_term_local::serial::SerialConfig;
 use uuid::Uuid;
 
@@ -24,13 +29,18 @@ use crate::shell::{SessionKind, SessionRequest, display_address};
 use crate::state::AppState;
 
 /// The target of a pane's session.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(try_from = "WireSession", into = "WireSession")]
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+#[serde(try_from = "SavedSession")]
 pub enum PaneTarget {
     /// A saved host.
     Host {
         vault_id: Uuid,
         record_id: Uuid,
+    },
+    /// Only an explicit user command may start a new tmux session.
+    Tmux {
+        host: RecordRef,
+        session: TmuxSession,
     },
     /// A quick connect without a saved host (UI 2.1).
     Quick(QuickTarget),
@@ -53,6 +63,10 @@ impl PaneTarget {
     /// The target of an open request (what a session pane was opened with).
     pub fn from_open(request: &OpenRequest) -> Self {
         match request {
+            OpenRequest::Tmux { host, session } => PaneTarget::Tmux {
+                host: *host,
+                session: session.clone().reattach(),
+            },
             OpenRequest::Ssh(SessionTarget::Host {
                 vault_id,
                 record_id,
@@ -141,6 +155,7 @@ impl PaneTarget {
     /// The saved host, if any.
     pub fn host_id(&self) -> Option<Uuid> {
         match self {
+            PaneTarget::Tmux { host, .. } => Some(host.record_id),
             PaneTarget::Host { record_id, .. } | PaneTarget::Telnet { record_id, .. } => {
                 Some(*record_id)
             }
@@ -148,6 +163,31 @@ impl PaneTarget {
             | PaneTarget::Local { .. }
             | PaneTarget::LocalIn(_)
             | PaneTarget::Serial(_) => None,
+        }
+    }
+
+    pub(crate) fn ssh_host(&self) -> Option<RecordRef> {
+        match self {
+            Self::Host {
+                vault_id,
+                record_id,
+            } => Some(RecordRef {
+                vault_id: *vault_id,
+                record_id: *record_id,
+            }),
+            Self::Tmux { host, .. } => Some(*host),
+            _ => None,
+        }
+    }
+
+    /// Duplicate opens an independent shell. Only Restore reattaches.
+    pub(crate) fn for_duplicate(self) -> Self {
+        match self {
+            Self::Tmux { host, .. } => Self::Host {
+                vault_id: host.vault_id,
+                record_id: host.record_id,
+            },
+            other => other,
         }
     }
 
@@ -162,6 +202,10 @@ impl PaneTarget {
     /// The request that opens a session to this target.
     pub fn open_request(&self) -> OpenRequest {
         match self {
+            PaneTarget::Tmux { host, session } => OpenRequest::Tmux {
+                host: *host,
+                session: session.clone(),
+            },
             PaneTarget::Host {
                 vault_id,
                 record_id,
@@ -195,9 +239,18 @@ impl PaneTarget {
     pub fn session(&self, state: &AppState) -> (TabInfo, OpenRequest) {
         use crate::session_ui::bridge::initial_icon;
         let info = match self {
-            PaneTarget::Host { record_id, .. } => match state.host(*record_id) {
+            PaneTarget::Host { record_id, .. }
+            | PaneTarget::Tmux {
+                host: RecordRef { record_id, .. },
+                ..
+            } => match state.host(*record_id) {
                 Some(host) => TabInfo::remote(
-                    host.title().to_owned(),
+                    match self {
+                        Self::Tmux { session, .. } => {
+                            format!("{} · tmux {}", host.title(), session.name())
+                        }
+                        _ => host.title().to_owned(),
+                    },
                     display_address(host.username.as_deref(), &host.address, host.port),
                     initial_icon(host.os_family.as_deref(), false),
                 ),
@@ -241,6 +294,7 @@ impl std::fmt::Display for PaneTarget {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.write_str(match self {
             PaneTarget::Host { .. } => "host",
+            PaneTarget::Tmux { .. } => "tmux",
             PaneTarget::Quick(_) => "quick connect",
             PaneTarget::Local { .. } | PaneTarget::LocalIn(_) => "local terminal",
             PaneTarget::Telnet { .. } => "telnet",
@@ -249,110 +303,78 @@ impl std::fmt::Display for PaneTarget {
     }
 }
 
-/// `host_link` of docs/data-model.md, section 3.4.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-struct HostLink {
-    vault_id: Uuid,
-    record_id: Uuid,
-}
-
-/// The `session` object on disk.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-struct WireSession {
-    kind: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    host: Option<HostLink>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    address: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    port: Option<u16>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    username: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    shell: Option<String>,
-}
-
-impl From<PaneTarget> for WireSession {
-    fn from(target: PaneTarget) -> Self {
-        match target {
-            PaneTarget::Host {
+// Share the core's strict session format with named workspaces and last_session.
+// A creation policy never goes on disk, even for a newly opened tmux tab.
+impl Serialize for PaneTarget {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        let saved = match self {
+            Self::Host {
                 vault_id,
                 record_id,
-            } => WireSession {
-                kind: "ssh".into(),
-                host: Some(HostLink {
-                    vault_id,
-                    record_id,
-                }),
-                ..Default::default()
+            } => SavedSession::Host(RecordRef {
+                vault_id: *vault_id,
+                record_id: *record_id,
+            }),
+            Self::Tmux { host, session } => SavedSession::Tmux {
+                host: *host,
+                name: TmuxName::new(session.name().to_owned())
+                    .ok_or_else(|| serde::ser::Error::custom("invalid tmux name"))?,
             },
-            PaneTarget::Quick(quick) => WireSession {
-                kind: "ssh".into(),
-                address: Some(quick.host),
+            Self::Quick(quick) => SavedSession::Quick {
+                address: quick.host.clone(),
                 port: quick.port,
-                username: quick.username,
-                ..Default::default()
+                username: quick.username.clone(),
             },
-            PaneTarget::LocalIn(_) => PaneTarget::Local { shell_id: None }.into(),
-            PaneTarget::Local { shell_id } => WireSession {
-                kind: "local".into(),
-                shell: shell_id,
-                ..Default::default()
+            Self::LocalIn(_) => SavedSession::Local { shell: None },
+            Self::Local { shell_id } => SavedSession::Local {
+                shell: shell_id.clone(),
             },
-            PaneTarget::Telnet {
+            Self::Telnet {
                 vault_id,
                 record_id,
-            } => WireSession {
-                kind: "telnet".into(),
-                host: Some(HostLink {
-                    vault_id,
-                    record_id,
-                }),
-                ..Default::default()
-            },
-            // Never saved (snapshots leave serial panes out); the kind only.
-            PaneTarget::Serial(_) => WireSession {
-                kind: "serial".into(),
-                ..Default::default()
-            },
-        }
+            } => SavedSession::Telnet(RecordRef {
+                vault_id: *vault_id,
+                record_id: *record_id,
+            }),
+            // Serial panes are excluded from snapshots.
+            Self::Serial(_) => return serde_json::json!({"kind":"serial"}).serialize(serializer),
+        };
+        saved.serialize(serializer)
     }
 }
 
-impl TryFrom<WireSession> for PaneTarget {
+impl TryFrom<SavedSession> for PaneTarget {
     type Error = &'static str;
 
-    fn try_from(wire: WireSession) -> Result<Self, Self::Error> {
-        let nonempty = |value: Option<String>| value.filter(|value| !value.is_empty());
-        match wire.kind.as_str() {
-            "ssh" => match (wire.host, nonempty(wire.address)) {
-                (Some(host), None) if wire.port.is_none() && wire.username.is_none() => {
-                    Ok(PaneTarget::Host {
-                        vault_id: host.vault_id,
-                        record_id: host.record_id,
-                    })
-                }
-                (None, Some(address)) => Ok(PaneTarget::Quick(QuickTarget {
-                    username: nonempty(wire.username),
-                    host: address,
-                    port: wire.port,
-                })),
-                _ => Err("an SSH session needs a host link or an address"),
-            },
-            "local" if wire.host.is_none() && wire.address.is_none() => Ok(PaneTarget::Local {
-                shell_id: nonempty(wire.shell),
+    fn try_from(saved: SavedSession) -> Result<Self, Self::Error> {
+        match saved {
+            SavedSession::Host(host) => Ok(Self::Host {
+                vault_id: host.vault_id,
+                record_id: host.record_id,
             }),
-            "telnet" if wire.address.is_none() && wire.port.is_none() => match wire.host {
-                Some(host) => Ok(PaneTarget::Telnet {
-                    vault_id: host.vault_id,
-                    record_id: host.record_id,
-                }),
-                None => Err("a Telnet session needs a host link"),
-            },
-            "serial" => Err("serial sessions are not saved"),
-            _ => Err("unknown session kind"),
+            SavedSession::Tmux { host, name } => Ok(Self::Tmux {
+                host,
+                session: TmuxSession::new(name.as_str())
+                    .ok_or("invalid tmux name")?
+                    .reattach(),
+            }),
+            SavedSession::Quick {
+                address,
+                port,
+                username,
+            } if !address.is_empty() => Ok(Self::Quick(QuickTarget {
+                host: address,
+                port,
+                username: username.filter(|s| !s.is_empty()),
+            })),
+            SavedSession::Quick { .. } => Err("an SSH session needs an address"),
+            SavedSession::Local { shell } => Ok(Self::Local {
+                shell_id: shell.filter(|s| !s.is_empty()),
+            }),
+            SavedSession::Telnet(host) => Ok(Self::Telnet {
+                vault_id: host.vault_id,
+                record_id: host.record_id,
+            }),
         }
     }
 }
@@ -376,6 +398,16 @@ mod tests {
         let vault_id = Uuid::new_v4();
         let record_id = Uuid::new_v4();
         let cases = [
+            (
+                PaneTarget::Tmux {
+                    host: RecordRef {
+                        vault_id,
+                        record_id,
+                    },
+                    session: TmuxSession::new("work-2").unwrap().reattach(),
+                },
+                json!({"kind":"tmux", "name":"work-2", "host":{"vault_id":vault_id,"record_id":record_id}}),
+            ),
             (
                 PaneTarget::Host {
                     vault_id,

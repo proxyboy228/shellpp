@@ -17,6 +17,118 @@ use crate::panels::widgets;
 use crate::shell::shortcuts::{self, Group, OVERRIDES_KEY, PRESET_KEY, Preset, SHORTCUTS};
 use crate::theme::{self, metrics};
 
+/// Fixed gestures of the focused list, independent of the terminal preset.
+/// Include them in search without presenting them as editable bindings.
+fn list_shortcuts(query: &str, cx: &gpui::App) -> Option<AnyElement> {
+    use crate::language::tr;
+    let primary = if cfg!(target_os = "macos") {
+        "Cmd"
+    } else {
+        "Ctrl"
+    };
+    let actions = [
+        (
+            "Select filtered rows",
+            "Выделить результаты поиска",
+            "Mod+A",
+        ),
+        ("Toggle one row", "Добавить или убрать строку", "Mod+Click"),
+        ("Select a range", "Выделить диапазон", "Shift+Click"),
+        ("Add a range", "Добавить диапазон", "Mod+Shift+Click"),
+        ("Extend the selection", "Расширить выделение", "Shift+↑ / ↓"),
+        (
+            "First or last row",
+            "Первая или последняя строка",
+            "Home / End",
+        ),
+        ("Search this list", "Поиск по списку", "Mod+F"),
+        (
+            "Copy addresses, fingerprints or log rows",
+            "Копировать адреса, отпечатки или строки журнала",
+            "Mod+C",
+        ),
+        (
+            "Review removal of selected items",
+            "Подтвердить удаление выбранных записей",
+            "Del / Backspace",
+        ),
+        (
+            "Restore from Recently deleted",
+            "Восстановить из корзины",
+            "Mod+R",
+        ),
+        ("Clear selection", "Снять выделение", "Esc / Mod+Shift+A"),
+        ("Invert selection", "Инвертировать выделение", "Mod+I"),
+        (
+            "Toggle current row",
+            "Переключить выбор строки",
+            "Mod+Space",
+        ),
+        (
+            "Undo while the notification is visible",
+            "Отменить действие, пока видно уведомление",
+            "Mod+Z",
+        ),
+        (
+            "Rename selected item",
+            "Переименовать выбранную запись",
+            "F2",
+        ),
+        ("Open details", "Открыть подробности", "Alt+Enter"),
+        (
+            "Duplicate host, snippet or rule",
+            "Дублировать хост, сниппет или правило",
+            "Mod+D",
+        ),
+        ("Host context menu", "Контекстное меню хоста", "Shift+F10"),
+        ("Refresh list", "Обновить список", "F5"),
+        ("Switch focus", "Переключить фокус", "F6 / Shift+F6"),
+    ];
+    let rows: Vec<_> = actions
+        .into_iter()
+        .filter_map(|(en, ru, keys)| {
+            let keys = keys.replace("Mod", primary);
+            let text = format!("lists списки {en} {ru} {keys}").to_lowercase();
+            if !query.split_whitespace().all(|word| text.contains(word)) {
+                return None;
+            }
+            Some(
+                h_flex()
+                    .w_full()
+                    .gap(metrics::SPACE_2)
+                    .min_h(metrics::rpx(36.))
+                    .items_center()
+                    .border_b_1()
+                    .border_color(cx.theme().border)
+                    .child(div().flex_1().min_w_0().child(tr(en, ru)))
+                    .child(
+                        div()
+                            .flex_none()
+                            .text_color(cx.theme().muted_foreground)
+                            .child(keys.replace("Click", tr("Click", "щелчок"))),
+                    ),
+            )
+        })
+        .collect();
+    if rows.is_empty() {
+        return None;
+    }
+    Some(
+        v_flex()
+            .w_full()
+            .text_size(metrics::FONT_SIZE_BODY)
+            .child(widgets::caption(
+                tr(
+                    "Lists · fixed shortcuts when a row has focus",
+                    "Списки · стандартные сочетания при фокусе на строке",
+                ),
+                cx,
+            ))
+            .children(rows)
+            .into_any_element(),
+    )
+}
+
 /// The element id of an action's keys and of its buttons.
 pub fn keys_id(id: &str) -> SharedString {
     format!("shortcut-{id}").into()
@@ -135,12 +247,102 @@ impl SettingsView {
         }
     }
 
-    pub(super) fn render_shortcuts(&self, cx: &mut Context<Self>) -> AnyElement {
+    pub(super) fn render_shortcuts(&self, window: &Window, cx: &mut Context<Self>) -> AnyElement {
         let foreground = cx.theme().popover_foreground;
         let tokens = theme::tokens(cx);
         let overrides = self.overrides(cx);
         let preset = self.preset(cx);
-        let conflicts = shortcuts::conflicts(&overrides, preset);
+        let groups = shortcuts::conflict_groups(&overrides, preset);
+        let mut conflicts: std::collections::HashSet<_> =
+            groups.iter().flatten().copied().collect();
+        let mut list_conflicts = std::collections::HashMap::new();
+        for shortcut in &SHORTCUTS {
+            if matches!(
+                shortcut.scope,
+                shortcuts::Scope::Terminal | shortcuts::Scope::Panes
+            ) || !overrides.contains_key(shortcut.id)
+            {
+                continue;
+            }
+            let Some(keys) = overrides.get(shortcut.id).and_then(Value::as_str) else {
+                continue;
+            };
+            let Ok(stroke) = gpui::Keystroke::parse(keys) else {
+                continue;
+            };
+            let primary = gpui::Modifiers::secondary_key();
+            let name = match stroke.key.as_str() {
+                "a" if stroke.modifiers
+                    == (gpui::Modifiers {
+                        shift: true,
+                        ..primary
+                    }) =>
+                {
+                    crate::language::tr("Clear selection", "Снять выделение")
+                }
+                "f2" if !stroke.modifiers.modified() => {
+                    crate::language::tr("Rename", "Переименовать")
+                }
+                "f5" if !stroke.modifiers.modified() => {
+                    crate::language::tr("Refresh list", "Обновить список")
+                }
+                "f6" if !stroke.modifiers.modified()
+                    || stroke.modifiers == gpui::Modifiers::shift() =>
+                {
+                    crate::language::tr("Switch focus", "Переключить фокус")
+                }
+                "f10" if stroke.modifiers == gpui::Modifiers::shift() => {
+                    crate::language::tr("Host context menu", "Контекстное меню хоста")
+                }
+                "enter" if stroke.modifiers == gpui::Modifiers::alt() => {
+                    crate::language::tr("Open details", "Открыть подробности")
+                }
+                _ if stroke.modifiers != primary => continue,
+                "i" => crate::language::tr("Invert selection", "Инвертировать выделение"),
+                "d" => crate::language::tr("Duplicate", "Дублировать"),
+                "space" => crate::language::tr("Toggle current row", "Переключить выбор строки"),
+                "z" => crate::language::tr("Undo", "Отменить"),
+                "a" => crate::language::tr("Select filtered rows", "Выделить результаты поиска"),
+                "f" => crate::language::tr("Search this list", "Поиск по списку"),
+                "c" => crate::language::tr("Copy selected rows", "Копировать выбранные строки"),
+                "r" => {
+                    crate::language::tr("Restore from Recently deleted", "Восстановить из корзины")
+                }
+                _ => continue,
+            };
+            list_conflicts.insert(shortcut.id, name);
+            conflicts.insert(shortcut.id);
+        }
+        let query = self.shortcut_search.read(cx).value().trim().to_lowercase();
+        let list_rows = if self.shortcut_conflicts_only {
+            None
+        } else {
+            list_shortcuts(&query, cx)
+        };
+        let matches: Vec<_> = SHORTCUTS
+            .iter()
+            .filter(|shortcut| {
+                if self.shortcut_conflicts_only && !conflicts.contains(&shortcut.id) {
+                    return false;
+                }
+                if query.is_empty() {
+                    return true;
+                }
+                let keys = shortcuts::effective(shortcut, &overrides, preset);
+                let text = format!(
+                    "{} {} {} {}",
+                    shortcut.label,
+                    crate::language::label(shortcut.label),
+                    keys.join(" "),
+                    keys.iter()
+                        .map(|key| shortcuts::display(key))
+                        .collect::<Vec<_>>()
+                        .join(" ")
+                )
+                .to_lowercase();
+                query.split_whitespace().all(|word| text.contains(word))
+            })
+            .collect();
         let row = |shortcut: &shortcuts::Shortcut, cx: &mut Context<Self>| {
             let theme = cx.theme();
             let id = shortcut.id;
@@ -207,14 +409,33 @@ impl SettingsView {
                             div()
                                 .text_size(metrics::FONT_SIZE_BODY)
                                 .text_color(theme.popover_foreground)
-                                .child(shortcut.label),
+                                .child(crate::language::label(shortcut.label)),
                         )
                         .when(conflict, |this| {
+                            let others = SHORTCUTS
+                                .iter()
+                                .filter(|other| {
+                                    other.id != id
+                                        && groups.iter().any(|group| {
+                                            group.contains(&id) && group.contains(&other.id)
+                                        })
+                                })
+                                .map(|other| crate::language::label(other.label))
+                                .chain(list_conflicts.get(id).copied())
+                                .collect::<Vec<_>>()
+                                .join(", ");
                             this.child(
                                 div()
                                     .text_size(metrics::FONT_SIZE_CAPTION)
                                     .text_color(theme.danger)
-                                    .child(crate::language::label(strings::CONFLICT)),
+                                    .child(format!(
+                                        "{} {}",
+                                        crate::language::tr(
+                                            "Also assigned to",
+                                            "Также назначено для"
+                                        ),
+                                        others
+                                    )),
                             )
                         }),
                 )
@@ -240,23 +461,28 @@ impl SettingsView {
                 .into_any_element()
         };
         let group = |group: Group, title: &'static str, cx: &mut Context<Self>| {
-            let rows: Vec<AnyElement> = SHORTCUTS
+            let rows: Vec<AnyElement> = matches
                 .iter()
                 .filter(|shortcut| shortcut.group == group)
                 .map(|shortcut| row(shortcut, cx))
                 .collect();
-            v_flex()
-                .w_full()
-                .child(
-                    div()
-                        .pt(metrics::SPACE_2)
-                        .pb(metrics::SPACE_1)
-                        .text_size(metrics::FONT_SIZE_CAPTION)
-                        .font_weight(metrics::FONT_WEIGHT_SEMIBOLD)
-                        .text_color(cx.theme().muted_foreground)
-                        .child(title),
-                )
-                .children(rows)
+            if rows.is_empty() {
+                return None;
+            }
+            Some(
+                v_flex()
+                    .w_full()
+                    .child(
+                        div()
+                            .pt(metrics::SPACE_2)
+                            .pb(metrics::SPACE_1)
+                            .text_size(metrics::FONT_SIZE_CAPTION)
+                            .font_weight(metrics::FONT_WEIGHT_SEMIBOLD)
+                            .text_color(cx.theme().muted_foreground)
+                            .child(title),
+                    )
+                    .children(rows),
+            )
         };
         let segment = |id: &'static str,
                        label: &'static str,
@@ -343,12 +569,76 @@ impl SettingsView {
                     )
                     .child(presets)
                     .child(widgets::caption(
-                        crate::language::label(strings::PRESET_HINT),
+                        crate::language::label(if cfg!(target_os = "windows") {
+                            strings::PRESET_WINDOWS
+                        } else if cfg!(target_os = "linux") {
+                            strings::PRESET_LINUX
+                        } else {
+                            strings::PRESET_HINT
+                        }),
                         cx,
                     )),
             )
-            .child(app_rows)
-            .child(terminal_rows)
+            .child(
+                h_flex()
+                    .gap(metrics::SPACE_2)
+                    .child(
+                        div().flex_1().min_w_0().child(widgets::text_input_with(
+                            gpui_kit::component::input::Input::new(&self.shortcut_search)
+                                .cleanable(true),
+                            &self.shortcut_search,
+                            "shortcut-search",
+                            false,
+                            window,
+                            cx,
+                        )),
+                    )
+                    .when(
+                        !conflicts.is_empty() || self.shortcut_conflicts_only,
+                        |bar| {
+                            bar.child(
+                                ControlButton::new(
+                                    "shortcut-conflicts",
+                                    if self.shortcut_conflicts_only {
+                                        ControlKind::Accent
+                                    } else {
+                                        ControlKind::Neutral
+                                    },
+                                )
+                                .label(if self.shortcut_conflicts_only {
+                                    crate::language::tr("Show all", "Показать все").to_owned()
+                                } else {
+                                    format!(
+                                        "{} ({})",
+                                        crate::language::tr("Conflicts", "Конфликты"),
+                                        conflicts.len()
+                                    )
+                                })
+                                .on_click(cx.listener(
+                                    |this, _: &ClickEvent, _, cx| {
+                                        this.shortcut_conflicts_only =
+                                            !this.shortcut_conflicts_only;
+                                        this.recording = None;
+                                        cx.notify();
+                                    },
+                                )),
+                            )
+                        },
+                    ),
+            )
+            .when(matches.is_empty() && list_rows.is_none(), |this| {
+                this.child(widgets::caption(
+                    if self.shortcut_conflicts_only && conflicts.is_empty() {
+                        crate::language::tr("No conflicts left", "Все конфликты устранены")
+                    } else {
+                        crate::language::tr("No matching shortcuts", "Сочетания не найдены")
+                    },
+                    cx,
+                ))
+            })
+            .children(app_rows)
+            .children(terminal_rows)
+            .children(list_rows)
             .into_any_element()
     }
 }

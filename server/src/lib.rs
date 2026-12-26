@@ -11,6 +11,7 @@ pub mod api;
 pub mod config;
 pub mod db;
 pub mod error;
+mod metrics;
 pub mod migrate;
 pub mod model;
 pub mod ratelimit;
@@ -94,8 +95,28 @@ pub async fn serve_on(
     shared: Arc<Shared>,
     shutdown: impl std::future::Future<Output = ()> + Send + 'static,
 ) -> std::io::Result<()> {
+    // Dropping a JoinHandle detaches the task. Cancel all the background
+    // tasks even when the caller drops serve_on before graceful shutdown.
+    let mut maintenance = tokio::task::JoinSet::new();
+    let (_stop_metrics, stop_metrics) = tokio::sync::oneshot::channel::<()>();
+    if let Some(port) = shared.config.metrics_port {
+        let metrics = TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, port.get())).await?;
+        let router = metrics::router(&shared);
+        maintenance.spawn(async move {
+            if axum::serve(metrics, router)
+                .with_graceful_shutdown(async move {
+                    let _ = stop_metrics.await;
+                })
+                .await
+                .is_err()
+            {
+                tracing::warn!("local metrics listener stopped");
+            }
+        });
+    }
+    maintenance.spawn(metrics::report(shared.db.metrics.clone()));
     let purge_state = shared.clone();
-    let purge = tokio::spawn(async move {
+    maintenance.spawn(async move {
         let mut interval = tokio::time::interval(Duration::from_secs(24 * 60 * 60));
         loop {
             interval.tick().await;
@@ -113,7 +134,7 @@ pub async fn serve_on(
         }
     });
     let prune_state = shared.clone();
-    let prune = tokio::spawn(async move {
+    maintenance.spawn(async move {
         let mut interval = tokio::time::interval(Duration::from_secs(10 * 60));
         loop {
             interval.tick().await;
@@ -121,11 +142,18 @@ pub async fn serve_on(
         }
     });
     let app = api::router(shared).into_make_service_with_connect_info::<SocketAddr>();
+    // Axum polls the signal in a separate task. Wake it on cancellation
+    // too, so it releases the caller's future and drains open connections.
+    let (_cancel, cancelled) = tokio::sync::oneshot::channel::<()>();
     let result = axum::serve(listener, app)
-        .with_graceful_shutdown(shutdown)
+        .with_graceful_shutdown(async move {
+            tokio::select! {
+                _ = shutdown => {}
+                _ = cancelled => {}
+            }
+        })
         .await;
-    purge.abort();
-    prune.abort();
+    maintenance.shutdown().await;
     result
 }
 

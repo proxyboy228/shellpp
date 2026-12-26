@@ -143,13 +143,13 @@ means the crate is available under either license.
 | crossbeam-deque | 0.8.8 | MIT OR Apache-2.0 | <https://github.com/crossbeam-rs/crossbeam> |
 | crossbeam-epoch | 0.9.21 | MIT OR Apache-2.0 | <https://github.com/crossbeam-rs/crossbeam> |
 | crossbeam-utils | 0.8.23 | MIT OR Apache-2.0 | <https://github.com/crossbeam-rs/crossbeam> |
-| crypto-bigint | 0.7.9 | Apache-2.0 OR MIT | <https://github.com/RustCrypto/crypto-bigint> |
+| crypto-bigint | 0.7.12 | Apache-2.0 OR MIT | <https://github.com/RustCrypto/crypto-bigint> |
 | crypto-common | 0.1.7 | MIT OR Apache-2.0 | <https://github.com/RustCrypto/traits> |
 | crypto-common | 0.2.2 | MIT OR Apache-2.0 | <https://github.com/RustCrypto/traits> |
 | crypto-primes | 0.7.2 | Apache-2.0 OR MIT | <https://github.com/entropyxyz/crypto-primes> |
 | ctor | 1.0.13 | Apache-2.0 OR MIT | <https://github.com/mmastrac/linktime> |
 | ctr | 0.10.1 | MIT OR Apache-2.0 | <https://github.com/RustCrypto/block-modes> |
-| ctutils | 0.4.5 | Apache-2.0 OR MIT | <https://github.com/RustCrypto/utils> |
+| ctutils | 0.4.9 | Apache-2.0 OR MIT | <https://github.com/RustCrypto/utils> |
 | cursor-icon | 1.2.0 | MIT OR Apache-2.0 OR Zlib | <https://github.com/rust-windowing/cursor-icon> |
 | curve25519-dalek | 5.1.0 | BSD-3-Clause | <https://github.com/dalek-cryptography/curve25519-dalek/tree/main/curve25519-dalek> |
 | dashmap | 6.2.1 | MIT | <https://github.com/xacrimon/dashmap> |
@@ -355,7 +355,7 @@ means the crate is available under either license.
 | mio | 1.2.4 | MIT | <https://github.com/tokio-rs/mio> |
 | miow | 0.6.1 | MIT OR Apache-2.0 | <https://github.com/yoshuawuyts/miow> |
 | ml-kem | 0.3.3 | Apache-2.0 OR MIT | <https://github.com/RustCrypto/KEMs> |
-| module-lattice | 0.2.3 | Apache-2.0 OR MIT | <https://github.com/RustCrypto/KEMs> |
+| module-lattice | 0.2.7 | Apache-2.0 OR MIT | <https://github.com/RustCrypto/KEMs> |
 | moxcms | 0.8.1 | BSD-3-Clause OR Apache-2.0 | <https://github.com/awxkee/moxcms.git> |
 | naga | 29.0.4 | MIT OR Apache-2.0 | <https://github.com/gfx-rs/wgpu> |
 | new_debug_unreachable | 1.0.6 | MIT | <https://github.com/mbrubeck/rust-debug-unreachable> |
@@ -426,7 +426,7 @@ means the crate is available under either license.
 | pin-project | 1.1.13 | Apache-2.0 OR MIT | <https://github.com/taiki-e/pin-project> |
 | pin-project-lite | 0.2.19 | Apache-2.0 OR MIT | <https://github.com/taiki-e/pin-project-lite> |
 | piper | 0.2.5 | MIT OR Apache-2.0 | <https://github.com/smol-rs/piper> |
-| pkcs1 | 0.8.0-rc.4 | Apache-2.0 OR MIT | <https://github.com/RustCrypto/formats> |
+| pkcs1 | 0.8.0 | Apache-2.0 OR MIT | <https://github.com/RustCrypto/formats> |
 | pkcs5 | 0.8.1 | Apache-2.0 OR MIT | <https://github.com/RustCrypto/formats> |
 | pkcs8 | 0.11.0 | Apache-2.0 OR MIT | <https://github.com/RustCrypto/formats> |
 | png | 0.17.16 | MIT OR Apache-2.0 | <https://github.com/image-rs/image-png> |
@@ -483,7 +483,7 @@ means the crate is available under either license.
 | ropey | 2.0.0-beta.1 | MIT OR Apache-2.0 | <https://github.com/cessen/ropey> |
 | roxmltree | 0.20.0 | MIT OR Apache-2.0 | <https://github.com/RazrFalcon/roxmltree> |
 | roxmltree | 0.21.1 | MIT OR Apache-2.0 | <https://github.com/RazrFalcon/roxmltree> |
-| rsa | 0.10.0-rc.18 | MIT OR Apache-2.0 | <https://github.com/RustCrypto/RSA> |
+| rsa | 0.10.0 | MIT OR Apache-2.0 | <https://github.com/RustCrypto/RSA> |
 | rusqlite | 0.41.1 | MIT | <https://github.com/rusqlite/rusqlite> |
 | russh | 0.64.1 | Apache-2.0 | <https://github.com/warp-tech/russh> |
 | russh-cryptovec | 0.62.0 | Apache-2.0 | <https://github.com/warp-tech/russh> |
@@ -560,7 +560,7 @@ means the crate is available under either license.
 | sponge-cursor | 0.1.0 | MIT OR Apache-2.0 | <https://github.com/RustCrypto/utils> |
 | ssh-cipher | 0.3.0 | Apache-2.0 OR MIT | <https://github.com/RustCrypto/SSH> |
 | ssh-encoding | 0.3.0 | Apache-2.0 OR MIT | <https://github.com/RustCrypto/SSH> |
-| ssh-key | 0.7.0-rc.11 | Apache-2.0 OR MIT | <https://github.com/RustCrypto/SSH> |
+| ssh-key | 0.7.0-rc.12 | Apache-2.0 OR MIT | <https://github.com/RustCrypto/SSH> |
 | stable_deref_trait | 1.2.1 | MIT OR Apache-2.0 | <https://github.com/storyyeller/stable_deref_trait> |
 | static_assertions | 1.1.0 | MIT OR Apache-2.0 | <https://github.com/nvzqz/static-assertions-rs> |
 | str_indices | 0.4.4 | MIT OR Apache-2.0 | <https://github.com/cessen/str_indices> |
@@ -720,8 +720,8 @@ means the crate is available under either license.
 <!-- rust-crates:end -->
 
 Patched crates: `russh` 0.64.1 is built from `third_party/russh`, a copy of
-the published crate with two changes (the channel leak of D98, D100, and empty
-channel data read as the end of a stream, D191), listed in
+the published crate with two channel fixes (D100 and D191) and updates
+for compatibility with stable `rsa` (D4), listed in
 `third_party/russh/PATCHES.md`. It keeps its Apache-2.0 license
 (`third_party/russh/LICENSE`).
 
@@ -851,11 +851,11 @@ which never ship in the app.
 | cpufeatures | 0.3.1 | MIT OR Apache-2.0 | <https://github.com/RustCrypto/utils> |
 | crc32fast | 1.5.2 | MIT OR Apache-2.0 | <https://github.com/srijs/rust-crc32fast> |
 | crossbeam-utils | 0.8.23 | MIT OR Apache-2.0 | <https://github.com/crossbeam-rs/crossbeam> |
-| crypto-bigint | 0.7.9 | Apache-2.0 OR MIT | <https://github.com/RustCrypto/crypto-bigint> |
+| crypto-bigint | 0.7.12 | Apache-2.0 OR MIT | <https://github.com/RustCrypto/crypto-bigint> |
 | crypto-common | 0.2.2 | MIT OR Apache-2.0 | <https://github.com/RustCrypto/traits> |
 | crypto-primes | 0.7.2 | Apache-2.0 OR MIT | <https://github.com/entropyxyz/crypto-primes> |
 | ctr | 0.10.1 | MIT OR Apache-2.0 | <https://github.com/RustCrypto/block-modes> |
-| ctutils | 0.4.5 | Apache-2.0 OR MIT | <https://github.com/RustCrypto/utils> |
+| ctutils | 0.4.9 | Apache-2.0 OR MIT | <https://github.com/RustCrypto/utils> |
 | cursor-icon | 1.2.0 | MIT OR Apache-2.0 OR Zlib | <https://github.com/rust-windowing/cursor-icon> |
 | curve25519-dalek | 5.1.0 | BSD-3-Clause | <https://github.com/dalek-cryptography/curve25519-dalek/tree/main/curve25519-dalek> |
 | dashmap | 6.2.1 | MIT | <https://github.com/xacrimon/dashmap> |
@@ -943,7 +943,7 @@ which never ship in the app.
 | miniz_oxide | 0.9.1 | MIT OR Zlib OR Apache-2.0 | <https://github.com/Frommi/miniz_oxide/tree/master/miniz_oxide> |
 | mio | 1.2.4 | MIT | <https://github.com/tokio-rs/mio> |
 | ml-kem | 0.3.3 | Apache-2.0 OR MIT | <https://github.com/RustCrypto/KEMs> |
-| module-lattice | 0.2.3 | Apache-2.0 OR MIT | <https://github.com/RustCrypto/KEMs> |
+| module-lattice | 0.2.7 | Apache-2.0 OR MIT | <https://github.com/RustCrypto/KEMs> |
 | nix | 0.26.4 | MIT | <https://github.com/nix-rust/nix> |
 | nix | 0.28.0 | MIT | <https://github.com/nix-rust/nix> |
 | nix | 0.31.3 | MIT | <https://github.com/nix-rust/nix> |
@@ -963,7 +963,7 @@ which never ship in the app.
 | pem-rfc7468 | 1.0.0 | Apache-2.0 OR MIT | <https://github.com/RustCrypto/formats> |
 | percent-encoding | 2.3.2 | MIT OR Apache-2.0 | <https://github.com/servo/rust-url/> |
 | pin-project-lite | 0.2.19 | Apache-2.0 OR MIT | <https://github.com/taiki-e/pin-project-lite> |
-| pkcs1 | 0.8.0-rc.4 | Apache-2.0 OR MIT | <https://github.com/RustCrypto/formats> |
+| pkcs1 | 0.8.0 | Apache-2.0 OR MIT | <https://github.com/RustCrypto/formats> |
 | pkcs5 | 0.8.1 | Apache-2.0 OR MIT | <https://github.com/RustCrypto/formats> |
 | pkcs8 | 0.11.0 | Apache-2.0 OR MIT | <https://github.com/RustCrypto/formats> |
 | polling | 3.11.0 | Apache-2.0 OR MIT | <https://github.com/smol-rs/polling> |
@@ -983,7 +983,7 @@ which never ship in the app.
 | reqwest | 0.13.5 | MIT OR Apache-2.0 | <https://github.com/seanmonstar/reqwest> |
 | rfc6979 | 0.6.0 | Apache-2.0 OR MIT | <https://github.com/RustCrypto/signatures> |
 | ring | 0.17.14 | Apache-2.0 AND ISC | <https://github.com/briansmith/ring> |
-| rsa | 0.10.0-rc.18 | MIT OR Apache-2.0 | <https://github.com/RustCrypto/RSA> |
+| rsa | 0.10.0 | MIT OR Apache-2.0 | <https://github.com/RustCrypto/RSA> |
 | rusqlite | 0.41.1 | MIT | <https://github.com/rusqlite/rusqlite> |
 | russh | 0.64.1 | Apache-2.0 | <https://github.com/warp-tech/russh> |
 | russh-cryptovec | 0.62.0 | Apache-2.0 | <https://github.com/warp-tech/russh> |
@@ -1027,7 +1027,7 @@ which never ship in the app.
 | sponge-cursor | 0.1.0 | MIT OR Apache-2.0 | <https://github.com/RustCrypto/utils> |
 | ssh-cipher | 0.3.0 | Apache-2.0 OR MIT | <https://github.com/RustCrypto/SSH> |
 | ssh-encoding | 0.3.0 | Apache-2.0 OR MIT | <https://github.com/RustCrypto/SSH> |
-| ssh-key | 0.7.0-rc.11 | Apache-2.0 OR MIT | <https://github.com/RustCrypto/SSH> |
+| ssh-key | 0.7.0-rc.12 | Apache-2.0 OR MIT | <https://github.com/RustCrypto/SSH> |
 | stable_deref_trait | 1.2.1 | MIT OR Apache-2.0 | <https://github.com/storyyeller/stable_deref_trait> |
 | subtle | 2.6.1 | BSD-3-Clause | <https://github.com/dalek-cryptography/subtle> |
 | sync_wrapper | 1.0.2 | Apache-2.0 | <https://github.com/Actyx/sync_wrapper> |

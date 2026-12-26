@@ -1,5 +1,7 @@
 # Shell++ sync server
 
+[Установка одной командой и руководство на русском](README.ru.md)
+
 The server that lets your own devices sync their Shell++ vaults. It stores
 only ciphertext: record envelopes, key wraps and verifiers of the keys your
 devices derive. Your master password, your recovery key and the plaintext
@@ -15,6 +17,37 @@ License: AGPL-3.0-only (the desktop app is a separate workspace).
   The app speaks plain `http://` only to `localhost`, `127.0.0.1` and `[::1]`.
 
 ## Install
+
+For a new deployment, create a backup key **on a separate trusted
+machine** with `age-keygen -o shellpp-backup.key`. Copy only the public
+recipient printed by age-keygen. On the Docker host with Python 3.9+
+and a checkout, run from the repository root (replace the URL and key).
+
+```bash
+python3 server/install.py https://sync.example.com --recipient age1... --caddy public
+cd ~/shellpp-server
+python3 status.py
+```
+
+To use the release archives without a checkout, verify both server archives
+for the same version. Extract the Linux archive into a new directory and run
+these commands there with the Docker image archive in the parent directory.
+Replace the example version, URL and public recipient.
+
+```bash
+version=1.0.0-rc.4
+docker load -i "../shellpp-server-${version}-docker-image.tar.gz"
+python3 install.py https://sync.example.com --recipient age1... --image "shellpp-server:$version" --caddy public
+```
+
+Only `--caddy public` publishes 80 and 443 on all interfaces. It requires
+working DNS. Use `--caddy internal --listen 192.168.1.50` for a private
+interface and Caddy's CA or omit `--caddy` for your existing reverse proxy.
+The installer refuses existing installations. Back up `secrets/server_secret`
+separately. Run subsequent Compose commands in the installation directory.
+The manual alternative follows.
+
+### Manual installation
 
 From a checkout of the repository:
 
@@ -49,7 +82,7 @@ a wrong secret never runs.
 
 Fill in `.env`:
 
-- `POSTGRES_PASSWORD`: `openssl rand -base64 32`.
+- `POSTGRES_PASSWORD` from `openssl rand -hex 32` (safe in a database URL).
 - `SHELLPP_PUBLIC_URL`: the https origin your devices will type, for example
   `https://sync.example.com`.
 - `BACKUP_AGE_RECIPIENT`: the public key of an `age` key pair made on
@@ -217,6 +250,42 @@ request carried `X-Forwarded-For` from a peer it does not trust.
 Check it: `docker network inspect shellpp_default -f '{{range .IPAM.Config}}{{.Gateway}}{{end}}'`
 prints the address `SHELLPP_TRUSTED_PROXIES` names.
 
+### Resource limits
+
+The following limits apply across devices on one server, independently of
+the per-address and per-device rate limits.
+
+- The server allows 60 seconds to receive a JSON body. An incomplete body
+  gets `400 bad_request`. This timer ends before the handler runs.
+- Up to eight pushes can be in progress from body collection through
+  response serialization. Each request body can be up to 16 MiB. Further
+  pushes get `429 rate_limited` with `Retry-After: 5` before body collection.
+- The database queue admits up to 64 waiters for up to 10 seconds. A full
+  queue or an expired wait returns `503 unavailable`. The server dispatches
+  one queued transaction at a time for SQLite and up to eight for PostgreSQL.
+  Once dispatched, a transaction keeps its slot until it finishes, even if
+  the device disconnects.
+
+These limits cover specific operations. Allow additional memory for decoded
+data, response buffers, database connections and password checks.
+
+The standalone Caddy examples set server-wide header, body, write and
+idle timeouts. They cap concurrent requests and connections to the API at
+64 each. Review the global options before merging with other sites.
+
+### Local monitoring
+
+`python3 status.py` checks the Compose services, readiness, invite-only
+registration, metrics and a nonempty backup within the last 36 hours.
+`python3 status.py --watch 60` repeats, highlighting increases in 429,
+5xx and database errors. Test the public HTTPS path separately.
+
+Compose enables Prometheus text metrics on the server container's loopback
+only. Keep this port private. Read it with
+`docker compose exec -T server wget -qO- http://127.0.0.1:9090/metrics`.
+Counters reset on restart. Even without the listener the server logs a
+one-minute summary when requests are rate limited or fail with 5xx.
+
 ## Backups
 
 The `backup` service writes `backups/shellpp-<time>.sql.age` every 24 hours
@@ -343,6 +412,8 @@ addresses".
 | `SHELLPP_SERVER_SECRET_FILE` | required (compose: `/run/secrets/server_secret`) | a file holding the secret: base64, at least 32 bytes |
 | `SHELLPP_SERVER_SECRET` | | the secret itself, instead of the file; works with a warning in the log; not together with the file |
 | `SHELLPP_BIND` | `127.0.0.1:8080` (image: `0.0.0.0:8080`) | |
+| `SHELLPP_METRICS_PORT` | disabled (Compose uses `9090`) | loopback only |
+| `SHELLPP_HTTP_PORT` | `8080` | Compose host loopback port |
 | `SHELLPP_REGISTRATION` | `invite` | or `open` |
 | `SHELLPP_TRUSTED_PROXIES` | none (compose: `172.16.88.1/32`) | CIDRs whose `X-Forwarded-For` is believed ("Client addresses") |
 | `SHELLPP_RATE_LIMIT_*` | see `docs/sync-protocol.md`, section 10.1 | rate limit overrides |
@@ -362,3 +433,29 @@ $env:SHELLPP_TEST_POSTGRES='docker'; cargo test --manifest-path server/Cargo.tom
 $env:SHELLPP_TEST_DEPLOY='docker'; cargo test --manifest-path server/Cargo.toml --test deploy -- --test-threads=1
 $env:SHELLPP_SYNC_LOAD=1; cargo test --manifest-path server/Cargo.toml --release --test load -- --nocapture
 ```
+
+The load test syncs 10,000 records, applies 100 edits, then checks delivery
+through 250 further rounds with one edit each. It samples resident memory
+every 50 rounds on Windows and Linux. Each sample covers the server and
+both clients in the same process. Run in a fresh shell for SQLite or set
+`SHELLPP_TEST_POSTGRES=docker` for PostgreSQL.
+
+For an isolated two-hour run with a current `shellpp-server:test` image
+(built by the deployment tests), Docker with cgroup v2 and Windows or Linux:
+
+```powershell
+$env:SHELLPP_TEST='1'
+$env:SHELLPP_SOAK_MINUTES='120'
+cargo test --locked --manifest-path server/Cargo.toml --release --test soak -- --ignored --nocapture
+```
+
+This uses two temporary profiles, a private PostgreSQL and a server
+published only on loopback. A CSV under the test target's `tmp` records
+container anonymous memory and the combined client process working set
+in KiB every minute. The default adds notes over time. Set
+`SHELLPP_SOAK_FIXED=1` for constant field sizes. Both load tests consume
+the in-memory platform's broadcasts after seeding and on each sync, so
+the measurement excludes the headless test recorder's event history.
+Working set also includes allocator pages and SQLite caches. It is not a
+count of live heap allocations. Run the fresh-install
+test with `SHELLPP_TEST_DEPLOY=docker` and `python -B server/tests/test_install.py`.

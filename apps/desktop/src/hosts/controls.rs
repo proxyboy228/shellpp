@@ -20,6 +20,104 @@ use gpui_kit::component::{ActiveTheme as _, Disableable, Icon, Selectable};
 use crate::theme::focus::FocusRingExt as _;
 use crate::theme::{self, metrics};
 
+/// Intercept the single-line input's actions before it consumes the arrow
+/// key. A raw key listener alone runs too late when GPUI has a binding.
+pub(crate) fn list_search_keys<V: 'static, E: InteractiveElement>(
+    bar: E,
+    field: &gpui::Entity<gpui_kit::component::input::InputState>,
+    list: &gpui::FocusHandle,
+    cx: &gpui::Context<V>,
+    down: fn(&mut V, &mut Window, &mut gpui::Context<V>),
+    escape: fn(&mut V, &mut Window, &mut gpui::Context<V>),
+) -> E {
+    use gpui::Focusable as _;
+    use gpui_kit::base::input::{Escape, MoveDown};
+    use gpui_kit::component::WindowExt as _;
+
+    let list = list.clone();
+    let focus = field.read(cx).focus_handle(cx);
+    let handle = move |view: &mut V, key: &str, window: &mut Window, cx: &mut gpui::Context<V>| {
+        if window.has_active_dialog(cx) || !focus.contains_focused(window, cx) {
+            return;
+        }
+        match key {
+            "f6" => list.focus(window, cx),
+            "down" => down(view, window, cx),
+            "escape" => escape(view, window, cx),
+            _ => return,
+        }
+        cx.stop_propagation();
+    };
+    let first = handle.clone();
+    let clear = handle.clone();
+    bar.capture_action(cx.listener(move |view, _: &MoveDown, window, cx| {
+        first(view, "down", window, cx);
+    }))
+    .capture_action(cx.listener(move |view, _: &Escape, window, cx| {
+        clear(view, "escape", window, cx);
+    }))
+    .capture_key_down(
+        cx.listener(move |view, event: &gpui::KeyDownEvent, window, cx| {
+            if event.keystroke.key == "f6" && event.keystroke.modifiers == gpui::Modifiers::shift()
+            {
+                handle(view, "f6", window, cx);
+            } else if !event.keystroke.modifiers.modified() {
+                handle(view, event.keystroke.key.as_str(), window, cx);
+            }
+        }),
+    )
+}
+
+/// Shared navigation only while a list has focus. F6 from the search
+/// box returns to the list without changing the existing selection.
+pub(crate) fn list_navigation<V: 'static>(
+    view: &mut V,
+    event: &gpui::KeyDownEvent,
+    window: &mut Window,
+    cx: &mut gpui::Context<V>,
+    search: fn(&V) -> &gpui::Entity<gpui_kit::component::input::InputState>,
+    reload: fn(&mut V, &mut gpui::Context<V>),
+) -> bool {
+    let mods = event.keystroke.modifiers;
+    let primary = gpui::Modifiers::secondary_key();
+    match event.keystroke.key.as_str() {
+        "f6" if !mods.modified() || mods == gpui::Modifiers::shift() => {
+            if !event.is_held {
+                search(view).update(cx, |input, cx| input.focus(window, cx));
+            }
+        }
+        "f5" if !mods.modified() => {
+            if !event.is_held {
+                reload(view, cx);
+            }
+        }
+        "z" if mods == primary => {
+            if !event.is_held {
+                crate::shell::undo_last(window, cx);
+            }
+        }
+        _ => return false,
+    }
+    cx.stop_propagation();
+    true
+}
+
+pub(crate) fn edit_label_key(key: &gpui::Keystroke) -> bool {
+    (key.key == "f2" && !key.modifiers.modified())
+        || (key.key == "enter" && key.modifiers == gpui::Modifiers::alt())
+}
+
+pub(crate) fn focus_label(
+    field: &gpui::Entity<gpui_kit::component::input::InputState>,
+    window: &mut Window,
+    cx: &mut gpui::App,
+) {
+    field.update(cx, |field, cx| {
+        field.focus(window, cx);
+        field.select_all(window, cx);
+    });
+}
+
 /// Icon size inside controls.
 pub const ICON_SIZE: Rems = metrics::rpx(16.);
 /// What a 36 px control button adds around its label: the 12 px padding on

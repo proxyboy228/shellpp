@@ -1,13 +1,13 @@
-# The server image needs only crates/sync-api and server/ (server/Dockerfile).
+# Only build inputs of server/Dockerfile. No deployments, .env files,
+# backups, local test data, clients or build outputs in the build cache.
 *
-!crates/sync-api/**
-!server/**
 !Cargo.toml
-server/target
-crates/sync-api/target
-# A deployment's own files never go into an image or its build cache (the
-# environment, the server secret, backups, a decrypted restore dump): the
-# server image needs nothing from server/deploy.
-server/deploy
-server/README.md
+!crates/sync-api/Cargo.toml
+!crates/sync-api/src/**/*.rs
+!server/Cargo.toml
+!server/Cargo.lock
+!server/src/**/*.rs
+!server/migrations/**/*.sql
+!server/LICENSE
+!server/THIRD_PARTY_NOTICES.md
 **/restore.sql

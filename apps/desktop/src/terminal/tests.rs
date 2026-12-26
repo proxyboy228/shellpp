@@ -269,6 +269,10 @@ fn ctrl_letters_go_to_the_shell_and_app_shortcuts_stay(cx: &mut TestAppContext) 
     fixture.press(cx, "ctrl-k");
     fixture.press(cx, "ctrl-c");
     assert_eq!(fixture.sink.take(), [0x0c, 0x10, 0x0b, 0x03]);
+    for key in ["ctrl-d", "ctrl-i", "ctrl-z", "ctrl-/"] {
+        fixture.press(cx, key);
+    }
+    assert_eq!(fixture.sink.take(), [0x04, 0x09, 0x1a, 0x1f]);
     fixture.press(cx, "ctrl-alt-s");
     assert_eq!(fixture.sink.take(), [0x1b, 0x13]);
     assert!(fixture.actions(cx).is_empty(), "no app action fired");
@@ -278,12 +282,16 @@ fn ctrl_letters_go_to_the_shell_and_app_shortcuts_stay(cx: &mut TestAppContext) 
     fixture.press(cx, "ctrl-1");
     fixture.press(cx, "alt-right");
     fixture.press(cx, "alt-left");
+    fixture.press(cx, "ctrl-tab");
+    fixture.press(cx, "ctrl-shift-tab");
     assert_eq!(
         fixture.actions(cx),
         [
             "close-tab",
             "activate-tab",
             "show-vaults",
+            "next-tab",
+            "previous-tab",
             "next-tab",
             "previous-tab"
         ]
@@ -1542,6 +1550,25 @@ fn a_selection_on_the_screen_follows_its_text(cx: &mut TestAppContext) {
     assert_eq!(fixture.handle.screen_text()[0], "second");
     fixture.feed(cx, b"\x1b[?1049l");
     assert_eq!(fixture.selected(cx), None, "the other screen");
+}
+
+/// The parser can scroll an alternate screen while a burst of output
+/// delays the view's next wake. Copy must use the current grid immediately.
+#[gpui_kit::test]
+fn copy_tracks_the_selection_before_the_next_view_wake(cx: &mut TestAppContext) {
+    let fixture = Fixture::open(cx);
+    fixture.feed(cx, b"\x1b[?1049h\x1b[Hfirst\r\nsecond\r\nthird");
+    fixture.drag(cx, (1, 0), (1, 5));
+    cx.update(|cx| {
+        let view = fixture.terminal.read(cx);
+        assert_eq!(view.selected_text().as_deref(), Some("second"));
+        fixture.handle.feed_blocking(b"\x1b[S").unwrap();
+        fixture.handle.flush_blocking();
+        assert_eq!(view.selected_text().as_deref(), Some("second"));
+        fixture.handle.feed_blocking(b"\x1b[2J").unwrap();
+        fixture.handle.flush_blocking();
+        assert_eq!(view.selected_text(), None);
+    });
 }
 
 /// A saved host's history for autocomplete (D142).

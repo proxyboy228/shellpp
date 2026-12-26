@@ -50,6 +50,7 @@ impl Picker {
             PaneTarget::Host { record_id, .. } | PaneTarget::Telnet { record_id, .. } => {
                 Some(PickerOrigin::Host(record_id))
             }
+            PaneTarget::Tmux { host, .. } => Some(PickerOrigin::Host(host.record_id)),
             PaneTarget::Quick(quick) => Some(PickerOrigin::Quick(quick)),
             PaneTarget::LocalIn(_) => Some(PickerOrigin::Local {
                 shell_id: None,

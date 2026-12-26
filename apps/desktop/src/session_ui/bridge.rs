@@ -100,6 +100,9 @@ impl Control {
 }
 
 impl SessionControl for Control {
+    fn ssh_timings(&self) -> Vec<(sessions::SshStage, std::time::Duration)> {
+        self.handle.ssh_timings()
+    }
     fn linux_snapshot(
         &self,
         generation: u64,
@@ -167,7 +170,9 @@ pub fn apply(
         pane.displayed_generation = view.login.saturating_sub(1);
     }
     // The title (a local terminal's shell name) and the host's OS icon.
-    let title = if view.title.trim().is_empty() {
+    let title = if let OpenRequest::Tmux { session, .. } = pane.request() {
+        SharedString::from(format!("{} · tmux {}", view.title, session.name()))
+    } else if view.title.trim().is_empty() {
         pane.info().title().clone()
     } else {
         SharedString::from(view.title.clone())

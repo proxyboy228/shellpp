@@ -387,6 +387,53 @@ fn a_snippet_without_targets_opens_instead_of_running(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn snippet_removal_warns_about_the_selected_draft_and_cancel_keeps_it(cx: &mut TestAppContext) {
+    let ui = Screen::open(cx, &[]);
+    let id = ui
+        .save(cx, json!({"label":"Uptime","script":"uptime"}))
+        .record
+        .record_id;
+    ui.click(cx, card_id(id));
+    ui.type_into(cx, "snippet-script", "uptime -p");
+    ui.click(cx, card_id(id));
+    ui.screen.read_with(cx, |screen, cx| {
+        assert!(!screen.removal_message(String::new(), &[id], cx).is_empty());
+        assert!(screen.removal_message(String::new(), &[], cx).is_empty());
+    });
+    let draft = ui.form(cx);
+    ui.frame(cx, |window, cx| window.press("delete", cx));
+    assert!(ui.visible(cx, "snippet-remove-confirm"));
+    ui.click(cx, "snippet-remove-cancel");
+    assert_eq!(draft, ui.form(cx));
+    assert!(draft.read_with(cx, |form, cx| form.is_dirty(cx)));
+    assert_eq!(ui.snippets(cx).len(), 1);
+    ui.finish(cx);
+}
+
+#[gpui_kit::test]
+fn keyboard_duplicate_is_an_unsaved_draft(cx: &mut TestAppContext) {
+    let ui = Screen::open(cx, &[]);
+    let item = ui.save(cx, json!({"label": "Uptime", "script": "uptime"}));
+    ui.click(cx, card_id(item.record.record_id));
+    ui.frame(cx, |window, cx| {
+        window.press(
+            if cfg!(target_os = "macos") {
+                "cmd-d"
+            } else {
+                "ctrl-d"
+            },
+            cx,
+        );
+    });
+    assert_eq!(
+        ui.form(cx).read_with(cx, |form, _| form.mode()),
+        form::FormMode::New
+    );
+    assert_eq!(ui.snippets(cx).len(), 1);
+    ui.finish(cx);
+}
+
+#[gpui_kit::test]
 fn search_remove_undo_and_packages(cx: &mut TestAppContext) {
     let ui = Screen::open(cx, &[json!({"address": "web.example.com"})]);
     let tools = ui.package(cx, "Tools");

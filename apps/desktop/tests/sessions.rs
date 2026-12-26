@@ -233,8 +233,10 @@ struct Harness {
 
 impl Harness {
     fn new() -> Self {
-        let server = TestSshd::start();
-        let mut profile = TestProfile::new();
+        Self::start(TestSshd::start(), TestProfile::new())
+    }
+
+    fn start(server: TestSshd, mut profile: TestProfile) -> Self {
         let opened = profile.open_unlocked();
         let core = opened.core.clone();
         let vault_id = core
@@ -302,18 +304,24 @@ impl Harness {
         record_id: Uuid,
         allowed: impl Fn() -> bool + Send + Sync + 'static,
     ) -> Session {
+        self.open_request(
+            OpenRequest::Ssh(SessionTarget::Host {
+                vault_id: self.vault_id,
+                record_id,
+            }),
+            allowed,
+        )
+    }
+
+    fn open_request(
+        &self,
+        request: OpenRequest,
+        allowed: impl Fn() -> bool + Send + Sync + 'static,
+    ) -> Session {
         let terminal = Arc::new(RecordingTerminal::default());
         let opened = self
             .manager
-            .open_checked(
-                OpenRequest::Ssh(SessionTarget::Host {
-                    vault_id: self.vault_id,
-                    record_id,
-                }),
-                (100, 30),
-                terminal.clone(),
-                move |_| allowed(),
-            )
+            .open_checked(request, (100, 30), terminal.clone(), move |_| allowed())
             .expect("the session opens");
         let view = opened.handle.view();
         assert!(
@@ -354,12 +362,6 @@ impl Harness {
     fn password_host(&self) -> Uuid {
         let user = self.server.password_user.clone();
         self.host(self.server.addr, &user.name, Some(&user.secret))
-    }
-}
-
-impl Drop for Harness {
-    fn drop(&mut self) {
-        self.manager.shutdown();
     }
 }
 
@@ -728,6 +730,185 @@ fn linux_snapshot_uses_an_independent_channel() {
     session.handle.close();
     session.wait_state(SessionState::Closed);
     assert!(session.handle.linux_snapshot().is_none());
+}
+
+/// The Bash script offered by the app reports the new folder on cd. Its
+/// decoded path opens on a separate SFTP session of the same host.
+#[test]
+#[ignore = "requires isolated OpenSSH"]
+fn terminal_directory_opens_over_sftp() {
+    use shellpp_desktop::terminal::{
+        TerminalHandle, TerminalSize,
+        colors::{FromTheme as _, Palette},
+        model::ModelOptions,
+    };
+    let harness = Harness::new();
+    assert_eq!(harness.server.kind, ServerKind::OpenSsh);
+    let host = harness.password_host();
+    let mut shell = harness.open(host);
+    shell.accept_host_key();
+    shell.wait_state(SessionState::Connected);
+    shell.type_line("bash --noprofile --norc -i");
+    shell.wait_output(0, "bash-");
+    for line in include_str!("../../../scripts/shellpp-osc7.bash").lines() {
+        shell.type_line(line);
+    }
+    shell.type_line("mkdir -p '/tmp/pp sample' && cd '/tmp/pp sample' && touch marker");
+    shell.wait_output(0, "\x1b]7;file:///tmp/pp%20sample\x1b\\");
+    let (wake, _rx) = async_channel::bounded(1);
+    let model = TerminalHandle::spawn(
+        ModelOptions {
+            size: TerminalSize::cells(100, 30),
+            scrollback: 100,
+            cursor_shape: alacritty_terminal::vte::ansi::CursorShape::Block,
+        },
+        Palette::from_theme(&shellpp_desktop::theme::terminal::builtin()[0]),
+        wake,
+    );
+    model
+        .feed_blocking(&shell.terminal.output.lock().unwrap())
+        .unwrap();
+    model.flush_blocking();
+    let path = model.remote_directory().unwrap();
+    assert_eq!(path, "/tmp/pp sample");
+    let opened = harness
+        .manager
+        .open_sftp(SessionTarget::Host {
+            vault_id: harness.vault_id,
+            record_id: host,
+        })
+        .unwrap();
+    let mut files = Session {
+        view: opened.handle.view(),
+        handle: opened.handle,
+        events: opened.events,
+        terminal: Arc::default(),
+        states: Vec::new(),
+        prompts: Vec::new(),
+    };
+    files.wait_state(SessionState::Connected);
+    let sftp = files.handle.sftp_for(1).unwrap();
+    let listed = files.handle.spawn(async move { sftp.list(&path).await });
+    let entries = tokio::runtime::Builder::new_current_thread()
+        .build()
+        .unwrap()
+        .block_on(listed)
+        .unwrap()
+        .unwrap();
+    assert!(entries.iter().any(|e| e.name == "marker"));
+    files.handle.close();
+    shell.handle.close();
+    model.close();
+}
+
+/// A shell variable proves this is the original shell after transport loss.
+#[test]
+#[ignore = "requires isolated OpenSSH with SHELLPP_OPENSSH_PROGRAMS=1"]
+fn tmux_reconnect_preserves_shell_state() {
+    let harness = Harness::new();
+    assert_eq!(harness.server.kind, ServerKind::OpenSsh);
+    let mut session = harness.open_request(
+        OpenRequest::Tmux {
+            host: shellpp_core::service::dto::RecordRef {
+                vault_id: harness.vault_id,
+                record_id: harness.password_host(),
+            },
+            session: shellpp_ssh::TmuxSession::new("ppcheck").unwrap(),
+        },
+        || true,
+    );
+    session.accept_host_key();
+    session.wait_state(SessionState::Connected);
+    session.wait_output(0, "[ppcheck]");
+    use shellpp_desktop::sessions::SshStage;
+    let timings = session.handle.ssh_timings();
+    assert_eq!(
+        timings.iter().map(|(stage, _)| *stage).collect::<Vec<_>>(),
+        [
+            SshStage::Prepare,
+            SshStage::Resolve,
+            SshStage::Transport,
+            SshStage::Handshake,
+            SshStage::HostKey,
+            SshStage::Authenticate,
+            SshStage::OpenChannel,
+        ]
+    );
+    session.type_line("shellpp_state=alive; printf 'first-%s\\n' \"$shellpp_state\"");
+    session.wait_output(0, "first-alive");
+    let offset = session.terminal.len();
+    assert!(harness.server.drop_connections() > 0);
+    session.wait_state(SessionState::Dropped);
+    session.wait_state(SessionState::Connected);
+    session.wait_output(offset, "[ppcheck]");
+    session.type_line("printf 'after-%s\\n' \"$shellpp_state\"");
+    session.wait_output(offset, "after-alive");
+    session.type_line("exit");
+    session.wait_state(SessionState::Closed);
+}
+
+/// Drop the entire client, including the manager and core. Only the server
+/// and the encrypted on-disk profile survive between launches.
+#[test]
+#[ignore = "requires isolated OpenSSH with SHELLPP_OPENSSH_PROGRAMS=1"]
+fn tmux_restore_after_restart_reattaches_without_creating_a_session() {
+    use shellpp_core::service::last_session::{SavedPane, SavedTab, SavedWindow};
+    use shellpp_desktop::panes::PaneTarget;
+    let harness = Harness::new();
+    assert_eq!(harness.server.kind, ServerKind::OpenSsh);
+    let request = OpenRequest::Tmux {
+        host: shellpp_core::service::dto::RecordRef {
+            vault_id: harness.vault_id,
+            record_id: harness.password_host(),
+        },
+        session: shellpp_ssh::TmuxSession::new("ppsave").unwrap(),
+    };
+    let mut first = harness.open_request(request.clone(), || true);
+    first.accept_host_key();
+    first.wait_state(SessionState::Connected);
+    first.wait_output(0, "[ppsave]");
+    first.type_line("shellpp_state=persisted; printf 'first-%s\\n' \"$shellpp_state\"");
+    first.wait_output(0, "first-persisted");
+    let target = PaneTarget::from_open(&request);
+    let root = serde_json::from_value(json!({"session":target})).unwrap();
+    harness
+        .core
+        .last_session_save(vec![SavedWindow {
+            tabs: vec![SavedTab { title: None, root }],
+            styles: vec![],
+        }])
+        .unwrap();
+    drop(first);
+    let Harness {
+        manager,
+        core,
+        _events,
+        server,
+        _profile: profile,
+        ..
+    } = harness;
+    // SessionManager::drop calls shutdown before the core is closed.
+    drop(manager);
+    drop(core);
+    drop(_events);
+
+    let restarted = Harness::start(server, profile);
+    let snapshot = restarted.core.last_session().unwrap().unwrap();
+    let SavedPane::Leaf { session } = &snapshot.windows[0].tabs[0].root else {
+        panic!("one saved pane")
+    };
+    let restored = PaneTarget::try_from(session.clone()).unwrap();
+    let mut second = restarted.open_request(restored.open_request(), || true);
+    second.wait_state(SessionState::Connected);
+    second.wait_output(0, "[ppsave]");
+    second.type_line("printf 'after-%s\\n' \"$shellpp_state\"");
+    second.wait_output(0, "after-persisted");
+    // Keep a similarly named session alive to catch accidental prefix matches.
+    second.type_line("tmux new-session -d -s ppsave_long && exit");
+    second.wait_state(SessionState::Closed);
+    let mut missing = restarted.open_request(restored.open_request(), || true);
+    missing.wait_state(SessionState::Ended);
+    assert_ne!(missing.view.exit_status, Some(0));
 }
 
 /// A dropped connection with Autoreconnect on (the default): the session

@@ -34,17 +34,9 @@ all-features = true
 feature-depth = 1
 
 [advisories]
-# Known vulnerabilities always fail the check.
-ignore = [
-    { id = "RUSTSEC-2023-0071", reason = "rsa (Marvin attack, timing side channel): signing happens locally; risk is low; upstream is tracked (docs/decisions.md, decision 4)" },
-]
-# Since stage 2 the rsa crate is in the graph: russh (feature `rsa`) and
-# ssh-key (feature `rsa`) use it for RSA user keys, host keys and agent
-# identities in shellpp-ssh and shellpp-core. There is no fixed release yet, so
-# the exception above stays. An advisory exception that no longer matches
-# (after an rsa release with the fix) is allowed by policy rather than
-# reported, so removing it is a deliberate review step.
-unused-ignored-advisory = "allow"
+# RUSTSEC-2023-0071 was retired with rsa 0.10.0. Flag stale exceptions.
+ignore = []
+unused-ignored-advisory = "deny"
 # Unmaintained and unsound notices fail for crates that the workspace depends
 # on directly. Transitive notices come from GPUI (gpui-kit) and keyring and
 # cannot be fixed here; with the GPUI UI they are RUSTSEC-2024-0384 (instant),

@@ -14,7 +14,76 @@ use gpui_kit::component::checkbox::Checkbox;
 use gpui_kit::component::{WindowExt as _, input::Input, v_flex};
 use shellpp_core::service::dto::{RecordBase, TagColor};
 use shellpp_core::service::dto::{RecordSaveInput, RecordType, RecordView};
-use std::{cell::RefCell, collections::HashMap, rc::Rc};
+use std::{
+    cell::RefCell,
+    collections::{HashMap, HashSet},
+    rc::Rc,
+};
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum CopyFormat {
+    Address,
+    UserHost,
+    Ssh,
+}
+
+impl CopyFormat {
+    /// Keep a command to a single destination argument across shells. An
+    /// address or login accepted by the vault may contain shell syntax.
+    fn line(self, host: &HostItem) -> Option<String> {
+        let address = host.address.as_str();
+        if address.is_empty() || address.chars().any(char::is_control) {
+            return None;
+        }
+        if self == Self::Address {
+            return Some(address.to_owned());
+        }
+        let user = host.username.as_deref().filter(|s| !s.is_empty());
+        if user.is_some_and(|s| s.chars().any(char::is_control)) {
+            return None;
+        }
+        let destination = super::strings::session_title(user, address);
+        if self == Self::UserHost {
+            return Some(destination);
+        }
+        let safe = |ch: char| ch.is_alphanumeric() || matches!(ch, '-' | '_' | '.');
+        let address_ok = if address.contains(':') {
+            let (literal, zone) = address.split_once('%').unwrap_or((address, ""));
+            literal.parse::<std::net::Ipv6Addr>().is_ok()
+                && !address.ends_with('%')
+                && zone.chars().all(safe)
+        } else {
+            !address.starts_with('-') && address.chars().all(safe)
+        };
+        let port = host.port.unwrap_or(22);
+        if !address_ok
+            || port == 0
+            || user
+                .is_some_and(|s| s.starts_with('-') || !s.chars().all(|ch| safe(ch) || ch == '+'))
+        {
+            return None;
+        }
+        Some(format!("ssh -p {port} {destination}"))
+    }
+
+    pub(super) fn copied(self, count: usize) -> String {
+        let message = match self {
+            Self::Address if count == 1 => return tr("Address copied", "Адрес скопирован").into(),
+            Self::Address => tr("Addresses copied", "Адреса скопированы"),
+            Self::UserHost => tr("Destinations copied", "Адреса для подключения скопированы"),
+            Self::Ssh => tr("SSH commands copied", "Команды SSH скопированы"),
+        };
+        format!("{message} ({count})")
+    }
+
+    /// All or nothing: never silently drop a row from a list of commands.
+    pub(super) fn lines<'a>(
+        self,
+        hosts: impl Iterator<Item = &'a HostItem>,
+    ) -> Option<Vec<String>> {
+        hosts.map(|host| self.line(host)).collect()
+    }
+}
 
 pub(super) fn edit(
     host: &HostItem,
@@ -29,7 +98,8 @@ pub(super) fn edit(
             let mut tags = host.tags.clone();
             let tag = normalize_tag(value).ok()?;
             if field == RemoveTag || (field == Favorite && has_tag(&tags, &tag)) {
-                tags.retain(|t| t.to_lowercase() != tag.to_lowercase());
+                let folded = tag.to_lowercase();
+                tags.retain(|t| t.to_lowercase() != folded);
             } else if !has_tag(&tags, &tag) {
                 tags.push(tag);
             }
@@ -203,6 +273,53 @@ fn plan(state: &AppState, ids: &[Uuid], ops: &[Operation]) -> Plan {
     result
 }
 
+const FAVORITE: &str = "Favorite";
+
+/// F makes the whole selection a favorite unless all are already favorites.
+/// A mixed selection must never lose favorites just because another host
+/// needs the tag.
+fn should_favorite<'a>(mut hosts: impl Iterator<Item = &'a HostItem>) -> bool {
+    hosts.any(|host| !has_tag(&host.tags, FAVORITE))
+}
+
+fn favorite_op(enabled: bool) -> Operation {
+    Operation {
+        field: if enabled {
+            HostField::AddTag
+        } else {
+            HostField::RemoveTag
+        },
+        value: FAVORITE.to_owned(),
+        key: None,
+    }
+}
+
+pub(super) fn set_favorite(
+    state: Entity<AppState>,
+    ids: &[Uuid],
+    enabled: bool,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    if ids.is_empty() {
+        return;
+    }
+    let plan = plan(state.read(cx), ids, &[favorite_op(enabled)]);
+    let counts = Counts {
+        skipped: plan.unchanged,
+        conflicts: plan.conflicts,
+        errors: plan.invalid,
+        ..Default::default()
+    };
+    if plan.changes.is_empty() {
+        crate::shell::show_toast(counts.message(false), window, cx);
+    } else {
+        // A single, reversible operation. Keep the same optimistic revision
+        // checks, conflict reporting and Undo as the previewed edit form.
+        submit(state, plan.changes, counts, false, window, cx);
+    }
+}
+
 pub(super) fn open(
     state: Entity<AppState>,
     ids: Vec<Uuid>,
@@ -215,26 +332,10 @@ pub(super) fn open(
         return;
     }
     if field == Some(Favorite) {
-        let plan = plan(
-            state.read(cx),
-            &ids,
-            &[Operation {
-                field: Favorite,
-                value: "Favorite".to_owned(),
-                key: None,
-            }],
-        );
-        if plan.changes.is_empty() {
-            crate::shell::show_toast(
-                tr("No editable hosts", "Нет доступных серверов").to_owned(),
-                window,
-                cx,
-            );
-        } else if ids.len() == 1 {
-            submit(state, plan.changes, Counts::default(), false, window, cx);
-        } else {
-            preview(state, plan, window, cx);
-        }
+        let selected: HashSet<_> = ids.iter().copied().collect();
+        let hosts = state.read(cx).hosts();
+        let enabled = should_favorite(hosts.iter().filter(|h| selected.contains(&h.record_id)));
+        set_favorite(state, &ids, enabled, window, cx);
         return;
     }
     let fields = field.map_or_else(
@@ -281,6 +382,7 @@ pub(super) fn open(
             .title(format!("{title} ({})", ids.len()))
             .description(body)
             .show_cancel(true)
+            .cancel_text(tr("Cancel", "Отмена"))
             .ok_text(tr("Preview", "Предпросмотр"))
             .on_ok(move |_, window, cx| {
                 if !state.read(cx).is_unlocked() || state.read(cx).vault_id() != vault {
@@ -384,6 +486,7 @@ fn preview(state: Entity<AppState>, plan: Plan, window: &mut Window, cx: &mut Ap
             ))
             .description(list)
             .show_cancel(true)
+            .cancel_text(tr("Cancel", "Отмена"))
             .ok_text(tr("Apply", "Применить"))
             .on_ok(move |_, window, cx| {
                 let selected = changes
@@ -510,21 +613,115 @@ fn submit(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use shellpp_core::service::dto::HostView;
+    use shellpp_core::service::dto::{HostView, Inherited};
 
-    #[test]
-    fn multiple_properties_are_atomic_per_host_and_keep_unrelated_members() {
-        let host = HostItem::from_view(&HostView {
+    fn view(data: Value) -> HostView {
+        HostView {
             vault_id: Uuid::nil(),
             record_id: Uuid::now_v7(),
             revision: 1,
             created_at: String::new(),
             modified_at: String::new(),
-            data: json!({"address":"host.example.org","tags":["old"],"notes":"untouched"}),
+            data,
             secrets_set: vec!["ssh.password".to_owned()],
             inherited: Default::default(),
             path: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn host_lists_use_only_resolved_ssh_fields_in_input_order() {
+        let mut inherited = view(json!({
+            "address":"2001:db8::1",
+            "primary_protocol":"telnet",
+            "telnet":{"username":"other","port":23},
+            "notes":"private"
+        }));
+        inherited.inherited.username = Some(Inherited {
+            value: "ops".to_owned(),
+            from_group_id: Uuid::nil(),
         });
+        inherited.inherited.port = Some(Inherited {
+            value: 2200,
+            from_group_id: Uuid::nil(),
+        });
+        let hosts = [
+            HostItem::from_view(&inherited),
+            HostItem::from_view(&view(json!({"address":"db.example.org"}))),
+            HostItem::from_view(&view(json!({
+                "address":"192.0.2.5","ssh":{"username":"root","port":2222}
+            }))),
+        ];
+        let list = |format: CopyFormat| format.lines(hosts.iter()).unwrap().join("\n");
+        assert_eq!(
+            list(CopyFormat::Address),
+            "2001:db8::1\ndb.example.org\n192.0.2.5"
+        );
+        assert_eq!(
+            list(CopyFormat::UserHost),
+            "ops@2001:db8::1\ndb.example.org\nroot@192.0.2.5"
+        );
+        assert_eq!(
+            list(CopyFormat::Ssh),
+            "ssh -p 2200 ops@2001:db8::1\nssh -p 22 db.example.org\nssh -p 2222 root@192.0.2.5"
+        );
+    }
+
+    #[test]
+    fn an_unsafe_destination_rejects_the_whole_command_list() {
+        let valid = HostItem::from_view(&view(json!({"address":"fe80::1%eth0"})));
+        assert_eq!(
+            CopyFormat::Ssh.line(&valid).as_deref(),
+            Some("ssh -p 22 fe80::1%eth0")
+        );
+        for value in [
+            "-option",
+            "two words",
+            "a;echo",
+            "a&b",
+            "$(echo)",
+            "a\nb",
+            "a'b",
+            "a\u{60}b",
+            "a|b",
+            "a@b",
+        ] {
+            let mut host = valid.clone();
+            host.address = value.to_owned();
+            assert!(CopyFormat::Ssh.lines([&valid, &host].into_iter()).is_none());
+            host.address = "host.example.org".to_owned();
+            host.username = Some(value.to_owned());
+            assert!(CopyFormat::Ssh.lines([&host, &valid].into_iter()).is_none());
+        }
+    }
+
+    #[test]
+    fn mixed_favorites_converge_without_overwriting_other_tags_or_metadata() {
+        let favorite = HostItem::from_view(&view(json!({
+            "address":"a","tags":["red","fAvOrItE","green"],"notes":"untouched"
+        })));
+        let ordinary = HostItem::from_view(&view(json!({
+            "address":"b","tags":["blue"],"ssh":{"username":"ops"}
+        })));
+        assert!(should_favorite([&favorite, &ordinary].into_iter()));
+        assert!(!should_favorite([&favorite].into_iter()));
+        let add = [favorite_op(true)];
+        let remove = [favorite_op(false)];
+        assert_eq!(prepare(&favorite, &add).unwrap(), favorite.data_map());
+        assert_eq!(prepare(&ordinary, &remove).unwrap(), ordinary.data_map());
+        let added = prepare(&ordinary, &add).unwrap();
+        assert_eq!(added["tags"], json!(["blue", "Favorite"]));
+        assert_eq!(added["ssh"], ordinary.data["ssh"]);
+        let removed = prepare(&favorite, &remove).unwrap();
+        assert_eq!(removed["tags"], json!(["red", "green"]));
+        assert_eq!(removed["notes"], "untouched");
+    }
+
+    #[test]
+    fn multiple_properties_are_atomic_per_host_and_keep_unrelated_members() {
+        let host = HostItem::from_view(&view(json!({
+            "address":"host.example.org","tags":["old"],"notes":"untouched"
+        })));
         let operation = |field, value: &str| Operation {
             field,
             value: value.to_owned(),

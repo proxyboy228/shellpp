@@ -143,6 +143,7 @@ pub enum SourceChange {
 /// A connected (or connecting) host.
 pub struct Remote {
     pub host: RecordRef,
+    initial_folder: Option<String>,
     pub title: SharedString,
     handle: SessionHandle,
     view: SessionView,
@@ -547,6 +548,17 @@ impl FilePanel {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        self.connect_at(host, title, None, window, cx);
+    }
+
+    pub(super) fn connect_at(
+        &mut self,
+        host: RecordRef,
+        title: SharedString,
+        initial_folder: Option<String>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let Some(manager) = sessions::ui::manager(cx) else {
             tracing::warn!("the session layer is not installed");
             return;
@@ -573,6 +585,7 @@ impl FilePanel {
             });
         self.source = Source::Remote(Box::new(Remote {
             host,
+            initial_folder,
             title,
             handle: opened.handle,
             view,
@@ -726,7 +739,15 @@ impl FilePanel {
                     Ok(Ok(home)) => {
                         this.folders = tabs::FolderTabs::new(&home);
                         this.home = home;
-                        this.restore_folder(cx);
+                        // Keep Home and Back useful if the shell sees a different
+                        // filesystem (chroot) or the requested directory is gone.
+                        if let Source::Remote(remote) = &mut this.source
+                            && let Some(path) = remote.initial_folder.take()
+                        {
+                            this.folders.active_mut().go(&path);
+                        } else {
+                            this.restore_folder(cx);
+                        }
                         this.list(cx);
                     }
                     Ok(Err(error)) => this.failed(error.to_string(), cx),

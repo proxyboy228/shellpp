@@ -14,7 +14,9 @@
 //! - New forwarding opens the form of a Local rule; its menu picks the
 //!   type. The step-by-step wizard of 8.3 is not built yet (D66): the
 //!   form is what "Skip wizard" shows.
-//! - Remove asks first, stops the rule and offers Undo for 5 s.
+//! - Ctrl toggles cards, Shift selects a range and Ctrl+A selects the
+//!   filtered grid. Remove confirms the active count, stops the selected
+//!   rules and offers a separate Undo for each removal for 5 s.
 //!
 //! The rules are those of the personal vault (the only vault whose
 //! autostart flags count, data-model 11). Statuses live in the session
@@ -33,8 +35,8 @@ use std::collections::{HashMap, HashSet};
 use std::time::Duration;
 
 use gpui::{
-    App, AppContext as _, Context, Entity, FocusHandle, Focusable, Pixels, SharedString,
-    Subscription, Task, Window,
+    App, AppContext as _, Context, Entity, FocusHandle, Focusable, Modifiers, Pixels, ScrollHandle,
+    SharedString, Subscription, Task, Window,
 };
 use gpui_kit::component::input::{InputEvent, InputState};
 use shellpp_core::service::snippets::{ForwardType, ForwardingRuleView};
@@ -45,6 +47,7 @@ use uuid::Uuid;
 pub use form::{FormMode, RuleForm, Step, steps};
 
 use crate::shell::Toast;
+use crate::state::selection::{SelectMode, Selection};
 use crate::state::{AppState, AppStateEvent};
 use crate::theme::metrics;
 
@@ -154,8 +157,15 @@ pub fn matches_search(rule: &ForwardingRuleView, text: &str) -> bool {
 
 /// A removal that can still be undone.
 struct PendingUndo {
-    id: Uuid,
+    batch: Uuid,
+    ids: Vec<Uuid>,
     _expiry: Task<()>,
+}
+
+#[derive(Clone, Copy)]
+enum RemovalSource {
+    Grid,
+    Panel,
 }
 
 pub struct ForwardingScreen {
@@ -178,7 +188,7 @@ pub struct ForwardingScreen {
     /// started again with the saved values, once it ends.
     stop_after: HashSet<Uuid>,
     restart_after: HashSet<Uuid>,
-    selected: Option<Uuid>,
+    selection: Selection,
     /// The rule panel: the form of the selected rule or of a new one.
     form: Option<Entity<RuleForm>>,
     /// The chosen width of the panel (UI 1.3: 320-560 px).
@@ -189,7 +199,8 @@ pub struct ForwardingScreen {
     grid_width: Option<f32>,
     columns: usize,
     focus: FocusHandle,
-    undo: Option<PendingUndo>,
+    scroll: ScrollHandle,
+    undo: Vec<PendingUndo>,
     poll: Option<Task<()>>,
     /// Screenshots: the statuses on screen are set by hand, not read.
     frozen: bool,
@@ -229,16 +240,7 @@ impl ForwardingScreen {
         );
         let state_subscription =
             cx.subscribe(&state, |this: &mut Self, _, event, cx| match event {
-                AppStateEvent::RecordsChanged => this.reload(cx),
-                AppStateEvent::LockChanged(_) => {
-                    this.undo = None;
-                    if !this.state.read(cx).is_unlocked() {
-                        // Locked: the form and its values go too.
-                        this.form = None;
-                        this.selected = None;
-                    }
-                    this.reload(cx);
-                }
+                AppStateEvent::RecordsChanged | AppStateEvent::LockChanged(_) => this.reload(cx),
                 AppStateEvent::SelectionChanged
                 | AppStateEvent::LocationChanged(_)
                 | AppStateEvent::AutoLockDue => {}
@@ -263,14 +265,15 @@ impl ForwardingScreen {
             starting: HashSet::new(),
             stop_after: HashSet::new(),
             restart_after: HashSet::new(),
-            selected: None,
+            selection: Selection::default(),
             form: None,
             panel_width: metrics::at_100(metrics::WIDTH_DETAILS),
             measured_width: None,
             grid_width: None,
             columns: 1,
             focus: cx.focus_handle().tab_stop(true),
-            undo: None,
+            scroll: ScrollHandle::new(),
+            undo: Vec::new(),
             poll: None,
             frozen: false,
             duplicates_hint,
@@ -299,7 +302,11 @@ impl ForwardingScreen {
     }
 
     pub fn selected(&self) -> Option<Uuid> {
-        self.selected
+        self.selection.single()
+    }
+
+    pub fn selected_ids(&self) -> &[Uuid] {
+        self.selection.ids()
     }
 
     pub fn form(&self) -> Option<&Entity<RuleForm>> {
@@ -333,7 +340,7 @@ impl ForwardingScreen {
     }
 
     pub fn can_undo(&self) -> bool {
-        self.undo.is_some()
+        !self.undo.is_empty()
     }
 
     /// The chosen panel width while the panel is open: the shell collapses
@@ -355,29 +362,49 @@ impl ForwardingScreen {
 
     /// Reads the rules of the personal vault again (none while locked).
     pub fn reload(&mut self, cx: &mut Context<Self>) {
+        self.refresh_rules(cx);
+    }
+
+    fn refresh_rules(&mut self, cx: &mut Context<Self>) -> bool {
         let state = self.state.read(cx);
-        self.items = match state.core().filter(|_| state.is_unlocked()) {
-            Some(core) => core.forwarding_rules_personal().unwrap_or_else(|error| {
-                tracing::warn!(code = error.code(), "forwarding rules could not be loaded");
-                Vec::new()
-            }),
-            None => Vec::new(),
+        if !state.is_unlocked() {
+            // A lock always drops drafts and undo history. An unsuccessful
+            // read while unlocked leaves both intact.
+            self.items.clear();
+            self.statuses.clear();
+            self.traffic.clear();
+            self.failures.clear();
+            self.poll = None;
+            self.selection.clear();
+            self.form = None;
+            self.undo.clear();
+            self.refilter(cx);
+            return false;
+        }
+        let Some(core) = state.core() else {
+            return false;
         };
-        // The panel of a rule removed elsewhere closes.
-        if let Some(id) = self.selected
+        self.items = match core.forwarding_rules_personal() {
+            Ok(items) => items,
+            Err(error) => {
+                // A failed read is not evidence that the rule disappeared.
+                tracing::warn!(code = error.code(), "forwarding rules could not be loaded");
+                return false;
+            }
+        };
+        if let Some(form) = &self.form
+            && let FormMode::Edit(id) = form.read(cx).mode()
             && self.rule(id).is_none()
         {
-            self.selected = None;
-            if self
-                .form
-                .as_ref()
-                .is_some_and(|form| form.read(cx).mode() == FormMode::Edit(id))
-            {
+            if form.read(cx).is_dirty(cx) {
+                form.update(cx, |form, cx| form.recover_as_new(cx));
+            } else {
                 self.form = None;
             }
         }
         self.read_statuses(cx);
         self.refilter(cx);
+        true
     }
 
     fn refilter(&mut self, cx: &mut Context<Self>) {
@@ -385,6 +412,19 @@ impl ForwardingScreen {
         self.shown = (0..self.items.len())
             .filter(|&index| matches_search(&self.items[index], &text))
             .collect();
+        if !self.selection.is_empty() || self.selection.cursor().is_some() {
+            let visible: HashSet<_> = self.shown_ids().into_iter().collect();
+            self.selection.retain(|id| visible.contains(id));
+            // A filtered-out card is never a grid target. Keep a draft in
+            // the editor until the user saves it or explicitly discards it.
+            if let Some(form) = &self.form
+                && let FormMode::Edit(id) = form.read(cx).mode()
+                && !visible.contains(&id)
+                && !form.read(cx).is_dirty(cx)
+            {
+                self.form = None;
+            }
+        }
         cx.notify();
     }
 
@@ -467,49 +507,169 @@ impl ForwardingScreen {
 
     // -- Commands --------------------------------------------------------------------
 
+    fn dirty_form(&self, cx: &App) -> bool {
+        self.form
+            .as_ref()
+            .is_some_and(|form| form.read(cx).is_dirty(cx))
+    }
+
+    /// Never replace a partially filled form just because the user moved
+    /// the grid cursor. A cancelled change leaves both selection and form intact.
+    fn leave_then(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+        then: impl FnOnce(&mut Self, &mut Window, &mut Context<Self>) + 'static,
+    ) {
+        if !self.dirty_form(cx) {
+            then(self, window, cx);
+            return;
+        }
+        let screen = cx.weak_entity();
+        let original = self.form.as_ref().map(|form| form.entity_id());
+        view::confirm_discard(window, cx, move |window, cx| {
+            let _ = screen.update(cx, |screen, cx| {
+                if screen.state.read(cx).is_unlocked()
+                    && screen.form.as_ref().map(|form| form.entity_id()) == original
+                {
+                    then(screen, window, cx);
+                }
+            });
+        });
+    }
+
     /// Selects a card and opens its rule in the panel (`None` closes it).
     pub fn select(&mut self, id: Option<Uuid>, window: &mut Window, cx: &mut Context<Self>) {
-        let id = id.filter(|id| self.rule(*id).is_some());
-        self.selected = id;
-        self.form = id.and_then(|id| self.rule(id).cloned()).map(|rule| {
-            let state = self.state.clone();
-            cx.new(|cx| RuleForm::edit(&rule, state, window, cx))
+        let mut selection = Selection::default();
+        if let Some(id) = id.filter(|id| self.rule(*id).is_some()) {
+            selection.apply(id, SelectMode::Replace, &[]);
+        }
+        self.select_cards(selection, window, cx);
+    }
+
+    fn select_card(
+        &mut self,
+        id: Uuid,
+        modifiers: Modifiers,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if !modifiers.shift && !modifiers.secondary() {
+            self.select(Some(id), window, cx);
+            return;
+        }
+        let mut selection = self.selection.clone();
+        if modifiers.shift {
+            let order = self.shown_ids();
+            if modifiers.secondary() {
+                selection.add_range(id, &order);
+            } else {
+                selection.apply(id, SelectMode::Range, &order);
+            }
+        } else {
+            selection.apply(id, SelectMode::Toggle, &[]);
+        }
+        self.select_cards(selection, window, cx);
+    }
+
+    fn select_cards(&mut self, selection: Selection, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(id) = selection.single() {
+            // Edit on a filtered-out panel must leave its draft alone,
+            // without making the hidden rule a target for grid commands.
+            if self.visible_index(id).is_none() {
+                return;
+            }
+            if self
+                .form
+                .as_ref()
+                .is_some_and(|form| form.read(cx).mode() == FormMode::Edit(id))
+            {
+                self.selection = selection;
+                self.reveal_cursor();
+                cx.notify();
+                return;
+            }
+        }
+        self.leave_then(window, cx, move |screen, window, cx| {
+            screen.open_selection(selection, window, cx);
         });
+    }
+
+    fn visible_index(&self, id: Uuid) -> Option<usize> {
+        self.shown
+            .iter()
+            .position(|&i| self.items[i].record.record_id == id)
+    }
+
+    fn reveal_cursor(&self) {
+        if let Some(index) = self
+            .selection
+            .cursor()
+            .and_then(|id| self.visible_index(id))
+        {
+            self.scroll.scroll_to_item(index);
+        }
+    }
+
+    fn open_selection(
+        &mut self,
+        mut selection: Selection,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        // A refresh may have changed the list while the discard prompt was open.
+        let visible: HashSet<_> = self.shown_ids().into_iter().collect();
+        selection.retain(|id| visible.contains(id));
+        self.selection = selection;
+        self.form = self
+            .selected()
+            .and_then(|id| self.rule(id).cloned())
+            .map(|rule| {
+                let state = self.state.clone();
+                cx.new(|cx| RuleForm::edit(&rule, state, window, cx))
+            });
+        self.reveal_cursor();
         cx.notify();
     }
 
     pub fn close_panel(&mut self, cx: &mut Context<Self>) {
-        self.selected = None;
+        self.selection.clear();
         self.form = None;
         cx.notify();
     }
 
     /// New forwarding (8.1): the wizard of a new rule (8.3).
     pub fn new_wizard(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.selected = None;
-        let state = self.state.clone();
-        self.form = Some(cx.new(|cx| RuleForm::wizard(state, window, cx)));
-        cx.notify();
+        self.leave_then(window, cx, |screen, window, cx| {
+            screen.selection.clear();
+            let state = screen.state.clone();
+            screen.form = Some(cx.new(|cx| RuleForm::wizard(state, window, cx)));
+            cx.notify();
+        });
     }
 
     /// Opens the form of a new rule of `kind` (the menu of New forwarding:
     /// without the wizard).
     pub fn new_rule(&mut self, kind: ForwardType, window: &mut Window, cx: &mut Context<Self>) {
-        self.selected = None;
-        let state = self.state.clone();
-        self.form = Some(cx.new(|cx| RuleForm::new(kind, state, window, cx)));
-        cx.notify();
+        self.leave_then(window, cx, move |screen, window, cx| {
+            screen.selection.clear();
+            let state = screen.state.clone();
+            screen.form = Some(cx.new(|cx| RuleForm::new(kind, state, window, cx)));
+            cx.notify();
+        });
     }
 
     /// Duplicate: a new rule filled from `id`, labelled "<title> Copy".
     pub fn duplicate(&mut self, id: Uuid, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(rule) = self.rule(id).cloned() else {
-            return;
-        };
-        self.selected = None;
-        let state = self.state.clone();
-        self.form = Some(cx.new(|cx| RuleForm::copy_of(&rule, state, window, cx)));
-        cx.notify();
+        self.leave_then(window, cx, move |screen, window, cx| {
+            let Some(rule) = screen.rule(id).cloned() else {
+                return;
+            };
+            screen.selection.clear();
+            let state = screen.state.clone();
+            screen.form = Some(cx.new(|cx| RuleForm::copy_of(&rule, state, window, cx)));
+            cx.notify();
+        });
     }
 
     /// Double click and the menu: starts a stopped rule, stops a started one.
@@ -613,57 +773,181 @@ impl ForwardingScreen {
         .detach();
     }
 
-    /// Remove (8.2): asks first, then stops and removes the rule and offers
-    /// Undo.
+    /// The panel always acts on its one rule, even when filtered off the grid.
     pub fn confirm_remove(&mut self, id: Uuid, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(rule) = self.rule(id) else {
+        self.confirm_removal(RemovalSource::Panel, vec![id], window, cx);
+    }
+
+    fn confirm_selected(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.confirm_removal(
+            RemovalSource::Grid,
+            self.selected_ids().to_vec(),
+            window,
+            cx,
+        );
+    }
+
+    fn removal_matches(&self, source: RemovalSource, ids: &[Uuid], cx: &App) -> bool {
+        match source {
+            RemovalSource::Grid => self.selected_ids() == ids,
+            RemovalSource::Panel => self.form.as_ref().is_some_and(
+                |form| matches!(form.read(cx).mode(), FormMode::Edit(id) if ids == [id]),
+            ),
+        }
+    }
+
+    fn confirm_removal(
+        &mut self,
+        source: RemovalSource,
+        ids: Vec<Uuid>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if !self.removal_matches(source, &ids, cx) {
             return;
+        }
+        let targets: HashSet<_> = ids.iter().copied().collect();
+        let reviewed: Vec<_> = self
+            .items
+            .iter()
+            .filter(|rule| targets.contains(&rule.record.record_id))
+            .cloned()
+            .collect();
+        if reviewed.len() != ids.len() {
+            return;
+        }
+        self.read_statuses(cx);
+        let active: HashSet<_> = ids
+            .iter()
+            .copied()
+            .filter(|id| self.is_running(*id))
+            .collect();
+        let mut body = match ids.as_slice() {
+            [] => return,
+            [id] => {
+                let Some(rule) = self.rule(*id) else { return };
+                strings::remove_body(&card_title(rule), !active.is_empty())
+            }
+            _ => strings::remove_many_body(ids.len(), active.len()),
         };
-        let body = strings::remove_body(&card_title(rule), self.is_running(id));
+        if self.form.as_ref().is_some_and(|form| {
+            matches!(form.read(cx).mode(), FormMode::Edit(id) if ids.contains(&id))
+                && form.read(cx).is_dirty(cx)
+        }) {
+            body.push_str(crate::language::tr(
+                " Unsaved changes will be lost.",
+                " Несохранённые изменения будут потеряны.",
+            ));
+        }
+        let vault = self.state.read(cx).vault_id();
         let screen = cx.entity().downgrade();
-        view::open_remove_confirmation(body, window, cx, move |window, cx| {
-            let _ = screen.update(cx, |screen, cx| screen.remove(id, window, cx));
+        view::open_remove_confirmation(ids.len(), body, window, cx, move |window, cx| {
+            let _ = screen.update(cx, |screen, cx| {
+                let state = screen.state.read(cx);
+                if !state.is_unlocked() || state.vault_id() != vault {
+                    return;
+                }
+                // A sync can edit a rule without changing its id. Compare
+                // the fresh values in the core's deterministic title/id order.
+                if !screen.refresh_rules(cx) {
+                    crate::shell::show_toast(
+                        crate::language::tr(
+                            "Couldn't check the rules. Nothing was removed.",
+                            "Не удалось проверить правила. Ничего не удалено.",
+                        ),
+                        window,
+                        cx,
+                    );
+                    return;
+                }
+                if !screen.removal_matches(source, &ids, cx)
+                    || !screen
+                        .items
+                        .iter()
+                        .filter(|rule| targets.contains(&rule.record.record_id))
+                        .eq(reviewed.iter())
+                    || ids
+                        .iter()
+                        .any(|id| screen.is_running(*id) != active.contains(id))
+                {
+                    crate::shell::show_toast(
+                        crate::language::tr(
+                            "Rules changed. Review the selection and try again.",
+                            "Правила изменились. Проверьте выбор и повторите удаление.",
+                        ),
+                        window,
+                        cx,
+                    );
+                    return;
+                }
+                screen.remove_rules(ids.clone(), window, cx);
+            });
         });
     }
 
     /// Removes a rule now (after the confirmation) and shows the Undo toast.
     pub fn remove(&mut self, id: Uuid, window: &mut Window, cx: &mut Context<Self>) {
-        // Whoever started it (this screen or an autostart), it stops.
-        self.stop(id, cx);
-        self.failures.remove(&id);
-        let removed = self
+        if self.rule(id).is_some() {
+            self.remove_rules(vec![id], window, cx);
+        }
+    }
+
+    fn remove_rules(&mut self, ids: Vec<Uuid>, window: &mut Window, cx: &mut Context<Self>) {
+        let count = ids.len();
+        let removed = match self
             .state
-            .update(cx, |state, cx| state.delete_records(vec![id], cx));
-        if let Err(error) = removed {
-            tracing::warn!(code = error.code(), "forwarding rule not removed");
-            crate::shell::show_toast(crate::language::label(strings::REMOVE_FAILED), window, cx);
-            return;
+            .update(cx, |state, cx| state.delete_records(ids, cx))
+        {
+            Ok(result) if !result.deleted.is_empty() => result.deleted,
+            Ok(_) => {
+                self.reload(cx);
+                return;
+            }
+            Err(error) => {
+                tracing::warn!(code = error.code(), "forwarding rules not removed");
+                crate::shell::show_toast(strings::remove_failed(count), window, cx);
+                return;
+            }
+        };
+        // A failed deletion must leave live listeners alone. Stop only the
+        // committed set, including rules with a start still in flight.
+        if let Some(form) = &self.form
+            && let FormMode::Edit(id) = form.read(cx).mode()
+            && removed.contains(&id)
+        {
+            // This local deletion explicitly confirmed discarding the draft.
+            self.form = None;
         }
-        if self.selected == Some(id) {
-            self.close_panel(cx);
+        for &id in &removed {
+            self.stop(id, cx);
+            self.failures.remove(&id);
+            self.statuses.remove(&id);
+            self.traffic.remove(&id);
         }
+        let message = strings::removed(removed.len());
+        let batch = Uuid::new_v4();
         let expiry = cx.spawn(async move |this, cx| {
             cx.background_executor()
-                .timer(crate::known_hosts::UNDO_WINDOW)
+                .timer(crate::state::undo::UNDO_WINDOW)
                 .await;
             let _ = this.update(cx, |screen, _| {
-                if screen.undo.as_ref().is_some_and(|undo| undo.id == id) {
-                    screen.undo = None;
-                }
+                screen.undo.retain(|undo| undo.batch != batch);
             });
         });
-        self.undo = Some(PendingUndo {
-            id,
+        self.undo.push(PendingUndo {
+            batch,
+            ids: removed,
             _expiry: expiry,
         });
         self.reload(cx);
+        self.focus.focus(window, cx);
         let screen = cx.entity().downgrade();
         crate::shell::show_toast(
-            Toast::new(crate::language::label(strings::REMOVED)).action_with_id(
+            Toast::new(message).action_with_id(
                 "toast-undo",
                 crate::language::label(crate::i18n::notifications::UNDO),
                 move |window, cx| {
-                    let _ = screen.update(cx, |screen, cx| screen.undo_remove(window, cx));
+                    let _ = screen.update(cx, |screen, cx| screen.undo_batch(batch, window, cx));
                 },
             ),
             window,
@@ -671,18 +955,28 @@ impl ForwardingScreen {
         );
     }
 
-    /// Undo of the last removal: the rule comes back (stopped).
+    /// Undo the last removal. A toast always targets its own group.
     pub fn undo_remove(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(undo) = self.undo.take() else {
+        if let Some(undo) = self.undo.last() {
+            self.undo_batch(undo.batch, window, cx);
+        } else {
+            crate::shell::show_toast(crate::language::label(strings::UNDO_FAILED), window, cx);
+        }
+    }
+
+    fn undo_batch(&mut self, batch: Uuid, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(index) = self.undo.iter().position(|undo| undo.batch == batch) else {
             crate::shell::show_toast(crate::language::label(strings::UNDO_FAILED), window, cx);
             return;
         };
+        let undo = self.undo.remove(index);
+        let count = undo.ids.len();
         let restored = self
             .state
-            .update(cx, |state, cx| state.restore_records(vec![undo.id], cx));
+            .update(cx, |state, cx| state.restore_records(undo.ids, cx));
         if let Err(error) = restored {
             tracing::warn!(code = error.code(), "undo of rule removal failed");
-            crate::shell::show_toast(crate::language::label(strings::UNDO_FAILED), window, cx);
+            crate::shell::show_toast(strings::undo_failed(count), window, cx);
         }
         self.reload(cx);
     }
@@ -728,7 +1022,9 @@ impl ForwardingScreen {
                 );
                 let in_flight = self.starting.contains(&id);
                 self.reload(cx);
-                self.select(Some(id), window, cx);
+                let mut selection = Selection::default();
+                selection.apply(id, SelectMode::Replace, &[]);
+                self.open_selection(selection, window, cx);
                 if in_flight {
                     self.restart_after.insert(id);
                 } else if was_started {

@@ -3,7 +3,6 @@
 use super::*;
 use crate::language::{russian_ui, tr};
 use crate::session_ui::{HostKeyAsk, Prompt};
-use crate::sessions::OpenRequest;
 use crate::sftp::queue::Transfers;
 use gpui::EntityId;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
@@ -14,9 +13,7 @@ pub(super) fn command() -> &'static str {
 }
 
 fn is_ssh(pane: &SessionPane) -> bool {
-    pane.is_started()
-        && matches!(pane.request(), OpenRequest::Ssh(_))
-        && !matches!(pane.phase(), Phase::Closed)
+    pane.is_started() && pane.request().is_ssh() && !matches!(pane.phase(), Phase::Closed)
 }
 
 #[derive(Default)]

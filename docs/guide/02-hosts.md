@@ -144,8 +144,34 @@ record is removed along with its settings and secrets. Cancel to keep both.
 
 ## Working with several hosts
 
-- Ctrl+click and Shift+click select several cards; Enter connects all of
-  them, one tab each.
+- Drag from the gap between tiles or the blank area at the right of a row.
+  Move to the edge to scroll. Hold Shift to add the enclosed cards or
+  Ctrl to toggle them. Press Esc during the drag to cancel.
+- Shift+F10 opens the selection menu. You can copy addresses, user@host
+  lines or SSH commands and add or remove favorites for multiple hosts.
+  Shell++ asks before opening more than ten connections at once.
+- F2 selects the label for renaming. Alt+Enter opens details and Ctrl+D
+  duplicates one host. Ctrl+/ opens the searchable list of shortcuts.
+- In desktop lists, Ctrl+I inverts selection, Ctrl+Space toggles the
+  current row and Ctrl+Shift+A clears the selection. Ctrl+Z undoes the
+  latest removal while its Undo notification is visible (five seconds).
+  F5 refreshes the list. F6 moves between the list and search, and the
+  open host or group panel. Shift+F6 goes back. Use Cmd in place of Ctrl
+  for list selection on macOS.
+
+- Ctrl+F moves focus from the list to search. Press Down in the search
+  field to select the first result. Home and End go to the first and last
+  items. Hold Shift to extend the selection.
+- Ctrl+C copies the selected host addresses in list order, one per line.
+  Select several items to reveal the action bar. Click the × next to the
+  count to clear the selection.
+- Click a host, then press Ctrl+A to select all hosts in the current
+  filtered list. Folders and hidden entries stay unselected.
+- Ctrl+click toggles one entry. Shift+click or Shift+arrow selects a range.
+  Ctrl+Shift+click adds a range to the selection.
+- Esc clears the selection. Delete or Backspace asks for confirmation
+  before removing the selected entries. Enter connects to each selected
+  host in a separate tab.
 - **Tiles** / **List** switches the layout; **Sort** orders by name, date
   or by hand (drag the cards while sorting by hand).
 - The right-click menu of a host: **Quick Connect**, **Connect** (via SSH, SFTP or
@@ -272,5 +298,10 @@ read the system `~/.ssh/known_hosts` while connecting.
 - **Export** saves the list as `shellpp-known_hosts`.
 - Click an entry to see its fingerprint and the saved hosts with that
   address. **Remove** makes the next connection ask again.
+- As in the host list, use Ctrl+click for individual entries or Shift+click
+  for a range. Ctrl+A selects all search results. Press Delete and confirm
+  to remove only the selected keys.
+- Ctrl+C copies the selected fingerprints, one per line. Ctrl+F focuses
+  the search field and Down moves back to the results.
 
 ![Known hosts](images/known-hosts.png)

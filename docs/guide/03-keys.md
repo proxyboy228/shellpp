@@ -104,12 +104,24 @@ Click a key to open its panel ("Key details"):
 - **Certificate**: shown when a certificate is attached.
 - **Key export**: **Export to host…**.
 
-The **…** menu has **Copy public key** and **Remove**. Removing a key asks
-first and lists the hosts, groups and identities that use it; they then
-connect with their other sign-in methods. A toast offers **Undo** for a few
-seconds, and the key stays in **Recently deleted** for 90 days. (**Duplicate** and **Export to file…** are not available yet: to
-save key files, use Export Data > OpenSSH files, see
-[Export and migration](07-export-and-migration.md).)
+The **…** menu has **Copy public key** and **Remove**. **Duplicate** and
+**Export to file…** are not available yet. To save key files, use Export
+Data > OpenSSH files. See [Export and migration](07-export-and-migration.md).
+
+## Selecting and removing keys
+
+With the key list focused, press Ctrl+F to search. Click a key, then
+Ctrl+click to add or remove individual keys. Shift+click or Shift+arrow
+selects a range. Ctrl+Shift+click adds a range to the selection. Ctrl+A
+selects all keys matching the search. Identities stay unselected.
+Esc clears the selection.
+
+Press Delete or Backspace. For multiple keys, you can also click **Remove**
+with the selection count.
+Check the keys and the list of hosts, groups and identities that use them
+before confirming. Those connections may need another sign-in method.
+For a few seconds, **Undo** lets you restore all the keys at once. They
+also stay in [Recently deleted](06-sync.md#recently-deleted) for 90 days.
 
 ## Export to host
 

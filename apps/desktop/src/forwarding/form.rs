@@ -144,7 +144,8 @@ fn reason_text(field: &str, reason: ValidationReason) -> &'static str {
 }
 
 pub struct RuleForm {
-    mode: FormMode,
+    initial: Start,
+    recovered: bool,
     kind: ForwardType,
     host_id: Option<Uuid>,
     host_open: bool,
@@ -166,13 +167,14 @@ pub struct RuleForm {
 impl std::fmt::Debug for RuleForm {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("RuleForm")
-            .field("mode", &self.mode)
+            .field("mode", &self.mode())
             .field("kind", &self.kind)
             .finish_non_exhaustive()
     }
 }
 
 /// The values a form starts with.
+#[derive(Clone)]
 struct Start {
     mode: FormMode,
     kind: ForwardType,
@@ -283,6 +285,7 @@ impl RuleForm {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
+        let initial = start.clone();
         let mut subscriptions = Vec::new();
         let mut input = |value: String, placeholder: &'static str, member: &'static str| {
             let input = cx.new(|cx| {
@@ -319,7 +322,8 @@ impl RuleForm {
         let dest_address = input(start.dest_address, "db.internal", "dest_address");
         let dest_port = input(start.dest_port, "5432", "dest_port");
         Self {
-            mode: start.mode,
+            initial,
+            recovered: false,
             kind: start.kind,
             host_id: start.host_id,
             host_open: false,
@@ -339,8 +343,35 @@ impl RuleForm {
 
     // -- Reading -----------------------------------------------------------------
 
+    /// Compare the raw fields too, including unfinished or invalid input.
+    pub(super) fn is_dirty(&self, cx: &App) -> bool {
+        let initial = &self.initial;
+        self.recovered
+            || self.kind != initial.kind
+            || self.host_id != initial.host_id
+            || self.on_connect != initial.on_connect
+            || self.on_launch != initial.on_launch
+            || self.label.read(cx).value().as_ref() != initial.label.as_str()
+            || self.bind_address.read(cx).value().as_ref() != initial.bind_address.as_str()
+            || self.bind_port.read(cx).value().as_ref() != initial.bind_port.as_str()
+            || self.dest_address.read(cx).value().as_ref() != initial.dest_address.as_str()
+            || self.dest_port.read(cx).value().as_ref() != initial.dest_port.as_str()
+    }
+
     pub fn mode(&self) -> FormMode {
-        self.mode
+        self.initial.mode
+    }
+
+    /// The saved rule disappeared during editing. Keep the input entities
+    /// intact, but never save this draft over the deleted record's id.
+    pub(super) fn recover_as_new(&mut self, cx: &mut Context<Self>) {
+        self.initial.mode = FormMode::New;
+        self.recovered = true;
+        cx.notify();
+    }
+
+    pub(super) fn recovered(&self) -> bool {
+        self.recovered
     }
 
     pub fn kind(&self) -> ForwardType {
@@ -582,7 +613,7 @@ impl RuleForm {
             return;
         }
         self.kind = kind;
-        if self.mode == FormMode::New {
+        if self.mode() == FormMode::New {
             let fill =
                 |input: &Entity<InputState>, value: &str, window: &mut Window, cx: &mut App| {
                     if input.read(cx).value().trim().is_empty() {

@@ -19,9 +19,9 @@
 //! Identities are read-only cards here (their panel, UI 7.4, comes later):
 //! the name and the authentication method. Certificate, FIDO2 and New
 //! identity are shown disabled (D30), and so are Export to host, Duplicate
-//! and Export to file in the key panel. Remove in the key panel's "…" menu
-//! asks first, naming the hosts, groups and identities that use the key,
-//! and offers Undo (D50).
+//! and Export to file in the key panel. Remove in the panel or on selected
+//! keys asks first, naming the hosts, groups and identities that use them,
+//! and offers one Undo for the whole selection (D50).
 //!
 //! Loading: the keys and identities are read from the core on a background
 //! thread, as on the Known Hosts screen; a change of the records marks the
@@ -38,21 +38,24 @@ mod view;
 #[cfg(test)]
 mod tests;
 
+use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
 use gpui::{
     App, AppContext as _, Context, Entity, EventEmitter, FocusHandle, Focusable, Global,
-    KeyDownEvent, Pixels, SharedString, Size, Subscription, Task, Window,
+    KeyDownEvent, Modifiers, Pixels, SharedString, Size, Subscription, Task, Window,
 };
-use gpui_kit::component::VirtualListScrollHandle;
 use gpui_kit::component::input::{InputEvent, InputState};
+use gpui_kit::component::{VirtualListScrollHandle, WindowExt as _};
 use shellpp_core::service::dto::KeyView;
+use shellpp_core::service::keychain::KeyUsers;
 use uuid::Uuid;
 use zeroize::Zeroizing;
 
+use crate::language::tr;
 use crate::state::records_edit::IdentityView;
-use crate::state::{AppState, AppStateEvent};
+use crate::state::{AppState, AppStateEvent, SelectMode, Selection};
 use crate::theme::metrics;
 
 pub use forms::{GenerateForm, ImportForm, Inspection, KeyFamily};
@@ -442,7 +445,7 @@ pub enum KeychainEvent {
     /// A key was created, or the key that was already there (`created`
     /// false) was found: show it.
     Saved { key_id: Uuid, created: bool },
-    /// Remove was confirmed in the key panel (D50).
+    /// The key panel requests the same confirmation as Delete (D50).
     Remove { key_id: Uuid },
 }
 
@@ -457,8 +460,8 @@ pub struct KeychainScreen {
     /// Indices on display.
     shown_keys: Vec<usize>,
     shown_identities: Vec<usize>,
-    /// The key whose panel is open.
-    selected: Option<Uuid>,
+    /// Only visible keys are selectable. Identities remain read-only.
+    selection: Selection,
     panel: Option<PanelContent>,
     /// The chosen width of the details panel (UI 1.3: 320-560 px).
     panel_width: Pixels,
@@ -533,7 +536,7 @@ impl KeychainScreen {
                         }
                         this.panel = None;
                         this.panel_subscriptions.clear();
-                        this.selected = None;
+                        this.selection.clear();
                         this.loading = None;
                         this.keys = Vec::new();
                         this.identities = Vec::new();
@@ -568,7 +571,7 @@ impl KeychainScreen {
             identities: Vec::new(),
             shown_keys: Vec::new(),
             shown_identities: Vec::new(),
-            selected: None,
+            selection: Selection::default(),
             panel: None,
             panel_width: metrics::at_100(metrics::WIDTH_DETAILS),
             measured_width: None,
@@ -618,23 +621,19 @@ impl KeychainScreen {
     }
 
     pub fn selected(&self) -> Option<Uuid> {
-        self.selected
+        self.selection.single()
     }
 
-    /// The key the arrows start from: the selected one, else the first on
-    /// display. The keyboard focus ring marks it, also while nothing is
-    /// selected (as on Hosts and Snippets; run 5, plan 11.3).
+    pub fn selected_ids(&self) -> &[Uuid] {
+        self.selection.ids()
+    }
+
+    /// The moving end of a selection, or the first visible key when idle.
     pub fn cursor_key(&self) -> Option<Uuid> {
-        let mut shown = self
-            .shown_keys
-            .iter()
-            .map(|index| self.keys[*index].record_id);
-        let first = shown.next();
-        // A selected key the search hides: the arrows start at the first.
-        match self.selected {
-            Some(id) if first == Some(id) || shown.any(|shown| shown == id) => Some(id),
-            _ => first,
-        }
+        self.selection
+            .cursor()
+            .or_else(|| self.selected())
+            .or_else(|| self.shown_keys.first().map(|&ix| self.keys[ix].record_id))
     }
 
     pub fn panel(&self) -> Option<&PanelContent> {
@@ -687,6 +686,12 @@ impl KeychainScreen {
 
     fn key(&self, id: Uuid) -> Option<&KeyView> {
         self.keys.iter().find(|view| view.record_id == id)
+    }
+
+    fn key_position(&self, id: Uuid) -> Option<usize> {
+        self.shown_keys
+            .iter()
+            .position(|&ix| self.keys[ix].record_id == id)
     }
 
     // -- Loading -------------------------------------------------------------------
@@ -742,35 +747,26 @@ impl KeychainScreen {
                     tracing::warn!(code = error.code(), "identities could not be loaded");
                     Vec::new()
                 });
-                screen.loaded();
                 screen.refilter(cx);
             });
         }));
-    }
-
-    /// After a load: the key panel follows its key (a new label elsewhere),
-    /// and closes when the key is gone.
-    fn loaded(&mut self) {
-        let Some(id) = self.selected else {
-            return;
-        };
-        if self.key(id).is_none() {
-            self.selected = None;
-            if matches!(self.panel, Some(PanelContent::Key(_))) {
-                self.panel = None;
-                self.panel_subscriptions.clear();
-            }
-        }
     }
 
     fn refilter(&mut self, cx: &mut Context<Self>) {
         let text = self.search.read(cx).value().to_string();
         self.shown_keys = key_listing(&self.keys, &text, self.sort);
         self.shown_identities = identity_listing(&self.identities, &text, self.sort);
-        if let (Some(PanelContent::Key(panel)), Some(id)) = (&self.panel, self.selected)
-            && let Some(view) = self.keys.iter().find(|view| view.record_id == id).cloned()
-        {
-            panel.update(cx, |panel, cx| panel.set_view(view, cx));
+        if !self.selection.is_empty() || self.selection.cursor().is_some() {
+            let visible: HashSet<_> = self.shown_key_ids().into_iter().collect();
+            self.selection.retain(|id| visible.contains(id));
+        }
+        if let Some(panel) = self.key_panel() {
+            if let Some(view) = self.selected().and_then(|id| self.key(id)).cloned() {
+                panel.update(cx, |panel, cx| panel.set_view(view, cx));
+            } else {
+                // A filter or reload also dismisses any revealed private key.
+                self.drop_panel(cx);
+            }
         }
         self.layout_key.1 = usize::MAX;
         cx.notify();
@@ -845,21 +841,69 @@ impl KeychainScreen {
 
     /// Selects a key and opens its panel.
     pub fn open_key(&mut self, id: Uuid, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(view) = self.key(id).cloned() else {
-            return;
-        };
-        if self.selected == Some(id) && self.key_panel().is_some() {
+        if self.key(id).is_none() {
             return;
         }
-        self.selected = Some(id);
-        let state = self.state.clone();
-        let panel = cx.new(|cx| KeyPanel::new(state, view, window, cx));
-        self.set_panel(PanelContent::Key(panel), window, cx);
+        // A newly imported/generated key may not match the previous search.
+        if self.key_position(id).is_none() {
+            self.search
+                .update(cx, |search, cx| search.set_value("", window, cx));
+            self.refilter(cx);
+        }
+        self.selection.apply(id, SelectMode::Replace, &[]);
+        self.show_selection(window, cx);
+    }
+
+    fn select_card(
+        &mut self,
+        id: Uuid,
+        modifiers: Modifiers,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.key_position(id).is_none() {
+            return;
+        }
+        if modifiers.shift {
+            let order = self.shown_key_ids();
+            if modifiers.secondary() {
+                self.selection.add_range(id, &order);
+            } else {
+                self.selection.apply(id, SelectMode::Range, &order);
+            }
+        } else {
+            let mode = if modifiers.secondary() {
+                SelectMode::Toggle
+            } else {
+                SelectMode::Replace
+            };
+            self.selection.apply(id, mode, &[]);
+        }
+        self.show_selection(window, cx);
+    }
+
+    /// Only an unambiguous single selection can expose a key's details.
+    fn show_selection(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(id) = self.selected() {
+            if self
+                .key_panel()
+                .is_none_or(|panel| panel.read(cx).key_id() != id)
+                && let Some(view) = self.key(id).cloned()
+            {
+                let state = self.state.clone();
+                let panel = cx.new(|cx| KeyPanel::new(state, view, window, cx));
+                self.set_panel(PanelContent::Key(panel), window, cx);
+                return;
+            }
+        } else {
+            self.drop_panel(cx);
+        }
+        cx.notify();
     }
 
     /// Generate key (the arrow menu of New key, the empty state).
     pub fn open_generate(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.selected = None;
+        self.selection.clear();
         let state = self.state.clone();
         let form = cx.new(|cx| GenerateForm::new(state, window, cx));
         self.set_panel(PanelContent::Generate(form), window, cx);
@@ -892,7 +936,7 @@ impl KeychainScreen {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.selected = None;
+        self.selection.clear();
         let state = self.state.clone();
         let form = cx.new(|cx| ImportForm::new(state, folder, window, cx));
         self.set_panel(PanelContent::Import(form), window, cx);
@@ -900,7 +944,7 @@ impl KeychainScreen {
 
     pub fn close_panel(&mut self, cx: &mut Context<Self>) {
         self.drop_panel(cx);
-        self.selected = None;
+        self.selection.clear();
         cx.notify();
     }
 
@@ -967,39 +1011,131 @@ impl KeychainScreen {
                     );
                 }
             }
-            KeychainEvent::Remove { key_id } => self.remove_key(*key_id, window, cx),
+            KeychainEvent::Remove { key_id } => {
+                if self.selected() == Some(*key_id) {
+                    self.confirm_selected(window, cx);
+                }
+            }
         }
     }
 
-    /// Removes a key once its Remove was confirmed (D50) and offers Undo for
-    /// the undo window, as Remove of hosts does (UI 2.4). Its users keep a
-    /// missing reference (data-model 3.4).
-    pub fn remove_key(&mut self, key_id: Uuid, window: &mut Window, cx: &mut Context<Self>) {
-        let removed = self
-            .state
-            .update(cx, |state, cx| state.delete_records(vec![key_id], cx));
-        if let Err(error) = removed {
-            tracing::warn!(code = error.code(), "key not removed");
-            crate::shell::show_toast(crate::language::label(strings::REMOVE_FAILED), window, cx);
+    /// D50: every key must be checked. A host may use several selected keys
+    /// for different sign-in methods, so list each affected record only once.
+    fn selected_users(&self, cx: &App) -> Result<KeyUsers, shellpp_core::CoreError> {
+        let state = self.state.read(cx);
+        let mut users = KeyUsers::default();
+        let mut seen = HashSet::new();
+        for &id in self.selection.ids() {
+            let key = state.key_users(id)?;
+            for (list, entries) in [
+                (&mut users.hosts, key.hosts),
+                (&mut users.groups, key.groups),
+                (&mut users.identities, key.identities),
+            ] {
+                list.extend(
+                    entries
+                        .into_iter()
+                        .filter(|user| seen.insert(user.record_id)),
+                );
+            }
+        }
+        Ok(users)
+    }
+
+    fn confirm_selected(&self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.selection.is_empty() || window.has_active_dialog(cx) {
             return;
         }
-        if self.selected == Some(key_id) {
-            self.close_panel(cx);
+        let ids = self.selected_ids().to_vec();
+        let selected: HashSet<_> = ids.iter().copied().collect();
+        let labels: Vec<_> = self
+            .shown_keys
+            .iter()
+            .map(|&ix| &self.keys[ix])
+            .filter(|key| selected.contains(&key.record_id))
+            .map(key_title)
+            .collect();
+        let state = self.state.read(cx);
+        let generation = state.records_generation();
+        let vault = state.vault_id();
+        if labels.len() != ids.len()
+            || self.stale
+            || self.is_loading()
+            || self.loaded_generation != Some(generation)
+        {
+            crate::shell::show_toast(strings::selection_changed(), window, cx);
+            return;
         }
+        let users = match self.selected_users(cx) {
+            Ok(users) => users,
+            Err(error) => {
+                tracing::warn!(code = error.code(), "users of selected keys not read");
+                crate::shell::show_toast(strings::remove_failed(ids.len()), window, cx);
+                return;
+            }
+        };
+        let screen = cx.entity().downgrade();
+        view::open_remove_confirmation(&labels, users, window, cx, move |users, window, cx| {
+            let _ = screen.update(cx, |screen, cx| {
+                let state = screen.state.read(cx);
+                if !state.is_unlocked() {
+                    return;
+                }
+                // Never remove a different selection or accept stale dependencies.
+                if screen.selected_ids() != ids.as_slice()
+                    || state.records_generation() != generation
+                    || state.vault_id() != vault
+                    || screen.stale
+                    || screen.is_loading()
+                    || screen.selected_users(cx).as_ref().ok() != Some(users)
+                {
+                    crate::shell::show_toast(strings::selection_changed(), window, cx);
+                    return;
+                }
+                screen.remove_keys(ids.clone(), window, cx);
+            });
+        });
+    }
+
+    /// One core transaction and one Undo for the entire confirmed set.
+    fn remove_keys(&mut self, ids: Vec<Uuid>, window: &mut Window, cx: &mut Context<Self>) {
+        let count = ids.len();
+        let removed = self
+            .state
+            .update(cx, |state, cx| state.delete_records(ids, cx));
+        let deleted = match removed {
+            Ok(result) => result.deleted,
+            Err(error) => {
+                tracing::warn!(code = error.code(), "keys not removed");
+                crate::shell::show_toast(strings::remove_failed(count), window, cx);
+                return;
+            }
+        };
+        self.close_panel(cx);
+        self.focus.focus(window, cx);
         let state = self.state.downgrade();
+        let message = if count == 1 {
+            crate::language::label(strings::KEY_REMOVED)
+        } else {
+            tr("Keys removed", "Ключи удалены")
+        };
         crate::shell::show_toast(
-            crate::shell::Toast::new(crate::language::label(strings::KEY_REMOVED)).action_with_id(
+            crate::shell::Toast::new(message).action_with_id(
                 "toast-undo",
                 crate::language::label(crate::i18n::notifications::UNDO),
                 move |window, cx| {
                     let restored =
-                        state.update(cx, |state, cx| state.restore_records(vec![key_id], cx));
+                        state.update(cx, |state, cx| state.restore_records(deleted.clone(), cx));
                     if !matches!(restored, Ok(Ok(()))) {
-                        crate::shell::show_toast(
-                            crate::language::label(strings::UNDO_FAILED),
-                            window,
-                            cx,
-                        );
+                        let error = if count == 1 {
+                            crate::language::label(strings::UNDO_FAILED)
+                        } else {
+                            tr(
+                                "The keys could not be restored",
+                                "Не удалось восстановить ключи",
+                            )
+                        };
+                        crate::shell::show_toast(error, window, cx);
                     }
                 },
             ),
@@ -1008,39 +1144,147 @@ impl KeychainScreen {
         );
     }
 
-    /// Arrows move the selection over the keys (the grid's columns for up
-    /// and down); Esc closes the panel.
+    fn preserve_panel_draft(&self, cx: &App) -> bool {
+        match &self.panel {
+            None => false,
+            Some(PanelContent::Key(panel)) => panel.read(cx).label_error().is_some(),
+            Some(PanelContent::Import(_) | PanelContent::Generate(_)) => true,
+        }
+    }
+
+    /// Only the grid owns selection shortcuts. Text fields keep their own
+    /// Ctrl+A, Shift+arrows and Delete behavior.
     fn on_key_down(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
-        let keystroke = &event.keystroke;
-        if keystroke.modifiers.modified() {
+        if !self.focus.is_focused(window) || window.has_active_dialog(cx) {
             return;
         }
-        let ids = self.shown_key_ids();
-        let current = self
-            .selected
-            .and_then(|id| ids.iter().position(|shown| *shown == id));
+        if crate::hosts::controls::list_navigation(
+            self,
+            event,
+            window,
+            cx,
+            |screen| &screen.search,
+            Self::reload,
+        ) {
+            return;
+        }
+        let selection_key = crate::state::selection::SelectionKey::parse(&event.keystroke);
+        let keystroke = &event.keystroke;
+        let modifiers = keystroke.modifiers;
+        let primary = Modifiers::secondary_key();
+        if modifiers == primary && keystroke.key == "f" {
+            cx.stop_propagation();
+            self.search
+                .update(cx, |search, cx| search.focus(window, cx));
+            return;
+        }
+        // Holding Down while leaving search can generate more keypresses
+        // after focus moves to the grid. Do not silently drop a draft.
+        if self.preserve_panel_draft(cx)
+            && (selection_key.is_some()
+                || (modifiers == primary && keystroke.key == "a")
+                || matches!(
+                    keystroke.key.as_str(),
+                    "up" | "down" | "left" | "right" | "home" | "end" | "delete" | "backspace"
+                ))
+        {
+            cx.stop_propagation();
+            if !event.is_held {
+                crate::shell::show_toast(
+                    crate::language::tr(
+                        "Finish editing or close the form before selecting keys.",
+                        "Завершите редактирование или закройте форму перед выбором ключей.",
+                    ),
+                    window,
+                    cx,
+                );
+            }
+            return;
+        }
+        if crate::hosts::controls::edit_label_key(keystroke) {
+            if !event.is_held
+                && let Some(panel) = self.key_panel()
+                && self.selected() == Some(panel.read(cx).key_id())
+            {
+                let label = panel.read(cx).label.clone();
+                crate::hosts::controls::focus_label(&label, window, cx);
+            }
+            cx.stop_propagation();
+            return;
+        }
+        if let Some(action) = selection_key {
+            cx.stop_propagation();
+            if !event.is_held {
+                let order = self.shown_key_ids();
+                action.apply(&mut self.selection, &order);
+                self.show_selection(window, cx);
+            }
+            return;
+        }
+        if modifiers == primary && keystroke.key == "a" {
+            cx.stop_propagation();
+            if !self.shown_keys.is_empty() {
+                self.selection.select_all(self.shown_key_ids());
+                self.show_selection(window, cx);
+            }
+            return;
+        }
+        let key = keystroke.key.as_str();
+        let additive = modifiers
+            == Modifiers {
+                shift: true,
+                ..primary
+            };
+        let extend = (modifiers == Modifiers::shift() || additive)
+            && matches!(key, "up" | "down" | "left" | "right" | "home" | "end");
+        if modifiers.modified() && !extend {
+            return;
+        }
         let columns = self.row_columns() as isize;
-        let step = match keystroke.key.as_str() {
+        let step = match key {
             "left" => -1,
             "right" => 1,
             "up" => -columns,
             "down" => columns,
-            "escape" if self.panel.is_some() => {
+            "home" | "end" => 0,
+            "delete" | "backspace" if !self.selection.is_empty() => {
+                cx.stop_propagation();
+                self.confirm_selected(window, cx);
+                return;
+            }
+            "escape"
+                if self.has_panel()
+                    || !self.selection.is_empty()
+                    || self.selection.cursor().is_some() =>
+            {
                 cx.stop_propagation();
                 self.close_panel(cx);
                 return;
             }
             _ => return,
         };
-        if ids.is_empty() {
+        if self.shown_keys.is_empty() {
             return;
         }
         cx.stop_propagation();
-        let next = match current {
-            None => 0,
-            Some(index) => (index as isize + step).clamp(0, ids.len() as isize - 1) as usize,
+        let current = self
+            .selection
+            .cursor()
+            .or_else(|| self.selected())
+            .and_then(|id| self.key_position(id));
+        let last = self.shown_keys.len() - 1;
+        let next = match (key, current) {
+            ("home", _) => 0,
+            ("end", _) => last,
+            (_, None) => 0,
+            (_, Some(index)) => (index as isize + step).clamp(0, last as isize) as usize,
         };
-        self.open_key(ids[next], window, cx);
+        self.select_card(
+            self.keys[self.shown_keys[next]].record_id,
+            modifiers,
+            window,
+            cx,
+        );
         if let Some(row) = self.rows.iter().position(|row| match row {
             Row::Keys(start) => (*start..*start + self.row_columns()).contains(&next),
             _ => false,

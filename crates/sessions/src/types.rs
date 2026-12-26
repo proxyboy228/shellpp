@@ -438,6 +438,11 @@ impl std::fmt::Debug for LocalDirectory {
 pub enum OpenRequest {
     /// SSH to a saved host or a quick-connect address.
     Ssh(SessionTarget),
+    /// Explicit, per-tab choice. Never inferred from synced host settings.
+    Tmux {
+        host: RecordRef,
+        session: shellpp_ssh::TmuxSession,
+    },
     /// A local terminal; `shell_id` from the detected shells, `None` = the
     /// `terminal.local_shell` setting or the default (PowerShell on Windows).
     Local {
@@ -451,6 +456,12 @@ pub enum OpenRequest {
     },
     /// A serial port of this device with its settings (D88).
     Serial(shellpp_term_local::serial::SerialConfig),
+}
+
+impl OpenRequest {
+    pub fn is_ssh(&self) -> bool {
+        matches!(self, Self::Ssh(_) | Self::Tmux { .. })
+    }
 }
 
 /// Why [`super::SessionHandle::write`] took nothing.

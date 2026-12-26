@@ -186,6 +186,7 @@ fn screen(
 pub fn connecting(
     target: &TabInfo,
     step: ConnectStep,
+    stage: Option<&'static str>,
     focus: FocusHandle,
     cx: &mut Context<SessionPane>,
 ) -> impl IntoElement {
@@ -200,7 +201,7 @@ pub fn connecting(
             div()
                 .text_size(metrics::FONT_SIZE_BODY)
                 .text_color(theme.foreground)
-                .child(crate::language::label(strings::STATUS_CONNECTING)),
+                .child(stage.unwrap_or_else(|| crate::language::label(strings::STATUS_CONNECTING))),
         );
     let cancel = dialog::button(
         "connecting-cancel",
@@ -231,6 +232,7 @@ pub fn failed(
     reason: Failure,
     place: Option<gpui::SharedString>,
     revoked: Option<&HostKeyInfo>,
+    last_stage: Option<String>,
     focus: FocusHandle,
     cx: &mut Context<SessionPane>,
 ) -> impl IntoElement {
@@ -358,6 +360,7 @@ pub fn failed(
                     .gap(metrics::SPACE_2)
                     .child(status)
                     .children(place)
+                    .children(last_stage)
                     .child(reason_text)
                     .children(algorithms),
             )

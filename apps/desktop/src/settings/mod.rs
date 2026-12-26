@@ -285,6 +285,8 @@ pub struct SettingsView {
     /// Shortcuts: the action whose keys are being recorded, and the focus
     /// that takes the keys.
     recording: Option<&'static str>,
+    shortcut_search: Entity<gpui_kit::component::input::InputState>,
+    shortcut_conflicts_only: bool,
     shortcuts_focus: gpui::FocusHandle,
     _subscriptions: Vec<gpui::Subscription>,
 }
@@ -301,6 +303,19 @@ impl SettingsView {
     pub fn new(state: Entity<AppState>, window: &mut Window, cx: &mut Context<Self>) -> Self {
         cx.observe(&state, |_, _, cx| cx.notify()).detach();
         let terminal = cx.new(|cx| terminal::TerminalSection::new(state.clone(), window, cx));
+        let shortcut_search = cx.new(|cx| {
+            gpui_kit::component::input::InputState::new(window, cx).placeholder(
+                crate::language::tr("Search actions or keys", "Поиск по действию или клавишам"),
+            )
+        });
+        let shortcut_subscription =
+            cx.subscribe(&shortcut_search, |this: &mut Self, _, event, cx| {
+                use gpui_kit::component::input::InputEvent;
+                if matches!(event, InputEvent::Focus | InputEvent::Change) {
+                    this.recording = None;
+                }
+                cx.notify();
+            });
         let program = state
             .read(cx)
             .core()
@@ -370,8 +385,10 @@ impl SettingsView {
             update_work: None,
             cleared: None,
             recording: None,
+            shortcut_search,
+            shortcut_conflicts_only: false,
             shortcuts_focus: cx.focus_handle(),
-            _subscriptions: vec![subscription, source_subscription],
+            _subscriptions: vec![subscription, source_subscription, shortcut_subscription],
         }
     }
 
@@ -773,7 +790,7 @@ impl Render for SettingsView {
             Section::AccountSync => self.render_account(cx),
             Section::Sftp => self.render_sftp(window, cx),
             Section::Logs => self.render_logs(cx),
-            Section::Shortcuts => self.render_shortcuts(cx),
+            Section::Shortcuts => self.render_shortcuts(window, cx),
             Section::Updates => self.render_updates(window, cx),
             Section::Diagnostics => self.render_diagnostics(window, cx),
             _ => placeholder::placeholder("settings-placeholder", self.section.label(), cx)

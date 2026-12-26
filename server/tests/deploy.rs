@@ -227,11 +227,11 @@ fn two_clients_sync_through_caddy_with_its_internal_ca() {
     cleanup.0.push(server_id.trim().to_owned());
 
     let config = tempfile::tempdir().expect("dir");
-    std::fs::write(
-        config.path().join("Caddyfile"),
-        "localhost:8443 {\n\ttls internal\n\treverse_proxy shellpp:8080\n}\n",
-    )
-    .expect("caddyfile");
+    let caddyfile = std::fs::read_to_string(deploy_dir().join("Caddyfile.internal.example"))
+        .unwrap()
+        .replace("sync.home.arpa {", "localhost:8443 {")
+        .replace("127.0.0.1:8080", "shellpp:8080");
+    std::fs::write(config.path().join("Caddyfile"), caddyfile).expect("caddyfile");
     let (ok, caddy_id) = docker(&[
         "run",
         "-d",
@@ -1082,6 +1082,21 @@ fn the_compose_file_trusts_its_gateway_and_hands_over_the_secret() {
         "/run/secrets/server_secret"
     );
     assert!(services["server"]["environment"]["SHELLPP_SERVER_SECRET"].is_null());
+    for service in ["migrate", "server"] {
+        assert_eq!(services[service]["pull_policy"], "never");
+    }
+    assert_eq!(
+        services["backup"]["depends_on"]["migrate"]["condition"],
+        "service_completed_successfully"
+    );
+    assert_eq!(
+        services["server"]["environment"]["SHELLPP_METRICS_PORT"],
+        "9090"
+    );
+    let published = services["server"]["ports"].as_array().unwrap();
+    assert_eq!(published.len(), 1);
+    assert_eq!(published[0]["target"], 8080);
+    assert_eq!(published[0]["host_ip"], "127.0.0.1");
     assert_eq!(services["server"]["secrets"][0]["source"], "server_secret");
     assert!(
         config["secrets"]["server_secret"]["file"]

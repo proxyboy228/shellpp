@@ -811,7 +811,7 @@ A saved set of tabs and splits with linked hosts (UI 4.5, 6; Ctrl+K search, D23)
 | tab | `{"title": string(256)?, "root": pane}` | `title` is a custom tab name (UI 4.4 Rename); absent = the host title |
 | pane, leaf | `{"session": session}` | |
 | pane, split | `{"direction": enum, "sizes": [number], "children": [pane]}` | `direction`: `row` = side by side (split vertically, UI 4.7) or `column` = stacked (split horizontally); 2 to 4 children; `sizes` positive, one per child, summing to 1 ± 0.001; at most 16 leaves per tab and depth 4 |
-| session | `{"kind": enum, "host": host_link?}` | `kind`: `ssh`, `sftp`, `telnet` or `local`; `host` required except for `local`; `local` opens the default local shell of the device that restores it. Serial sessions are not saved (port names are device-specific). |
+| session | `{"kind": enum, "host": host_link?}` | Saved SSH and Telnet panes reference a host. A local pane may carry a shell ID. A tmux pane stores `{"kind":"tmux","host":host_link,"name":string(48)}`. Serial ports are device-specific and are omitted. |
 
 ```json
 {
@@ -827,6 +827,7 @@ A saved set of tabs and splits with linked hosts (UI 4.5, 6; Ctrl+K search, D23)
 ```
 
 - Opening a named workspace shows a preview. Connect starts sessions and may run configured SSH startup snippets. Layout only creates dormant tabs that require explicit activation. Missing hosts are marked in the preview. If the underlying records change, the user must reopen the preview before connecting.
+- A tmux name has 1–48 ASCII letters, digits, underscores or hyphens and cannot start with a hyphen. The desktop restores the exact name over SSH with no creation or startup snippet. No command or creation policy is accepted from a workspace. Android lists these panes as desktop-only.
 - Editing a workspace compares the saved layout and linked names with the viewed version. Deletion checks the displayed record revision. Duplicating creates an independent workspace.
 - The desktop client keeps local pin, color, active-tab and manual-start
   settings in the encrypted `workspace_layouts` device preference (16.3).
@@ -1063,7 +1064,7 @@ Record type `last_session` (`0x0A02`, class `workspaces`, personal vault): the w
 | style | `{"pinned": bool, "color": tag_color?, "selected": bool, "dormant": bool?}` | Missing dormant means false. When true, automatic and selective restoration preserve the tab without connecting. Older strict readers skip a checkpoint containing an unknown style field. |
 | tab | `{"title": string(256)?, "root": pane}` | `title`: the title set with Rename (UI 4.4); absent = the host's title |
 | pane | as in section 12 | at most 16 leaves and split depth 4 per tab; at most 512 leaves in all |
-| session | `{"kind": "ssh", "host": host_link}`, `{"kind": "ssh", "address": string(255), "port": int?, "username": string(255)?}` or `{"kind": "local", "shell": string(128)?}` | a saved host, a quick connect (UI 2.1) or a local terminal (`shell`: a detected shell's id, absent = the default shell of the device) |
+| session | A saved host, tmux or local pane as in section 12, or `{"kind": "ssh", "address": string(255), "port": int?, "username": string(255)?}` | Quick connect is available only in the local snapshot. Each tmux pane keeps its own host link and session name. |
 
 - Layout is written when the app exits, when its last window closes and before it locks (the record needs the keys; a quit while locked keeps what the lock wrote). Tabs without a session (the new tab page, SFTP, serial) and panes still choosing a host are not saved. An empty layout and empty preferences remove the record.
 - Read once at the first unlock of a run: Restore offers that set (the saves of the run do not change it) and can run once per run. Restore is disabled when there is no record or it has no tabs. A record that does not pass these rules counts as none.

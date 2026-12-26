@@ -189,6 +189,18 @@ impl Toasts {
         id
     }
 
+    /// Claim exactly one live undo. Other actions (Save, Open, etc.) must
+    /// never be executed by Ctrl+Z. Invoke the handler outside this update.
+    pub(super) fn take_undo(&mut self, cx: &mut Context<Self>) -> Option<ToastHandler> {
+        let (id, handler) = self.items.iter().rev().find_map(|shown| {
+            let action = shown.toast.action.as_ref()?;
+            matches!(action.id.as_deref(), Some("toast-undo" | "batch-undo"))
+                .then(|| (shown.id, action.handler.clone()))
+        })?;
+        self.dismiss(id, cx);
+        Some(handler)
+    }
+
     /// Removes a toast now.
     pub fn dismiss(&mut self, id: u64, cx: &mut Context<Self>) {
         self.items.retain(|toast| toast.id != id);

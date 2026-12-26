@@ -45,12 +45,14 @@ use gpui::{
     App, AppContext as _, ClipboardItem, Context, Entity, FocusHandle, Focusable, Global,
     KeyDownEvent, Pixels, SharedString, Size, Subscription, Task, WeakEntity, Window,
 };
-use gpui_kit::component::VirtualListScrollHandle;
 use gpui_kit::component::input::{InputEvent, InputState};
+use gpui_kit::component::{VirtualListScrollHandle, WindowExt as _};
 use shellpp_core::service::dto::{KnownHostView, RecordsRef};
 use uuid::Uuid;
 
+use crate::language::tr;
 use crate::shell::Toast;
+use crate::state::selection::{SelectMode, Selection};
 use crate::state::{AppState, AppStateEvent};
 use crate::sync_ui::duplicates::DuplicatesHint;
 use crate::theme::metrics;
@@ -248,6 +250,8 @@ pub fn listing(items: &[KnownHostView], text: &str, sort: KnownHostsSort) -> Vec
 
 /// A removal that can still be undone.
 struct PendingUndo {
+    batch: Uuid,
+    vault_id: Uuid,
     ids: Vec<Uuid>,
     /// Ends the window after [`UNDO_WINDOW`].
     _expiry: Task<()>,
@@ -262,8 +266,9 @@ pub struct KnownHostsScreen {
     items: Vec<KnownHostView>,
     /// Indices of `items` on display.
     shown: Vec<usize>,
-    /// The card whose details are open.
-    selected: Option<Uuid>,
+    /// The panel follows a single selection. The cursor moves independently
+    /// of the range anchor, including when extending a range backwards.
+    selection: Selection,
     /// The chosen width of the details panel (UI 1.3: 320-560 px).
     panel_width: Pixels,
     /// The width of the whole screen, measured after layout.
@@ -276,7 +281,7 @@ pub struct KnownHostsScreen {
     layout_key: (usize, usize, i32),
     scroll: VirtualListScrollHandle,
     focus: FocusHandle,
-    undo: Option<PendingUndo>,
+    undo: Vec<PendingUndo>,
     import_dialog: WeakEntity<ImportDialog>,
     /// [`AppState::records_generation`] of the last load started (`None`
     /// before the first): history and connection log writes do not reload
@@ -333,7 +338,7 @@ impl KnownHostsScreen {
                 }
                 AppStateEvent::LockChanged(_) => {
                     // The core forgot its undo buffer with the keys.
-                    this.undo = None;
+                    this.undo.clear();
                     if !this.state.read(cx).is_unlocked() {
                         // Locked: nothing stays on screen or in memory.
                         this.loading = None;
@@ -363,7 +368,7 @@ impl KnownHostsScreen {
             sort: KnownHostsSort::default(),
             items: Vec::new(),
             shown: Vec::new(),
-            selected: None,
+            selection: Selection::default(),
             panel_width: metrics::at_100(metrics::WIDTH_DETAILS),
             measured_width: None,
             columns: 1,
@@ -373,7 +378,7 @@ impl KnownHostsScreen {
             scroll: VirtualListScrollHandle::new(),
             // The cards are one tab stop; the arrows move inside them.
             focus: cx.focus_handle().tab_stop(true),
-            undo: None,
+            undo: Vec::new(),
             import_dialog: WeakEntity::new_invalid(),
             loaded_generation: None,
             // The first render loads the list.
@@ -402,12 +407,12 @@ impl KnownHostsScreen {
     }
 
     pub fn selected(&self) -> Option<Uuid> {
-        self.selected
+        self.selection.single()
     }
 
     /// The entry whose details are open (it still exists).
     pub fn selected_view(&self) -> Option<&KnownHostView> {
-        let id = self.selected?;
+        let id = self.selected()?;
         self.items.iter().find(|view| view.record_id == id)
     }
 
@@ -431,7 +436,7 @@ impl KnownHostsScreen {
 
     /// Whether the last removal can still be undone.
     pub fn can_undo(&self) -> bool {
-        self.undo.is_some()
+        !self.undo.is_empty()
     }
 
     fn view(&self, id: Uuid) -> Option<&KnownHostView> {
@@ -504,8 +509,10 @@ impl KnownHostsScreen {
     fn refilter(&mut self, cx: &mut Context<Self>) {
         let text = self.search.read(cx).value().to_string();
         self.shown = listing(&self.items, &text, self.sort);
-        // A search that hides the selected card keeps its panel: the panel
-        // closes only with its entry (removed elsewhere) or explicitly.
+        if !self.selection.is_empty() || self.selection.cursor().is_some() {
+            let visible: std::collections::HashSet<_> = self.shown_ids().into_iter().collect();
+            self.selection.retain(|id| visible.contains(id));
+        }
         self.layout_key.1 = usize::MAX;
         cx.notify();
     }
@@ -540,11 +547,31 @@ impl KnownHostsScreen {
 
     /// Selects a card and opens its details (`None` closes the panel).
     pub fn select(&mut self, id: Option<Uuid>, cx: &mut Context<Self>) {
-        let id = id.filter(|id| self.view(*id).is_some());
-        if self.selected != id {
-            self.selected = id;
-            cx.notify();
+        match id.filter(|id| {
+            self.shown
+                .iter()
+                .any(|&index| self.items[index].record_id == *id)
+        }) {
+            Some(id) => self.select_card(id, SelectMode::Replace, false, cx),
+            None => {
+                self.selection.clear();
+                cx.notify();
+            }
         }
+    }
+
+    fn select_card(&mut self, id: Uuid, mode: SelectMode, additive: bool, cx: &mut Context<Self>) {
+        let order = if mode == SelectMode::Range {
+            self.shown_ids()
+        } else {
+            Vec::new()
+        };
+        if additive && mode == SelectMode::Range {
+            self.selection.add_range(id, &order);
+        } else {
+            self.selection.apply(id, mode, &order);
+        }
+        cx.notify();
     }
 
     pub fn close_panel(&mut self, cx: &mut Context<Self>) {
@@ -573,21 +600,101 @@ impl KnownHostsScreen {
         );
     }
 
+    fn copy_selected_fingerprints(&self, window: &mut Window, cx: &mut Context<Self>) {
+        let ids: std::collections::HashSet<_> = self.selection.ids().iter().copied().collect();
+        let fingerprints: Vec<_> = self
+            .shown
+            .iter()
+            .map(|&ix| &self.items[ix])
+            .filter(|view| ids.contains(&view.record_id))
+            .map(|view| view.fingerprint.as_str())
+            .collect();
+        if fingerprints.is_empty() {
+            return;
+        }
+        cx.write_to_clipboard(ClipboardItem::new_string(fingerprints.join("\n")));
+        crate::shell::show_toast(
+            Toast::new(format!(
+                "{} ({})",
+                tr("Fingerprints copied", "Отпечатки скопированы"),
+                fingerprints.len()
+            )),
+            window,
+            cx,
+        );
+    }
+
     /// Remove (10.1): asks first, then removes and offers Undo.
     pub fn confirm_remove(&mut self, id: Uuid, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(view) = self.view(id) else {
+        if !self.selection.contains(&id) {
+            self.select(Some(id), cx);
+        }
+        if self.selection.contains(&id) {
+            self.confirm_selected(window, cx);
+        }
+    }
+
+    fn confirm_selected(&self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.stale
+            || self.loading.is_some()
+            || self.loaded_generation != Some(self.state.read(cx).records_generation())
+        {
+            crate::shell::show_toast(
+                tr(
+                    "Refreshing known hosts. Review the list and try again.",
+                    "Обновляем список известных хостов. Проверьте его и повторите удаление.",
+                ),
+                window,
+                cx,
+            );
             return;
+        }
+        let ids = self.selection.ids().to_vec();
+        let body = match ids.as_slice() {
+            [] => return,
+            [id] => {
+                let Some(view) = self.view(*id) else { return };
+                strings::remove_body(&card_title(view), view.revoked)
+            }
+            _ => {
+                let selected: std::collections::HashSet<_> = ids.iter().copied().collect();
+                let revoked = self
+                    .items
+                    .iter()
+                    .filter(|v| v.revoked && selected.contains(&v.record_id))
+                    .count();
+                strings::remove_many_body(ids.len(), revoked)
+            }
         };
-        let body = strings::remove_body(&card_title(view), view.revoked);
         let screen = cx.entity().downgrade();
-        view::open_remove_confirmation(body, window, cx, move |window, cx| {
-            let _ = screen.update(cx, |screen, cx| screen.remove(id, window, cx));
+        let generation = self.state.read(cx).records_generation();
+        let vault = self.state.read(cx).vault_id();
+        view::open_remove_confirmation(ids.len(), body, window, cx, move |window, cx| {
+            let _ = screen.update(cx, |screen, cx| {
+                // Never silently change the group to remove after a refresh.
+                let state = screen.state.read(cx);
+                if ids == screen.selection.ids()
+                    && state.records_generation() == generation
+                    && state.vault_id() == vault
+                    && !screen.stale
+                    && screen.loading.is_none()
+                {
+                    screen.remove_selected(ids.clone(), window, cx);
+                } else {
+                    crate::shell::show_toast(
+                        tr(
+                            "List changed. Review your selection before removing.",
+                            "Список изменился. Проверьте выделение перед удалением.",
+                        ),
+                        window,
+                        cx,
+                    );
+                }
+            });
         });
     }
 
-    /// Removes an entry now (after the confirmation) and shows the Undo
-    /// toast.
-    pub fn remove(&mut self, id: Uuid, window: &mut Window, cx: &mut Context<Self>) {
+    fn remove_selected(&mut self, ids: Vec<Uuid>, window: &mut Window, cx: &mut Context<Self>) {
         let (core, vault_id) = {
             let state = self.state.read(cx);
             (state.core().cloned(), state.vault_id())
@@ -597,36 +704,46 @@ impl KnownHostsScreen {
         };
         let removed = core.known_host_remove(RecordsRef {
             vault_id,
-            record_ids: vec![id],
+            record_ids: ids.clone(),
         });
         if let Err(error) = removed {
             tracing::warn!(code = error.code(), "known host not removed");
             crate::shell::show_toast(crate::language::label(strings::REMOVE_FAILED), window, cx);
             return;
         }
-        if self.selected == Some(id) {
-            self.selected = None;
-        }
+        self.close_panel(cx);
+        let message = if ids.len() == 1 {
+            crate::language::label(strings::REMOVED).to_owned()
+        } else {
+            format!(
+                "{} ({})",
+                tr("Known hosts removed", "Известные хосты удалены"),
+                ids.len()
+            )
+        };
+        // A toast belongs to exactly one removal, even when two overlap.
+        let batch = Uuid::new_v4();
         let expiry = cx.spawn(async move |this, cx| {
             cx.background_executor().timer(UNDO_WINDOW).await;
             let _ = this.update(cx, |screen, _| {
-                if screen.undo.as_ref().is_some_and(|undo| undo.ids == [id]) {
-                    screen.undo = None;
-                }
+                screen.undo.retain(|undo| undo.batch != batch);
             });
         });
-        self.undo = Some(PendingUndo {
-            ids: vec![id],
+        self.undo.push(PendingUndo {
+            batch,
+            vault_id,
+            ids,
             _expiry: expiry,
         });
         self.reload(cx);
+        self.focus.focus(window, cx);
         let screen = cx.entity().downgrade();
         crate::shell::show_toast(
-            Toast::new(crate::language::label(strings::REMOVED)).action_with_id(
+            Toast::new(message).action_with_id(
                 "toast-undo",
                 crate::language::label(crate::i18n::notifications::UNDO),
                 move |window, cx| {
-                    let _ = screen.update(cx, |screen, cx| screen.undo_remove(window, cx));
+                    let _ = screen.update(cx, |screen, cx| screen.undo_batch(batch, window, cx));
                 },
             ),
             window,
@@ -636,19 +753,24 @@ impl KnownHostsScreen {
 
     /// Undo of the last removal: the entry comes back under its record id.
     pub fn undo_remove(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(undo) = self.undo.take() else {
+        if let Some(undo) = self.undo.last() {
+            self.undo_batch(undo.batch, window, cx);
+        } else {
+            crate::shell::show_toast(crate::language::label(strings::UNDO_FAILED), window, cx);
+        }
+    }
+
+    fn undo_batch(&mut self, batch: Uuid, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(index) = self.undo.iter().position(|undo| undo.batch == batch) else {
             crate::shell::show_toast(crate::language::label(strings::UNDO_FAILED), window, cx);
             return;
         };
-        let (core, vault_id) = {
-            let state = self.state.read(cx);
-            (state.core().cloned(), state.vault_id())
-        };
-        let (Some(core), Some(vault_id)) = (core, vault_id) else {
+        let undo = self.undo.remove(index);
+        let Some(core) = self.state.read(cx).core().cloned() else {
             return;
         };
         match core.known_host_restore(RecordsRef {
-            vault_id,
+            vault_id: undo.vault_id,
             record_ids: undo.ids,
         }) {
             Ok(_) => tracing::info!("known host removal undone"),
@@ -713,13 +835,61 @@ impl KnownHostsScreen {
     /// Arrows move the selection (the grid's columns for up and down);
     /// Delete removes the selected entry; Esc closes the panel.
     fn on_key_down(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.focus.is_focused(window) || window.has_active_dialog(cx) {
+            return;
+        }
+        if crate::hosts::controls::list_navigation(
+            self,
+            event,
+            window,
+            cx,
+            |screen| &screen.search,
+            Self::reload,
+        ) {
+            return;
+        }
+        let selection_key = crate::state::selection::SelectionKey::parse(&event.keystroke);
+        if let Some(action) = selection_key {
+            cx.stop_propagation();
+            if !event.is_held {
+                let order = self.shown_ids();
+                action.apply(&mut self.selection, &order);
+                cx.notify();
+            }
+            return;
+        }
         let keystroke = &event.keystroke;
-        if keystroke.modifiers.modified() {
+        let modifiers = keystroke.modifiers;
+        if modifiers == gpui::Modifiers::secondary_key() && keystroke.key == "f" {
+            cx.stop_propagation();
+            self.search.update(cx, |input, cx| input.focus(window, cx));
+            return;
+        }
+        if modifiers == gpui::Modifiers::secondary_key() && keystroke.key == "c" {
+            cx.stop_propagation();
+            self.copy_selected_fingerprints(window, cx);
+            return;
+        }
+        if modifiers == gpui::Modifiers::secondary_key() && keystroke.key == "a" {
+            cx.stop_propagation();
+            self.selection.select_all(self.shown_ids());
+            cx.notify();
+            return;
+        }
+        let extend = modifiers.shift
+            && !modifiers.alt
+            && matches!(
+                keystroke.key.as_str(),
+                "up" | "down" | "left" | "right" | "home" | "end"
+            );
+        if modifiers.modified() && !extend {
             return;
         }
         let ids = self.shown_ids();
         let current = self
-            .selected
+            .selection
+            .cursor()
+            .or_else(|| self.selection.single())
             .and_then(|id| ids.iter().position(|shown| *shown == id));
         let step = match keystroke.key.as_str() {
             "left" => -1,
@@ -727,13 +897,14 @@ impl KnownHostsScreen {
             "up" => -(self.row_columns() as isize),
             "down" => self.row_columns() as isize,
             "delete" | "backspace" => {
-                if let Some(id) = self.selected {
+                if !self.selection.is_empty() {
                     cx.stop_propagation();
-                    self.confirm_remove(id, window, cx);
+                    self.confirm_selected(window, cx);
                 }
                 return;
             }
-            "escape" if self.selected.is_some() => {
+            "home" | "end" => 0,
+            "escape" if self.selection.cursor().is_some() || !self.selection.is_empty() => {
                 cx.stop_propagation();
                 self.close_panel(cx);
                 return;
@@ -744,11 +915,24 @@ impl KnownHostsScreen {
             return;
         }
         cx.stop_propagation();
-        let next = match current {
-            None => 0,
-            Some(index) => (index as isize + step).clamp(0, ids.len() as isize - 1) as usize,
+        let next = match keystroke.key.as_str() {
+            "home" => 0,
+            "end" => ids.len() - 1,
+            _ => match current {
+                None => 0,
+                Some(index) => (index as isize + step).clamp(0, ids.len() as isize - 1) as usize,
+            },
         };
-        self.select(Some(ids[next]), cx);
+        self.select_card(
+            ids[next],
+            if extend {
+                SelectMode::Range
+            } else {
+                SelectMode::Replace
+            },
+            modifiers.secondary(),
+            cx,
+        );
         let row = next / self.row_columns();
         self.scroll
             .scroll_to_item(row, gpui::ScrollStrategy::Nearest);

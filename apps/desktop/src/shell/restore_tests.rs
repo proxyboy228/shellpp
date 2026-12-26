@@ -175,6 +175,192 @@ fn selective_restore_in_layout_mode_is_idle_and_uses_stable_indices(cx: &mut Tes
 }
 
 #[gpui_kit::test]
+fn automatic_restore_rejoins_each_tmux_pane_on_the_same_host(cx: &mut TestAppContext) {
+    use shellpp_core::service::dto::{
+        RecordRef, RecordSaveInput, RecordType, RecordView, VaultKind,
+    };
+    use shellpp_ssh::TmuxSession;
+
+    let mut profile = TestProfile::new();
+    let host = {
+        let opened = profile.open_unlocked();
+        mode(&opened.core, "auto");
+        let vault_id = opened
+            .core
+            .vaults()
+            .unwrap()
+            .into_iter()
+            .find(|v| v.kind == VaultKind::Personal)
+            .unwrap()
+            .vault_id;
+        let RecordView::Host(saved) = opened
+            .core
+            .record_save(RecordSaveInput {
+                base: None,
+                vault_id,
+                record_id: None,
+                record_type: RecordType::Host,
+                data: web().as_object().cloned().unwrap(),
+                secrets: Default::default(),
+            })
+            .unwrap()
+        else {
+            unreachable!()
+        };
+        let host = RecordRef {
+            vault_id,
+            record_id: saved.record_id,
+        };
+        let target = |name| PaneTarget::Tmux {
+            host,
+            session: TmuxSession::new(name).unwrap(),
+        };
+        let left = target("logs");
+        let mut layout = Layout::leaf(left.clone());
+        assert!(layout.split(&left, Direction::Row, target("build-1")));
+        let windows = restore::saved_windows(vec![vec![
+            (layout, Some("Work".into()), Default::default()),
+            (
+                Layout::leaf(target("idle")),
+                None,
+                restore::TabStyle {
+                    dormant: true,
+                    selected: true,
+                    ..Default::default()
+                },
+            ),
+        ]]);
+        opened.core.last_session_save(windows).unwrap();
+        host
+    };
+    let ui = Ui::open_with_profile(cx, profile);
+    ui.frame(cx);
+    let attach = |name| OpenRequest::Tmux {
+        host,
+        session: TmuxSession::new(name).unwrap().reattach(),
+    };
+    assert_eq!(ui.launches(), [attach("logs"), attach("build-1")]);
+    assert_eq!(ui.tabs(cx)[0].title().as_ref(), "Work");
+    assert!(ui.tabs(cx)[1].title().contains("tmux idle"));
+    assert!(ui.visible("wake-tab", cx));
+    ui.click("wake-tab", cx);
+    assert_eq!(
+        ui.launches(),
+        [attach("logs"), attach("build-1"), attach("idle")]
+    );
+    next_checkpoint(cx);
+    let saved = cx.update(|cx| {
+        ui.state
+            .read(cx)
+            .core()
+            .unwrap()
+            .last_session()
+            .unwrap()
+            .unwrap()
+    });
+    let requests: Vec<_> = saved.windows[0]
+        .tabs
+        .iter()
+        .flat_map(|tab| tab.root.sessions())
+        .map(|session| {
+            PaneTarget::try_from(session.clone())
+                .unwrap()
+                .open_request()
+        })
+        .collect();
+    assert_eq!(requests, ui.launches());
+    ui.finish(cx);
+}
+
+#[gpui_kit::test]
+fn named_workspace_preserves_tmux_and_rechecks_the_host(cx: &mut TestAppContext) {
+    use shellpp_core::service::dto::RecordRef;
+    use shellpp_ssh::TmuxSession;
+
+    let ui = Ui::open(cx);
+    let record_id = ui.save_host(web(), cx);
+    let vault_id = cx.update(|cx| ui.state.read(cx).vault_id().unwrap());
+    let host = RecordRef {
+        vault_id,
+        record_id,
+    };
+    let session = TmuxSession::new("build-2").unwrap();
+    let shell = ui.shell(cx);
+    let id = shell.update(cx, |shell, cx| {
+        shell.open_target(
+            PaneTarget::Tmux {
+                host,
+                session: session.clone(),
+            },
+            None,
+            cx,
+        )
+    });
+    ui.frame(cx);
+    assert_eq!(
+        ui.launches(),
+        [OpenRequest::Tmux {
+            host,
+            session: session.clone()
+        }]
+    );
+    let saved = cx.update(|cx| restore::workspace_tabs(shell.read(cx).snapshot(cx)));
+    let core = cx.update(|cx| ui.state.read(cx).core().cloned().unwrap());
+    let workspace = core
+        .workspace_save(shellpp_core::service::snippets::RecordInput {
+            vault_id,
+            record_id: None,
+            data: json!({"name":"Build", "tabs":saved.tabs})
+                .as_object()
+                .cloned()
+                .unwrap(),
+        })
+        .unwrap();
+    assert_eq!(workspace.host_names.len(), 1);
+    assert_eq!(workspace.host_names[0].0, host);
+    let review = cx.update(|cx| restore::Review::capture(&workspace.tabs, ui.state.read(cx)));
+    let request = OpenRequest::Tmux {
+        host,
+        session: session.reattach(),
+    };
+    shell.update(cx, |shell, cx| shell.close_session(id, cx));
+    ui.state.update(cx, |state, cx| state.reload_records(cx));
+    ui.click("tab-new", cx);
+    ui.click(
+        format!("new-tab-workspace-{}", workspace.record.record_id),
+        cx,
+    );
+    ui.click("workspace-connect", cx);
+    assert_eq!(ui.launches().len(), 2);
+    assert_eq!(ui.launches().last(), Some(&request));
+    ui.state.update(cx, |state, cx| {
+        state
+            .save_host(
+                Some(record_id),
+                json!({"address":"changed.example.org"})
+                    .as_object()
+                    .cloned()
+                    .unwrap(),
+                cx,
+            )
+            .unwrap();
+    });
+    shell.update(cx, |shell, cx| {
+        let stale = restore::ReviewedWorkspace {
+            window: saved,
+            review,
+        };
+        assert_eq!(restore::open_workspace(shell, stale, false, cx), 1);
+    });
+    ui.frame(cx);
+    assert_eq!(ui.launches().len(), 2);
+    let paused = ui.pane(ui.tabs(cx).last().unwrap().id(), cx);
+    assert!(cx.update(|cx| restore::review_required(paused.entity_id(), cx)));
+    drop(core);
+    ui.finish(cx);
+}
+
+#[gpui_kit::test]
 fn automatic_restore_only_starts_the_awake_tabs(cx: &mut TestAppContext) {
     let mut profile = TestProfile::new();
     {

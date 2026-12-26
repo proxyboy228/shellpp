@@ -36,6 +36,7 @@ fn paused_tab(
                     id,
                     TabContent::Sftp {
                         host,
+                        initial_folder: None,
                         screen: Some(screen),
                     },
                 ));

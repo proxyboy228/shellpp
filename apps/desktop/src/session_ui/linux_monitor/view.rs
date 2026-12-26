@@ -11,7 +11,7 @@ use gpui_kit::component::{
     h_flex, v_flex,
 };
 
-use super::{COLUMNS, Dismiss, Monitor, OpenRequest, PANEL, Phase};
+use super::{COLUMNS, Dismiss, Monitor, PANEL, Phase};
 use crate::{language::tr, shell, theme::metrics};
 
 fn bytes(mut value: f64) -> String {
@@ -92,7 +92,7 @@ impl Monitor {
             };
             for session in group.read(cx).sessions() {
                 let pane = session.read(cx);
-                if !matches!(pane.request(), OpenRequest::Ssh(_)) || pane.closed {
+                if !pane.request().is_ssh() || pane.closed {
                     continue;
                 }
                 count += 1;

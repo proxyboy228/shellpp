@@ -201,10 +201,14 @@ pub fn pull(
             &params,
             &[Ty::Int, Ty::Bytes],
         )?;
-        for row in rows {
+        records.reserve(rows.len());
+        for mut row in rows {
+            let Some(Val::Bytes(envelope)) = row.pop() else {
+                return Err(ApiError::internal());
+            };
             records.push(SeqEnvelope {
                 seq: row[0].int().ok_or_else(ApiError::internal)? as u64,
-                envelope: B64(row[1].bytes().ok_or_else(ApiError::internal)?.to_vec()),
+                envelope: B64(envelope),
             });
         }
     }
@@ -278,7 +282,10 @@ fn stored(tx: &mut dyn Tx, record_id: Uuid) -> ApiResult<Option<Stored>> {
                 Ty::Bytes,
             ],
         )?
-        .and_then(|row| {
+        .and_then(|mut row| {
+            let Val::Bytes(envelope) = row.pop()? else {
+                return None;
+            };
             Some(Stored {
                 vault_id: row[0].uuid()?,
                 class: u8::try_from(row[1].int()?).ok()?,
@@ -286,7 +293,7 @@ fn stored(tx: &mut dyn Tx, record_id: Uuid) -> ApiResult<Option<Stored>> {
                 tombstone: row[3].bool()?,
                 created_by: row[4].uuid()?,
                 seq: row[5].int()?.max(0) as u64,
-                envelope: row[6].bytes()?.to_vec(),
+                envelope,
             })
         }))
 }
@@ -314,7 +321,7 @@ fn growth(stored: Option<&Stored>, tombstone: bool, len: u64) -> Option<(u64, u6
         Some(stored) if stored.tombstone => Some((1, len)),
         Some(stored) => {
             let old = stored.envelope.len() as u64;
-            (len > old).then_some((0, len - old))
+            (len > old).then(|| (0, len - old))
         }
     }
 }
@@ -502,9 +509,9 @@ pub fn push(
                 record_id,
                 status: ItemStatus::Conflict,
                 seq: None,
-                current: Some(existing.as_ref().map(|stored| SeqEnvelope {
+                current: Some(existing.map(|stored| SeqEnvelope {
                     seq: stored.seq,
-                    envelope: B64(stored.envelope.clone()),
+                    envelope: B64(stored.envelope),
                 })),
             });
             continue;
@@ -540,13 +547,19 @@ pub fn push(
             state.records += delta.0;
             state.bytes += delta.1;
         } else if let (Some(state), Some(stored)) = (quota.as_mut(), existing.as_ref())
-            && header.tombstone
             && !stored.tombstone
             && stored.created_by == principal.user_id
         {
-            // A deletion frees its record for the next items.
-            state.records = state.records.saturating_sub(1);
-            state.bytes = state.bytes.saturating_sub(stored.envelope.len() as u64);
+            // Later items can use bytes freed earlier in this batch.
+            // Until the first growth, usage is read straight from the DB.
+            let old = stored.envelope.len() as u64;
+            if header.tombstone {
+                state.records = state.records.saturating_sub(1);
+                state.bytes = state.bytes.saturating_sub(old);
+            } else {
+                let freed = old.saturating_sub(bytes.len() as u64);
+                state.bytes = state.bytes.saturating_sub(freed);
+            }
         }
         // 9. Accept.
         let seq = accept(
@@ -744,6 +757,7 @@ mod tests {
             "re-encryption does not grow"
         );
         assert_eq!(growth(Some(&live), false, 856), Some((0, 256)));
+        assert_eq!(growth(Some(&live), false, 344), None);
         let dead = Stored {
             tombstone: true,
             ..live

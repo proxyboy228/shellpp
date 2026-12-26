@@ -1,7 +1,7 @@
 //! The last session of Restore (UI 6, 4.7; docs/data-model.md, section
 //! 16.3): the windows, tabs and pane trees open when the app last exited,
 //! with the custom tab titles of Rename (UI 4.4) and the session targets
-//! (saved host links, quick-connect `user@host:port`, local shell ids).
+//! (saved host links, tmux names, quick-connect `user@host:port`, local shell ids).
 //! Never secrets or terminal content.
 //!
 //! It holds host data (quick-connect addresses and usernames), so it is not
@@ -123,12 +123,41 @@ impl SavedPane {
     }
 }
 
+/// A literal tmux session name. A workspace can come from another device or
+/// an import. Never accept a command, options or an arbitrary target here.
+#[derive(Clone, PartialEq, Eq)]
+pub struct TmuxName(String);
+
+impl TmuxName {
+    pub fn new(name: String) -> Option<Self> {
+        (!name.is_empty()
+            && name.len() <= 48
+            && !name.starts_with('-')
+            && name
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-')))
+        .then_some(Self(name))
+    }
+
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+impl std::fmt::Debug for TmuxName {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("TmuxName(..)")
+    }
+}
+
 /// What a pane connects to.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(try_from = "RawSession", into = "RawSession")]
 pub enum SavedSession {
     /// SSH to a saved host.
     Host(RecordRef),
+    /// SSH to a saved host, attaching to an existing named tmux session.
+    Tmux { host: RecordRef, name: TmuxName },
     /// SSH quick connect (UI 2.1) to `username@address:port`.
     Quick {
         address: String,
@@ -143,12 +172,15 @@ pub enum SavedSession {
 }
 
 /// The JSON form of [`SavedSession`]: `{"kind": "ssh", "host": host_link}`,
+/// `{"kind": "tmux", "host": host_link, "name": string}`,
 /// `{"kind": "ssh", "address", "port"?, "username"?}` or
 /// `{"kind": "local", "shell"?}`.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct RawSession {
     kind: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    name: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     host: Option<RecordRef>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -167,6 +199,7 @@ impl TryFrom<RawSession> for SavedSession {
     fn try_from(raw: RawSession) -> Result<Self, Self::Error> {
         let RawSession {
             kind,
+            name,
             host,
             address,
             port,
@@ -174,6 +207,15 @@ impl TryFrom<RawSession> for SavedSession {
             shell,
         } = raw;
         let plain = port.is_none() && username.is_none() && shell.is_none();
+        if let Some(name) = name {
+            return match (kind.as_str(), host, address) {
+                ("tmux", Some(host), None) if plain => Ok(SavedSession::Tmux {
+                    host,
+                    name: TmuxName::new(name).ok_or("invalid tmux name")?,
+                }),
+                _ => Err("invalid session"),
+            };
+        }
         match (kind.as_str(), host, address) {
             ("ssh", Some(host), None) if plain => Ok(SavedSession::Host(host)),
             ("telnet", Some(host), None) if plain => Ok(SavedSession::Telnet(host)),
@@ -194,6 +236,7 @@ impl From<SavedSession> for RawSession {
     fn from(session: SavedSession) -> Self {
         let mut raw = RawSession {
             kind: "ssh".to_owned(),
+            name: None,
             host: None,
             address: None,
             port: None,
@@ -202,6 +245,11 @@ impl From<SavedSession> for RawSession {
         };
         match session {
             SavedSession::Host(host) => raw.host = Some(host),
+            SavedSession::Tmux { host, name } => {
+                raw.kind = "tmux".to_owned();
+                raw.host = Some(host);
+                raw.name = Some(name.0);
+            }
             SavedSession::Quick {
                 address,
                 port,
@@ -235,7 +283,7 @@ fn check_pane(pane: &SavedPane, depth: usize, field: &str) -> Result<usize, Core
     match pane {
         SavedPane::Leaf { session } => {
             let ok = match session {
-                SavedSession::Host(_) | SavedSession::Telnet(_) => true,
+                SavedSession::Host(_) | SavedSession::Tmux { .. } | SavedSession::Telnet(_) => true,
                 SavedSession::Quick {
                     address,
                     port,
@@ -610,6 +658,40 @@ mod tests {
         assert_eq!(back, session);
         assert!(back.has_tabs());
         assert_eq!(back.windows[0].tabs[0].root.sessions().len(), 2);
+    }
+
+    #[test]
+    fn tmux_requires_a_saved_host_and_a_literal_name() {
+        let host = json!({"vault_id":Uuid::nil(), "record_id":Uuid::max()});
+        let valid = json!({"kind":"tmux", "host":host, "name":"work_2-3"});
+        let session = serde_json::from_value::<SavedSession>(valid.clone()).unwrap();
+        assert_eq!(serde_json::to_value(&session).unwrap(), valid);
+        assert!(!format!("{session:?}").contains("work_2-3"));
+        for bad in [
+            json!({"kind":"tmux", "host":host}),
+            json!({"kind":"tmux", "address":"host", "name":"work"}),
+            json!({"kind":"tmux", "host":host, "name":"work", "port":22}),
+            json!({"kind":"tmux", "host":host, "name":"work", "create":true}),
+            json!({"kind":"ssh", "host":host, "name":"work"}),
+            json!({"kind":"local", "name":"work"}),
+            json!({"kind":"telnet", "host":host, "name":"work"}),
+        ] {
+            assert!(serde_json::from_value::<SavedSession>(bad).is_err());
+        }
+        for invalid in [
+            "",
+            "-new",
+            "a.b",
+            "a:b",
+            "a b",
+            "a'b",
+            "a;b",
+            &"x".repeat(49),
+        ] {
+            let mut wire = valid.clone();
+            wire["name"] = json!(invalid);
+            assert!(serde_json::from_value::<SavedSession>(wire).is_err());
+        }
     }
 
     #[test]

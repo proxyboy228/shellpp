@@ -27,6 +27,7 @@
 //! Nothing here logs terminal data, titles or sizes.
 
 mod commands;
+mod directory;
 
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::mpsc;
@@ -268,6 +269,8 @@ pub struct Outbox {
     selection_moved: std::sync::atomic::AtomicBool,
     output_sequence: AtomicUsize,
     command_events: AtomicBool,
+    directory: Mutex<Option<String>>,
+    input_locked: AtomicBool,
     received: AtomicU64,
     sent: AtomicU64,
     /// Command history capture (docs/security.md, section 10.1).
@@ -286,6 +289,11 @@ impl Outbox {
     /// call.
     pub fn take_selection_moved(&self) -> bool {
         self.selection_moved.swap(false, Ordering::AcqRel)
+    }
+
+    /// Read the compaction flag without consuming it before the UI wake.
+    pub fn selection_moved(&self) -> bool {
+        self.selection_moved.load(Ordering::Acquire)
     }
 
     /// Sends bytes to the sink (dropped while there is none).
@@ -505,6 +513,8 @@ impl TerminalHandle {
             selection_moved: Default::default(),
             output_sequence: Default::default(),
             command_events: Default::default(),
+            directory: Default::default(),
+            input_locked: Default::default(),
             received: Default::default(),
             sent: Default::default(),
             capture: Default::default(),
@@ -666,9 +676,21 @@ impl TerminalHandle {
         }
     }
 
+    /// Per-terminal guard against accidental user input. The parser still
+    /// answers terminal queries and the transport can resize the PTY.
+    pub fn set_input_locked(&self, locked: bool) {
+        self.outbox.input_locked.store(locked, Ordering::Release);
+    }
+
+    pub fn is_input_locked(&self) -> bool {
+        self.outbox.input_locked.load(Ordering::Acquire)
+    }
+
     /// Sends bytes to the sink as if typed (snippets, tests).
     pub fn send_input(&self, bytes: Vec<u8>) {
-        self.outbox.send(bytes);
+        if !self.is_input_locked() {
+            self.outbox.send(bytes);
+        }
     }
 
     /// The current grid size.
@@ -712,6 +734,16 @@ impl TerminalHandle {
             self.outbox.received.load(Ordering::Relaxed),
             self.outbox.sent.load(Ordering::Relaxed),
         )
+    }
+
+    /// Last absolute POSIX path reported by OSC 7. Untrusted, for remote
+    /// SFTP navigation only. Never pass this to a shell or local filesystem.
+    pub fn remote_directory(&self) -> Option<String> {
+        self.outbox
+            .directory
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
     }
 
     /// Opt in to explicit shell markers. No command text is collected.
@@ -918,6 +950,7 @@ fn parse_loop(
     let mut processor: Processor<StdSyncHandler> = Processor::new();
     let mut osc = OscLimiter::default();
     let mut markers = commands::Commands::default();
+    let mut directory = directory::Directory::default();
     let mut batch = Vec::new();
     let waker = std::task::Waker::from(Arc::new(ParserWake(thread::current())));
     let dequeue = |chunk: Chunk| {
@@ -1001,6 +1034,7 @@ fn parse_loop(
         };
         for slice in pending.chunks(LOCKED_BYTES) {
             let received = slice.len() as u64;
+            directory.feed(slice, &outbox.directory);
             if outbox.command_events.load(Ordering::Relaxed) {
                 if let Some(report) = markers.feed(slice, Instant::now())
                     && let Ok(mut pending) = outbox.pending.lock()
@@ -1122,6 +1156,26 @@ mod tests {
             wake,
         );
         (handle, woken)
+    }
+
+    #[test]
+    fn locked_terminal_keeps_output_but_drops_all_input_without_replaying() {
+        let (handle, _woken) = handle(20, 4, 100);
+        let sink = Arc::new(RecordingSink::default());
+        handle.set_sink(Some(sink.clone()));
+        handle.set_input_locked(true);
+        handle.send_typed(b"typed".to_vec());
+        handle.send_input(b"mouse".to_vec());
+        handle.inject_input(b"script".to_vec());
+        handle.inject_input_with(b"delayed".to_vec(), |_| panic!("sent delayed input"));
+        assert!(!handle.inject_secret(zeroize::Zeroizing::new(b"secret".to_vec())));
+        handle.feed_blocking(b"output").unwrap();
+        handle.flush_blocking();
+        assert!(handle.screen_text()[0].contains("output"));
+        assert!(sink.sent.lock().unwrap().is_empty());
+        handle.set_input_locked(false);
+        handle.send_typed(b"x".to_vec());
+        assert_eq!(handle.traffic().1, 1);
     }
 
     #[test]
@@ -1334,6 +1388,32 @@ mod tests {
         assert_eq!(events.title, Some(Some("title".to_owned())));
         let long: String = "x".repeat(400);
         assert_eq!(sanitize_title(&long).chars().count(), TITLE_MAX_CHARS);
+    }
+
+    #[test]
+    fn osc_7_is_per_terminal_bounded_and_reset_on_reconnect() {
+        let (first, _wake) = handle(20, 4, 100);
+        let (second, _wake2) = handle(20, 4, 100);
+        for byte in b"\x1b]7;file://other/tmp/%D0%AF%20x\x1b\\" {
+            first.feed_blocking(&[*byte]).unwrap();
+            first.flush_blocking();
+        }
+        assert_eq!(first.remote_directory().as_deref(), Some("/tmp/Я x"));
+        assert_eq!(second.remote_directory(), None);
+        for bad in [
+            shellpp_sessions::MODE_RESET.to_vec(),
+            b"\x1b]7;file:///../root\x07".to_vec(),
+            format!("\x1b]7;file:///{}\x07", "x".repeat(limits::MAX_OSC_PAYLOAD)).into_bytes(),
+        ] {
+            first
+                .feed_blocking(b"\x1b]7;file:///var/log\x07\x1b]0;Title\x07")
+                .unwrap();
+            first.flush_blocking();
+            assert_eq!(first.remote_directory().as_deref(), Some("/var/log"));
+            first.feed_blocking(&bad).unwrap();
+            first.flush_blocking();
+            assert_eq!(first.remote_directory(), None);
+        }
     }
 
     #[test]

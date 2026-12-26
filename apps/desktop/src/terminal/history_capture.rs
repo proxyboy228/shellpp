@@ -14,6 +14,9 @@ impl TerminalView {
     /// entry): as injected input, on one line (line breaks become spaces),
     /// bracketed when the program asked for bracketed paste.
     pub fn insert_injected(&mut self, text: &str, cx: &mut Context<Self>) {
+        if self.is_input_locked() {
+            return;
+        }
         let one_line: String = paste::sanitize(text)
             .chars()
             .map(|c| if matches!(c, '\r' | '\n') { ' ' } else { c })
@@ -36,6 +39,9 @@ impl TerminalView {
     /// script of several lines needs the shell's bracketed paste (D68: the
     /// sidebar shows its insert as unavailable otherwise).
     pub fn can_insert(&self, script: &str) -> bool {
+        if self.is_input_locked() {
+            return false;
+        }
         let text = paste::sanitize(script).replace("\r\n", "\n");
         let text = text.trim_end_matches(['\n', '\r']);
         !paste::has_line_break(text)
@@ -66,6 +72,9 @@ impl TerminalView {
         cx: &mut Context<Self>,
         send: impl FnOnce(Vec<u8>),
     ) -> bool {
+        if self.is_input_locked() {
+            return false;
+        }
         let text = paste::sanitize(script).replace("\r\n", "\n");
         let text = text.trim_end_matches(['\n', '\r']);
         if text.trim().is_empty() {

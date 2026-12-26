@@ -225,6 +225,10 @@ impl GroupPanel {
         )
     }
 
+    pub(crate) fn select_name(&self, window: &mut Window, cx: &mut Context<Self>) {
+        crate::hosts::controls::focus_label(&self.name, window, cx);
+    }
+
     /// Puts the focus in Name (New Group, Edit).
     pub fn focus_name(&self, window: &mut Window, cx: &mut Context<Self>) {
         self.name.update(cx, |input, cx| input.focus(window, cx));

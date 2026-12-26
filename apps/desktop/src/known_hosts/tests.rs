@@ -283,6 +283,134 @@ fn fingerprints_are_copied_from_the_panel_and_the_menu(cx: &mut TestAppContext) 
 }
 
 #[gpui_kit::test]
+fn multiple_fingerprints_delete_only_selected_and_undo_together(cx: &mut TestAppContext) {
+    use gpui::{
+        InputEvent as _, Modifiers, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent,
+    };
+    let (file, _) = sample_file();
+    let ui = Screen::open(cx, &file, &[]);
+    let ids = ui.screen.read_with(cx, |s, _| s.shown_ids());
+    let selection =
+        |cx: &mut TestAppContext| ui.screen.read_with(cx, |s, _| s.selection.ids().to_vec());
+    let modified_click = |index: usize, modifiers: Modifiers, cx: &mut TestAppContext| {
+        ui.frame(cx, |window, cx| {
+            let position = window.find(card_id(ids[index])).bounds().center();
+            window.dispatch_event(
+                MouseMoveEvent {
+                    position,
+                    pressed_button: None,
+                    modifiers,
+                }
+                .to_platform_input(),
+                cx,
+            );
+            window.dispatch_event(
+                MouseDownEvent {
+                    position,
+                    button: MouseButton::Left,
+                    modifiers,
+                    click_count: 1,
+                    first_mouse: false,
+                }
+                .to_platform_input(),
+                cx,
+            );
+            window.dispatch_event(
+                MouseUpEvent {
+                    position,
+                    button: MouseButton::Left,
+                    modifiers,
+                    click_count: 1,
+                }
+                .to_platform_input(),
+                cx,
+            );
+        });
+    };
+    ui.click(cx, card_id(ids[0]));
+    modified_click(
+        2,
+        Modifiers {
+            shift: true,
+            ..Default::default()
+        },
+        cx,
+    );
+    assert_eq!(selection(cx), ids[..3]);
+    modified_click(
+        1,
+        Modifiers {
+            control: !cfg!(target_os = "macos"),
+            platform: cfg!(target_os = "macos"),
+            ..Default::default()
+        },
+        cx,
+    );
+    assert_eq!(selection(cx), [ids[0], ids[2]]);
+    assert!(ui.visible(cx, "kh-remove-selection"));
+    ui.frame(cx, |window, cx| window.press("delete", cx));
+    assert!(ui.visible(cx, "kh-remove-dialog"));
+    ui.click(cx, "kh-remove-confirm");
+    assert_eq!(
+        ui.screen.read_with(cx, |s, _| s.shown_ids()),
+        [ids[1], ids[3]]
+    );
+    ui.frame(cx, |window, cx| {
+        ui.screen.update(cx, |s, cx| s.undo_remove(window, cx))
+    });
+    assert_eq!(ui.screen.read_with(cx, |s, _| s.shown_ids()), ids);
+    ui.finish(cx);
+}
+
+#[gpui_kit::test]
+fn select_all_respects_filtered_fingerprints_and_escape(cx: &mut TestAppContext) {
+    let (file, _) = sample_file();
+    let ui = Screen::open(cx, &file, &[]);
+    let all = if cfg!(target_os = "macos") {
+        "cmd-a"
+    } else {
+        "ctrl-a"
+    };
+    let web = ui.by_address(cx, "web.example.com").record_id;
+    let selection =
+        |cx: &mut TestAppContext| ui.screen.read_with(cx, |s, _| s.selection.ids().to_vec());
+    ui.click(cx, card_id(web));
+    ui.frame(cx, |window, cx| window.press(all, cx));
+    assert_eq!(selection(cx).len(), 4);
+    ui.frame(cx, |window, cx| {
+        window.press(
+            if cfg!(target_os = "macos") {
+                "cmd-i"
+            } else {
+                "ctrl-i"
+            },
+            cx,
+        )
+    });
+    assert!(selection(cx).is_empty());
+    ui.frame(cx, |window, cx| window.press(all, cx));
+    ui.frame(cx, |window, cx| window.press("escape", cx));
+    assert!(selection(cx).is_empty());
+    ui.click(cx, card_id(web));
+    ui.frame(cx, |window, cx| window.press(all, cx));
+    ui.frame(cx, |window, cx| {
+        window.click("kh-search", cx);
+        window.input("example.com", cx);
+    });
+    let shown = ui.screen.read_with(cx, |s, _| s.shown_ids());
+    assert_eq!(shown.len(), 2);
+    assert_eq!(selection(cx), shown);
+    ui.click(cx, card_id(web));
+    ui.frame(cx, |window, cx| window.press(all, cx));
+    assert_eq!(selection(cx), shown);
+    ui.click(cx, "kh-remove-selection");
+    ui.click(cx, "kh-remove-confirm");
+    assert_eq!(ui.items(cx).len(), 2);
+    assert!(ui.items(cx).iter().all(|v| !shown.contains(&v.record_id)));
+    ui.finish(cx);
+}
+
+#[gpui_kit::test]
 fn remove_asks_first_and_can_be_undone(cx: &mut TestAppContext) {
     let (file, _) = sample_file();
     let ui = Screen::open(cx, &file, &[]);
@@ -725,6 +853,46 @@ impl App2 {
     fn finish(self, cx: &mut TestAppContext) {
         self.state.update(cx, |state, _| state.shutdown());
     }
+}
+
+#[gpui_kit::test]
+fn keyboard_undo_only_claims_the_most_recent_live_removal(cx: &mut TestAppContext) {
+    let app = App2::open(cx, 1280.);
+    app.click(cx, "nav-known-hosts");
+    let web = app.web(cx);
+    let other = app
+        .core(cx)
+        .known_hosts_list()
+        .unwrap()
+        .into_iter()
+        .find(|row| row.record_id != web.record_id)
+        .unwrap();
+    let undo = if cfg!(target_os = "macos") {
+        "cmd-z"
+    } else {
+        "ctrl-z"
+    };
+    for id in [web.record_id, other.record_id] {
+        app.click(cx, card_id(id));
+        app.frame(cx, |window, cx| window.press("delete", cx));
+        app.click(cx, "kh-remove-confirm");
+    }
+    assert_eq!(app.core(cx).known_hosts_list().unwrap().len(), 2);
+    app.frame(cx, |window, cx| window.press(undo, cx));
+    assert!(app.visible(cx, card_id(other.record_id)));
+    assert!(!app.visible(cx, card_id(web.record_id)));
+    assert!(app.visible(cx, "toast-undo"));
+    app.frame(cx, |window, cx| window.press("f6", cx));
+    app.frame(cx, |window, cx| window.press(undo, cx));
+    assert!(
+        !app.visible(cx, card_id(web.record_id)),
+        "text input owns undo"
+    );
+    app.frame(cx, |window, cx| window.press("f6", cx));
+    app.frame(cx, |window, cx| window.press(undo, cx));
+    assert!(app.visible(cx, card_id(web.record_id)));
+    assert!(!app.visible(cx, "toast-undo"));
+    app.finish(cx);
 }
 
 /// The whole window: the sidebar's Known Hosts section shows this screen

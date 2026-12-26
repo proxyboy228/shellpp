@@ -96,6 +96,9 @@ fn the_full_set_covers_every_state_in_both_themes() {
         // Stage 2b (owner's step 5.1).
         "known-hosts",
         "terminal-connecting",
+        "terminal-input-locked",
+        "terminal-tmux-dialog",
+        "terminal-sftp-setup",
         "terminal-splits",
         "split-picker",
         "tab-menu",
@@ -209,7 +212,7 @@ fn the_full_set_covers_every_state_in_both_themes() {
             assert!(files.contains(&name), "{name}");
         }
     }
-    assert_eq!(ShotState::ALL.len(), 122);
+    assert_eq!(ShotState::ALL.len(), 125);
     assert_eq!(
         files.len(),
         2 * (ShotState::BASE.len() + ShotState::ALL.len() + ShotState::MINIMUM.len())
@@ -235,7 +238,11 @@ fn the_full_set_covers_every_state_in_both_themes() {
         russh.len(),
         files.len() - 2 * terminal::PROGRAM_STATES.len()
     );
-    assert!(!russh.iter().any(|name| name.contains("terminal-tmux")));
+    // The tmux dialog works before launching the program, even on russh.
+    for theme in ["dark", "light"] {
+        let dialog = format!("1280x800-{theme}-terminal-tmux-dialog.png");
+        assert!(russh.contains(&dialog), "{dialog}");
+    }
     for state in [
         "terminal-tmux",
         "terminal-tmux-resize",
@@ -251,6 +258,7 @@ fn the_full_set_covers_every_state_in_both_themes() {
         for theme in ["dark", "light"] {
             let name = format!("1280x800-{theme}-{state}.png");
             assert!(files.contains(&name), "{name}");
+            assert!(!russh.contains(&name), "{name}");
         }
     }
     for name in [

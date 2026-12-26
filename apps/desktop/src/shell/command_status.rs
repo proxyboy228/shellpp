@@ -86,16 +86,21 @@ impl Shell {
         }
         let facts = self.tab_facts(id, cx);
         actions.active = true;
-        actions.snapshot = matches!(pane.phase(), Phase::Running)
-            && matches!(
-                group.active_target(cx),
-                Some(PaneTarget::Host { .. } | PaneTarget::Quick(_))
-            );
+        actions.live_ssh = matches!(pane.phase(), Phase::Running) && pane.request().is_ssh();
         actions.monitoring = pane.monitoring_linux();
         actions.reconnect = matches!(pane.phase(), Phase::Dropped(_) | Phase::Ended(_));
         actions.duplicate = facts.can_duplicate;
         actions.split = facts.can_split_right;
-        actions.sftp = matches!(group.active_target(cx), Some(PaneTarget::Host { .. }));
+        actions.input_locked = pane.is_input_locked(cx);
+        actions.saved_host = group
+            .active_target(cx)
+            .and_then(|target| target.ssh_host())
+            .is_some();
+        actions.sftp_here = actions.saved_host
+            && matches!(pane.phase(), Phase::Running)
+            && pane
+                .terminal()
+                .is_some_and(|t| t.read(cx).handle().remote_directory().is_some());
         actions
     }
 
@@ -121,6 +126,33 @@ impl Shell {
         };
         match action {
             Action::Search => self.find_in_terminal(window, cx),
+            Action::LockInput | Action::UnlockInput if flags.live_ssh => {
+                let locked = action == Action::LockInput;
+                if locked && group.read(cx).broadcasting() {
+                    if self.broadcast_tabs.contains(&id) {
+                        self.stop_broadcast(cx);
+                    } else {
+                        group.update(cx, |g, cx| g.set_broadcast(false, cx));
+                    }
+                }
+                pane.update(cx, |p, cx| p.set_input_locked(locked, cx));
+                cx.notify();
+            }
+            Action::Tmux if flags.saved_host => {
+                if let Some(target) = group
+                    .read(cx)
+                    .active_target(cx)
+                    .and_then(|target| target.ssh_host())
+                {
+                    super::tmux::open(
+                        source,
+                        target,
+                        pane.read(cx).info().title().clone(),
+                        window,
+                        cx,
+                    );
+                }
+            }
             Action::Reconnect if flags.reconnect => pane.update(cx, |pane, cx| pane.reconnect(cx)),
             Action::Duplicate if flags.duplicate => {
                 self.run_tab_command(id, TabCommand::Duplicate, window, cx)
@@ -128,18 +160,52 @@ impl Shell {
             Action::Split if flags.split => {
                 self.run_tab_command(id, TabCommand::SplitVertically, window, cx)
             }
-            Action::Sftp if flags.sftp => {
-                if let Some(PaneTarget::Host { record_id, .. }) = group.read(cx).active_target(cx)
+            Action::SftpSetup if flags.live_ssh && flags.saved_host => {
+                window.open_alert_dialog(cx, |dialog, _, _| {
+                    dialog.title(tr("Open the terminal folder in SFTP", "Папка терминала в SFTP"))
+                        .description(tr(
+                            "The shell hasn't reported its folder via OSC 7. For Bash 5.1 or later, copy the script, review it and paste it at the remote shell prompt. It runs until you exit Bash. Shell++ does not run it for you.",
+                            "Оболочка пока не сообщила папку через OSC 7. Для Bash 5.1 и новее скопируйте скрипт, проверьте его и вставьте в командную строку на сервере. Настройка действует до выхода из Bash. Shell++ сам скрипт не запускает.",
+                        ))
+                        .show_cancel(true)
+                        .ok_text(tr("Copy Bash script", "Скопировать скрипт Bash"))
+                        .on_ok(|_, _, cx| {
+                            let script = include_str!("../../../../scripts/shellpp-osc7.bash");
+                            cx.write_to_clipboard(gpui::ClipboardItem::new_string(script.trim_end().to_owned()));
+                            true
+                        })
+                });
+            }
+            Action::Sftp | Action::SftpHere if flags.saved_host => {
+                let folder = if action == Action::SftpHere {
+                    if !flags.sftp_here {
+                        return;
+                    }
+                    let Some(path) = pane
+                        .read(cx)
+                        .terminal()
+                        .and_then(|t| t.read(cx).handle().remote_directory())
+                    else {
+                        return;
+                    };
+                    Some(path)
+                } else {
+                    None
+                };
+                if let Some(record_id) = group
+                    .read(cx)
+                    .active_target(cx)
+                    .and_then(|target| target.host_id())
                     && let Some(host) = self.state.read(cx).host(record_id)
                 {
                     let request = SessionRequest::new(SessionKind::Sftp)
                         .host(record_id)
                         .title(host.title().to_owned());
-                    self.open_session(request, cx);
+                    self.open_session_at(request, folder, cx);
                 }
             }
             Action::Settings => crate::settings::open_terminal(self.state.clone(), window, cx),
-            Action::LinuxMonitor if flags.snapshot => {
+            Action::LinuxMonitor if flags.live_ssh => {
                 pane.update(cx, |pane, cx| pane.toggle_linux_monitor(window, cx))
             }
             Action::Info => {
@@ -150,7 +216,11 @@ impl Shell {
                 let view = terminal.read(cx);
                 let target = PaneTarget::from_open(pane.request());
                 let (protocol, user) = match &target {
-                    PaneTarget::Host { record_id, .. } => (
+                    PaneTarget::Host { record_id, .. }
+                    | PaneTarget::Tmux {
+                        host: shellpp_core::service::dto::RecordRef { record_id, .. },
+                        ..
+                    } => (
                         "SSH",
                         self.state
                             .read(cx)
@@ -221,6 +291,9 @@ impl Shell {
                     .to_owned(),
                 ];
                 if protocol == "SSH" {
+                    if let crate::sessions::OpenRequest::Tmux { session, .. } = pane.request() {
+                        rows.push(format!("tmux   {}", session.name()));
+                    }
                     let (rtt, reconnects) = pane.ssh_stats();
                     let latency = rtt
                         .map(|sample| {
@@ -232,6 +305,17 @@ impl Shell {
                         tr("Last SSH RTT", "Последний RTT SSH"),
                         tr("Reconnects", "Переподключения")
                     ));
+                    let timings = pane.ssh_timings();
+                    if !timings.is_empty() {
+                        rows.push(
+                            tr(
+                                "Last attempt, including prompts and jump hosts",
+                                "Последняя попытка с учётом запросов и промежуточных хостов",
+                            )
+                            .to_owned(),
+                        );
+                        rows.extend(timings.into_iter().map(super::SessionPane::timing_text));
+                    }
                 }
                 window.open_alert_dialog(cx, move |dialog, _, _| {
                     dialog

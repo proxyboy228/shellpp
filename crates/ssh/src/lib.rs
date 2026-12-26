@@ -52,7 +52,7 @@ pub use client::{
     AuthMethod, AuthOutcome, AuthPlan, BoxFuture, ConnectSpec, ConnectStep, Connection, ExecOutput,
     FileKey, HostKeyDecision, HostKeyInfo, Interaction, JumpHost, KeyCredential, Prompt,
     PromptAnswer, PromptedSecrets, SessionEnd, Shell, ShellEvent, ShellRequest, ShellWriter,
-    connect,
+    TmuxSession, connect,
 };
 pub use error::{AlgorithmKind, AlgorithmMismatch, FailureKind, FailurePlace, SshError};
 pub use forward::{

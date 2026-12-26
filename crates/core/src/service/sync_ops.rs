@@ -342,6 +342,10 @@ pub struct SyncReport {
 /// carry addresses and user names (security 9.1).
 #[derive(Clone, PartialEq, Eq, Serialize)]
 pub struct DeletedItem {
+    // Two revisions can share a millisecond. Keep the identity of the
+    // encrypted row local and out of serialized client data.
+    #[serde(skip)]
+    envelope_hash: [u8; 32],
     pub record_id: Uuid,
     pub vault_id: Uuid,
     pub type_name: String,
@@ -351,6 +355,77 @@ pub struct DeletedItem {
     /// The last live version's data for the read-only details panel,
     /// secrets masked.
     pub data: Option<Map<String, Value>>,
+}
+
+/// One deletion as seen in Recently deleted, without the title or contents.
+#[derive(Clone, PartialEq, Eq)]
+pub struct DeletedVersion {
+    envelope_hash: [u8; 32],
+    vault_id: Uuid,
+    record_id: Uuid,
+    deleted_at: String,
+}
+
+impl std::fmt::Debug for DeletedVersion {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("DeletedVersion")
+            .field("record_id", &self.record_id)
+            .field("deleted_at", &self.deleted_at)
+            .finish_non_exhaustive()
+    }
+}
+
+impl DeletedItem {
+    pub fn version(&self) -> DeletedVersion {
+        DeletedVersion {
+            envelope_hash: self.envelope_hash,
+            vault_id: self.vault_id,
+            record_id: self.record_id,
+            deleted_at: self.deleted_at.clone(),
+        }
+    }
+}
+
+pub(super) enum DeletedSelection<'a> {
+    Ids(&'a [Uuid]),
+    Versions(&'a [DeletedVersion]),
+}
+
+impl DeletedSelection<'_> {
+    /// Check the entire selection under the session lock, before any write
+    /// or export of the selected rows.
+    fn rows(self, store: &Store, vault_id: Uuid) -> Result<Vec<RecentlyDeletedRow>, CoreError> {
+        let ids: HashSet<Uuid> = match self {
+            Self::Ids(ids) => ids.iter().copied().collect(),
+            Self::Versions(versions) => versions.iter().map(|version| version.record_id).collect(),
+        };
+        let mut rows = store.recently_deleted()?;
+        rows.retain(|row| row.vault_id == vault_id && ids.contains(&row.record_id));
+        if let Self::Versions(versions) = self {
+            let current: HashSet<_> = rows
+                .iter()
+                .map(|row| {
+                    (
+                        row.record_id,
+                        row.deleted_at.as_str(),
+                        crate::crypto::sha256(&row.envelope),
+                    )
+                })
+                .collect();
+            for version in versions {
+                if version.vault_id != vault_id
+                    || !current.contains(&(
+                        version.record_id,
+                        version.deleted_at.as_str(),
+                        version.envelope_hash,
+                    ))
+                {
+                    return Err(CoreError::NotFound);
+                }
+            }
+        }
+        Ok(rows)
+    }
 }
 
 impl std::fmt::Debug for ConflictItem {
@@ -4253,6 +4328,7 @@ impl Core {
                     continue;
                 };
                 items.push(DeletedItem {
+                    envelope_hash: crate::crypto::sha256(&row.envelope),
                     record_id: row.record_id,
                     vault_id: row.vault_id,
                     title: title_of(&payload.type_name, payload.data.as_ref()),
@@ -4269,16 +4345,23 @@ impl Core {
     /// Restores entries as the next revision of their records (a new id
     /// when the record row is gone).
     pub fn recently_deleted_restore(&self, record_ids: &[Uuid]) -> Result<Vec<Uuid>, CoreError> {
+        self.restore_deleted(DeletedSelection::Ids(record_ids))
+    }
+
+    /// Restore only if every selected deletion is still current.
+    pub fn recently_deleted_restore_if_current(
+        &self,
+        versions: &[DeletedVersion],
+    ) -> Result<Vec<Uuid>, CoreError> {
+        self.restore_deleted(DeletedSelection::Versions(versions))
+    }
+
+    fn restore_deleted(&self, selection: DeletedSelection<'_>) -> Result<Vec<Uuid>, CoreError> {
         let now = self.now();
         self.with_session(|inner| {
             let session = inner.session.as_mut().ok_or(CoreError::Locked)?;
             let vault_id = session.ring.vault_id();
-            let entries: Vec<RecentlyDeletedRow> = inner
-                .store
-                .recently_deleted()?
-                .into_iter()
-                .filter(|row| row.vault_id == vault_id && record_ids.contains(&row.record_id))
-                .collect();
+            let entries = selection.rows(&inner.store, vault_id)?;
             let mut writes = Vec::new();
             // Entries that end here: restored now, or live again already.
             let mut done = Vec::new();
@@ -4336,12 +4419,36 @@ impl Core {
 
     /// "Delete forever".
     pub fn recently_deleted_delete(&self, record_ids: &[Uuid]) -> Result<(), CoreError> {
+        self.delete_forever(DeletedSelection::Ids(record_ids))
+    }
+
+    /// Delete forever only if every selected deletion is still current.
+    pub fn recently_deleted_delete_if_current(
+        &self,
+        versions: &[DeletedVersion],
+    ) -> Result<(), CoreError> {
+        self.delete_forever(DeletedSelection::Versions(versions))
+    }
+
+    fn delete_forever(&self, selection: DeletedSelection<'_>) -> Result<(), CoreError> {
         self.with_session(|inner| {
             let vault_id = inner
                 .session
                 .as_ref()
                 .map(|s| s.ring.vault_id())
                 .ok_or(CoreError::Locked)?;
+            let checked: Vec<Uuid>;
+            let record_ids: &[Uuid] = match selection {
+                DeletedSelection::Ids(ids) => ids,
+                DeletedSelection::Versions(_) => {
+                    checked = selection
+                        .rows(&inner.store, vault_id)?
+                        .into_iter()
+                        .map(|row| row.record_id)
+                        .collect();
+                    &checked
+                }
+            };
             inner.store.write(|tx| {
                 for id in record_ids {
                     tx.recently_deleted_delete(&vault_id, id)?;
@@ -5070,15 +5177,12 @@ impl Core {
 pub(super) fn recently_deleted_export_list(
     store: &Store,
     session: &mut Session,
-    record_ids: &[Uuid],
+    selection: DeletedSelection<'_>,
     counts: &mut std::collections::BTreeMap<String, usize>,
 ) -> Result<Vec<Value>, CoreError> {
     let vault_id = session.ring.vault_id();
     let mut list = Vec::new();
-    for entry in store.recently_deleted()? {
-        if entry.vault_id != vault_id || !record_ids.contains(&entry.record_id) {
-            continue;
-        }
+    for entry in selection.rows(store, vault_id)? {
         let Some(payload) = open_envelope_payload(&mut session.ring, &entry.envelope) else {
             continue;
         };

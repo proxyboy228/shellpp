@@ -486,6 +486,10 @@ impl HostPanel {
 
     // -- Commands from the shell ------------------------------------------------------
 
+    pub(crate) fn select_label(&self, window: &mut Window, cx: &mut Context<Self>) {
+        crate::hosts::controls::focus_label(&self.label, window, cx);
+    }
+
     /// Puts the focus in Address (New host, key E).
     pub fn focus_address(&self, window: &mut Window, cx: &mut Context<Self>) {
         self.address.update(cx, |input, cx| input.focus(window, cx));

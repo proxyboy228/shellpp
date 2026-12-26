@@ -2,7 +2,27 @@
 # Every device adds Caddy's root certificate (pki/authorities/local/root.crt
 # in Caddy's data directory) with "Add a CA certificate..." when it first
 # connects; renewed certificates of that CA then need no question.
+# Standalone Caddyfile. The servers block applies to every site in the file.
+{
+	servers {
+		max_header_size 32KiB
+		timeouts {
+			read_header 10s
+			read_body 70s
+			write 120s
+			idle 60s
+		}
+	}
+}
+
 sync.home.arpa {
 	tls internal
-	reverse_proxy 127.0.0.1:8080
+	reverse_proxy 127.0.0.1:8080 {
+		unhealthy_request_count 64
+		transport http {
+			max_conns_per_host 64
+			dial_timeout 3s
+			response_header_timeout 65s
+		}
+	}
 }

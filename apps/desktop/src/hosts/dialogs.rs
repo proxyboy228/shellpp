@@ -1,4 +1,4 @@
-//! Modal dialogs of the Hosts screen: the removal confirmation (UI 2.4) and
+//! Modal dialogs of the Hosts screen: batch connection, removal (UI 2.4) and
 //! the "In development" placeholders for dialogs of later stages (Import,
 //! 2.5; Move or copy to a vault, 2.6). They use gpui-kit's dialog layer
 //! (scrim = `--scrim`) with our surface: `--bg-overlay`, radius 12, a 20 px
@@ -34,6 +34,63 @@ fn body(id: &'static str, text: SharedString, cx: &App) -> impl IntoElement {
         .text_size(metrics::FONT_SIZE_BODY)
         .text_color(cx.theme().muted_foreground)
         .child(text)
+}
+
+/// Dialog's standard Enter binding dispatches Confirm before a raw key
+/// listener can inspect is_held. Use focused buttons instead: activation
+/// requires a fresh key down and its matching key up on the same button.
+pub(super) fn open_connect_confirmation(
+    heading: String,
+    text: &'static str,
+    window: &mut Window,
+    cx: &mut App,
+    on_confirm: impl Fn(&mut App) + 'static,
+) {
+    let on_confirm = Rc::new(on_confirm);
+    let connect = cx.focus_handle().tab_stop(true);
+    let default_button = connect.clone();
+    window.open_dialog(cx, move |dialog, _, cx| {
+        let confirm = on_confirm.clone();
+        dialog
+            .w(metrics::scaled(DIALOG_WIDTH, cx))
+            .bg(cx.theme().popover)
+            .rounded(metrics::RADIUS_OVERLAY)
+            .close_button(false)
+            .overlay_closable(false)
+            .keyboard(false)
+            .title(title(heading.clone().into()))
+            .child(body("connect-dialog", text.into(), cx))
+            .footer(
+                h_flex()
+                    .w_full()
+                    .justify_end()
+                    .gap(metrics::SPACE_2)
+                    .capture_key_down(|event, window, cx| {
+                        match event.keystroke.key.as_str() {
+                            "escape" => window.close_dialog(cx),
+                            "enter" | "space" if event.is_held => {}
+                            _ => return,
+                        }
+                        window.prevent_default();
+                        cx.stop_propagation();
+                    })
+                    .child(
+                        ControlButton::new("connect-cancel", ControlKind::Neutral)
+                            .label(crate::language::label(strings::CANCEL))
+                            .on_click(|_, window, cx| window.close_dialog(cx)),
+                    )
+                    .child(
+                        ControlButton::new("connect-confirm", ControlKind::Accent)
+                            .label(crate::language::label(strings::CONNECT))
+                            .focus_handle(default_button.clone())
+                            .on_click(move |_, window, cx| {
+                                window.close_dialog(cx);
+                                confirm(cx);
+                            }),
+                    ),
+            )
+    });
+    connect.focus(window, cx);
 }
 
 /// "Remove …?" with Cancel and Remove (`--danger`). `on_confirm` runs on

@@ -6,8 +6,10 @@
 //!   Delete forever for the selection, the search by name, the filter by
 //!   type and, on the right, Empty trash (danger).
 //! - The table, newest first: name, type, vault, deleted (local time) and
-//!   where. A click selects a row, Ctrl and Shift add rows, Ctrl+A selects
-//!   every row shown; a row's context menu has the same three actions.
+//!   where. A click selects a row, Ctrl toggles it, Shift selects a range,
+//!   and Ctrl+Shift adds a range. Ctrl+A selects every row shown. Arrows,
+//!   Home and End move the selection, Shift extends it, and Ctrl+R asks
+//!   to restore the selected rows.
 //! - One selected object opens read-only in the details panel, its fields
 //!   as the core lists them, secrets masked by the core.
 //! - Delete forever and Empty trash ask first and name the count.
@@ -20,13 +22,15 @@ pub mod strings;
 #[cfg(test)]
 mod tests;
 
+use std::collections::HashSet;
 use std::rc::Rc;
 use std::time::Duration;
 
 use gpui::prelude::*;
 use gpui::{
     AnyElement, App, ClickEvent, Context, Entity, FocusHandle, Focusable as _, FontWeight,
-    IntoElement, KeyDownEvent, Pixels, Render, SharedString, Subscription, Task, Window, div, px,
+    IntoElement, KeyDownEvent, Modifiers, Pixels, Render, ScrollHandle, SharedString, Subscription,
+    Task, Window, div, px,
 };
 use gpui_kit::TestSupportExt as _;
 use gpui_kit::assets::IconName as Lucide;
@@ -36,14 +40,16 @@ use gpui_kit::component::{
     ActiveTheme as _, Disableable as _, Icon, IconName, WindowExt as _, h_flex, v_flex,
 };
 use serde_json::{Map, Value};
-use shellpp_core::service::DeletedItem;
+use shellpp_core::service::{DeletedItem, DeletedVersion};
 use uuid::Uuid;
 
 use crate::hosts::controls::{self, ControlButton, ControlKind, ICON_SIZE};
+use crate::hosts::layout::{Arrow, arrow_target};
 use crate::panels::widgets;
 use crate::shell::details::DetailsHeader;
 use crate::state::selection::{SelectMode, Selection};
 use crate::state::{AppState, AppStateEvent};
+use crate::theme::focus::FocusRingExt as _;
 use crate::theme::{self, metrics};
 
 const CONTENT_PADDING: gpui::Rems = metrics::SPACE_5;
@@ -100,6 +106,7 @@ pub struct TrashScreen {
     items: Vec<DeletedItem>,
     selection: Selection,
     focus: FocusHandle,
+    scroll: ScrollHandle,
     loading: Option<Task<()>>,
     /// The records changed while a load ran: one more after it.
     stale: bool,
@@ -159,6 +166,7 @@ impl TrashScreen {
             items: Vec::new(),
             selection: Selection::default(),
             focus: cx.focus_handle().tab_stop(true),
+            scroll: ScrollHandle::new(),
             loading: None,
             stale: false,
             failed: false,
@@ -315,7 +323,7 @@ impl TrashScreen {
         {
             self.type_filter = None;
         }
-        let shown = self.shown_ids(cx);
+        let shown: HashSet<_> = self.shown_ids(cx).into_iter().collect();
         self.selection.retain(|id| shown.contains(id));
         cx.notify();
     }
@@ -337,13 +345,119 @@ impl TrashScreen {
 
     /// Ctrl+A: every row shown.
     pub fn select_all(&mut self, cx: &mut Context<Self>) {
-        let order = self.shown_ids(cx);
-        self.selection.clear();
-        if let (Some(first), Some(last)) = (order.first(), order.last()) {
-            self.selection.apply(*first, SelectMode::Replace, &order);
-            self.selection.apply(*last, SelectMode::Range, &order);
+        self.selection.select_all(self.shown_ids(cx));
+        if let Some(last) = self.selection.len().checked_sub(1) {
+            self.scroll.scroll_to_item(last);
         }
         cx.notify();
+    }
+
+    fn on_key_down(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.focus.is_focused(window) || window.has_active_dialog(cx) {
+            return;
+        }
+        if crate::hosts::controls::list_navigation(
+            self,
+            event,
+            window,
+            cx,
+            |screen| &screen.search,
+            Self::reload,
+        ) {
+            return;
+        }
+        let selection_key = crate::state::selection::SelectionKey::parse(&event.keystroke);
+        if let Some(action) = selection_key {
+            cx.stop_propagation();
+            if !event.is_held {
+                let order = self.shown_ids(cx);
+                action.apply(&mut self.selection, &order);
+                cx.notify();
+            }
+            return;
+        }
+        let key = event.keystroke.key.as_str();
+        let modifiers = event.keystroke.modifiers;
+        let primary = Modifiers::secondary_key();
+        let additive = modifiers
+            == Modifiers {
+                shift: true,
+                ..primary
+            };
+        match key {
+            "a" if modifiers == primary => self.select_all(cx),
+            "f" if modifiers == primary => {
+                self.search.update(cx, |input, cx| input.focus(window, cx));
+            }
+            "r" if modifiers == primary && !self.selection.is_empty() => {
+                self.confirm_restore(window, cx);
+            }
+            "escape"
+                if !modifiers.modified()
+                    && (self.selection.cursor().is_some() || !self.selection.is_empty()) =>
+            {
+                self.clear_selection(cx);
+            }
+            "up" | "down" | "left" | "right" | "home" | "end"
+                if !modifiers.modified() || modifiers == Modifiers::shift() || additive =>
+            {
+                let order = self.shown_ids(cx);
+                let current = self
+                    .selection
+                    .cursor()
+                    .or_else(|| self.selected().last().copied())
+                    .and_then(|id| order.iter().position(|row| *row == id));
+                let target = match key {
+                    "home" => (!order.is_empty()).then_some(0),
+                    "end" => order.len().checked_sub(1),
+                    _ => Arrow::from_key(key)
+                        .and_then(|arrow| arrow_target(current, order.len(), 1, arrow)),
+                };
+                let Some(index) = target else {
+                    return;
+                };
+                if additive {
+                    self.selection.add_range(order[index], &order);
+                } else {
+                    let mode = if modifiers.shift {
+                        SelectMode::Range
+                    } else {
+                        SelectMode::Replace
+                    };
+                    self.selection.apply(order[index], mode, &order);
+                }
+                self.scroll.scroll_to_item(index);
+                cx.notify();
+            }
+            _ => return,
+        }
+        cx.stop_propagation();
+    }
+
+    fn confirm_restore(&self, window: &mut Window, cx: &mut Context<Self>) {
+        let ids = self.targets(None);
+        let Some(versions) = self.visible_versions(&ids, cx) else {
+            return;
+        };
+        let screen = cx.entity().downgrade();
+        let restore = crate::language::label(strings::RESTORE);
+        open_confirmation(
+            "trash-restore",
+            restore,
+            strings::restore_body(ids.len()),
+            (restore, ControlKind::Accent),
+            window,
+            cx,
+            move |window, cx| {
+                let _ = screen.update(cx, |screen, cx| {
+                    if screen.state.read(cx).is_unlocked() && screen.selected() == ids.as_slice() {
+                        screen.restore_versions(&versions, window, cx);
+                    } else {
+                        Self::changed_notice(window, cx);
+                    }
+                });
+            },
+        );
     }
 
     pub fn clear_selection(&mut self, cx: &mut Context<Self>) {
@@ -360,19 +474,54 @@ impl TrashScreen {
         }
     }
 
+    // Capture only revision metadata. Another window may restore an object
+    // and delete it again under the same ID while a dialog is open.
+    fn visible_versions(&self, ids: &[Uuid], cx: &App) -> Option<Vec<DeletedVersion>> {
+        let wanted: HashSet<_> = ids.iter().copied().collect();
+        let versions: Vec<_> = self
+            .shown(cx)
+            .into_iter()
+            .filter(|item| wanted.contains(&item.record_id))
+            .map(DeletedItem::version)
+            .collect();
+        (!ids.is_empty() && versions.len() == ids.len()).then_some(versions)
+    }
+
+    fn changed_notice(window: &mut Window, cx: &mut Context<Self>) {
+        crate::shell::show_toast(
+            crate::language::tr(
+                "Trash changed. Review the entries and try again.",
+                "Корзина изменилась. Проверьте записи и повторите действие.",
+            ),
+            window,
+            cx,
+        );
+    }
+
     /// Restore: back where they were, under the same ids; they sync as
     /// ordinary changes. A toast confirms.
     pub fn restore(&mut self, ids: Vec<Uuid>, window: &mut Window, cx: &mut Context<Self>) {
-        if ids.is_empty() {
+        let Some(versions) = self.visible_versions(&ids, cx) else {
+            Self::changed_notice(window, cx);
             return;
-        }
+        };
+        self.restore_versions(&versions, window, cx);
+    }
+
+    fn restore_versions(
+        &mut self,
+        versions: &[DeletedVersion],
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let Some(core) = self.state.read(cx).core().cloned() else {
             return;
         };
-        match core.recently_deleted_restore(&ids) {
+        match core.recently_deleted_restore_if_current(versions) {
             Ok(restored) => {
                 crate::shell::show_toast(strings::restored(restored.len()), window, cx);
             }
+            Err(shellpp_core::CoreError::NotFound) => Self::changed_notice(window, cx),
             Err(error) => {
                 tracing::warn!(code = error.code(), "recently deleted not restored");
                 crate::shell::show_toast(
@@ -387,41 +536,61 @@ impl TrashScreen {
 
     /// Export…: the Export Data dialog (1.4) for these objects only.
     pub fn export(&mut self, ids: Vec<Uuid>, window: &mut Window, cx: &mut Context<Self>) {
-        if ids.is_empty() {
+        let Some(versions) = self.visible_versions(&ids, cx) else {
+            Self::changed_notice(window, cx);
             return;
-        }
+        };
         let dialog = crate::data_transfer::open_export(self.state.clone(), window, cx);
-        dialog.update(cx, |dialog, _| dialog.recently_deleted = ids);
+        dialog.update(cx, |dialog, cx| {
+            dialog.set_deleted_selection(ids, versions, cx)
+        });
     }
 
     /// Delete forever: asks first, naming the count.
     pub fn confirm_delete(&mut self, ids: Vec<Uuid>, window: &mut Window, cx: &mut Context<Self>) {
-        if ids.is_empty() {
+        let Some(versions) = self.visible_versions(&ids, cx) else {
+            Self::changed_notice(window, cx);
             return;
-        }
+        };
         let screen = cx.entity().downgrade();
         let count = ids.len();
         open_confirmation(
             "trash-delete",
             crate::language::label(strings::DELETE_TITLE),
             strings::delete_body(count),
-            crate::language::label(strings::DELETE_FOREVER),
+            (
+                crate::language::label(strings::DELETE_FOREVER),
+                ControlKind::Danger,
+            ),
             window,
             cx,
             move |window, cx| {
-                let ids = ids.clone();
-                let _ = screen.update(cx, |screen, cx| screen.delete_forever(ids, window, cx));
+                let _ = screen.update(cx, |screen, cx| {
+                    if screen.visible_versions(&ids, cx).as_deref() == Some(versions.as_slice()) {
+                        screen.delete_versions(&versions, window, cx);
+                    } else {
+                        Self::changed_notice(window, cx);
+                    }
+                });
             },
         );
     }
 
     /// Removes entries from this device now (after the confirmation).
-    pub fn delete_forever(&mut self, ids: Vec<Uuid>, window: &mut Window, cx: &mut Context<Self>) {
+    fn delete_versions(
+        &mut self,
+        versions: &[DeletedVersion],
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let Some(core) = self.state.read(cx).core().cloned() else {
             return;
         };
-        match core.recently_deleted_delete(&ids) {
-            Ok(()) => crate::shell::show_toast(strings::deleted_forever(ids.len()), window, cx),
+        match core.recently_deleted_delete_if_current(versions) {
+            Ok(()) => {
+                crate::shell::show_toast(strings::deleted_forever(versions.len()), window, cx)
+            }
+            Err(shellpp_core::CoreError::NotFound) => Self::changed_notice(window, cx),
             Err(error) => {
                 tracing::warn!(code = error.code(), "recently deleted entries not removed");
                 crate::shell::show_toast(
@@ -438,43 +607,27 @@ impl TrashScreen {
     /// It removes exactly those (UI 14): an entry that arrives through sync
     /// while the confirmation is open, or one this list does not show, stays.
     pub fn confirm_empty(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let ids: Vec<Uuid> = self.items.iter().map(|item| item.record_id).collect();
-        if ids.is_empty() {
+        let versions: Vec<_> = self.items.iter().map(DeletedItem::version).collect();
+        if versions.is_empty() {
             return;
         }
         let screen = cx.entity().downgrade();
         open_confirmation(
             "trash-empty",
             crate::language::label(strings::EMPTY_TITLE),
-            strings::empty_body(ids.len()),
-            crate::language::label(strings::EMPTY_TRASH),
+            strings::empty_body(versions.len()),
+            (
+                crate::language::label(strings::EMPTY_TRASH),
+                ControlKind::Danger,
+            ),
             window,
             cx,
             move |window, cx| {
-                let ids = ids.clone();
-                let _ = screen.update(cx, |screen, cx| screen.empty(ids, window, cx));
+                let _ = screen.update(cx, |screen, cx| {
+                    screen.delete_versions(&versions, window, cx)
+                });
             },
         );
-    }
-
-    /// Removes the listed entries from this device now (after the
-    /// confirmation).
-    pub fn empty(&mut self, ids: Vec<Uuid>, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(core) = self.state.read(cx).core().cloned() else {
-            return;
-        };
-        match core.recently_deleted_delete(&ids) {
-            Ok(()) => crate::shell::show_toast(strings::deleted_forever(ids.len()), window, cx),
-            Err(error) => {
-                tracing::warn!(code = error.code(), "recently deleted not emptied");
-                crate::shell::show_toast(
-                    crate::language::label(strings::ACTION_FAILED),
-                    window,
-                    cx,
-                );
-            }
-        }
-        self.after_change(cx);
     }
 
     fn after_change(&mut self, cx: &mut Context<Self>) {
@@ -503,6 +656,30 @@ impl TrashScreen {
         h_flex()
             .id("trash-search-field")
             .test_support()
+            .map(|bar| {
+                controls::list_search_keys(
+                    bar,
+                    &self.search,
+                    &self.focus,
+                    cx,
+                    |this, window, cx| {
+                        let Some(id) = this.shown(cx).first().map(|item| item.record_id) else {
+                            return;
+                        };
+                        this.selection.apply(id, SelectMode::Replace, &[]);
+                        this.scroll.scroll_to_item(0);
+                        this.focus.focus(window, cx);
+                        cx.notify();
+                    },
+                    |this, window, cx| {
+                        this.search
+                            .update(cx, |input, cx| input.set_value("", window, cx));
+                        this.refilter(cx);
+                        this.scroll.scroll_to_item(0);
+                        this.focus.focus(window, cx);
+                    },
+                )
+            })
             .relative()
             .flex_1()
             .min_w(SEARCH_MIN_WIDTH)
@@ -707,11 +884,19 @@ impl TrashScreen {
             )
     }
 
-    fn render_row(&self, item: &DeletedItem, cx: &mut Context<Self>) -> AnyElement {
+    fn render_row(
+        &self,
+        item: &DeletedItem,
+        selected: bool,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let theme = cx.theme();
         let tokens = theme::tokens(cx);
         let id = item.record_id;
-        let selected = self.selection.contains(&id);
+        let current = self.selection.cursor() == Some(id);
+        let keyboard_cursor =
+            current && self.focus.is_focused(window) && window.last_input_was_keyboard();
         let hover = theme.secondary_hover;
         let cell = |text: String| {
             div()
@@ -723,7 +908,13 @@ impl TrashScreen {
         let screen = cx.entity().downgrade();
         h_flex()
             .id(row_id(id))
+            .role(gpui::Role::ListBoxOption)
+            .aria_label(name.clone())
+            .aria_selected(selected)
+            .when(current, |this| this.aria_active_descendant())
             .test_support()
+            .relative()
+            .flex_none()
             .w_full()
             .h(metrics::HEIGHT_ROW)
             .px(metrics::SPACE_2)
@@ -754,9 +945,24 @@ impl TrashScreen {
                     ),
             )
             .child(cell(place).flex_none().w(WHERE_COLUMN))
+            .when(keyboard_cursor, |this| {
+                // Keep the outline inside the row at both edges of the scroll area.
+                this.child(
+                    div()
+                        .absolute()
+                        .inset_0()
+                        .border(metrics::FOCUS_RING_WIDTH)
+                        .border_color(theme.ring),
+                )
+            })
             .on_click(cx.listener(move |this, event: &ClickEvent, window, cx| {
                 this.focus.focus(window, cx);
                 let modifiers = event.modifiers();
+                if modifiers.shift && modifiers.secondary() {
+                    this.selection.add_range(id, &this.shown_ids(cx));
+                    cx.notify();
+                    return;
+                }
                 let mode = if modifiers.shift {
                     SelectMode::Range
                 } else if modifiers.secondary() {
@@ -767,10 +973,15 @@ impl TrashScreen {
                 this.click(id, mode, cx)
             }))
             .context_menu(move |menu, _, cx| {
-                let ids = screen
-                    .update(cx, |screen, _| screen.targets(Some(id)))
-                    .unwrap_or_default();
-                row_menu(menu, screen.clone(), ids)
+                let targets = screen.update(cx, |screen, cx| {
+                    let ids = screen.targets(Some(id));
+                    let versions = screen.visible_versions(&ids, cx)?;
+                    Some(RowTargets { ids, versions })
+                });
+                match targets {
+                    Ok(Some(targets)) => row_menu(menu, screen.clone(), targets),
+                    _ => menu,
+                }
             })
             .into_any_element()
     }
@@ -934,10 +1145,39 @@ fn menu_item(id: SharedString, label: SharedString, danger: bool, cx: &App) -> A
         .into_any_element()
 }
 
+struct RowTargets {
+    ids: Vec<Uuid>,
+    versions: Vec<DeletedVersion>,
+}
+
+impl RowTargets {
+    fn run(
+        &self,
+        screen: &mut TrashScreen,
+        window: &mut Window,
+        cx: &mut Context<TrashScreen>,
+        action: impl FnOnce(&mut TrashScreen, Vec<Uuid>, &mut Window, &mut Context<TrashScreen>),
+    ) {
+        if screen.state.read(cx).is_unlocked()
+            && screen.visible_versions(&self.ids, cx).as_deref() == Some(self.versions.as_slice())
+        {
+            action(screen, self.ids.clone(), window, cx);
+        } else {
+            TrashScreen::changed_notice(window, cx);
+        }
+    }
+}
+
 /// A row's context menu (UI 14): Restore, Export…, Delete forever, for the
 /// selection, or for the row when it is not selected.
-fn row_menu(menu: PopupMenu, screen: gpui::WeakEntity<TrashScreen>, ids: Vec<Uuid>) -> PopupMenu {
-    let (restore, export, delete) = (ids.clone(), ids.clone(), ids);
+fn row_menu(
+    menu: PopupMenu,
+    screen: gpui::WeakEntity<TrashScreen>,
+    targets: RowTargets,
+) -> PopupMenu {
+    let delete = Rc::new(targets);
+    let restore = delete.clone();
+    let export = delete.clone();
     let (to_restore, to_export) = (screen.clone(), screen.clone());
     menu.min_w(px(200.))
         .item(
@@ -950,8 +1190,9 @@ fn row_menu(menu: PopupMenu, screen: gpui::WeakEntity<TrashScreen>, ids: Vec<Uui
                 )
             })
             .on_click(move |_, window, cx| {
-                let ids = restore.clone();
-                let _ = to_restore.update(cx, |screen, cx| screen.restore(ids, window, cx));
+                let _ = to_restore.update(cx, |screen, cx| {
+                    restore.run(screen, window, cx, TrashScreen::restore)
+                });
             }),
         )
         .item(
@@ -964,8 +1205,9 @@ fn row_menu(menu: PopupMenu, screen: gpui::WeakEntity<TrashScreen>, ids: Vec<Uui
                 )
             })
             .on_click(move |_, window, cx| {
-                let ids = export.clone();
-                let _ = to_export.update(cx, |screen, cx| screen.export(ids, window, cx));
+                let _ = to_export.update(cx, |screen, cx| {
+                    export.run(screen, window, cx, TrashScreen::export)
+                });
             }),
         )
         .separator()
@@ -979,19 +1221,20 @@ fn row_menu(menu: PopupMenu, screen: gpui::WeakEntity<TrashScreen>, ids: Vec<Uui
                 )
             })
             .on_click(move |_, window, cx| {
-                let ids = delete.clone();
-                let _ = screen.update(cx, |screen, cx| screen.confirm_delete(ids, window, cx));
+                let _ = screen.update(cx, |screen, cx| {
+                    delete.run(screen, window, cx, TrashScreen::confirm_delete)
+                });
             }),
         )
 }
 
-/// A confirmation with Cancel and a danger button; the button or Enter
+/// A confirmation with Cancel and an action button; the button or Enter
 /// confirms, Esc and Cancel close without a change.
 fn open_confirmation(
     id: &'static str,
     heading: &'static str,
     body: String,
-    action: &'static str,
+    (action, kind): (&'static str, ControlKind),
     window: &mut Window,
     cx: &mut App,
     on_confirm: impl Fn(&mut Window, &mut App) + 'static,
@@ -1038,15 +1281,12 @@ fn open_confirmation(
                         .on_click(|_, window, cx| window.close_dialog(cx)),
                     )
                     .child(
-                        ControlButton::new(
-                            SharedString::from(format!("{id}-confirm")),
-                            ControlKind::Danger,
-                        )
-                        .label(action)
-                        .on_click(move |_, window, cx| {
-                            window.close_dialog(cx);
-                            confirm(window, cx);
-                        }),
+                        ControlButton::new(SharedString::from(format!("{id}-confirm")), kind)
+                            .label(action)
+                            .on_click(move |_, window, cx| {
+                                window.close_dialog(cx);
+                                confirm(window, cx);
+                            }),
                     ),
             )
     });
@@ -1054,8 +1294,12 @@ fn open_confirmation(
 
 impl Render for TrashScreen {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let shown: Vec<DeletedItem> = self.shown(cx).into_iter().cloned().collect();
-        let rows: Vec<AnyElement> = shown.iter().map(|item| self.render_row(item, cx)).collect();
+        let selected: HashSet<_> = self.selected().iter().copied().collect();
+        let rows: Vec<_> = self
+            .shown(cx)
+            .into_iter()
+            .map(|item| self.render_row(item, selected.contains(&item.record_id), window, cx))
+            .collect();
         let empty = (rows.is_empty() && self.loading.is_none()).then(|| self.render_empty(cx));
         let main = v_flex()
             .id("trash-main")
@@ -1066,30 +1310,30 @@ impl Render for TrashScreen {
             .pt(metrics::SPACE_4)
             .gap(metrics::SPACE_3)
             .child(
-                div()
+                h_flex()
                     .id("trash-hint")
                     .test_support()
-                    .child(widgets::caption(crate::language::label(strings::HINT), cx)),
+                    .flex_wrap()
+                    .gap_x(metrics::SPACE_4)
+                    .child(widgets::caption(crate::language::label(strings::HINT), cx))
+                    .when(!rows.is_empty(), |this| {
+                        this.child(widgets::caption(strings::shortcuts(), cx))
+                    }),
             )
             .child(self.render_action_bar(window, cx))
             .child(
                 v_flex()
                     .id("trash-table")
+                    .role(gpui::Role::ListBox)
+                    .aria_label(crate::language::label(crate::i18n::nav::RECENTLY_DELETED))
                     .test_support()
                     .flex_1()
                     .min_h_0()
                     .track_focus(&self.focus)
-                    // Ctrl+A selects every row shown; Esc clears.
-                    .on_key_down(cx.listener(|this, event: &KeyDownEvent, _, cx| {
-                        let keystroke = &event.keystroke;
-                        if keystroke.key == "a" && keystroke.modifiers.secondary() {
-                            cx.stop_propagation();
-                            this.select_all(cx);
-                        } else if keystroke.key == "escape" && !this.selection.is_empty() {
-                            cx.stop_propagation();
-                            this.clear_selection(cx);
-                        }
-                    }))
+                    .when(self.selection.cursor().is_none(), |this| {
+                        this.focus_ring_visible(cx.theme().colors.list, cx)
+                    })
+                    .on_key_down(cx.listener(Self::on_key_down))
                     .child(self.render_header(cx))
                     .children(empty)
                     .when(!rows.is_empty(), |this| {
@@ -1100,6 +1344,7 @@ impl Render for TrashScreen {
                                 .flex_1()
                                 .min_h_0()
                                 .overflow_y_scroll()
+                                .track_scroll(&self.scroll)
                                 .children(rows),
                         )
                     }),

@@ -75,8 +75,7 @@ If you see a reason to replace something, propose it BEFORE starting work.
 - Cryptography: Argon2id (KDF), HKDF (key separation), XChaCha20-Poly1305
   (data), X25519 in HPKE (RFC 9180) Auth mode (wrapping of shared vault keys).
   Only vetted crates (RustCrypto, dalek); russh uses the ring backend as an
-  explicit exception. The `rsa` crate (advisory RUSTSEC-2023-0071) is a
-  documented exception: signing happens locally, and upstream is tracked.
+  explicit exception. The `rsa` crate must be at least 0.10.0.
   No homemade cryptography. [decision]
 - Interface icons: Lucide (ISC).
 - Sync server: Rust (axum) + PostgreSQL, SQLite for small

@@ -9,7 +9,7 @@
 //! when a window closes ([`super::windows::before_close`]) and before it locks
 //! (the keys are needed, so a quit while locked keeps what the lock saved)
 //! [decision for the lock]. It holds only structure and targets (host
-//! record ids, quick-connect `user@host:port`, local shell ids, custom
+//! record ids, tmux session names, quick-connect `user@host:port`, local shell ids, custom
 //! titles, the pane trees with their shares), never secrets or terminal
 //! content, in the core's encrypted `last_session` record, which is never
 //! synced (docs/data-model.md, section 16.3).
@@ -284,13 +284,11 @@ fn saved_pane(layout: &Layout<PaneTarget>) -> Option<SavedPane> {
 fn layout_of(pane: &SavedPane, state: &AppState) -> Option<Layout<PaneTarget>> {
     let value = serde_json::to_value(pane).ok()?;
     let layout: Layout<PaneTarget> = serde_json::from_value(value).ok()?;
-    layout.filter_map(&mut |target| match target {
-        PaneTarget::Host { record_id, .. } | PaneTarget::Telnet { record_id, .. }
-            if state.host(*record_id).is_none() =>
-        {
-            None
-        }
-        _ => Some(target.clone()),
+    layout.filter_map(&mut |target| {
+        target
+            .host_id()
+            .is_none_or(|id| state.host(id).is_some())
+            .then(|| target.clone())
     })
 }
 

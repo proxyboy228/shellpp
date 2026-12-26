@@ -162,10 +162,53 @@ impl Shell {
                 ));
                 cmds.push(("find", tr("Search in the terminal", "Поиск в терминале")));
             }
-            if flags.sftp {
+            if flags.live_ssh {
+                cmds.push((
+                    "linux_monitor",
+                    if flags.monitoring {
+                        tr("Close Linux monitor", "Закрыть мониторинг Linux")
+                    } else {
+                        tr("Open Linux monitor", "Открыть мониторинг Linux")
+                    },
+                ));
+                cmds.push(if flags.input_locked {
+                    (
+                        "unlock_input",
+                        tr("Unlock terminal input", "Разблокировать ввод"),
+                    )
+                } else {
+                    (
+                        "lock_input",
+                        tr("Lock terminal input", "Заблокировать ввод"),
+                    )
+                });
+            }
+            if flags.saved_host {
+                cmds.push((
+                    "host_history",
+                    tr(
+                        "Search host command history",
+                        "Искать в истории команд хоста",
+                    ),
+                ));
+                cmds.push((
+                    "tmux",
+                    tr("Open tmux in new tab…", "Открыть tmux в новой вкладке…"),
+                ));
                 cmds.push((
                     "current_sftp",
                     tr("Open SFTP for current host", "Открыть SFTP текущего хоста"),
+                ));
+            }
+            if flags.sftp_here {
+                cmds.push((
+                    "sftp_here",
+                    tr("Open folder in SFTP", "Открыть папку в SFTP"),
+                ));
+            } else if flags.live_ssh && flags.saved_host {
+                cmds.push((
+                    "sftp_setup",
+                    tr("Set up SFTP folders…", "Настроить переход в SFTP…"),
                 ));
             }
             if flags.reconnect {
@@ -236,6 +279,7 @@ impl Shell {
         if !self.state.read(cx).is_unlocked()
             || !matches!(pane.phase(), Phase::Running)
             || active.entity_id() != source
+            || active.read(cx).is_input_locked()
             || group.broadcasting()
             || !active.read(cx).broadcast_ids().is_empty()
             || self.terminal_sidebar.read(cx).target() != self.sidebar_target(cx).as_ref()
@@ -371,12 +415,34 @@ impl Shell {
                             group.update(cx, |group, cx| group.focus_next(cx));
                         }
                     }
-                    "reconnect" | "current_sftp" | "session_info" | "find" => {
+                    "host_history" => {
+                        if let Some(target) = self.sidebar_target(cx)
+                            && self.terminal_actions(target.terminal_id(), cx).saved_host
+                        {
+                            self.sync_sidebar_target(window, cx);
+                            self.terminal_sidebar.update(cx, |sidebar, cx| {
+                                sidebar.set_visible(true, cx);
+                                sidebar.show_tab(crate::terminal_sidebar::SidebarTab::History, cx);
+                                sidebar
+                                    .history()
+                                    .update(cx, |tab, cx| tab.focus_search(window, cx));
+                            });
+                            cx.notify();
+                        }
+                    }
+                    "reconnect" | "current_sftp" | "sftp_here" | "sftp_setup" | "tmux"
+                    | "lock_input" | "unlock_input" | "linux_monitor" | "session_info" | "find" => {
                         use crate::terminal::view::actions::Action;
                         if let Some(target) = self.sidebar_target(cx) {
                             let action = match name {
                                 "reconnect" => Action::Reconnect,
                                 "current_sftp" => Action::Sftp,
+                                "sftp_here" => Action::SftpHere,
+                                "sftp_setup" => Action::SftpSetup,
+                                "tmux" => Action::Tmux,
+                                "lock_input" => Action::LockInput,
+                                "unlock_input" => Action::UnlockInput,
+                                "linux_monitor" => Action::LinuxMonitor,
                                 "session_info" => Action::Info,
                                 _ => Action::Search,
                             };

@@ -22,6 +22,7 @@
 use std::time::{Duration, Instant};
 
 use gpui::{App, AppContext as _, AsyncApp, Entity, Window};
+use gpui_kit::component::WindowExt as _;
 use gpui_kit::test::TestWindowExt as _;
 
 use super::super::{
@@ -40,8 +41,11 @@ use crate::state::AppState;
 use crate::terminal_sidebar::SidebarTab;
 
 /// The states of this module.
-pub const STATES: [ShotState; 14] = [
+pub const STATES: [ShotState; 17] = [
     ShotState::TerminalConnecting,
+    ShotState::TerminalInputLocked,
+    ShotState::TerminalTmuxDialog,
+    ShotState::TerminalSftpSetup,
     ShotState::TerminalSplits,
     ShotState::SplitPicker,
     ShotState::TabMenu,
@@ -223,6 +227,25 @@ pub async fn reach(
     colored_output(cx, handle, &first, rig, shot).await?;
     let real = rig.real_shell();
     match shot {
+        ShotState::TerminalInputLocked
+        | ShotState::TerminalTmuxDialog
+        | ShotState::TerminalSftpSetup => {
+            use crate::terminal::view::actions::Action;
+            let source = cx
+                .update(|cx| first.read(cx).terminal().map(|t| t.entity_id()))
+                .ok_or_else(|| failed(shot, "no terminal"))?;
+            let action = match shot {
+                ShotState::TerminalInputLocked => Action::LockInput,
+                ShotState::TerminalTmuxDialog => Action::Tmux,
+                _ => Action::SftpSetup,
+            };
+            cx.update_window(handle, |_, window, cx| {
+                shell.update(cx, |shell, cx| {
+                    shell.terminal_action(source, action, window, cx)
+                });
+            })
+            .map_err(|_| ScreenshotError::WindowClosed)
+        }
         ShotState::TerminalSplits => {
             let group = group_of(cx, &shell, id, shot)?;
             let top_left = cx.update(|cx| group.read(cx).active_pane());
@@ -537,6 +560,14 @@ pub fn check(
     let group = shell.read(cx).group(id).cloned();
     let sidebar = shell.read(cx).terminal_sidebar().clone();
     match shot {
+        ShotState::TerminalInputLocked => need(
+            running && visible(window, "input-locked"),
+            "missing input lock",
+        ),
+        ShotState::TerminalTmuxDialog | ShotState::TerminalSftpSetup => need(
+            running && window.has_active_dialog(cx),
+            "missing terminal dialog",
+        ),
         ShotState::TerminalConnecting => {
             need(
                 pane.as_ref()

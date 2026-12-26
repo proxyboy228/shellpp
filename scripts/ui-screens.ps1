@@ -304,6 +304,7 @@ try {
     # A run limited to states without sessions needs no test server.
     $terminalOnly = @('terminal-tofu', 'terminal-ls-color', 'terminal-htop', 'terminal-drop', 'terminal-local',
         'terminal-tabs', 'quick-connect-toast', 'terminal-host-key-changed', 'terminal-connecting',
+        'terminal-input-locked', 'terminal-tmux-dialog', 'terminal-sftp-setup',
         'terminal-splits', 'split-picker', 'tab-menu', 'new-tab', 'new-tab-search', 'sidebar-tools',
         'terminal-scrollback', 'broadcast-tabs', 'broadcast-marks', 'telnet-tab', 'serial-tab', 'sidebar-snippets',
         'sidebar-history', 'sidebar-appearance', 'sidebar-font') + $programStates

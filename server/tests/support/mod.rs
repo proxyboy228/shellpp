@@ -268,6 +268,7 @@ impl Server {
         let config = Config {
             database_url: database_url.clone(),
             bind: addr,
+            metrics_port: None,
             public_url: origin.clone(),
             server_secret: secret.into(),
             registration: options.registration,
@@ -565,6 +566,19 @@ impl Client {
 
     pub fn sync(&self) -> shellpp_core::service::SyncReport {
         self.core.sync_now().expect("sync")
+    }
+
+    /// Load tests have no UI consumer. The memory platform records every
+    /// broadcast (including across reopen), so consume the whole batch and
+    /// release its backing storage before measuring the next round.
+    pub fn drain_events(&self) -> usize {
+        self.mem.events.take().len()
+    }
+
+    pub fn sync_for_load(&self) -> shellpp_core::service::SyncReport {
+        let report = self.sync();
+        self.drain_events();
+        report
     }
 
     pub fn status(&self) -> SyncStatus {

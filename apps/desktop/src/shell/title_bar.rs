@@ -219,6 +219,32 @@ pub struct TabMarks {
     pub broadcasting: bool,
 }
 
+pub(super) fn state_label(state: PaneStatus) -> &'static str {
+    match state {
+        PaneStatus::Connected => tr("Connected", "Подключено"),
+        PaneStatus::Connecting => tr("Connecting", "Подключение"),
+        PaneStatus::Dropped => tr("Connection lost", "Соединение потеряно"),
+        PaneStatus::Ended => tr("Session ended", "Сессия завершена"),
+    }
+}
+
+impl TabMarks {
+    /// Also used by the tab list for tabs outside the visible strip.
+    pub(super) fn summary(self) -> String {
+        let mut parts = Vec::new();
+        if let Some(state) = self.state {
+            parts.push(state_label(state).to_owned());
+        }
+        if self.unread {
+            parts.push(tr("New terminal output", "Новый вывод в терминале").to_owned());
+        }
+        if let Some(code) = self.command_result {
+            parts.push(format!("{} {code}", tr("Exit code", "Код возврата")));
+        }
+        parts.join(" · ")
+    }
+}
+
 pub fn session_tab<C: IntoElement>(
     tab: &SessionTab,
     marks: TabMarks,
@@ -239,6 +265,18 @@ pub fn session_tab<C: IntoElement>(
         broadcasting,
     } = marks;
     let theme = cx.theme();
+    let dropped = !active && state == Some(PaneStatus::Dropped);
+    let badges = [
+        unread,
+        pinned,
+        command_result.is_some(),
+        countdown.is_some(),
+        asks_signature,
+        broadcasting,
+    ]
+    .into_iter()
+    .filter(|shown| *shown)
+    .count();
     let group: SharedString = format!("{}-group", tab.element_id()).into();
     let icon_slot = div()
         .relative()
@@ -272,6 +310,7 @@ pub fn session_tab<C: IntoElement>(
     tab_base(tab.element_id(), focus, active, cx)
         .role(gpui::Role::Tab)
         .aria_label(tab.title().clone())
+        .aria_description(marks.summary())
         .aria_selected(active)
         // Inside the occluding strip: the wheel reaches the strip's scroll.
         .block_mouse_except_scroll()
@@ -279,6 +318,12 @@ pub fn session_tab<C: IntoElement>(
         .flex_shrink(1.)
         .min_w(SESSION_TAB_MIN_WIDTH)
         .max_w(SESSION_TAB_MAX_WIDTH)
+        // Keep the title and status readable when several marks arrive at once.
+        .when(badges > 0, |row| {
+            row.gap(metrics::SPACE_1).min_w(metrics::rpx(
+                metrics::design_px(SESSION_TAB_MIN_WIDTH) + 16. * badges as f32,
+            ))
+        })
         .when(unread, |container| {
             container.child(
                 div()
@@ -367,12 +412,24 @@ pub fn session_tab<C: IntoElement>(
         })
         // The type icon keeps to the right edge; the dot stays by the name.
         .child(div().flex_1())
-        .children(tab.kind().type_icon().map(|icon| {
-            div()
-                .flex_none()
-                .text_color(theme.muted_foreground)
-                .child(Icon::new(icon).size(metrics::rpx(14.)))
-        }))
+        .when(dropped, |row| {
+            row.child(
+                div()
+                    .id(SharedString::from(format!("{}-dropped", tab.element_id())))
+                    .test_support()
+                    .flex_none()
+                    .text_color(theme.danger)
+                    .child(Icon::new(Lucide::CircleAlert).size(ICON_SIZE)),
+            )
+        })
+        .when(!dropped, |row| {
+            row.children(tab.kind().type_icon().map(|icon| {
+                div()
+                    .flex_none()
+                    .text_color(theme.muted_foreground)
+                    .child(Icon::new(icon).size(metrics::rpx(14.)))
+            }))
+        })
 }
 
 /// The state dot of a session tab (design-system 3.3): 8 px, connecting
@@ -387,12 +444,7 @@ fn state_dot(tab: &SessionTab, state: PaneStatus, cx: &App) -> AnyElement {
         // Inactive (UI 1.1): `--text-muted`.
         PaneStatus::Ended => crate::theme::tokens(cx).text_muted.hsla(),
     };
-    let text = match state {
-        PaneStatus::Connected => tr("Connected", "Подключено"),
-        PaneStatus::Connecting => tr("Connecting", "Подключение"),
-        PaneStatus::Dropped => tr("Connection lost", "Соединение потеряно"),
-        PaneStatus::Ended => tr("Session ended", "Сессия завершена"),
-    };
+    let text = state_label(state);
     let dot = div()
         .id(tab.dot_element_id())
         .test_support()

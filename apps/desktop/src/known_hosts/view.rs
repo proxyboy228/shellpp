@@ -31,7 +31,9 @@ use super::{
 };
 use crate::hosts::controls::{self, ControlButton, ControlKind, ICON_SIZE};
 use crate::hosts::layout as grid;
+use crate::language::tr;
 use crate::shell::details::{self, DetailsHeader, ResizeDetails, ResizePreview};
+use crate::state::selection::SelectMode;
 use crate::sync_ui::compare;
 use crate::theme::focus::FocusRingExt as _;
 use crate::theme::{self, metrics, palette};
@@ -171,6 +173,7 @@ fn card_menu(menu: PopupMenu, screen: gpui::WeakEntity<KnownHostsScreen>, id: Uu
 /// "Remove known host?" with Cancel and Remove (`--danger`). Remove or Enter
 /// confirms; Esc and Cancel close without removing.
 pub(super) fn open_remove_confirmation(
+    count: usize,
     body: String,
     window: &mut Window,
     cx: &mut App,
@@ -190,7 +193,14 @@ pub(super) fn open_remove_confirmation(
                 div()
                     .text_size(metrics::FONT_SIZE_TITLE)
                     .font_weight(FontWeight::SEMIBOLD)
-                    .child(crate::language::label(strings::REMOVE_TITLE)),
+                    .child(if count > 1 {
+                        tr(
+                            "Remove selected known hosts?",
+                            "Удалить выбранные известные хосты?",
+                        )
+                    } else {
+                        crate::language::label(strings::REMOVE_TITLE)
+                    }),
             )
             .child(
                 div()
@@ -240,6 +250,29 @@ impl KnownHostsScreen {
         h_flex()
             .id("kh-search-field")
             .test_support()
+            .map(|bar| {
+                controls::list_search_keys(
+                    bar,
+                    &self.search,
+                    &self.focus,
+                    cx,
+                    |this, window, cx| {
+                        let Some(&ix) = this.shown.first() else {
+                            return;
+                        };
+                        this.focus.focus(window, cx);
+                        this.select(Some(this.items[ix].record_id), cx);
+                        this.scroll.scroll_to_item(0, gpui::ScrollStrategy::Nearest);
+                    },
+                    |this, window, cx| {
+                        this.search
+                            .update(cx, |input, cx| input.set_value("", window, cx));
+                        this.refilter(cx);
+                        this.scroll.scroll_to_item(0, gpui::ScrollStrategy::Top);
+                        this.focus.focus(window, cx);
+                    },
+                )
+            })
             .relative()
             .flex_1()
             .min_w_0()
@@ -380,6 +413,36 @@ impl KnownHostsScreen {
                     .child(import)
                     .child(export),
             )
+            .when(self.selection.len() > 1, |bar| {
+                bar.child(
+                    ControlButton::new("kh-clear-selection", ControlKind::Ghost)
+                        .icon(Lucide::X)
+                        .tooltip(tr("Clear selection (Esc)", "Снять выделение (Esc)"))
+                        .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
+                            this.close_panel(cx);
+                            this.focus.focus(window, cx);
+                        })),
+                )
+                .child(
+                    ControlButton::new("kh-copy-selection", ControlKind::Ghost)
+                        .icon(Lucide::Copy)
+                        .tooltip(tr("Copy fingerprints", "Скопировать отпечатки"))
+                        .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
+                            this.copy_selected_fingerprints(window, cx);
+                        })),
+                )
+                .child(
+                    ControlButton::new("kh-remove-selection", ControlKind::Neutral)
+                        .label(format!(
+                            "{} ({})",
+                            crate::language::label(strings::REMOVE),
+                            self.selection.len()
+                        ))
+                        .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
+                            this.confirm_selected(window, cx)
+                        })),
+                )
+            })
             // No spacer that grows: the right group takes all the room left,
             // so the search field widens up to its maximum before the
             // placeholder is cut.
@@ -589,20 +652,25 @@ impl KnownHostsScreen {
         let id = view.record_id;
         let theme = cx.theme();
         let tokens = theme::tokens(cx);
-        let selected = self.selected == Some(id);
-        let keyboard_cursor =
-            selected && self.focus.is_focused(window) && window.last_input_was_keyboard();
+        let selected = self.selection.contains(&id);
+        let keyboard_cursor = !selected
+            && self.selection.cursor() == Some(id)
+            && self.focus.is_focused(window)
+            && window.last_input_was_keyboard();
         let hover = theme.secondary_hover;
         let pressed = theme.secondary_active;
         let frame = div()
             .id(card_id(id))
+            .role(gpui::Role::Button)
+            .aria_label(card_title(view))
+            .aria_selected(selected)
             .test_support()
             .relative()
             .flex()
             .items_center()
             .gap(metrics::SPACE_3)
             .px(metrics::SPACE_3)
-            .cursor_default();
+            .cursor_pointer();
         let (frame, radius) = match self.layout {
             KnownHostsLayout::Tiles => (
                 frame
@@ -610,7 +678,11 @@ impl KnownHostsScreen {
                     .w(metrics::rpx(self.card_width))
                     .h(metrics::HEIGHT_HOST_CARD)
                     .rounded(metrics::RADIUS_CARD)
-                    .bg(theme.secondary)
+                    .bg(if selected {
+                        tokens.accent_subtle.hsla()
+                    } else {
+                        theme.secondary
+                    })
                     .border_1()
                     .border_color(if selected {
                         theme.primary
@@ -651,13 +723,24 @@ impl KnownHostsScreen {
             .when(keyboard_cursor, |this| {
                 this.child(controls::focus_ring(radius, metrics::rpx(1.), cx))
             })
-            .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
+            .on_click(cx.listener(move |this, event: &ClickEvent, window, cx| {
                 this.focus.focus(window, cx);
-                this.select(Some(id), cx);
+                let mode = if event.modifiers().shift {
+                    SelectMode::Range
+                } else if event.modifiers().secondary() {
+                    SelectMode::Toggle
+                } else {
+                    SelectMode::Replace
+                };
+                this.select_card(id, mode, event.modifiers().secondary(), cx);
             }))
             .context_menu(move |menu, _, cx| {
-                // The menu acts on this card and shows its details.
-                let _ = screen.update(cx, |screen, cx| screen.select(Some(id), cx));
+                // Preserve a multi-selection when opening the menu on a member.
+                let _ = screen.update(cx, |screen, cx| {
+                    if !screen.selection.contains(&id) {
+                        screen.select(Some(id), cx);
+                    }
+                });
                 card_menu(menu, screen.clone(), id)
             })
             .into_any_element()

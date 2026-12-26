@@ -13,6 +13,7 @@
 //!                         any other failure stops the automatic attempts)
 //! ```
 
+use super::SshStage;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -107,6 +108,12 @@ pub(crate) enum Purpose {
     /// A shell in a PTY (a terminal tab).
     /// A desktop workspace keeps its approval through transparent retries.
     ReviewedShell(Arc<dyn Fn(&SessionConfig) -> bool + Send + Sync>),
+    /// A named tmux PTY has its own program. Never inject the host's
+    /// startup snippet into the attached session.
+    Tmux(
+        Arc<dyn Fn(&SessionConfig) -> bool + Send + Sync>,
+        shellpp_ssh::TmuxSession,
+    ),
     /// An interactive shell opened from a workspace on mobile. Never issue
     /// an OS probe or inject a startup snippet, even after a manual retry.
     ShellWithoutScripts(Arc<dyn Fn(&SessionConfig) -> bool + Send + Sync>),
@@ -124,7 +131,9 @@ impl Purpose {
 
     /// Validate the same resolved settings that the SSH task will use.
     pub(crate) fn check_target(&self, config: &SessionConfig) -> Result<(), SessionError> {
-        if let Self::ShellWithoutScripts(accept) | Self::ReviewedShell(accept) = self
+        if let Self::ShellWithoutScripts(accept)
+        | Self::ReviewedShell(accept)
+        | Self::Tmux(accept, _) = self
             && !accept(config)
         {
             return Err(SessionError::InvalidTarget);
@@ -267,6 +276,7 @@ impl SshTask {
             in_progress: true,
         });
         self.update(|st| {
+            st.timings.begin(started);
             let view = &mut st.view;
             view.state = SessionState::Connecting;
             view.step = Some(ConnectStep::Resolving);
@@ -452,7 +462,12 @@ impl SshTask {
             );
         }
         let shell = ShellSetup {
-            purpose: self.purpose.clone(),
+            purpose: match self.purpose.clone() {
+                Purpose::Tmux(check, session) if self.reconnected => {
+                    Purpose::Tmux(check, session.reattach())
+                }
+                other => other,
+            },
             term: config.term.clone(),
             env: config.env.clone(),
             agent_forwarding: config.agent_forwarding,
@@ -1413,20 +1428,29 @@ async fn establish(
     .await;
     session.update(|st| {
         if st.view.state == SessionState::Connecting {
+            st.timings.enter(SshStage::OpenChannel, Instant::now());
             st.view.step = Some(ConnectStep::OpeningSession);
         }
     });
     let (cols, rows) = session.lock().size;
     let channel = match shell.purpose {
-        Purpose::ReviewedShell(_) | Purpose::ShellWithoutScripts(_) => Channel::Shell(
+        purpose @ (Purpose::ReviewedShell(_)
+        | Purpose::ShellWithoutScripts(_)
+        | Purpose::Tmux(..)) => Channel::Shell(
             connection
-                .open_shell(ShellRequest {
-                    term: shell.term,
-                    cols: u32::from(cols),
-                    rows: u32::from(rows),
-                    env: shell.env,
-                    agent_forwarding: shell.agent_forwarding,
-                })
+                .open_shell(
+                    ShellRequest {
+                        term: shell.term,
+                        cols: u32::from(cols),
+                        rows: u32::from(rows),
+                        env: shell.env,
+                        agent_forwarding: shell.agent_forwarding,
+                    },
+                    match purpose {
+                        Purpose::Tmux(_, session) => Some(session),
+                        _ => None,
+                    },
+                )
                 .await?,
         ),
         Purpose::Sftp => Channel::Sftp(Arc::new(connection.open_sftp().await?)),
@@ -1931,21 +1955,24 @@ pub(crate) fn prompt_kind(prompt: Prompt) -> (PromptKind, bool) {
 }
 
 impl Interaction for SessionInteraction {
+    fn transport_ready(&self) {
+        self.session
+            .update(|st| st.timings.enter(SshStage::Handshake, Instant::now()));
+    }
+
     fn step(&self, step: SshStep) {
-        let step = match step {
-            SshStep::Resolving => ConnectStep::Resolving,
-            SshStep::Connecting => ConnectStep::Connecting,
-            SshStep::HostKey => ConnectStep::HostKey,
-            SshStep::Authenticating => ConnectStep::Authenticating,
+        let (step, stage) = match step {
+            SshStep::Resolving => (ConnectStep::Resolving, SshStage::Resolve),
+            SshStep::Connecting => (ConnectStep::Connecting, SshStage::Transport),
+            SshStep::HostKey => (ConnectStep::HostKey, SshStage::HostKey),
+            SshStep::Authenticating => (ConnectStep::Authenticating, SshStage::Authenticate),
         };
-        let current = self.session.lock().view.step;
-        if current != Some(step) {
-            self.session.update(|st| {
-                if st.view.state == SessionState::Connecting {
-                    st.view.step = Some(step);
-                }
-            });
-        }
+        self.session.update(|st| {
+            if st.view.state == SessionState::Connecting {
+                st.timings.enter(stage, Instant::now());
+                st.view.step = Some(step);
+            }
+        });
     }
 
     fn verify_host_key<'a>(&'a self, key: &'a SshKey) -> BoxFuture<'a, HostKeyDecision> {
@@ -1979,6 +2006,10 @@ mod tests {
         };
         for purpose in [
             Purpose::ShellWithoutScripts(Arc::new(|_| true)),
+            Purpose::Tmux(
+                Arc::new(|_| true),
+                shellpp_ssh::TmuxSession::new("shellpp").unwrap(),
+            ),
             Purpose::Sftp,
         ] {
             assert!(purpose.login_script(Some(&probe)).is_none());

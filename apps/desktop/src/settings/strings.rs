@@ -58,6 +58,9 @@ pub const CLEAR_LOG: &str = "Clear the log";
 pub const PRESET: &str = "Set of keys";
 pub const PRESET_PC: &str = "PC";
 pub const PRESET_MAC: &str = "Mac";
+pub const PRESET_WINDOWS: &str = "The PC preset uses Ctrl. The Mac preset maps Cmd to Win on Windows. Windows may reserve Win+number. Custom shortcuts stay.";
+pub const PRESET_LINUX: &str =
+    "The PC preset uses Ctrl. The Mac preset maps Cmd to Super on Linux. Custom shortcuts stay.";
 pub const PRESET_HINT: &str =
     "PC uses Ctrl (Ctrl+Shift in the terminal), Mac uses Cmd. Keys you set yourself stay.";
 pub const GROUP_APP: &str = "App";

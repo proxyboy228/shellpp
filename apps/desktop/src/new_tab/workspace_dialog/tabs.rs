@@ -82,9 +82,9 @@ impl Tabs {
             .sessions()
             .into_iter()
             .any(|session| match session {
-                SavedSession::Host(link) | SavedSession::Telnet(link) => {
-                    state.host(link.record_id).is_some()
-                }
+                SavedSession::Host(link)
+                | SavedSession::Tmux { host: link, .. }
+                | SavedSession::Telnet(link) => state.host(link.record_id).is_some(),
                 SavedSession::Local { .. } => true,
                 SavedSession::Quick { .. } => false,
             })
@@ -133,7 +133,9 @@ impl Tabs {
                 format!("({})", children.join(joiner))
             }
             SavedPane::Leaf { session } => match session {
-                SavedSession::Host(link) | SavedSession::Telnet(link) => {
+                SavedSession::Host(link)
+                | SavedSession::Tmux { host: link, .. }
+                | SavedSession::Telnet(link) => {
                     let Some(host) = state.host(link.record_id) else {
                         *missing = true;
                         let name = self
@@ -143,13 +145,17 @@ impl Tabs {
                             .map_or(label(strings::UNKNOWN_HOST), |name| name.as_ref());
                         return format!("{} · {name}", tr("Skipped", "Пропущен"));
                     };
-                    let ssh = matches!(session, SavedSession::Host(_));
-                    let protocol = if ssh { "SSH" } else { "Telnet" };
-                    let mut text = format!("{protocol} · {}", host.title());
+                    let mut text = match session {
+                        SavedSession::Tmux { name, .. } => {
+                            format!("SSH · tmux {} · {}", name.as_str(), host.title())
+                        }
+                        SavedSession::Telnet(_) => format!("Telnet · {}", host.title()),
+                        _ => format!("SSH · {}", host.title()),
+                    };
                     if host.title() != host.address {
                         text.push_str(&format!(" ({})", host.address));
                     }
-                    if ssh
+                    if matches!(session, SavedSession::Host(_))
                         && host
                             .data
                             .pointer("/ssh/startup_snippet_id")

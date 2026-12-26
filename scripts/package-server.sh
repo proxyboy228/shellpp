@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # The sync server's Linux archive of a release (docs/release.md): the static
-# binary taken from the server's image, with LICENSE, README.md,
-# THIRD_PARTY_NOTICES.md (D225, item 14) and deploy/, as
+# binary taken from the server's image, with LICENSE, both guides,
+# THIRD_PARTY_NOTICES.md (D225, item 14), install.py and deploy/, as
 #
 #   <out-dir>/shellpp-server-<version>-linux-x64.tar.gz
 #
@@ -20,7 +20,7 @@ trap 'rm -rf "$staging"' EXIT
 # the folder one extracts into: mktemp's 0700 would lock others out of it.
 chmod 0755 "$staging"
 install -m 0755 "$binary" "$staging/shellpp-server"
-install -m 0644 "$repo/server/LICENSE" "$repo/server/README.md" "$repo/server/THIRD_PARTY_NOTICES.md" "$staging/"
+install -m 0644 "$repo/server/"{LICENSE,README.md,README.ru.md,THIRD_PARTY_NOTICES.md,install.py} "$staging/"
 cp -r "$repo/server/deploy" "$staging/deploy"
 
 mkdir -p "$out"

@@ -22,6 +22,41 @@ pub const NO_SAVED: &str = "No saved entries";
 pub const LOAD_FAILED: &str = "The log could not be read.";
 pub const SAVE_FAILED: &str = "The entry could not be saved";
 
+pub(super) fn search() -> &'static str {
+    crate::language::tr(
+        "Search by host, protocol or date",
+        "Поиск по хосту, протоколу или дате",
+    )
+}
+
+pub(super) fn no_matches() -> &'static str {
+    crate::language::tr(
+        "No connections match the search",
+        "Подключений по запросу не найдено",
+    )
+}
+
+pub(super) fn selected(count: usize) -> String {
+    if crate::language::russian_ui() {
+        format!("Выбрано строк: {count}")
+    } else {
+        format!("{count} selected")
+    }
+}
+
+pub(super) fn copy_hint() -> String {
+    let shortcut = if cfg!(target_os = "macos") {
+        "⌘C"
+    } else {
+        "Ctrl+C"
+    };
+    if crate::language::russian_ui() {
+        format!("Копировать даты, время, названия хостов и протоколы ({shortcut})")
+    } else {
+        format!("Copy dates, times, host names and protocols ({shortcut})")
+    }
+}
+
 // Details panel (11.2).
 pub const PANEL_TITLE: &str = "Connection";
 pub const FIELD_HOST: &str = "Host";

@@ -39,6 +39,7 @@ pub mod controls;
 mod dialogs;
 mod duplicates;
 pub mod layout;
+mod marquee;
 pub mod menu;
 mod searches;
 pub mod strings;
@@ -144,11 +145,15 @@ impl std::fmt::Debug for ToastAction {
 /// type, so the shell adopts them without breaking its `HostsEvent` match.
 #[derive(Clone, Debug)]
 pub enum HostsRequest {
+    /// A single record panel no longer describes the selected cards.
+    DismissRecordPanel,
     /// Open a session tab.
     OpenSession(SessionRequest),
     /// Open the host panel with the focus in Address (E, Edit Host Details;
     /// lead decision 8).
     EditHost(Uuid),
+    /// Focus and select a host label or a group name.
+    Rename(Uuid),
     /// A toast with one action button, shown for 5 seconds (Undo after
     /// Remove).
     ToastWithAction {
@@ -276,6 +281,8 @@ pub struct HostsScreen {
     /// hint that fits ([`layout::search_placeholder`]).
     search_text_width: Option<f32>,
     scroll: VirtualListScrollHandle,
+    marquee: Option<marquee::Marquee>,
+    keyboard_menu: Option<menu::KeyboardMenu>,
     /// Keyboard focus of the cards (Enter, E, arrows).
     focus: FocusHandle,
     /// The card of the last single click: a second click counts as a double
@@ -339,7 +346,12 @@ impl HostsScreen {
                     this.refresh(cx);
                     this.scroll_to_top();
                 }
-                AppStateEvent::SelectionChanged => cx.notify(),
+                AppStateEvent::SelectionChanged => {
+                    if this.state.read(cx).selection().len() > 1 {
+                        cx.emit(HostsRequest::DismissRecordPanel);
+                    }
+                    cx.notify();
+                }
                 AppStateEvent::LockChanged(_) => this.refresh(cx),
                 AppStateEvent::AutoLockDue => {}
             });
@@ -402,6 +414,8 @@ impl HostsScreen {
             measured_width: None,
             search_text_width: None,
             scroll: VirtualListScrollHandle::new(),
+            marquee: None,
+            keyboard_menu: None,
             // The cards are one tab stop; the arrows move inside them.
             focus: cx.focus_handle().tab_stop(true),
             last_click: None,
@@ -486,17 +500,20 @@ impl HostsScreen {
     /// The selected cards that are on screen, in screen order (not in the
     /// order they were clicked): commands and drags place records in it.
     pub(crate) fn selected_hosts(&self, cx: &App) -> Vec<Uuid> {
-        self.selected_on_screen(cx)
-            .into_iter()
-            .filter(|id| !self.is_group(*id))
+        let selection = self.state.read(cx).selection();
+        self.listing
+            .hosts
+            .iter()
+            .map(|&ix| self.hosts[ix].record_id)
+            .filter(|id| selection.contains(id))
             .collect()
     }
 
     fn selected_on_screen(&self, cx: &App) -> Vec<Uuid> {
-        let selection = self.state.read(cx).selection();
+        let selected = self.state.read(cx).selection();
         self.visible_ids()
             .into_iter()
-            .filter(|id| selection.contains(id))
+            .filter(|id| selected.contains(id))
             .collect()
     }
 
@@ -828,6 +845,23 @@ impl HostsScreen {
         }
     }
 
+    fn select_card(
+        &self,
+        id: Uuid,
+        mode: SelectMode,
+        additive: bool,
+        order: &[Uuid],
+        cx: &mut Context<Self>,
+    ) {
+        self.state.update(cx, |state, cx| {
+            if mode == SelectMode::Range && additive {
+                state.update_selection(cx, |selection| selection.add_range(id, order));
+            } else {
+                state.select(id, mode, order, cx);
+            }
+        });
+    }
+
     /// Single click: select and open the panel; Ctrl/Shift: change the
     /// selection; double click: connect (UI 2.4).
     fn on_host_click(
@@ -852,8 +886,7 @@ impl HostsScreen {
         }
         self.last_click = Some(id);
         let order = self.visible_ids();
-        self.state
-            .update(cx, |state, cx| state.select(id, mode, &order, cx));
+        self.select_card(id, mode, event.modifiers().secondary(), &order, cx);
         if mode == SelectMode::Replace {
             cx.emit(HostsEvent::OpenHost(id));
         }
@@ -871,8 +904,7 @@ impl HostsScreen {
         let mode = Self::select_mode(event);
         if mode != SelectMode::Replace {
             let order = self.visible_ids();
-            self.state
-                .update(cx, |state, cx| state.select(id, mode, &order, cx));
+            self.select_card(id, mode, event.modifiers().secondary(), &order, cx);
             return;
         }
         if event.click_count() >= 2 {
@@ -896,12 +928,127 @@ impl HostsScreen {
     /// Enter, E and the arrows on the focused cards (UI 2.4); Esc leaves
     /// the open group for its parent.
     fn on_key_down(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        use gpui_kit::component::WindowExt as _;
+        if !self.focus.is_focused(window) || window.has_active_dialog(cx) {
+            return;
+        }
+        if crate::hosts::controls::list_navigation(
+            self,
+            event,
+            window,
+            cx,
+            |screen| &screen.search,
+            |screen, cx| {
+                screen
+                    .state
+                    .update(cx, |state, cx| state.reload_records(cx))
+            },
+        ) {
+            return;
+        }
+        if event.keystroke.key == "f10" && event.keystroke.modifiers == gpui::Modifiers::shift() {
+            cx.stop_propagation();
+            if !event.is_held {
+                self.open_keyboard_menu(window, cx);
+            }
+            return;
+        }
+        let selection_key = crate::state::selection::SelectionKey::parse(&event.keystroke);
+        if let Some(action) = selection_key {
+            cx.stop_propagation();
+            if !event.is_held {
+                let order = self.visible_host_ids();
+                self.state.update(cx, |state, cx| {
+                    state.update_selection(cx, |selection| action.apply(selection, &order))
+                });
+            }
+            return;
+        }
         let keystroke = &event.keystroke;
-        if keystroke.modifiers.modified() {
+        let modifiers = keystroke.modifiers;
+        let rename = keystroke.key == "f2" && !modifiers.modified();
+        let details = keystroke.key == "enter" && modifiers == gpui::Modifiers::alt();
+        let duplicate = keystroke.key == "d" && modifiers == gpui::Modifiers::secondary_key();
+        if rename || details || duplicate {
+            cx.stop_propagation();
+            if !event.is_held
+                && let [id] = self.selected_on_screen(cx).as_slice()
+            {
+                if rename {
+                    cx.emit(HostsRequest::Rename(*id));
+                } else if details {
+                    if self.is_group(*id) {
+                        cx.emit(HostsEvent::EditGroup(*id));
+                    } else {
+                        cx.emit(HostsRequest::EditHost(*id));
+                    }
+                } else if !self.is_group(*id) {
+                    self.run_command(MenuCommand::Duplicate, vec![*id], window, cx);
+                }
+            }
+            return;
+        }
+        if keystroke.key == "f" && modifiers == gpui::Modifiers::secondary_key() {
+            cx.stop_propagation();
+            self.search.update(cx, |input, cx| input.focus(window, cx));
+            return;
+        }
+        if keystroke.key == "c" && modifiers == gpui::Modifiers::secondary_key() {
+            cx.stop_propagation();
+            if !event.is_held {
+                self.copy_selected_addresses(cx);
+            }
+            return;
+        }
+        if keystroke.key == "a" && modifiers == gpui::Modifiers::secondary_key() {
+            cx.stop_propagation();
+            // Selecting all hosts must not include folders and their hidden descendants.
+            let ids = self.visible_host_ids();
+            self.state.update(cx, |state, cx| {
+                state.update_selection(cx, |selection| selection.select_all(ids))
+            });
+            return;
+        }
+        if matches!(keystroke.key.as_str(), "home" | "end")
+            && (!modifiers.modified()
+                || modifiers == gpui::Modifiers::shift()
+                || (modifiers.shift && modifiers.secondary() && !modifiers.alt))
+        {
+            cx.stop_propagation();
+            let order = self.visible_ids();
+            if !order.is_empty() {
+                let target = if keystroke.key == "home" {
+                    0
+                } else {
+                    order.len() - 1
+                };
+                let mode = if modifiers.shift {
+                    SelectMode::Range
+                } else {
+                    SelectMode::Replace
+                };
+                self.select_target(target, &order, mode, modifiers.secondary(), cx);
+            }
+            return;
+        }
+        if modifiers.shift
+            && !modifiers.alt
+            && !modifiers.function
+            && (modifiers.secondary() || modifiers == gpui::Modifiers::shift())
+            && let Some(arrow) = layout::Arrow::from_key(&keystroke.key)
+        {
+            cx.stop_propagation();
+            self.move_selection(arrow, SelectMode::Range, modifiers.secondary(), cx);
+            return;
+        }
+        if modifiers.modified() {
             return;
         }
         let selection = self.state.read(cx).selection().clone();
         match keystroke.key.as_str() {
+            "enter" | "s" | "n" | "f" | "c" if event.is_held => {
+                cx.stop_propagation();
+            }
             "enter" => {
                 if selection.is_empty() {
                     return;
@@ -915,7 +1062,7 @@ impl HostsScreen {
                         .into_iter()
                         .filter(|id| !self.is_group(*id))
                         .collect();
-                    self.connect_primary(&hosts, false, cx);
+                    self.run_command(MenuCommand::QuickConnect, hosts, window, cx);
                 }
             }
             "s" | "n" | "f" | "c" => {
@@ -928,7 +1075,7 @@ impl HostsScreen {
                     "s" => MenuCommand::ConnectSftp,
                     "n" => MenuCommand::ConnectNewWindow,
                     "f" => MenuCommand::Patch(menu::HostField::Favorite),
-                    "c" if ids.len() == 1 => MenuCommand::CopyAddress,
+                    "c" => MenuCommand::CopyAddress,
                     _ => return,
                 };
                 if !ids.is_empty() {
@@ -941,6 +1088,14 @@ impl HostsScreen {
                     cx.stop_propagation();
                     cx.emit(HostsRequest::EditHost(id));
                 }
+            }
+            "delete" | "backspace" if !selection.is_empty() => {
+                cx.stop_propagation();
+                self.confirm_remove(self.selected_on_screen(cx), window, cx);
+            }
+            "escape" if !selection.is_empty() => {
+                // Allow the shell to dismiss an overlaid details panel too.
+                self.state.update(cx, |state, cx| state.clear_selection(cx));
             }
             "escape" => {
                 let state = self.state.read(cx);
@@ -955,17 +1110,52 @@ impl HostsScreen {
             key => {
                 if let Some(arrow) = layout::Arrow::from_key(key) {
                     cx.stop_propagation();
-                    self.move_selection(arrow, window, cx);
+                    self.move_selection(arrow, SelectMode::Replace, false, cx);
                 }
             }
         }
+    }
+
+    /// Copy only addresses, in the same order as the filtered list.
+    fn copy_selected_addresses(&self, cx: &mut Context<Self>) {
+        self.copy_host_list(&self.selected_hosts(cx), batch::CopyFormat::Address, cx);
+    }
+
+    fn copy_host_list(&self, ids: &[Uuid], format: batch::CopyFormat, cx: &mut Context<Self>) {
+        if ids.is_empty() || !self.state.read(cx).is_unlocked() {
+            return;
+        }
+        let selected: HashSet<_> = ids.iter().copied().collect();
+        let hosts = self
+            .listing
+            .hosts
+            .iter()
+            .map(|&ix| &self.hosts[ix])
+            .filter(|host| selected.contains(&host.record_id));
+        let Some(lines) = format.lines(hosts) else {
+            cx.emit(HostsEvent::Toast(
+                crate::language::tr(
+                    "Nothing copied. Check the addresses, usernames and SSH ports.",
+                    "Ничего не скопировано. Проверьте адреса, имена пользователей и порты SSH.",
+                )
+                .into(),
+            ));
+            return;
+        };
+        if lines.len() != selected.len() {
+            cx.emit(HostsEvent::Toast(strings::selection_changed().into()));
+            return;
+        }
+        cx.write_to_clipboard(ClipboardItem::new_string(lines.join("\n")));
+        cx.emit(HostsEvent::Toast(format.copied(lines.len()).into()));
     }
 
     /// Arrow keys: move the selection across the groups and the hosts.
     fn move_selection(
         &mut self,
         arrow: layout::Arrow,
-        _window: &mut Window,
+        mode: SelectMode,
+        additive: bool,
         cx: &mut Context<Self>,
     ) {
         let order = self.visible_ids();
@@ -973,7 +1163,8 @@ impl HostsScreen {
         let current = {
             let selection = self.state.read(cx).selection();
             selection
-                .anchor()
+                .cursor()
+                .or_else(|| selection.anchor())
                 .or_else(|| selection.ids().first().copied())
                 .and_then(|id| order.iter().position(|item| *item == id))
         };
@@ -985,15 +1176,24 @@ impl HostsScreen {
         else {
             return;
         };
+        self.select_target(target, &order, mode, additive, cx);
+    }
+
+    fn select_target(
+        &self,
+        target: usize,
+        order: &[Uuid],
+        mode: SelectMode,
+        additive: bool,
+        cx: &mut Context<Self>,
+    ) {
         let id = order[target];
-        self.state.update(cx, |state, cx| {
-            state.select(id, SelectMode::Replace, &order, cx)
-        });
+        self.select_card(id, mode, additive, order, cx);
         if let Some(row) = self.row_of(target) {
             self.scroll
                 .scroll_to_item(row, gpui::ScrollStrategy::Nearest);
         }
-        if target >= groups {
+        if target >= self.listing.groups.len() && mode == SelectMode::Replace {
             cx.emit(HostsEvent::OpenHost(id));
         }
         cx.notify();
@@ -1156,6 +1356,75 @@ impl HostsScreen {
         }
     }
 
+    /// Ask once for the entire selection, including mixed primary protocols.
+    /// Remember the modifier at invocation, not when the dialog is accepted.
+    fn connect_selection(
+        &mut self,
+        ids: Vec<Uuid>,
+        kind: Option<SessionKind>,
+        new_window: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        const DIRECT_LIMIT: usize = 10;
+
+        let open = move |screen: &mut Self, ids: &[Uuid], cx: &mut Context<Self>| {
+            if let Some(kind) = kind {
+                screen.connect_hosts(ids, kind, new_window, cx);
+            } else {
+                screen.connect_primary(ids, new_window, cx);
+            }
+        };
+        if ids.len() <= DIRECT_LIMIT {
+            open(self, &ids, cx);
+            return;
+        }
+        let protocol = match kind {
+            Some(SessionKind::Sftp) => "SFTP",
+            Some(SessionKind::Telnet) => "Telnet",
+            Some(SessionKind::Ssh) => "SSH",
+            None => {
+                let selected: HashSet<_> = ids.iter().copied().collect();
+                let telnet = self
+                    .hosts
+                    .iter()
+                    .filter(|host| selected.contains(&host.record_id) && host.primary_telnet())
+                    .count();
+                if telnet == 0 {
+                    "SSH"
+                } else if telnet == ids.len() {
+                    "Telnet"
+                } else {
+                    "SSH / Telnet"
+                }
+            }
+            Some(SessionKind::Terminal | SessionKind::Serial) => return,
+        };
+        let generation = self.state.read(cx).records_generation();
+        let vault = self.state.read(cx).vault_id();
+        let screen = cx.entity().downgrade();
+        dialogs::open_connect_confirmation(
+            strings::connect_title(ids.len(), protocol),
+            strings::connect_body(new_window),
+            window,
+            cx,
+            move |cx| {
+                let _ = screen.update(cx, |screen, cx| {
+                    let state = screen.state.read(cx);
+                    if !state.is_unlocked()
+                        || state.vault_id() != vault
+                        || state.records_generation() != generation
+                        || screen.selected_hosts(cx) != ids
+                    {
+                        cx.emit(HostsEvent::Toast(strings::selection_changed().into()));
+                        return;
+                    }
+                    open(screen, &ids, cx);
+                });
+            },
+        );
+    }
+
     /// Whether every one of `ids` has a Telnet block (Connect ▸ via
     /// Telnet).
     pub(crate) fn all_telnet(&self, ids: &[Uuid]) -> bool {
@@ -1260,21 +1529,25 @@ impl HostsScreen {
             .collect();
         let alt = window.modifiers().alt;
         match command {
-            MenuCommand::QuickConnect => self.connect_primary(&hosts, alt, cx),
-            MenuCommand::ConnectNewWindow => self.connect_primary(&hosts, true, cx),
-            MenuCommand::CopyAddress => {
-                if let [id] = hosts.as_slice()
-                    && let Some(host) = self.host(*id)
-                {
-                    cx.write_to_clipboard(ClipboardItem::new_string(host.address.clone()));
-                    cx.emit(HostsEvent::Toast(
-                        crate::language::tr("Address copied", "Адрес скопирован").into(),
-                    ));
-                }
+            MenuCommand::QuickConnect => self.connect_selection(hosts, None, alt, window, cx),
+            MenuCommand::ConnectNewWindow => self.connect_selection(hosts, None, true, window, cx),
+            MenuCommand::ConnectSsh => {
+                self.connect_selection(hosts, Some(SessionKind::Ssh), alt, window, cx)
             }
-            MenuCommand::ConnectSsh => self.connect_hosts(&hosts, SessionKind::Ssh, alt, cx),
-            MenuCommand::ConnectSftp => self.connect_hosts(&hosts, SessionKind::Sftp, alt, cx),
-            MenuCommand::ConnectTelnet => self.connect_hosts(&hosts, SessionKind::Telnet, alt, cx),
+            MenuCommand::ConnectSftp => {
+                self.connect_selection(hosts, Some(SessionKind::Sftp), alt, window, cx)
+            }
+            MenuCommand::ConnectTelnet => {
+                self.connect_selection(hosts, Some(SessionKind::Telnet), alt, window, cx)
+            }
+            MenuCommand::CopyAddress => self.copy_host_list(&hosts, batch::CopyFormat::Address, cx),
+            MenuCommand::CopyUserHost => {
+                self.copy_host_list(&hosts, batch::CopyFormat::UserHost, cx)
+            }
+            MenuCommand::CopySsh => self.copy_host_list(&hosts, batch::CopyFormat::Ssh, cx),
+            MenuCommand::SetFavorite(enabled) => {
+                batch::set_favorite(self.state.clone(), &hosts, enabled, window, cx)
+            }
             MenuCommand::Patch(field) => {
                 batch::open(self.state.clone(), hosts, Some(field), window, cx)
             }
@@ -1548,11 +1821,28 @@ impl HostsScreen {
         };
         let title = strings::remove_title(records.len(), groups);
         let body = strings::remove_body(name.as_deref(), records.len(), non_empty);
+        let generation = self.state.read(cx).records_generation();
+        let vault = self.state.read(cx).vault_id();
         let screen = cx.entity().downgrade();
-        dialogs::open_remove_confirmation(title, body, window, cx, move |_, cx| {
-            let records = records.clone();
-            let name = name.clone();
-            let _ = screen.update(cx, |screen, cx| screen.remove_now(records, name, cx));
+        dialogs::open_remove_confirmation(title, body, window, cx, move |window, cx| {
+            let _ = screen.update(cx, |screen, cx| {
+                let state = screen.state.read(cx);
+                if state.vault_id() != vault
+                    || state.records_generation() != generation
+                    || screen.selected_on_screen(cx) != records
+                {
+                    cx.emit(HostsEvent::Toast(
+                        crate::language::tr(
+                            "List changed. Review your selection before removing.",
+                            "Список изменился. Проверьте выделение перед удалением.",
+                        )
+                        .into(),
+                    ));
+                    return;
+                }
+                screen.remove_now(records.clone(), name.clone(), cx);
+                screen.focus.focus(window, cx);
+            });
         });
     }
 

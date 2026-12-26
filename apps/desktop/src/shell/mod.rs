@@ -47,6 +47,7 @@ mod palette;
 mod recovery;
 mod sftp_background;
 mod tab_drag;
+mod tab_overview;
 mod transfers;
 #[cfg(test)]
 pub(crate) use command_status::TestTerminalAccess;
@@ -61,6 +62,7 @@ pub mod sidebar;
 pub mod strings;
 pub mod tab_menu;
 pub mod title_bar;
+mod tmux;
 pub mod toasts;
 pub mod windows;
 
@@ -262,6 +264,20 @@ fn with_shell(
 pub fn open_section(section: Section, window: &mut Window, cx: &mut App) {
     with_shell(window, cx, move |shell, window, cx| {
         shell.go_to_section(section, window, cx)
+    });
+}
+
+/// Undo the newest still-visible removal or bulk edit in this window. Run after the
+/// list key handler has released the screen that may own the undo callback.
+pub(crate) fn undo_last(window: &mut Window, cx: &mut App) {
+    let Some(shell) = shell_for(window, cx) else {
+        return;
+    };
+    window.defer(cx, move |window, cx| {
+        let toasts = shell.read(cx).toasts().clone();
+        if let Some(handler) = toasts.update(cx, |stack, cx| stack.take_undo(cx)) {
+            handler(window, cx);
+        }
     });
 }
 
@@ -493,6 +509,7 @@ enum TabContent {
     /// the right; created at the next render (it needs the window).
     Sftp {
         host: Uuid,
+        initial_folder: Option<String>,
         screen: Option<Entity<crate::sftp::SftpScreen>>,
     },
     /// The tabs of later stages (serial).
@@ -538,6 +555,8 @@ pub struct Shell {
     /// The Keychain section (UI 7), with its own details panel.
     keychain: Entity<crate::keychain::KeychainScreen>,
     panel: Option<Panel>,
+    /// Contains all inputs in the host or group form, without adding a Tab stop.
+    details_focus: FocusHandle,
     details_width: Pixels,
     /// The search bar holds a connectable address (lead decision 3: the
     /// host panel's Connect is neutral meanwhile).
@@ -554,6 +573,7 @@ pub struct Shell {
     vertical_tabs: bool,
     /// Both tab strips have the same direct children in session order.
     tab_scroll: ScrollHandle,
+    tab_switcher: tab_overview::Switcher,
     #[cfg(any(windows, test))]
     tab_drag: Option<(SessionId, WeakEntity<tab_drag::Preview>)>,
     /// Reveal the active tab once more after the next frame (see
@@ -613,6 +633,11 @@ impl Shell {
             cx.subscribe_in(&hosts, window, Self::on_hosts_event),
             cx.subscribe_in(&hosts, window, Self::on_hosts_request),
             cx.observe(&notifications, |_, _, cx| cx.notify()),
+            cx.observe_window_activation(window, |shell, window, cx| {
+                if !window.is_window_active() {
+                    shell.hide_tab_switcher(cx);
+                }
+            }),
             // The update button of the top bar follows the update found in
             // this run, whichever window checked (UI 1.1, D100).
             cx.observe_global::<crate::updates::Found>(|_, cx| cx.notify()),
@@ -714,6 +739,7 @@ impl Shell {
             background_sftp: Vec::new(),
             keychain,
             panel: None,
+            details_focus: cx.focus_handle(),
             details_width,
             search_has_address: false,
             toasts,
@@ -725,6 +751,7 @@ impl Shell {
             session_focus: Vec::new(),
             vertical_tabs,
             tab_scroll: ScrollHandle::new(),
+            tab_switcher: Default::default(),
             #[cfg(any(windows, test))]
             tab_drag: None,
             reveal_after_frame: false,
@@ -1087,12 +1114,25 @@ impl Shell {
     /// the tabs of later stages (SFTP, serial) and the new tab page show
     /// the "In development" placeholder.
     pub fn open_session(&mut self, request: SessionRequest, cx: &mut Context<Self>) -> SessionId {
+        self.open_session_at(request, None, cx)
+    }
+
+    fn open_session_at(
+        &mut self,
+        request: SessionRequest,
+        initial_folder: Option<String>,
+        cx: &mut Context<Self>,
+    ) -> SessionId {
         if let Some(target) = PaneTarget::from_request(&request, self.state.read(cx)) {
             return self.open_tab(TabSeed::Target(target), None, None, cx);
         }
         let content = match (request.kind(), request.host_id()) {
             (SessionKind::NewTab, _) => TabContent::NewTab { page: None },
-            (SessionKind::Sftp, Some(host)) => TabContent::Sftp { host, screen: None },
+            (SessionKind::Sftp, Some(host)) => TabContent::Sftp {
+                host,
+                initial_folder,
+                screen: None,
+            },
             _ => TabContent::Placeholder,
         };
         let id = self.sessions.open(request);
@@ -1771,6 +1811,7 @@ impl Shell {
     }
 
     pub fn suspend_panel(&mut self, cx: &mut Context<Self>) {
+        self.hide_tab_switcher(cx);
         self.close_search(cx);
         let target = match &self.panel {
             Some(Panel::Host(panel)) => panel.read(cx).record_id().map(PanelTarget::Host),
@@ -1843,6 +1884,16 @@ impl Shell {
         cx: &mut Context<Self>,
     ) {
         match request {
+            HostsRequest::DismissRecordPanel => {
+                let saved = match &self.panel {
+                    Some(Panel::Host(panel)) => panel.read(cx).record_id().is_some(),
+                    Some(Panel::Group(panel)) => panel.read(cx).record_id().is_some(),
+                    None => false,
+                };
+                if saved && self.state.read(cx).selection().len() > 1 {
+                    self.close_panel(cx);
+                }
+            }
             // The Serial button asks for the port first (D88).
             HostsRequest::OpenSession(request) if request.kind == hosts::SessionKind::Serial => {
                 self.open_serial_dialog(window, cx);
@@ -1875,6 +1926,19 @@ impl Shell {
                     );
                 } else {
                     self.open_session(session, cx);
+                }
+            }
+            HostsRequest::Rename(id) => {
+                if self.state.read(cx).group(*id).is_some() {
+                    self.open_group_panel(Some(*id), window, cx);
+                    if let Some(Panel::Group(panel)) = &self.panel {
+                        panel.update(cx, |panel, cx| panel.select_name(window, cx));
+                    }
+                } else {
+                    self.open_host_panel(Some(*id), window, cx);
+                    if let Some(Panel::Host(panel)) = &self.panel {
+                        panel.update(cx, |panel, cx| panel.select_label(window, cx));
+                    }
                 }
             }
             HostsRequest::EditHost(id) => {
@@ -2050,26 +2114,21 @@ impl Shell {
                 let shell = cx.weak_entity();
                 let owner = cx.entity_id();
                 let accent = cx.theme().warning;
+                let preview = rename.is_none().then(|| shell.clone());
                 title_bar::session_tab(
                     tab,
-                    title_bar::TabMarks {
-                        unread: self.unread_output.contains(&id),
-                        pinned: self.pinned.contains(&id),
-                        marked: self.tab_color(tab, cx),
-                        command_result: self.command_results.get(&id).copied(),
-                        countdown: self.group(id).and_then(|g| {
-                            g.read(cx).active_session()?.read(cx).reconnect_countdown()
-                        }),
-                        state: self.tab_status(id, cx),
-                        asks_signature: self.tab_asks_signature(id, cx),
-                        broadcasting: self.broadcast_tabs.contains(&id),
-                    },
+                    self.tab_marks(tab, cx),
                     rename,
                     &focus,
                     self.top_tab == TopTab::Session(id),
                     close,
                     cx,
                 )
+                .when_some(preview, |tab, shell| {
+                    tab.tooltip(move |window, cx| {
+                        tab_overview::preview(shell.clone(), id).build(window, cx)
+                    })
+                })
                 .when(vertical, |tab| tab.w_full().flex_none())
                 .on_mouse_down(
                     gpui::MouseButton::Middle,
@@ -2148,6 +2207,8 @@ impl Shell {
                 .id("session-tabs")
                 .min_w_0()
                 .items_center()
+                // GPUI maps a vertical wheel to the only scrollable axis,
+                // including line deltas, and preserves native horizontal input.
                 .overflow_x_scroll()
         };
         strip
@@ -2275,7 +2336,7 @@ impl Shell {
                     let id = tab.id();
                     let handler = owner.clone();
                     menu = menu.item(
-                        PopupMenuItem::new(tab.title().clone())
+                        PopupMenuItem::new(view.tab_menu_label(tab, cx))
                             .checked(view.top_tab == TopTab::Session(id))
                             .on_click(move |_, _, cx| {
                                 let _ = handler
@@ -2455,6 +2516,62 @@ impl Shell {
             .child(self.render_toast_host())
     }
 
+    /// F6 cycles list → search → details. Without a form the list and its
+    /// search field own the two-way cycle themselves.
+    fn cycle_host_focus(
+        &mut self,
+        event: &KeyDownEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let mods = event.keystroke.modifiers;
+        if event.keystroke.key != "f6"
+            || (mods.modified() && mods != gpui::Modifiers::shift())
+            || self.top_tab != TopTab::Vaults
+            || self.section != Section::Hosts
+            || self.search.is_some()
+            || window.has_active_dialog(cx)
+        {
+            return;
+        }
+        let Some(panel) = &self.panel else { return };
+        let hosts = self.hosts.read(cx);
+        let list = gpui::Focusable::focus_handle(hosts, cx);
+        let search = hosts.search().clone();
+        enum Region {
+            List,
+            Search,
+            Details,
+        }
+        let from = if list.is_focused(window) {
+            Region::List
+        } else if hosts.search_focused(window, cx) {
+            Region::Search
+        } else if self.details_focus.contains_focused(window, cx) {
+            Region::Details
+        } else {
+            return;
+        };
+        cx.stop_propagation();
+        if event.is_held {
+            return;
+        }
+        match (from, mods.shift) {
+            (Region::Search, true) | (Region::Details, false) => list.focus(window, cx),
+            (Region::List, false) | (Region::Details, true) => {
+                search.update(cx, |input, cx| input.focus(window, cx));
+            }
+            (Region::List, true) | (Region::Search, false) => match panel {
+                Panel::Host(panel) => {
+                    panel.update(cx, |panel, cx| panel.focus_address(window, cx));
+                }
+                Panel::Group(panel) => {
+                    panel.update(cx, |panel, cx| panel.focus_name(window, cx));
+                }
+            },
+        }
+    }
+
     fn render_panel(&self, window: &Window, cx: &mut Context<Self>) -> Option<impl IntoElement> {
         let (panel, entity_id) = match self.panel.as_ref()? {
             Panel::Host(panel) => (panel.clone().into_any_element(), panel.entity_id()),
@@ -2491,7 +2608,11 @@ impl Shell {
         } else {
             details::fitted_width(self.details_width, viewport, sidebar)
         };
-        let container = div().id("right-panel").test_support().relative();
+        let container = div()
+            .id("right-panel")
+            .test_support()
+            .track_focus(&self.details_focus)
+            .relative();
         let container = if over {
             details::over_area(container, cx)
         } else {
@@ -2704,7 +2825,9 @@ impl Shell {
             .contents
             .iter()
             .filter_map(|(id, content)| match content {
-                TabContent::Sftp { host, screen: None } => Some((*id, *host)),
+                TabContent::Sftp {
+                    host, screen: None, ..
+                } => Some((*id, *host)),
                 _ => None,
             })
             .collect();
@@ -2723,10 +2846,19 @@ impl Shell {
                 vault_id: item.vault_id,
                 record_id: item.record_id,
             };
-            screen.update(cx, |screen, cx| screen.open_host(record, title, window, cx));
-            if let Some((_, TabContent::Sftp { screen: slot, .. })) =
-                self.contents.iter_mut().find(|(tab, _)| *tab == id)
+            if let Some((
+                _,
+                TabContent::Sftp {
+                    screen: slot,
+                    initial_folder,
+                    ..
+                },
+            )) = self.contents.iter_mut().find(|(tab, _)| *tab == id)
             {
+                let folder = initial_folder.take();
+                screen.update(cx, |screen, cx| {
+                    screen.open_host(record, title, folder, window, cx)
+                });
                 *slot = Some(screen);
             }
         }
@@ -3135,14 +3267,11 @@ impl Shell {
             }
             TabCommand::Reopen => {
                 if let Some((layout, title, style)) = self.recently_closed.pop()
-                    && let Some(layout) = layout.filter_map(&mut |target| match target {
-                        PaneTarget::Host { record_id, .. }
-                        | PaneTarget::Telnet { record_id, .. }
-                            if self.state.read(cx).host(*record_id).is_none() =>
-                        {
-                            None
-                        }
-                        _ => Some(target.clone()),
+                    && let Some(layout) = layout.filter_map(&mut |target| {
+                        target
+                            .host_id()
+                            .is_none_or(|id| self.state.read(cx).host(id).is_some())
+                            .then(|| target.clone())
                     })
                 {
                     self.restore_tabs(vec![(layout, title, style)], false, cx);
@@ -3241,6 +3370,7 @@ impl Shell {
                 if let Some(target) = group
                     .and_then(|group| group.read(cx).active_target(cx))
                     .filter(|target| !target.is_serial())
+                    .map(PaneTarget::for_duplicate)
                 {
                     self.open_target(target, Some(id), cx);
                 }
@@ -3249,6 +3379,7 @@ impl Shell {
                 if let Some(target) = group
                     .and_then(|group| group.read(cx).active_target(cx))
                     .filter(|target| !target.is_serial())
+                    .map(PaneTarget::for_duplicate)
                 {
                     windows::open_in_new_window(
                         self.state.clone(),
@@ -3531,7 +3662,9 @@ fn target_kind(target: &PaneTarget) -> SessionKind {
         PaneTarget::Local { .. } | PaneTarget::LocalIn(_) => SessionKind::Local,
         PaneTarget::Telnet { .. } => SessionKind::Telnet,
         PaneTarget::Serial(_) => SessionKind::Serial,
-        PaneTarget::Host { .. } | PaneTarget::Quick(_) => SessionKind::Ssh,
+        PaneTarget::Host { .. } | PaneTarget::Tmux { .. } | PaneTarget::Quick(_) => {
+            SessionKind::Ssh
+        }
     }
 }
 
@@ -3807,6 +3940,24 @@ impl Render for Shell {
             .key_context(KEY_CONTEXT)
             .track_focus(&self.focus)
             .size_full()
+            .when(self.panel.is_some(), |shell| {
+                shell.capture_key_down(cx.listener(Self::cycle_host_focus))
+            })
+            .on_modifiers_changed(cx.listener(
+                |this, event: &gpui::ModifiersChangedEvent, _, cx| {
+                    if !event.control {
+                        this.hide_tab_switcher(cx);
+                    }
+                },
+            ))
+            .when(self.tab_switcher.is_visible(), |shell| {
+                shell.capture_key_down(cx.listener(|this, event: &KeyDownEvent, _, cx| {
+                    if event.keystroke.key == "escape" {
+                        this.hide_tab_switcher(cx);
+                        cx.stop_propagation();
+                    }
+                }))
+            })
             // A panel over the main area (D100) closes with Esc wherever the
             // focus is in the window (a top-bar tab too), unless a control
             // inside took the key first.
@@ -3828,6 +3979,7 @@ impl Render for Shell {
             // brings it back, so the shell's shortcuts keep working; the
             // clicked control may then take the focus itself.
             .capture_any_mouse_down(cx.listener(|this, _, window, cx| {
+                this.hide_tab_switcher(cx);
                 if !this.focus.contains_focused(window, cx) {
                     window.focus(&this.focus, cx);
                 }
@@ -3843,6 +3995,14 @@ impl Render for Shell {
             .on_action(
                 cx.listener(|this, action: &ActivateTab, _, cx| this.activate_tab(action.0, cx)),
             )
+            .on_action(cx.listener(|this, _: &OpenShortcuts, window, cx| {
+                crate::settings::open_section(
+                    this.state.clone(),
+                    crate::settings::Section::Shortcuts,
+                    window,
+                    cx,
+                )
+            }))
             .on_action(cx.listener(|this, _: &OpenSettings, window, cx| {
                 crate::settings::open(this.state.clone(), window, cx)
             }))
@@ -3883,8 +4043,29 @@ impl Render for Shell {
             .on_action(cx.listener(|this, _: &NewWindow, window, cx| {
                 windows::open_in_new_window(this.state.clone(), window, cx, |_, _, _| {});
             }))
-            .on_action(cx.listener(|this, _: &NextTab, _, cx| this.cycle_tab(1, cx)))
-            .on_action(cx.listener(|this, _: &PreviousTab, _, cx| this.cycle_tab(-1, cx)))
+            .on_action(cx.listener(|this, action: &NextTab, window, cx| {
+                this.cycle_with_switcher(1, action, window, cx);
+            }))
+            .on_action(cx.listener(|this, action: &PreviousTab, window, cx| {
+                this.cycle_with_switcher(-1, action, window, cx);
+            }))
+            .on_action(cx.listener(|this, _: &RenameTab, window, cx| {
+                if let TopTab::Session(id) = this.top_tab {
+                    this.run_tab_command(id, tab_menu::TabCommand::Rename, window, cx);
+                } else {
+                    cx.propagate();
+                }
+            }))
+            .on_action(cx.listener(|this, _: &DuplicateSession, window, cx| {
+                if let TopTab::Session(id) = this.top_tab
+                    && !this.sleeping.contains(&id)
+                    && this.tab_facts(id, cx).can_duplicate
+                {
+                    this.run_tab_command(id, tab_menu::TabCommand::Duplicate, window, cx);
+                } else {
+                    cx.propagate();
+                }
+            }))
             // The focus goes to the next active pane or tab.
             .on_action(cx.listener(|this, _: &CloseTab, window, cx| {
                 if let TopTab::Session(id) = this.top_tab
@@ -3923,13 +4104,17 @@ impl Render for Shell {
             .on_action(cx.listener(|this, _: &ToggleTerminalSidebar, window, cx| {
                 this.toggle_terminal_sidebar(window, cx)
             }))
-            .on_action(
-                cx.listener(|this, _: &FindInTerminal, window, cx| {
-                    this.find_in_terminal(window, cx)
-                }),
-            )
+            .on_action(cx.listener(|this, _: &FindInTerminal, window, cx| {
+                if matches!(this.top_tab, TopTab::Session(_)) {
+                    this.find_in_terminal(window, cx);
+                } else {
+                    // Cmd+F is also the focused list's local search key.
+                    cx.propagate();
+                }
+            }))
             .child(self.render_title_bar(window, cx))
             .child(div().flex_1().min_h_0().child(body))
+            .children(self.render_tab_switcher(window, cx))
             .children(self.search.as_ref().map(|(overlay, _)| overlay.clone()))
     }
 }

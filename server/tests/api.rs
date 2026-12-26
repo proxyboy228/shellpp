@@ -158,6 +158,47 @@ fn push_acceptance_order_and_a_record_id_of_another_vault() {
 }
 
 #[test]
+fn shrinking_a_record_frees_bytes_for_the_rest_of_the_push() {
+    let server = Server::start();
+    let api = api(&server);
+    let account = register(&api, 2);
+    let token = &account.tokens.access_token.0;
+    let vault = account.vault_id;
+    let email = api.account(token).unwrap().email;
+    let id = Uuid::now_v7();
+    let mut large = envelope(vault, id, 2, 1, 1);
+    large.0.resize(856, 7);
+    shellpp_server::admin::user_quota(&server.db, &email, None, Some(856)).unwrap();
+
+    // Fill the quota, shrink to 344 bytes, then try two more 344-byte
+    // records. Only the first fits, all in the same transaction.
+    let push = api
+        .push(
+            token,
+            vault,
+            vec![
+                write(0, large),
+                write(1, envelope(vault, id, 2, 2, 1)),
+                write(0, envelope(vault, Uuid::now_v7(), 2, 1, 1)),
+                write(0, envelope(vault, Uuid::now_v7(), 2, 1, 1)),
+            ],
+        )
+        .unwrap();
+    let statuses: Vec<_> = push.results.iter().map(|item| item.status).collect();
+    assert_eq!(
+        statuses,
+        [
+            ItemStatus::Ok,
+            ItemStatus::Ok,
+            ItemStatus::Ok,
+            ItemStatus::QuotaExceeded
+        ]
+    );
+    let quota = api.account(token).unwrap().quota.unwrap();
+    assert_eq!((quota.records, quota.bytes), (2, 688));
+}
+
+#[test]
 fn seq_is_monotonic_under_concurrent_pushes() {
     let server = Server::start();
     let shared = Arc::new(api(&server));

@@ -223,6 +223,13 @@ impl HistoryTab {
         self.recording
     }
 
+    pub(crate) fn focus_search(&self, window: &mut Window, cx: &mut Context<Self>) {
+        self.search.update(cx, |input, cx| {
+            input.focus(window, cx);
+            input.select_all(window, cx);
+        });
+    }
+
     /// Replaces the search text (tests).
     pub fn set_search(&mut self, text: &str, window: &mut Window, cx: &mut Context<Self>) {
         self.search

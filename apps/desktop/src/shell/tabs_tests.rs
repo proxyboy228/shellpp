@@ -39,6 +39,8 @@ mod recovery_tests;
 mod restore_tests;
 #[path = "sftp_background_tests.rs"]
 mod sftp_background_tests;
+#[path = "tab_overview_tests.rs"]
+mod tab_overview_tests;
 
 struct Ui {
     state: Entity<AppState>,

@@ -19,7 +19,8 @@ use serde_json::{Map, Value};
 
 use super::actions::{
     ActivateTab, CloseTab, KEY_CONTEXT, LockApp, NewLocalTerminal, NewSerialConnection, NewTab,
-    NextTab, OpenSearch, OpenSettings, PreviousTab, ShowSftp, ShowVaults, ToggleBroadcast,
+    NextTab, OpenSearch, OpenSettings, OpenShortcuts, PreviousTab, ShowSftp, ShowVaults,
+    ToggleBroadcast,
 };
 
 /// The setting that holds the user's changes.
@@ -174,7 +175,7 @@ const fn terminal(
 }
 
 /// Every action of the table, in its order.
-pub const SHORTCUTS: [Shortcut; 38] = [
+pub const SHORTCUTS: [Shortcut; 41] = [
     app("show_vaults", "Go to Vaults", &["ctrl-1"], &["cmd-1"]),
     app("show_sftp", "Go to SFTP", &["ctrl-2"], &["cmd-2"]),
     app("tab_3", "Go to tab 3", &["ctrl-3"], &["cmd-3"]),
@@ -216,12 +217,24 @@ pub const SHORTCUTS: [Shortcut; 38] = [
         &["ctrl-shift-w"],
         &["cmd-w"],
     ),
-    app("next_tab", "Next tab", &["alt-right"], &["cmd-shift-]"]),
+    app("rename", "Rename tab", &["ctrl-shift-r"], &["cmd-shift-r"]),
+    app(
+        "duplicate",
+        "Duplicate session",
+        &["ctrl-shift-n"],
+        &["cmd-shift-n"],
+    ),
+    app(
+        "next_tab",
+        "Next tab",
+        &["alt-right", "ctrl-tab"],
+        &["cmd-shift-]", "ctrl-tab"],
+    ),
     app(
         "previous_tab",
         "Previous tab",
-        &["alt-left"],
-        &["cmd-shift-["],
+        &["alt-left", "ctrl-shift-tab"],
+        &["cmd-shift-[", "ctrl-shift-tab"],
     ),
     app(
         "open_search",
@@ -258,6 +271,12 @@ pub const SHORTCUTS: [Shortcut; 38] = [
         "Move tab right",
         &["ctrl-shift-pagedown"],
         &["cmd-shift-pagedown"],
+    ),
+    app(
+        "open_shortcuts",
+        "Keyboard shortcuts",
+        &["ctrl-/"],
+        &["cmd-/"],
     ),
     app("open_settings", "Settings", &["ctrl-,"], &["cmd-,"]),
     // Everywhere but in a terminal, where they go to the program (D96).
@@ -385,6 +404,20 @@ fn normalized(keys: &str) -> String {
 /// The ids of the actions whose keys are also another action's (the app's
 /// and the terminal's alike).
 pub fn conflicts(overrides: &Map<String, Value>, preset: Preset) -> Vec<&'static str> {
+    let mut ids: Vec<_> = conflict_groups(overrides, preset)
+        .into_iter()
+        .flatten()
+        .collect();
+    ids.sort_unstable();
+    ids.dedup();
+    ids
+}
+
+/// Each group shares one keystroke. A shortcut can have several bindings.
+pub(crate) fn conflict_groups(
+    overrides: &Map<String, Value>,
+    preset: Preset,
+) -> Vec<Vec<&'static str>> {
     let mut owners: HashMap<String, Vec<&'static str>> = HashMap::new();
     for shortcut in &SHORTCUTS {
         for keys in effective(shortcut, overrides, preset) {
@@ -394,14 +427,14 @@ pub fn conflicts(overrides: &Map<String, Value>, preset: Preset) -> Vec<&'static
                 .push(shortcut.id);
         }
     }
-    let mut ids: Vec<&'static str> = owners
+    owners
         .into_values()
+        .map(|mut ids| {
+            ids.dedup();
+            ids
+        })
         .filter(|ids| ids.len() > 1)
-        .flatten()
-        .collect();
-    ids.sort_unstable();
-    ids.dedup();
-    ids
+        .collect()
 }
 
 /// How keys read in the table: `Ctrl+Shift+L`, `Alt+→`, `Cmd+]`.
@@ -426,8 +459,10 @@ pub fn display(keys: &str) -> String {
                 parts.push(
                     if cfg!(target_os = "macos") {
                         "Cmd"
-                    } else {
+                    } else if cfg!(target_os = "windows") {
                         "Win"
+                    } else {
+                        "Super"
                     }
                     .into(),
                 );
@@ -476,6 +511,12 @@ fn binding(id: &str, keys: &str, context: Option<&str>) -> Option<KeyBinding> {
         "new_serial" => Some(KeyBinding::new(keys, NewSerialConnection, context)),
         "new_tab" => Some(KeyBinding::new(keys, NewTab, context)),
         "close_tab" => Some(KeyBinding::new(keys, CloseTab, context)),
+        "rename" => Some(KeyBinding::new(keys, super::actions::RenameTab, context)),
+        "duplicate" => Some(KeyBinding::new(
+            keys,
+            super::actions::DuplicateSession,
+            context,
+        )),
         "next_tab" => Some(KeyBinding::new(keys, NextTab, context)),
         "previous_tab" => Some(KeyBinding::new(keys, PreviousTab, context)),
         "palette" => Some(KeyBinding::new(
@@ -488,6 +529,7 @@ fn binding(id: &str, keys: &str, context: Option<&str>) -> Option<KeyBinding> {
         "move_left" => Some(KeyBinding::new(keys, super::actions::MoveTabLeft, context)),
         "move_right" => Some(KeyBinding::new(keys, super::actions::MoveTabRight, context)),
         "open_search" => Some(KeyBinding::new(keys, OpenSearch, context)),
+        "open_shortcuts" => Some(KeyBinding::new(keys, OpenShortcuts, context)),
         "open_settings" => Some(KeyBinding::new(keys, OpenSettings, context)),
         "zoom_in" => Some(KeyBinding::new(keys, super::actions::ZoomIn, context)),
         "zoom_out" => Some(KeyBinding::new(keys, super::actions::ZoomOut, context)),
@@ -522,6 +564,37 @@ fn binding(id: &str, keys: &str, context: Option<&str>) -> Option<KeyBinding> {
 struct Applied(HashMap<&'static str, Vec<String>>);
 
 impl Global for Applied {}
+
+/// Keep menu hints in sync with custom bindings, including cleared shortcuts.
+pub(super) fn menu_hint(id: &str, cx: &App) -> Option<String> {
+    let key = if let Some(keys) = cx
+        .try_global::<Applied>()
+        .and_then(|applied| applied.0.get(id))
+    {
+        keys.first()?.as_str()
+    } else {
+        *SHORTCUTS
+            .iter()
+            .find(|shortcut| shortcut.id == id)?
+            .defaults(Preset::platform())
+            .first()?
+    };
+    // The terminal keeps Ctrl+letter and Ctrl+Alt+letter for the PTY.
+    let mut hint = display(key);
+    if let Ok(stroke) = Keystroke::parse(key)
+        && stroke.modifiers.control
+        && !stroke.modifiers.shift
+        && !stroke.modifiers.platform
+        && stroke.key.len() == 1
+        && stroke.key.as_bytes()[0].is_ascii_alphabetic()
+    {
+        hint.push_str(crate::language::tr(
+            " (outside terminal)",
+            " (вне терминала)",
+        ));
+    }
+    Some(hint)
+}
 
 /// Binds every action's current keys (`overrides` over `preset`). Call it
 /// after the modules bound their defaults and after each change. GPUI's

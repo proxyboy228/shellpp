@@ -54,6 +54,7 @@ use super::dto::{
     DataImportRefusal, DataImportSummary, SettingsSetInput,
 };
 use super::records::{Plan, parts, vault_view};
+use super::sync_ops::{DeletedSelection, DeletedVersion};
 use crate::crypto::{
     self, EXPORT_NONCE_LEN, EXPORT_SALT_LEN, KdfParams, PlatformClass, SealedExport,
 };
@@ -813,11 +814,17 @@ fn check_key(data: &Map<String, Value>) -> Result<Option<Map<String, Value>>, Ve
 }
 
 impl Core {
-    pub(super) fn data_export_impl(&self, input: DataExportInput) -> Result<DataExport, CoreError> {
+    pub(super) fn data_export_impl(
+        &self,
+        input: DataExportInput,
+        deleted_versions: Option<&[DeletedVersion]>,
+    ) -> Result<DataExport, CoreError> {
+        // Legacy exports accept an empty string for plain JSON. For the
+        // versioned trash API only an explicit None requests plain JSON.
         let password = input
             .password
             .clone()
-            .filter(|password| !password.expose_secret().is_empty());
+            .filter(|password| deleted_versions.is_some() || !password.expose_secret().is_empty());
         if let Some(password) = &password
             && !crypto::password_length_ok(password)
         {
@@ -839,13 +846,20 @@ impl Core {
             }
             let vault = vault_view(parts.session);
             let mut counts: BTreeMap<String, usize> = BTreeMap::new();
-            if !input.recently_deleted.is_empty() {
+            let deleted = match deleted_versions {
+                Some(versions) => Some(DeletedSelection::Versions(versions)),
+                None if !input.recently_deleted.is_empty() => {
+                    Some(DeletedSelection::Ids(&input.recently_deleted))
+                }
+                None => None,
+            };
+            if let Some(selection) = deleted {
                 // Entries of Recently deleted (UI 14): their last live
                 // versions, in the format of an ordinary export.
                 let list = super::sync_ops::recently_deleted_export_list(
                     parts.store,
                     parts.session,
-                    &input.recently_deleted,
+                    selection,
                     &mut counts,
                 )?;
                 let mut document = Map::new();

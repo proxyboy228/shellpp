@@ -356,9 +356,21 @@ pub fn build(
                 let on_command = on_command.clone();
                 // Close ends every session of the tab: `--danger` (design-system 2.5).
                 let danger = command == TabCommand::Close;
+                let hint = match command {
+                    TabCommand::Rename => super::shortcuts::menu_hint("rename", cx),
+                    TabCommand::Duplicate => super::shortcuts::menu_hint("duplicate", cx),
+                    TabCommand::SplitHorizontally => super::shortcuts::menu_hint("split_down", cx),
+                    TabCommand::SplitVertically => super::shortcuts::menu_hint("split_right", cx),
+                    TabCommand::Reopen => super::shortcuts::menu_hint("reopen", cx),
+                    TabCommand::BroadcastInput if hint.is_some() => {
+                        super::shortcuts::menu_hint("broadcast_input", cx)
+                    }
+                    _ => hint.map(str::to_owned),
+                }
+                .map(SharedString::from);
                 menu.item(
                     PopupMenuItem::element(move |_, cx| {
-                        item_label(id, label, hint, enabled, danger, cx)
+                        item_label(id, label, hint.clone(), enabled, danger, cx)
                     })
                     .disabled(!enabled)
                     .on_click(move |_, window, cx| on_command(command, window, cx)),
@@ -376,7 +388,7 @@ pub fn build(
 fn item_label(
     id: &'static str,
     label: &'static str,
-    hint: Option<&'static str>,
+    hint: Option<SharedString>,
     enabled: bool,
     danger: bool,
     cx: &App,

@@ -6,7 +6,16 @@ the release workflow takes the section whose heading names the tag's
 version (`docs/release.md`). The Android app has versions of its own
 ([docs/mobile/](docs/mobile/README.md)).
 
-## [Unreleased]
+## [1.0.0-rc.4]
+
+- Open a named tmux session from the SSH menu and rejoin it after a disconnect, restart or workspace restore. Choose **Reconnect automatically** to rejoin after unlocking Shell++. Save older workspaces again with the tmux tabs open. Restore leaves sessions that have ended closed.
+- Open the terminal's reported folder in SFTP, with optional Bash integration. Lock input in an SSH pane, inspect connection stage timings and open host history or the Linux monitor from the command palette.
+- Select filtered results across seven desktop lists with Ctrl+A, extend a range with Shift, or toggle individual rows. Review the selected records before deleting. Undo a recent removal with Ctrl+Z while its notification is visible.
+- Drag a selection rectangle in Hosts. Open the context menu with Shift+F10, copy a list of addresses or SSH commands, and add or remove favorites in bulk. Opening more than ten connections asks for confirmation.
+- Press F2 to rename, Ctrl+D to duplicate a host, snippet or forwarding rule, and Ctrl+/ to look up shortcuts. Text fields and terminals keep their editing keys.
+- Switch tabs with Ctrl+Tab or Ctrl+Shift+Tab. Hold Ctrl to see the tab list. Rename a session with Ctrl+Shift+R or duplicate it with Ctrl+Shift+N.
+- Review a filtered selection in Recently deleted before restoring it. If the records change during confirmation, review the new selection first.
+- Set up a new sync server with the Compose installer and check services, recent backups and local metrics with `python3 status.py`. The server now limits concurrent pushes, request body read time and the database queue.
 
 ## [1.0.0-rc.3]
 

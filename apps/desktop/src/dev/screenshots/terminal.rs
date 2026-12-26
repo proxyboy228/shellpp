@@ -710,6 +710,9 @@ pub async fn reach(
     }
     match shot {
         ShotState::TerminalConnecting
+        | ShotState::TerminalInputLocked
+        | ShotState::TerminalTmuxDialog
+        | ShotState::TerminalSftpSetup
         | ShotState::TerminalSplits
         | ShotState::SplitPicker
         | ShotState::TabMenu

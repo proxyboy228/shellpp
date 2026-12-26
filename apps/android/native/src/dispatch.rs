@@ -441,7 +441,10 @@ fn workspace_preview(core: &Core, record: RecordRef) -> Result<Value, Failure> {
             let (kind, link) = match session {
                 SavedSession::Host(link) => ("ssh", link),
                 SavedSession::Telnet(link) => ("telnet", link),
-                SavedSession::Local { .. } | SavedSession::Quick { .. } => {
+                // A plain SSH shell would silently change a tmux pane's target.
+                SavedSession::Tmux { .. }
+                | SavedSession::Local { .. }
+                | SavedSession::Quick { .. } => {
                     rows.push(json!({"tab": index + 1, "kind": "desktop"}));
                     continue;
                 }

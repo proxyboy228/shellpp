@@ -30,7 +30,7 @@ const CARD_WIDTH: gpui::Rems = metrics::rpx(420.);
 /// The overlay of the current phase, if it has one.
 pub fn render(view: &SessionPane, cx: &mut Context<SessionPane>) -> Option<AnyElement> {
     let card = match view.phase() {
-        Phase::Ended(status) => ended(status.text(), cx),
+        Phase::Ended(status) => ended(view, status.text(), cx),
         Phase::Dropped(reason) => dropped(view, reason.text(), reason.code(), cx),
         Phase::Reconnecting(step) => reconnecting(view, step.label(), cx),
         _ => return None,
@@ -120,8 +120,18 @@ fn close_button(id: &'static str, cx: &mut Context<SessionPane>) -> AnyElement {
     .into_any_element()
 }
 
-fn ended(message: String, cx: &mut Context<SessionPane>) -> AnyElement {
+fn ended(view: &SessionPane, message: String, cx: &mut Context<SessionPane>) -> AnyElement {
     card("session-ended", Status::Inactive, message, cx)
+        .when(matches!(view.request(), crate::sessions::OpenRequest::Tmux { .. }), |card| {
+            card.child(line(
+                "session-ended-tmux",
+                crate::language::tr(
+                    "Check that tmux is installed and the named session still exists. Reconnecting will not create a new session.",
+                    "Проверьте, что на сервере установлен tmux и сессия с этим именем существует. При переподключении новая сессия не создаётся.",
+                ),
+                cx,
+            ))
+        })
         .child(dialog::buttons([
             close_button("session-ended-close", cx),
             dialog::button(

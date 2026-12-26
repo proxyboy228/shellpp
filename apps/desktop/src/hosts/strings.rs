@@ -146,6 +146,36 @@ pub const CANCEL: &str = "Cancel";
 pub const CLOSE: &str = "Close";
 pub const FAILED: &str = "Something went wrong. Try again.";
 
+pub(super) fn selection_changed() -> &'static str {
+    crate::language::tr(
+        "The list changed. Review your selection and try again.",
+        "Список изменился. Проверьте выделение и повторите действие.",
+    )
+}
+
+pub(super) fn connect_title(count: usize, protocol: &str) -> String {
+    if russian_ui() {
+        let sessions = counted(count, ["сеанс", "сеанса", "сеансов"]);
+        format!("Открыть {sessions} {protocol}?")
+    } else {
+        format!("Open {count} {protocol} sessions?")
+    }
+}
+
+pub(super) fn connect_body(new_window: bool) -> &'static str {
+    if new_window {
+        crate::language::tr(
+            "Each host will open in a separate window.",
+            "Для каждого хоста откроется отдельное окно.",
+        )
+    } else {
+        crate::language::tr(
+            "Each host will open in a separate tab.",
+            "Для каждого хоста откроется отдельная вкладка.",
+        )
+    }
+}
+
 /// Title of the removal dialog for `count` records.
 pub fn remove_title(count: usize, groups: usize) -> String {
     if russian_ui() {

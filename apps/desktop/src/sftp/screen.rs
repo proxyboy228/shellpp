@@ -119,11 +119,13 @@ impl SftpScreen {
         &mut self,
         host: RecordRef,
         title: SharedString,
+        folder: Option<String>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.right
-            .update(cx, |panel, cx| panel.connect(host, title, window, cx));
+        self.right.update(cx, |panel, cx| {
+            panel.connect_at(host, title, folder, window, cx)
+        });
     }
 
     fn link(&self, enabled: bool, window: &mut Window, cx: &mut Context<Self>) {

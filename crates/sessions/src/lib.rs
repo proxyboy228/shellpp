@@ -57,6 +57,8 @@ pub mod local;
 pub use linux_snapshot::LinuxSnapshot;
 pub mod serial;
 mod ssh;
+mod timings;
+pub use timings::SshStage;
 pub mod strings;
 pub mod telnet;
 pub mod transport;
@@ -146,7 +148,9 @@ impl SessionTerminal for NoTerminal {
 /// The `kind` of the "session opened" log line.
 fn view_kind(purpose: &ssh::Purpose) -> &'static str {
     match purpose {
-        ssh::Purpose::ReviewedShell(_) | ssh::Purpose::ShellWithoutScripts(_) => "ssh",
+        ssh::Purpose::ReviewedShell(_)
+        | ssh::Purpose::ShellWithoutScripts(_)
+        | ssh::Purpose::Tmux(..) => "ssh",
         ssh::Purpose::Sftp => "sftp",
     }
 }
@@ -522,6 +526,7 @@ pub(crate) struct Session {
 }
 
 pub(crate) struct SessionMut {
+    timings: timings::Timings,
     pub(crate) view: SessionView,
     pub(crate) closed: bool,
     /// Valid only for one active SSH countdown. Network notifications
@@ -578,6 +583,9 @@ impl Session {
             return;
         }
         change(&mut st);
+        if st.view.state != SessionState::Connecting {
+            st.timings.finish(std::time::Instant::now());
+        }
         st.view.rev += 1;
         self.emit(&st.view);
     }
@@ -888,6 +896,11 @@ impl SessionHandle {
 
     pub fn successful_reconnections(&self) -> u64 {
         self.session.lock().connected_count.saturating_sub(1)
+    }
+
+    /// Elapsed time per stage in the latest attempt, including prompts.
+    pub fn ssh_timings(&self) -> Vec<(SshStage, Duration)> {
+        self.session.lock().timings.snapshot()
     }
 
     /// Signal a network change to the current automatic SSH countdown.
@@ -1207,6 +1220,15 @@ impl SessionManager {
         }
         let size = (clamp_size(size.0), clamp_size(size.1));
         match request {
+            OpenRequest::Tmux { host, session } => self.open_ssh(
+                SessionTarget::Host {
+                    vault_id: host.vault_id,
+                    record_id: host.record_id,
+                },
+                size,
+                terminal,
+                ssh::Purpose::Tmux(Arc::new(accept), session),
+            ),
             OpenRequest::Ssh(target) => self.open_ssh(
                 target,
                 size,
@@ -1438,9 +1460,9 @@ impl SessionManager {
             id: self.next_id(),
             login: 0,
             kind: match purpose {
-                ssh::Purpose::ReviewedShell(_) | ssh::Purpose::ShellWithoutScripts(_) => {
-                    SessionKind::Ssh
-                }
+                ssh::Purpose::ReviewedShell(_)
+                | ssh::Purpose::ShellWithoutScripts(_)
+                | ssh::Purpose::Tmux(..) => SessionKind::Ssh,
                 ssh::Purpose::Sftp => SessionKind::Sftp,
             },
             state: SessionState::Connecting,
@@ -1510,6 +1532,7 @@ impl SessionManager {
             ctrl,
             events,
             st: Mutex::new(SessionMut {
+                timings: Default::default(),
                 view: view.clone(),
                 closed: false,
                 expedite: None,
@@ -1667,7 +1690,7 @@ pub(crate) fn open_input(st: &mut SessionMut, started_with: (u16, u16)) -> Input
 /// cursor, and does nothing on the normal screen. The scroll region and
 /// origin mode, which move the cursor home, are reset between a cursor save
 /// and restore. The final CR LF starts the new output on a line of its own.
-pub const MODE_RESET: &[u8] = b"\x1b[?1049l\x1b[?40l\
+pub const MODE_RESET: &[u8] = b"\x1b]7;\x1b\\\x1b[?1049l\x1b[?40l\
 \x1b[?1000l\x1b[?1002l\x1b[?1003l\x1b[?1004l\x1b[?1005l\x1b[?1006l\x1b[?1015l\
 \x1b[?2004l\x1b[?1l\x1b>\x1b[?7h\x1b[?25h\x1b[4l\x1b[0 q\
 \x1b7\x1b[?6l\x1b[r\x1b8\

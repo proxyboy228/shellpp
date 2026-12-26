@@ -150,6 +150,29 @@ pub fn remove_body(label: &str) -> String {
     format!("Remove the key \u{201c}{label}\u{201d}? Undo is offered for a few seconds.")
 }
 
+pub(super) fn remove_many_body(count: usize) -> String {
+    if crate::language::russian_ui() {
+        format!("Выбрано ключей: {count}. Удаление можно отменить в течение нескольких секунд.")
+    } else {
+        format!("{count} keys selected. You can undo removal for a few seconds.")
+    }
+}
+
+pub(super) fn remove_failed(count: usize) -> &'static str {
+    if count == 1 {
+        crate::language::label(REMOVE_FAILED)
+    } else {
+        crate::language::tr("The keys could not be removed", "Не удалось удалить ключи")
+    }
+}
+
+pub(super) fn selection_changed() -> &'static str {
+    crate::language::tr(
+        "The list changed. Review the selected keys and try again.",
+        "Список изменился. Проверьте выбранные ключи и повторите попытку.",
+    )
+}
+
 // Import (New key, 7.1, 7.3).
 pub const IMPORT_TITLE: &str = "New key";
 pub const IMPORT_HINT: &str = "Paste a private key, choose a file or drop one here.";

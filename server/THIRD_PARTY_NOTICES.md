@@ -58,7 +58,7 @@ table. "A OR B" means the crate is available under either license.
 | cpufeatures | 0.3.1 | MIT OR Apache-2.0 | <https://github.com/RustCrypto/utils> |
 | crossbeam-utils | 0.8.23 | MIT OR Apache-2.0 | <https://github.com/crossbeam-rs/crossbeam> |
 | crypto-common | 0.2.2 | MIT OR Apache-2.0 | <https://github.com/RustCrypto/traits> |
-| ctutils | 0.4.5 | Apache-2.0 OR MIT | <https://github.com/RustCrypto/utils> |
+| ctutils | 0.4.9 | Apache-2.0 OR MIT | <https://github.com/RustCrypto/utils> |
 | dashmap | 6.2.1 | MIT | <https://github.com/xacrimon/dashmap> |
 | data-encoding | 2.11.1 | MIT | <https://github.com/ia0/data-encoding> |
 | deranged | 0.5.9 | MIT OR Apache-2.0 | <https://github.com/jhpratt/deranged> |

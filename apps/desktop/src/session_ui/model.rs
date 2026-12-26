@@ -518,6 +518,9 @@ pub enum HostKeyReply {
 /// What the tab sends to the session layer. Every method returns at once;
 /// the layer reports the outcome through the tab's setters.
 pub trait SessionControl: 'static {
+    fn ssh_timings(&self) -> Vec<(crate::sessions::SshStage, std::time::Duration)> {
+        Vec::new()
+    }
     fn linux_snapshot(
         &self,
         _generation: u64,

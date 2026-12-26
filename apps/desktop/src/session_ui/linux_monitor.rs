@@ -11,7 +11,7 @@ use gpui::{
 };
 use gpui_kit::component::WindowExt as _;
 
-use super::{OpenRequest, Phase, SessionPane};
+use super::{Phase, SessionPane};
 use crate::{sessions::LinuxSnapshot, shell};
 
 pub(super) const CONTEXT: &str = "LinuxSession";
@@ -42,11 +42,7 @@ impl SessionPane {
         let Some(terminal) = &self.terminal else {
             return;
         };
-        if !matches!(self.request, OpenRequest::Ssh(_))
-            || self.phase != Phase::Running
-            || !self.active
-            || self.closed
-        {
+        if !self.request.is_ssh() || self.phase != Phase::Running || !self.active || self.closed {
             return;
         }
         let source = terminal.entity_id();
@@ -227,7 +223,7 @@ impl Monitor {
             && pane.paste.is_none()
             && pane.ssh_stats().1 == self.generation
             && shell::shell_for(window, cx)
-                .is_some_and(|shell| shell.read(cx).terminal_actions(self.source, cx).snapshot)
+                .is_some_and(|shell| shell.read(cx).terminal_actions(self.source, cx).live_ssh)
     }
 
     fn schedule(&mut self, delay: Duration, window: &mut Window, cx: &mut Context<Self>) {

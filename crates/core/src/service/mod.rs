@@ -90,10 +90,10 @@ pub use key_change::local_recovery_key;
 pub use key_change::{KeyChangeFailure, PreparedKey};
 use session::Session;
 pub use sync_ops::{
-    BroughtBackItem, ConflictChoice, ConflictItem, DeletedItem, DeviceItem, DuplicateItem,
-    DuplicateSide, FieldDifference, HostMergePreview, KeepOther, LocalCopyFile, LocalOnly,
-    PairField, ServerCheck, SignInInput, SignInOutcome, SyncReport, SyncStatus, TotpSetup,
-    TrustChoice,
+    BroughtBackItem, ConflictChoice, ConflictItem, DeletedItem, DeletedVersion, DeviceItem,
+    DuplicateItem, DuplicateSide, FieldDifference, HostMergePreview, KeepOther, LocalCopyFile,
+    LocalOnly, PairField, ServerCheck, SignInInput, SignInOutcome, SyncReport, SyncStatus,
+    TotpSetup, TrustChoice,
 };
 pub use sync_trust::{ServerTrust, WeakerKdf};
 
@@ -796,7 +796,26 @@ impl Core {
     /// UI warns first) or encrypted with `password`. Slow when encrypted
     /// (Argon2id): call it off the UI thread.
     pub fn data_export(&self, input: DataExportInput) -> Result<DataExport, CoreError> {
-        self.data_export_impl(input)
+        self.data_export_impl(input, None)
+    }
+
+    /// Export only the deletions shown when the dialog opened. If any of
+    /// them changed, return `NotFound` before building the file.
+    pub fn recently_deleted_export_if_current(
+        &self,
+        versions: &[DeletedVersion],
+        password: Option<SecretString>,
+    ) -> Result<DataExport, CoreError> {
+        if versions.is_empty() {
+            return Err(CoreError::NotFound);
+        }
+        self.data_export_impl(
+            DataExportInput {
+                password,
+                ..DataExportInput::default()
+            },
+            Some(versions),
+        )
     }
 
     /// Import data from a plain or encrypted export (D34): merged by record

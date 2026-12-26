@@ -495,6 +495,10 @@ pub enum ShotState {
     /// A tab while it connects (the test server holds new connections): the
     /// connecting screen and the tab's `--warning` dot (UI 1.1).
     TerminalConnecting,
+    /// SSH controls in a running saved-host terminal.
+    TerminalInputLocked,
+    TerminalTmuxDialog,
+    TerminalSftpSetup,
     /// A tab with four panes (2 x 2) to the test server, split with
     /// Ctrl+Shift+D / Ctrl+Shift+E and Enter in the new pane (UI 4.7).
     TerminalSplits,
@@ -561,7 +565,7 @@ impl ShotState {
     pub const BASE: [Self; 3] = [Self::Root, Self::Group, Self::HostPanel];
     /// Every state, in capture order (the terminal states last: they run
     /// against the SSH test server, the host key change last of all).
-    pub const ALL: [Self; 122] = [
+    pub const ALL: [Self; 125] = [
         Self::Root,
         Self::Group,
         Self::HostPanel,
@@ -657,6 +661,9 @@ impl ShotState {
         Self::TerminalLocal,
         Self::TerminalTabs,
         Self::TerminalConnecting,
+        Self::TerminalInputLocked,
+        Self::TerminalTmuxDialog,
+        Self::TerminalSftpSetup,
         Self::TerminalSplits,
         Self::SplitPicker,
         Self::TabMenu,
@@ -688,7 +695,7 @@ impl ShotState {
     /// The states with sessions to the SSH test server: the terminal states
     /// (owner's stage 2a and 2b, step 5.1) and the offer to save a
     /// quick-connect host, which needs a session that connected.
-    pub const TERMINAL: [Self; 34] = [
+    pub const TERMINAL: [Self; 37] = [
         Self::TerminalTofu,
         Self::TerminalLsColor,
         Self::TerminalHtop,
@@ -696,6 +703,9 @@ impl ShotState {
         Self::TerminalLocal,
         Self::TerminalTabs,
         Self::TerminalConnecting,
+        Self::TerminalInputLocked,
+        Self::TerminalTmuxDialog,
+        Self::TerminalSftpSetup,
         Self::TerminalSplits,
         Self::SplitPicker,
         Self::TabMenu,
@@ -875,6 +885,9 @@ impl ShotState {
             Self::TerminalHostKeyChanged => "terminal-host-key-changed",
             Self::KnownHosts => "known-hosts",
             Self::TerminalConnecting => "terminal-connecting",
+            Self::TerminalInputLocked => "terminal-input-locked",
+            Self::TerminalTmuxDialog => "terminal-tmux-dialog",
+            Self::TerminalSftpSetup => "terminal-sftp-setup",
             Self::TerminalSplits => "terminal-splits",
             Self::SplitPicker => "split-picker",
             Self::TabMenu => "tab-menu",
@@ -947,6 +960,9 @@ impl ShotState {
             | Self::QuickConnectToast
             | Self::TerminalHostKeyChanged
             | Self::TerminalConnecting
+            | Self::TerminalInputLocked
+            | Self::TerminalTmuxDialog
+            | Self::TerminalSftpSetup
             | Self::TerminalSplits
             | Self::SplitPicker
             | Self::TabMenu
@@ -2055,6 +2071,9 @@ pub async fn reach_state(
         | ShotState::QuickConnectToast
         | ShotState::TerminalHostKeyChanged
         | ShotState::TerminalConnecting
+        | ShotState::TerminalInputLocked
+        | ShotState::TerminalTmuxDialog
+        | ShotState::TerminalSftpSetup
         | ShotState::TerminalSplits
         | ShotState::SplitPicker
         | ShotState::TabMenu
@@ -2356,6 +2375,9 @@ impl<V: Fn(&str) -> bool> Facts<V> {
             | ShotState::QuickConnectToast
             | ShotState::TerminalHostKeyChanged
             | ShotState::TerminalConnecting
+            | ShotState::TerminalInputLocked
+            | ShotState::TerminalTmuxDialog
+            | ShotState::TerminalSftpSetup
             | ShotState::TerminalSplits
             | ShotState::SplitPicker
             | ShotState::TabMenu

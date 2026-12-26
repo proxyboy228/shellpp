@@ -77,6 +77,30 @@ pub fn remove_body(title: &str, revoked: bool) -> String {
     }
 }
 
+pub fn remove_many_body(count: usize, revoked: usize) -> String {
+    if crate::language::russian_ui() {
+        let mut body = format!(
+            "Выбрано записей: {count}. При следующих подключениях может потребоваться повторное подтверждение ключей."
+        );
+        if revoked > 0 {
+            body.push_str(&format!(
+                " Блокировка отозванных ключей будет снята для записей: {revoked}."
+            ));
+        }
+        body
+    } else {
+        let mut body = format!(
+            "{count} entries selected. You may need to trust their keys again on the next connection."
+        );
+        if revoked > 0 {
+            body.push_str(&format!(
+                " Revoked keys will no longer be blocked for {revoked} of these entries."
+            ));
+        }
+        body
+    }
+}
+
 // Import dialog (2.5 with the known_hosts source).
 pub const IMPORT_TITLE: &str = "Import known hosts";
 pub const IMPORT_FILE: &str = "File";

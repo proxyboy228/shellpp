@@ -4,14 +4,17 @@
 //! the order are unit-tested; [`build_popup`] turns a model into a
 //! gpui-kit `PopupMenu` whose items carry stable element ids (`menu-*`).
 //!
-//! Items that act on one record only (Edit Host Details, Collaborate,
-//! Duplicate, Copy Link, Open, Edit) stay in place but are inactive while
-//! several cards are selected; the others act on every selected card
+//! Items that act on one record only (Collaborate, Duplicate, Copy Link,
+//! Open, Edit) stay in place but are inactive while several cards are
+//! selected. Edit and Copy offer actions for the entire selection
 //! (UI 2.3). Targets that are not built yet open an "In development"
 //! placeholder (lead decision 1). Move to ▸ and Copy to ▸ list the top
 //! level and every group of this vault (lead decision 7); Move to ▸ ends
 //! with "Another vault…" (dialog 2.6, a placeholder), while other vaults
 //! join Copy to ▸ only with team vaults (stage 8, UI 2.4).
+
+mod keyboard;
+pub(super) use keyboard::KeyboardMenu;
 
 use std::rc::Rc;
 
@@ -45,12 +48,15 @@ pub enum MenuCommand {
     QuickConnect,
     ConnectNewWindow,
     CopyAddress,
+    CopyUserHost,
+    CopySsh,
     ConnectSsh,
     ConnectSftp,
     /// Connect ▸ via Telnet: the hosts that have a Telnet block (D87).
     ConnectTelnet,
     EditHost,
     Patch(HostField),
+    SetFavorite(bool),
     EditMultiple,
     Collaborate,
     /// Move into a group (`None`: the top level).
@@ -271,6 +277,62 @@ fn move_to_entries(targets: &[MoveTarget]) -> Vec<MenuEntry> {
     entries
 }
 
+fn property_entries(single: bool) -> Vec<MenuEntry> {
+    use crate::language::tr;
+    let mut entries = if single {
+        vec![
+            MenuEntry::command(
+                "patch-multiple",
+                tr("Multiple properties…", "Несколько свойств…"),
+                MenuCommand::EditMultiple,
+            ),
+            MenuEntry::command(
+                "patch-favorite",
+                tr("Toggle favorite", "Изменить статус избранного"),
+                MenuCommand::Patch(HostField::Favorite),
+            )
+            .hint("F"),
+        ]
+    } else {
+        vec![
+            MenuEntry::command(
+                "patch-add-favorite",
+                tr("Add to favorites", "Добавить в избранное"),
+                MenuCommand::SetFavorite(true),
+            ),
+            MenuEntry::command(
+                "patch-remove-favorite",
+                tr("Remove from favorites", "Убрать из избранного"),
+                MenuCommand::SetFavorite(false),
+            ),
+        ]
+    };
+    entries.push(MenuEntry::Separator);
+    for (id, label, field) in [
+        (
+            "patch-add",
+            tr("Add tag…", "Добавить тег…"),
+            HostField::AddTag,
+        ),
+        (
+            "patch-remove",
+            tr("Remove tag…", "Удалить тег…"),
+            HostField::RemoveTag,
+        ),
+        ("patch-color", tr("Color…", "Цвет…"), HostField::Color),
+        (
+            "patch-user",
+            tr("SSH username…", "Пользователь SSH…"),
+            HostField::User,
+        ),
+        ("patch-port", tr("SSH port…", "Порт SSH…"), HostField::Port),
+        ("patch-key", tr("SSH key…", "Ключ SSH…"), HostField::Key),
+    ] {
+        entries.push(MenuEntry::command(id, label, MenuCommand::Patch(field)));
+    }
+    entries
+}
+
 /// The host card menu of UI 2.4, in this order: Quick Connect, Connect ▸,
 /// Add to Workspace ▸, Edit Host Details, Collaborate, Move to ▸, Copy to ▸,
 /// Duplicate, Copy Link, Remove. `count` is the number of selected cards the
@@ -281,6 +343,7 @@ pub fn host_menu(
     workspaces: &[(Uuid, String)],
     telnet: bool,
 ) -> Vec<MenuEntry> {
+    use crate::language::tr;
     let single = count <= 1;
     vec![
         MenuEntry::command(
@@ -329,51 +392,24 @@ pub fn host_menu(
             crate::language::label(strings::MENU_ADD_TO_WORKSPACE),
             workspace_entries(workspaces),
         ),
-        MenuEntry::command(
-            "menu-edit-host",
-            crate::language::label(strings::MENU_EDIT_HOST),
-            MenuCommand::EditHost,
-        )
-        .hint(crate::language::label(strings::KEY_E))
-        .enabled(single),
+        if single {
+            MenuEntry::command(
+                "menu-edit-host",
+                crate::language::label(strings::MENU_EDIT_HOST),
+                MenuCommand::EditHost,
+            )
+            .hint(crate::language::label(strings::KEY_E))
+        } else {
+            MenuEntry::command(
+                "menu-edit-host",
+                tr("Edit hosts…", "Изменить хосты…"),
+                MenuCommand::EditMultiple,
+            )
+        },
         MenuEntry::submenu(
             "menu-patch",
-            "Edit properties",
-            vec![
-                MenuEntry::command(
-                    "patch-multiple",
-                    crate::language::tr("Multiple properties…", "Несколько свойств…"),
-                    MenuCommand::EditMultiple,
-                ),
-                MenuEntry::command(
-                    "patch-favorite",
-                    "Toggle favorite tag",
-                    MenuCommand::Patch(HostField::Favorite),
-                )
-                .hint("F"),
-                MenuEntry::command(
-                    "patch-add",
-                    "Add tag",
-                    MenuCommand::Patch(HostField::AddTag),
-                ),
-                MenuEntry::command(
-                    "patch-remove",
-                    "Remove tag",
-                    MenuCommand::Patch(HostField::RemoveTag),
-                ),
-                MenuEntry::command("patch-color", "Color", MenuCommand::Patch(HostField::Color)),
-                MenuEntry::command(
-                    "patch-user",
-                    "SSH username",
-                    MenuCommand::Patch(HostField::User),
-                ),
-                MenuEntry::command(
-                    "patch-port",
-                    "SSH port",
-                    MenuCommand::Patch(HostField::Port),
-                ),
-                MenuEntry::command("patch-key", "SSH key", MenuCommand::Patch(HostField::Key)),
-            ],
+            tr("Edit properties", "Изменить свойства"),
+            property_entries(single),
         ),
         MenuEntry::command(
             "menu-collaborate",
@@ -404,13 +440,37 @@ pub fn host_menu(
         )
         .info(crate::language::label(strings::MENU_COPY_LINK_INFO))
         .enabled(single),
-        MenuEntry::command(
-            "menu-copy-address",
-            crate::language::tr("Copy address", "Скопировать адрес"),
-            MenuCommand::CopyAddress,
-        )
-        .hint("C")
-        .enabled(single),
+        if single {
+            MenuEntry::command(
+                "menu-copy-address",
+                tr("Copy address", "Скопировать адрес"),
+                MenuCommand::CopyAddress,
+            )
+            .hint("C")
+        } else {
+            MenuEntry::submenu(
+                "menu-copy-address",
+                tr("Copy list", "Скопировать список"),
+                vec![
+                    MenuEntry::command(
+                        "menu-copy-addresses",
+                        tr("IP addresses and hostnames", "IP-адреса и имена хостов"),
+                        MenuCommand::CopyAddress,
+                    )
+                    .hint("C"),
+                    MenuEntry::command(
+                        "menu-copy-user-host",
+                        "user@host",
+                        MenuCommand::CopyUserHost,
+                    ),
+                    MenuEntry::command(
+                        "menu-copy-ssh",
+                        tr("SSH commands", "Команды SSH"),
+                        MenuCommand::CopySsh,
+                    ),
+                ],
+            )
+        },
         MenuEntry::command(
             "menu-remove",
             crate::language::label(strings::MENU_REMOVE),
@@ -443,12 +503,22 @@ pub(super) fn quick_actions(favorite: bool) -> Vec<MenuEntry> {
             } else {
                 tr("Add to favorites", "В избранное")
             },
-            MenuCommand::Patch(HostField::Favorite),
+            MenuCommand::SetFavorite(!favorite),
         ),
         MenuEntry::command(
             "quick-address",
             tr("Copy address", "Скопировать адрес"),
             MenuCommand::CopyAddress,
+        ),
+        MenuEntry::command(
+            "quick-user-host",
+            tr("Copy user@host", "Скопировать user@host"),
+            MenuCommand::CopyUserHost,
+        ),
+        MenuEntry::command(
+            "quick-ssh",
+            tr("Copy SSH command", "Скопировать команду SSH"),
+            MenuCommand::CopySsh,
         ),
         MenuEntry::command(
             "quick-edit",
@@ -507,7 +577,13 @@ pub fn build_popup(
     window: &mut Window,
     cx: &mut Context<PopupMenu>,
 ) -> PopupMenu {
-    let mut menu = menu.min_w(metrics::scaled(240., cx));
+    // A long Move to / Copy to list must leave every group reachable,
+    // including at larger text scales and near the edge of a short window.
+    let margin = metrics::to_px(metrics::SPACE_3, cx);
+    let mut menu = menu
+        .min_w(metrics::scaled(240., cx))
+        .scrollable(true)
+        .max_h((window.viewport_size().height - margin * 2.).max(margin));
     for entry in entries {
         menu = match entry {
             MenuEntry::Separator => menu.separator(),
@@ -830,13 +906,45 @@ mod tests {
                 "menu-quick-connect",
                 "menu-connect",
                 "menu-add-to-workspace",
+                "menu-edit-host",
                 "menu-patch",
                 "menu-move-to",
                 "menu-copy-to",
+                "menu-copy-address",
                 "menu-remove",
             ]
         );
         assert_eq!(enabled(&host_menu(1, &targets(), &[], false)).len(), 12);
+    }
+
+    #[test]
+    fn multi_selection_has_bulk_edit_move_copy_and_explicit_favorite_actions() {
+        let entries = host_menu(3, &targets(), &[], false);
+        let enabled = |entries: &[MenuEntry], expected| {
+            entries.iter().any(|entry| {
+                matches!(entry,
+                    MenuEntry::Command { command, enabled: true, .. } if *command == expected
+                )
+            })
+        };
+        assert!(enabled(&entries, MenuCommand::EditMultiple));
+        assert!(!enabled(&entries, MenuCommand::EditHost));
+        assert!(enabled(
+            submenu(&entries, "menu-move-to"),
+            MenuCommand::MoveTo(Some(Uuid::nil())),
+        ));
+        let properties = submenu(&entries, "menu-patch");
+        for enabled_state in [true, false] {
+            assert!(enabled(properties, MenuCommand::SetFavorite(enabled_state)));
+        }
+        let copy = submenu(&entries, "menu-copy-address");
+        for command in [
+            MenuCommand::CopyAddress,
+            MenuCommand::CopyUserHost,
+            MenuCommand::CopySsh,
+        ] {
+            assert!(enabled(copy, command));
+        }
     }
 
     #[test]

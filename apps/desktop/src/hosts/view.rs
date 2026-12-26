@@ -168,6 +168,31 @@ impl HostsScreen {
         h_flex()
             .id("search-field")
             .test_support()
+            .map(|bar| {
+                controls::list_search_keys(
+                    bar,
+                    &self.search,
+                    &self.focus,
+                    cx,
+                    |this, window, cx| {
+                        let Some(id) = this.first_visible_id() else {
+                            return;
+                        };
+                        this.focus.focus(window, cx);
+                        this.select_card(id, super::SelectMode::Replace, false, &[id], cx);
+                        this.scroll_to_top();
+                        cx.notify();
+                    },
+                    |this, window, cx| {
+                        this.search
+                            .update(cx, |input, cx| input.set_value("", window, cx));
+                        this.filter.set_text("");
+                        this.apply_query(cx);
+                        this.scroll_to_top();
+                        this.focus.focus(window, cx);
+                    },
+                )
+            })
             .relative()
             .w_full()
             .h(metrics::HEIGHT_CONTROL)
@@ -273,7 +298,41 @@ impl HostsScreen {
     }
 
     fn render_action_bar(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
-        let measure = self.measure_action_bar(self.inner_width(window), window);
+        let selection = self.state.read(cx).selection();
+        let (count, has_hosts) = if selection.len() > 1 {
+            // A refresh can move a selected record outside this folder.
+            let hosts = self
+                .listing
+                .hosts
+                .iter()
+                .filter(|&&ix| selection.contains(&self.hosts[ix].record_id))
+                .count();
+            let groups = self
+                .listing
+                .groups
+                .iter()
+                .filter(|&&ix| selection.contains(&self.groups[ix].record_id))
+                .count();
+            (hosts + groups, hosts > 0)
+        } else {
+            (selection.len(), false)
+        };
+        let mut measure = self.measure_action_bar(self.inner_width(window), window);
+        if count > 1 {
+            let label = |text: &str| {
+                text_width(window, text, metrics::FONT_SIZE_BODY, FontWeight::MEDIUM)
+                    + LABEL_BUTTON_EXTRA
+            };
+            let icon = metrics::design_px(metrics::HEIGHT_CONTROL);
+            let clear = label(&count.to_string());
+            let compact = clear + 2. * (icon + measure.gap);
+            let full = clear
+                + label(crate::language::label(strings::CONNECT))
+                + label(crate::language::label(strings::MENU_REMOVE))
+                + icon
+                + 3. * measure.gap;
+            measure.left = [full, compact, compact];
+        }
         let plan = layout::plan_action_bar(&measure, |hidden| {
             tag_filter::more_chip_width(text_width(
                 window,
@@ -284,9 +343,12 @@ impl HostsScreen {
         });
         self.bar_plan = Some(plan);
 
-        let left = self
-            .render_bar_left(plan, local_group_width(window), cx)
-            .into_any_element();
+        let left = if count > 1 {
+            self.render_selection_bar(count, has_hosts, plan, cx)
+        } else {
+            self.render_bar_left(plan, local_group_width(window), cx)
+                .into_any_element()
+        };
         let right = h_flex()
             .id("action-bar-right")
             .test_support()
@@ -316,6 +378,81 @@ impl HostsScreen {
                 .child(right)
                 .into_any_element()
         }
+    }
+
+    fn render_selection_bar(
+        &self,
+        count: usize,
+        has_hosts: bool,
+        plan: BarPlan,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let full = matches!(plan.labels, BarLabels::Full);
+        let connect = crate::language::label(strings::CONNECT);
+        let remove = crate::language::label(strings::MENU_REMOVE);
+        h_flex()
+            .id("hosts-selection-actions")
+            .items_center()
+            .gap(metrics::SPACE_2)
+            .child(
+                ControlButton::new("hosts-clear-selection", ControlKind::Ghost)
+                    .icon(Lucide::X)
+                    .label(count.to_string())
+                    .tooltip(tr("Clear selection (Esc)", "Снять выделение (Esc)"))
+                    .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
+                        this.state.update(cx, |state, cx| state.clear_selection(cx));
+                        this.focus.focus(window, cx);
+                    })),
+            )
+            .when(has_hosts, |bar| {
+                bar.child(
+                    ControlButton::new("hosts-connect-selection", ControlKind::Neutral)
+                        .icon(Lucide::Play)
+                        .map(|button| {
+                            if full {
+                                button.label(connect)
+                            } else {
+                                button.tooltip(connect)
+                            }
+                        })
+                        .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
+                            let hosts = this.selected_hosts(cx);
+                            if !hosts.is_empty() {
+                                this.run_command(
+                                    super::MenuCommand::QuickConnect,
+                                    hosts,
+                                    window,
+                                    cx,
+                                );
+                            }
+                        })),
+                )
+            })
+            .when(has_hosts && full, |bar| {
+                bar.child(
+                    ControlButton::new("hosts-copy-selection", ControlKind::Ghost)
+                        .icon(Lucide::Copy)
+                        .tooltip(tr("Copy addresses", "Скопировать адреса"))
+                        .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
+                            this.copy_selected_addresses(cx)
+                        })),
+                )
+            })
+            .child(
+                ControlButton::new("hosts-remove-selection", ControlKind::Neutral)
+                    .icon(Lucide::Trash)
+                    .map(|button| {
+                        if full {
+                            button.label(remove)
+                        } else {
+                            button.tooltip(remove)
+                        }
+                    })
+                    .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
+                        this.confirm_remove(this.selected_on_screen(cx), window, cx);
+                    })),
+            )
+            .into_any_element()
     }
 
     /// Split New host (▾: New Group, Import), Terminal, Serial; labels as
@@ -669,6 +806,8 @@ impl HostsScreen {
         if key == self.layout_key {
             return;
         }
+        // A new listing, density or width invalidates the drag's hit boxes.
+        self.marquee = None;
         self.layout_key = key;
         self.columns = columns;
         self.card_width = match self.layout {
@@ -739,23 +878,32 @@ impl HostsScreen {
         let theme = cx.theme();
         let tokens = theme::tokens(cx);
         let selection = self.state.read(cx).selection();
-        let selected = selection.contains(&record);
+        let selected = self.card_selected(record, cx);
         // With nothing selected the ring marks the first card, where the
         // arrows start (Tab into the grid shows where the focus is).
-        let cursor = selection.anchor().or_else(|| {
+        let cursor = selection.cursor().or_else(|| {
             selection
                 .is_empty()
                 .then(|| self.first_visible_id())
                 .flatten()
         });
-        let keyboard_cursor = cursor == Some(record)
+        let keyboard_cursor = !selected
+            && cursor == Some(record)
             && self.focus.is_focused(window)
             && window.last_input_was_keyboard();
         let hover = theme.secondary_hover;
         let pressed = theme.secondary_active;
+        let focus = self.focus.clone();
         let frame = div()
             .id(id)
             .test_support()
+            .aria_selected(selected)
+            // The card owns its click and drag. Only presses on the
+            // surrounding space should reach the grid's marquee handler.
+            .on_mouse_down(MouseButton::Left, move |_, window, cx| {
+                focus.focus(window, cx);
+                cx.stop_propagation();
+            })
             .relative()
             .flex()
             .items_center()
@@ -768,14 +916,18 @@ impl HostsScreen {
                 .gap(metrics::SPACE_3)
                 .px(metrics::SPACE_3)
                 .rounded(metrics::RADIUS_CARD)
-                .bg(theme.secondary)
+                .bg(if selected {
+                    tokens.accent_subtle.hsla()
+                } else {
+                    theme.secondary
+                })
                 .border_1()
                 .border_color(if selected {
                     theme.primary
                 } else {
                     theme.border
                 })
-                .hover(move |style| style.bg(hover))
+                .when(!selected, |this| this.hover(move |style| style.bg(hover)))
                 .active(move |style| style.bg(pressed)),
             HostsLayout::List => frame
                 .w_full()
@@ -840,7 +992,7 @@ impl HostsScreen {
         address: String,
         user: String,
         last: AnyElement,
-        cx: &App,
+        cx: &Context<Self>,
     ) -> Vec<AnyElement> {
         let theme = cx.theme();
         let [name_width, address_width, user_width, _] = self.fitted_columns;
@@ -881,10 +1033,28 @@ impl HostsScreen {
                 .id(list_cell_id(record, "tags"))
                 .test_support()
                 .flex_1()
+                .h_full()
                 .min_w_0()
                 .items_center()
                 .text_color(theme.muted_foreground)
                 .child(last)
+                // Keep the middle of even a wide row draggable. The
+                // unused trailing part of Tags can start a rectangle.
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .h_full()
+                        .flex()
+                        .justify_end()
+                        .child(
+                            div()
+                                .h_full()
+                                .w(metrics::rpx(self.card_width * 0.5) - metrics::SPACE_5)
+                                .cursor_default()
+                                .on_mouse_down(MouseButton::Left, cx.listener(Self::start_marquee)),
+                        ),
+                )
                 .into_any_element(),
         ]
     }
@@ -1132,6 +1302,7 @@ impl HostsScreen {
         let actions = h_flex()
             .absolute()
             .right(metrics::rpx(6.))
+            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .invisible()
             .group_hover(hover_group.clone(), |style| style.visible())
             .bg(cx.theme().secondary_hover)
@@ -1199,7 +1370,6 @@ impl HostsScreen {
             .group(hover_group)
             .role(gpui::Role::Button)
             .aria_label(host.title().to_owned())
-            .aria_selected(self.state.read(cx).selection().contains(&id))
             .on_click(cx.listener(move |this, event: &ClickEvent, window, cx| {
                 this.on_host_click(id, event, window, cx)
             }))
@@ -1287,7 +1457,6 @@ impl HostsScreen {
         self.item_frame(group_card_id(id), id, window, cx)
             .role(gpui::Role::Button)
             .aria_label(group.name.clone())
-            .aria_selected(self.state.read(cx).selection().contains(&id))
             .on_click(cx.listener(move |this, event: &ClickEvent, window, cx| {
                 this.on_group_click(id, event, window, cx)
             }))
@@ -1603,6 +1772,7 @@ impl Render for HostsScreen {
             div()
                 .size_full()
                 .px(CONTENT_PADDING)
+                .on_mouse_down(MouseButton::Left, cx.listener(Self::start_marquee))
                 .child(
                     v_virtual_list(
                         cx.entity(),
@@ -1637,7 +1807,8 @@ impl Render for HostsScreen {
             .w_full()
             .child(content)
             .when(!self.rows.is_empty(), |this| {
-                this.child(Scrollbar::vertical(&self.scroll))
+                this.child(self.marquee_layer(cx))
+                    .child(Scrollbar::vertical(&self.scroll))
             });
 
         v_flex()
@@ -1671,6 +1842,10 @@ impl Render for HostsScreen {
                     .min_h_0()
                     .w_full()
                     .on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
+                        if this.cancel_marquee(cx) && event.keystroke.key == "escape" {
+                            cx.stop_propagation();
+                            return;
+                        }
                         this.on_key_down(event, window, cx)
                     }))
                     .on_mouse_down(
@@ -1683,5 +1858,6 @@ impl Render for HostsScreen {
                     .children(header)
                     .child(rows),
             )
+            .children(self.keyboard_menu_layer(cx))
     }
 }

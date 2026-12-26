@@ -27,6 +27,12 @@ Changes to the published crate (each code change is marked "Shell++ patch"):
    `crates/ssh/tests/empty_channel_data.rs`.
 3. `Cargo.toml`: the `[[example]]`, `[[test]]` and `[[bench]]` targets are
    removed, because their files are not copied here.
+4. **Dependency compatibility (D4, 2026-12-26).** Use stable `rsa` 0.10.0
+   and `pkcs1` 0.8.0 with `ssh-key` 0.7.0-rc.12. The previous pins
+   prevented the update for RUSTSEC-2023-0071. The key import and export
+   adapters in `src/keys/format/{mod,pkcs8}.rs` use the new type names.
+   Drop this adjustment when updating to an upstream release that already
+   uses stable `rsa`. Keep both channel tests.
 
 ## Removing a patch
 

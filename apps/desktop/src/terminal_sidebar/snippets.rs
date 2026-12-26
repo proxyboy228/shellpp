@@ -165,6 +165,9 @@ impl SnippetsTab {
         let Some(terminal) = self.terminal() else {
             return;
         };
+        if terminal.read(cx).is_input_locked() {
+            return;
+        }
         let Some(connection) = terminal.read(cx).live_connection() else {
             return;
         };
@@ -210,6 +213,9 @@ impl SnippetsTab {
     fn render_row(&self, snippet: &SnippetView, cx: &mut Context<Self>) -> AnyElement {
         let id = snippet.record.record_id;
         let insertable = self.can_insert(id, cx);
+        let locked = self
+            .terminal()
+            .is_some_and(|t| t.read(cx).is_input_locked());
         let muted = crate::theme::tokens(cx).text_muted.hsla();
         let theme = cx.theme();
         let surface = theme.colors.list;
@@ -264,7 +270,7 @@ impl SnippetsTab {
                     .text_color(theme.muted_foreground)
                     .child(first_line),
             )
-            .when(!insertable, |this| {
+            .when(!insertable && !locked, |this| {
                 this.tooltip(|window, cx| {
                     Tooltip::new(crate::language::label(strings::SNIPPET_NEEDS_RUN))
                         .build(window, cx)
@@ -287,7 +293,7 @@ impl SnippetsTab {
                     .active(move |style| style.bg(pressed))
             })
             .child(texts)
-            .child(run)
+            .when(!locked, |row| row.child(run))
             .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
                 if this.can_insert(id, cx) {
                     this.use_snippet(id, false, window, cx)

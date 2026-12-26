@@ -636,7 +636,7 @@ Licenses below are the expected SPDX values; cargo-deny and the npm license chec
 | SSH | `russh` (default features off, `ring` backend), `russh-sftp`, `ssh-key` | Apache-2.0; Apache-2.0; Apache-2.0 OR MIT | `shellpp-ssh`, `shellpp-core` (`ssh-key`) |
 | Crypto | `argon2`, `hkdf`, `sha2`, `hmac`, `chacha20poly1305` (with the `aead` stream module), `hpke`, `rand_core`, `getrandom`, `zeroize`, `secrecy` | MIT OR Apache-2.0 | `shellpp-core` |
 | Crypto | `x25519-dalek`, `subtle` | BSD-3-Clause | `shellpp-core` |
-| Key formats | RustCrypto `pkcs8`, `pkcs1`, `sec1`, `p256`, `p384`, `aes`, `cbc`, `sha1` (PuTTY `.ppk` and HMAC-SHA1 matching of hashed `known_hosts` entries, D21), `rsa` (D4 exception); `ed25519-dalek` | MIT OR Apache-2.0; BSD-3-Clause | `shellpp-core` |
+| Key formats | RustCrypto `pkcs8`, `pkcs1`, `sec1`, `p256`, `p384`, `aes`, `cbc`, `sha1` (PuTTY `.ppk` and HMAC-SHA1 matching of hashed `known_hosts` entries, D21), `rsa` (0.10.0 or later), `ed25519-dalek` | MIT OR Apache-2.0, BSD-3-Clause | `shellpp-core` |
 | Storage, ids | `rusqlite` (`bundled`), `uuid` (`v7`), `serde`, `serde_json`, `data-encoding` | MIT; Apache-2.0 OR MIT; MIT OR Apache-2.0; MIT OR Apache-2.0; MIT | `shellpp-core` |
 | HTTP | `reqwest` with `rustls` (ring provider, system roots plus, for one sync origin, a pinned certificate or an added CA: [sync-protocol.md](sync-protocol.md), section 2.1) | MIT OR Apache-2.0; Apache-2.0 OR ISC OR MIT | `shellpp-core` |
 | Runtime, logs | `tokio`, `tracing` | MIT | all crates |
@@ -662,7 +662,7 @@ Two configurations: `deny.toml` for the client workspace and `server/deny.toml` 
 | bans | deny the crates `libdbus-sys` and `dbus`, and the `keyring` features `sync-secret-service` and `vendored` | D4 |
 | bans | deny `openssl-sys` and `openssl`: TLS is rustls and cryptography comes only from the crates in section 8.2 | stage 0 decision |
 | bans | client only: deny `shellpp-server` | stage 0 decision |
-| advisories | deny known vulnerabilities, except `RUSTSEC-2023-0071` (`rsa`, timing side channel) with the reason "signing happens locally; risk is low; upstream is tracked" | D4 |
+| advisories | deny known vulnerabilities and unused advisory exceptions in both workspaces | D4 |
 | sources | crates.io only; a git dependency needs an entry with a reason | stage 0 decision |
 
 npm: `pnpm licenses:check` (root `package.json`) checks production dependencies against the shipped list and development dependencies against the development list; D4 names license-checker for this job.
@@ -766,6 +766,7 @@ Environment variables:
 |---|---|---|
 | `SHELLPP_DATABASE_URL` | none (required) | `postgres://…` or `sqlite://…` |
 | `SHELLPP_BIND` | `127.0.0.1:8080` (Docker image: `0.0.0.0:8080`) | listen address |
+| `SHELLPP_METRICS_PORT` | disabled (Compose uses `9090`) | separate IPv4 loopback listener for process counters and queue gauges. No request-derived labels. The sync router does not serve metrics |
 | `SHELLPP_PUBLIC_URL` | none (required) | the https origin the clients use (with VPN-only access, the name inside the VPN), used in invitation links and emails. Keep it stable: clients bind account credentials to the origin they connect to ([security.md](security.md), section 14.4; [sync-protocol.md](sync-protocol.md), section 2.2) |
 | `SHELLPP_SERVER_SECRET_FILE` | none (required, or the variable below) | a file holding the server secret: at least 32 bytes, base64; root of the server-only keys ([security.md](security.md)). The compose file hands it over as a Docker secret ([decision] (D177)) |
 | `SHELLPP_SERVER_SECRET` | none | the secret itself instead of the file, for compatibility: it works with a warning in the log; set together with `SHELLPP_SERVER_SECRET_FILE` it is refused ([decision] (D177)) |

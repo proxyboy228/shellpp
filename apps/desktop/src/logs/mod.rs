@@ -2,16 +2,17 @@
 //!
 //! - Date: the session's start date, its start and end times below
 //!   (`(+1d)` when it ended on a later day, "now" while it is open); the
-//!   header toggles newest or oldest first. Times are UTC, as elsewhere
-//!   until the app formats dates in the local time zone (D65).
+//!   header toggles newest or oldest first. Times use the local time zone.
+//! - Search filters the displayed host titles, protocols and local dates.
+//!   It never reads recordings or sends the query to the core.
 //! - User: the device ("This device" in local mode: there are no accounts
 //!   before stage 8, UI 11.1).
 //! - Host: the OS icon, the host's title (its name now, else the snapshot)
 //!   and the protocol with the remote user.
 //! - Saved: the bookmark; saved entries are kept by the auto-cleanup. The
 //!   header shows only the saved entries.
-//! - A click opens the connection's details on the right (11.2: the output
-//!   is not recorded yet, so the details are what there is).
+//! - A click opens the connection's details on the right. Ctrl and Shift
+//!   select rows; copying takes their summaries in the current table order.
 //!
 //! The log is read on a background thread and again when records change.
 //! Nothing here logs addresses or names.
@@ -22,21 +23,28 @@ pub mod strings;
 #[cfg(test)]
 mod tests;
 
+use std::collections::HashSet;
+
 use gpui::prelude::*;
 use gpui::{
-    AnyElement, ClickEvent, Context, Entity, FontWeight, IntoElement, Pixels, Render, SharedString,
-    Subscription, Task, Window, div,
+    AnyElement, ClickEvent, ClipboardItem, Context, Entity, FocusHandle, FontWeight, IntoElement,
+    KeyDownEvent, Modifiers, Pixels, Render, ScrollHandle, SharedString, Subscription, Task,
+    Window, div,
 };
 use gpui_kit::TestSupportExt as _;
 use gpui_kit::assets::IconName as Lucide;
-use gpui_kit::component::{ActiveTheme as _, Icon, Selectable as _, Sizable as _, h_flex, v_flex};
+use gpui_kit::component::input::{Input, InputEvent, InputState};
+use gpui_kit::component::{
+    ActiveTheme as _, Icon, Selectable as _, Sizable as _, WindowExt as _, h_flex, v_flex,
+};
 use shellpp_core::service::dto::ConnectionLogView;
 use uuid::Uuid;
 
 use crate::hosts::controls::{ControlButton, ControlKind};
+use crate::hosts::layout::{Arrow, arrow_target};
 use crate::panels::widgets;
 use crate::shell::details::DetailsHeader;
-use crate::state::{AppState, AppStateEvent};
+use crate::state::{AppState, AppStateEvent, SelectMode, Selection};
 use crate::theme::focus::FocusRingExt as _;
 use crate::theme::metrics;
 
@@ -108,12 +116,37 @@ pub fn end_text(entry: &ConnectionLogView) -> String {
     }
 }
 
+/// One line from the Date and Host columns. Only use the displayed title
+/// (which can itself be an address), never the separate connection details
+/// or recording.
+fn clipboard_line(entry: &ConnectionLogView) -> String {
+    let (date, times) = date_lines(entry);
+    let field = |value: &str| {
+        if shellpp_core::history::looks_like_secret(value) {
+            crate::language::tr("[hidden]", "[скрыто]").to_owned()
+        } else {
+            value.replace(char::is_control, " ")
+        }
+    };
+    format!(
+        "{} {times} · {} · {}",
+        field(&date),
+        field(&entry.title),
+        field(&entry.protocol).to_uppercase()
+    )
+}
+
 pub struct LogsScreen {
     state: Entity<AppState>,
     entries: Vec<ConnectionLogView>,
+    search: Entity<InputState>,
+    /// Indices in display order, shared by rendering, selection and copy.
+    shown_indices: Vec<usize>,
     newest_first: bool,
     saved_only: bool,
-    selected: Option<Uuid>,
+    selection: Selection,
+    focus: FocusHandle,
+    scroll: ScrollHandle,
     loading: Option<Task<()>>,
     /// The records changed while a load ran: one more after it.
     stale: bool,
@@ -134,29 +167,57 @@ impl std::fmt::Debug for LogsScreen {
 }
 
 impl LogsScreen {
-    pub fn new(state: Entity<AppState>, _window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let subscription = cx.subscribe(&state, |this: &mut Self, _, event, cx| match event {
-            AppStateEvent::RecordsChanged => this.reload(cx),
-            AppStateEvent::LockChanged(_) => {
-                this.selected = None;
-                this.entries = Vec::new();
-                this.reload(cx);
-            }
-            AppStateEvent::SelectionChanged
-            | AppStateEvent::LocationChanged(_)
-            | AppStateEvent::AutoLockDue => {}
-        });
+    pub fn new(state: Entity<AppState>, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let search = cx.new(|cx| InputState::new(window, cx).placeholder(strings::search()));
+        let search_subscription = cx.subscribe_in(
+            &search,
+            window,
+            |this: &mut Self, _, event: &InputEvent, window, cx| match event {
+                InputEvent::Change => this.filters_changed(cx),
+                InputEvent::PressEnter {
+                    secondary: false,
+                    shift: false,
+                } => this.focus_first_match(window, cx),
+                InputEvent::Focus | InputEvent::Blur | InputEvent::PressEnter { .. } => cx.notify(),
+            },
+        );
+        let subscription = cx.subscribe_in(
+            &state,
+            window,
+            |this: &mut Self, _, event, window, cx| match event {
+                AppStateEvent::RecordsChanged => this.reload(cx),
+                AppStateEvent::LockChanged(_) => {
+                    this.loading = None;
+                    this.stale = false;
+                    this.selection.clear();
+                    this.entries = Vec::new();
+                    this.shown_indices.clear();
+                    if !this.state.read(cx).is_unlocked() {
+                        this.search
+                            .update(cx, |input, cx| input.set_value("", window, cx));
+                    }
+                    this.reload(cx);
+                }
+                AppStateEvent::SelectionChanged
+                | AppStateEvent::LocationChanged(_)
+                | AppStateEvent::AutoLockDue => {}
+            },
+        );
         let mut screen = Self {
             state,
             entries: Vec::new(),
+            search,
+            shown_indices: Vec::new(),
             newest_first: true,
             saved_only: false,
-            selected: None,
+            selection: Selection::default(),
+            focus: cx.focus_handle().tab_stop(true),
+            scroll: ScrollHandle::new(),
             loading: None,
             stale: false,
             failed: false,
             viewer: None,
-            _subscriptions: vec![subscription],
+            _subscriptions: vec![subscription, search_subscription],
         };
         screen.reload(cx);
         screen
@@ -170,19 +231,51 @@ impl LogsScreen {
 
     /// The entries on display, in display order.
     pub fn shown(&self) -> Vec<&ConnectionLogView> {
-        let mut shown: Vec<&ConnectionLogView> = self
-            .entries
+        self.shown_indices
             .iter()
-            .filter(|entry| !self.saved_only || entry.saved)
-            .collect();
-        if !self.newest_first {
-            shown.reverse();
-        }
-        shown
+            .map(|ix| &self.entries[*ix])
+            .collect()
     }
 
     pub fn selected(&self) -> Option<Uuid> {
-        self.selected
+        self.selection.single()
+    }
+
+    fn shown_ids(&self) -> Vec<Uuid> {
+        self.shown_indices
+            .iter()
+            .map(|ix| self.entries[*ix].record_id)
+            .collect()
+    }
+
+    /// Recompute on changes only. In particular, formatting local dates for a
+    /// search should not run again on every arrow key or selection change.
+    fn refilter(&mut self, cx: &gpui::App) {
+        let query = self.search.read(cx).value().trim().to_lowercase();
+        self.shown_indices = (0..self.entries.len())
+            .filter(|&ix| {
+                let entry = &self.entries[ix];
+                (!self.saved_only || entry.saved)
+                    && (query.is_empty()
+                        || entry.title.to_lowercase().contains(&query)
+                        || entry.protocol.to_lowercase().contains(&query)
+                        || date_lines(entry).0.to_lowercase().contains(&query))
+            })
+            .collect();
+        if !self.newest_first {
+            self.shown_indices.reverse();
+        }
+        if self.selection.is_empty() && self.selection.cursor().is_none() {
+            return;
+        }
+        let visible: HashSet<_> = self.shown_ids().into_iter().collect();
+        self.selection.retain(|id| visible.contains(id));
+    }
+
+    fn cursor(&self) -> Option<Uuid> {
+        self.selection
+            .cursor()
+            .or_else(|| self.selection.ids().last().copied())
     }
 
     pub fn is_loading(&self) -> bool {
@@ -205,7 +298,7 @@ impl LogsScreen {
     }
 
     fn selected_entry(&self) -> Option<&ConnectionLogView> {
-        let id = self.selected?;
+        let id = self.selected()?;
         self.entries.iter().find(|entry| entry.record_id == id)
     }
 
@@ -220,6 +313,8 @@ impl LogsScreen {
         let state = self.state.read(cx);
         let Some(core) = state.core().filter(|_| state.is_unlocked()).cloned() else {
             self.entries = Vec::new();
+            self.shown_indices.clear();
+            self.selection.clear();
             cx.notify();
             return;
         };
@@ -231,6 +326,7 @@ impl LogsScreen {
                 match listed {
                     Ok(entries) => {
                         screen.entries = entries;
+                        screen.refilter(cx);
                         screen.failed = false;
                     }
                     Err(error) => {
@@ -250,20 +346,163 @@ impl LogsScreen {
 
     pub fn toggle_sort(&mut self, cx: &mut Context<Self>) {
         self.newest_first = !self.newest_first;
+        self.shown_indices.reverse();
+        self.reveal_cursor();
         cx.notify();
+    }
+
+    fn reveal_cursor(&self) {
+        if let Some(id) = self.cursor()
+            && let Some(ix) = self.shown().iter().position(|row| row.record_id == id)
+        {
+            self.scroll.scroll_to_item(ix);
+        }
     }
 
     pub fn toggle_saved_only(&mut self, cx: &mut Context<Self>) {
         self.saved_only = !self.saved_only;
+        self.filters_changed(cx);
+    }
+
+    fn filters_changed(&mut self, cx: &mut Context<Self>) {
+        self.refilter(cx);
+        if self.cursor().is_some() {
+            self.reveal_cursor();
+        } else {
+            self.scroll.scroll_to_item(0);
+        }
         cx.notify();
+    }
+
+    fn focus_first_match(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(&ix) = self.shown_indices.first() {
+            self.focus.focus(window, cx);
+            self.selection
+                .apply(self.entries[ix].record_id, SelectMode::Replace, &[]);
+            self.scroll.scroll_to_item(0);
+            cx.notify();
+        }
     }
 
     pub fn select(&mut self, id: Option<Uuid>, cx: &mut Context<Self>) {
-        self.selected = id;
+        if let Some(id) = id.filter(|id| {
+            self.shown_indices
+                .iter()
+                .any(|ix| self.entries[*ix].record_id == *id)
+        }) {
+            self.selection.apply(id, SelectMode::Replace, &[]);
+        } else {
+            self.selection.clear();
+        }
         cx.notify();
     }
 
-    /// The bookmark of an entry (11.1).
+    fn select_row(&mut self, id: Uuid, modifiers: Modifiers, order: &[Uuid]) {
+        if modifiers.shift && modifiers.secondary() {
+            self.selection.add_range(id, order);
+        } else {
+            let mode = if modifiers.shift {
+                SelectMode::Range
+            } else if modifiers.secondary() {
+                SelectMode::Toggle
+            } else {
+                SelectMode::Replace
+            };
+            self.selection.apply(id, mode, order);
+        }
+    }
+
+    fn copy_selected(&self, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.state.read(cx).is_unlocked() || self.selection.is_empty() {
+            return;
+        }
+        let selected: HashSet<_> = self.selection.ids().iter().copied().collect();
+        let lines: Vec<_> = self
+            .shown()
+            .into_iter()
+            .filter(|entry| selected.contains(&entry.record_id))
+            .map(clipboard_line)
+            .collect();
+        if !lines.is_empty() {
+            cx.write_to_clipboard(ClipboardItem::new_string(lines.join("\n")));
+            crate::shell::show_toast(crate::language::label("Copied"), window, cx);
+        }
+    }
+
+    fn on_key_down(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.focus.is_focused(window) || window.has_active_dialog(cx) {
+            return;
+        }
+        if crate::hosts::controls::list_navigation(
+            self,
+            event,
+            window,
+            cx,
+            |screen| &screen.search,
+            Self::reload,
+        ) {
+            return;
+        }
+        let selection_key = crate::state::selection::SelectionKey::parse(&event.keystroke);
+        if let Some(action) = selection_key {
+            cx.stop_propagation();
+            if !event.is_held {
+                let order = self.shown_ids();
+                action.apply(&mut self.selection, &order);
+                cx.notify();
+            }
+            return;
+        }
+        let key = event.keystroke.key.as_str();
+        let modifiers = event.keystroke.modifiers;
+        let primary = Modifiers::secondary_key();
+        let additive = modifiers
+            == Modifiers {
+                shift: true,
+                ..primary
+            };
+        match key {
+            "f" if modifiers == primary => {
+                self.search.update(cx, |input, cx| {
+                    input.focus(window, cx);
+                    input.select_all(window, cx);
+                });
+            }
+            "a" if modifiers == primary => self.selection.select_all(self.shown_ids()),
+            "c" if modifiers == primary && !self.selection.is_empty() => {
+                self.copy_selected(window, cx);
+            }
+            "escape" if !modifiers.modified() && self.cursor().is_some() => {
+                self.selection.clear();
+            }
+            "up" | "down" | "left" | "right" | "home" | "end" | "enter"
+                if !modifiers.modified()
+                    || (key != "enter" && (modifiers == Modifiers::shift() || additive)) =>
+            {
+                let order = self.shown_ids();
+                if order.is_empty() {
+                    return;
+                }
+                let current = self
+                    .cursor()
+                    .and_then(|id| order.iter().position(|row| *row == id));
+                let target = match key {
+                    "home" => Some(0),
+                    "end" => Some(order.len() - 1),
+                    "enter" => Some(current.unwrap_or(0)),
+                    _ => Arrow::from_key(key)
+                        .and_then(|arrow| arrow_target(current, order.len(), 1, arrow)),
+                };
+                let Some(ix) = target else { return };
+                self.select_row(order[ix], modifiers, &order);
+                self.scroll.scroll_to_item(ix);
+            }
+            _ => return,
+        }
+        cx.stop_propagation();
+        cx.notify();
+    }
+
     /// The recording viewer of the selected entry (UI 11.2): read and
     /// decrypted off the app's thread, then shown in a dialog.
     pub fn open_recording(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -328,6 +567,7 @@ impl LogsScreen {
         self.viewer.as_ref().and_then(gpui::WeakEntity::upgrade)
     }
 
+    /// The bookmark of an entry (11.1).
     pub fn toggle_saved(&mut self, id: Uuid, window: &mut Window, cx: &mut Context<Self>) {
         let Some(entry) = self.entries.iter_mut().find(|entry| entry.record_id == id) else {
             return;
@@ -339,6 +579,15 @@ impl LogsScreen {
         match core.connection_log_set_saved(id, saved) {
             Ok(()) => {
                 entry.saved = saved;
+                if self.saved_only {
+                    self.refilter(cx);
+                }
+                // A read started before the bookmark change may still hold
+                // the old value. Drop that result and fetch a fresh snapshot.
+                if self.loading.take().is_some() {
+                    self.stale = false;
+                    self.reload(cx);
+                }
                 cx.notify();
             }
             Err(error) => {
@@ -349,6 +598,44 @@ impl LogsScreen {
     }
 
     // -- Rendering -------------------------------------------------------------------
+
+    fn render_search(&self, window: &Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let icon = Icon::new(gpui_kit::component::IconName::Search)
+            .small()
+            .text_color(cx.theme().muted_foreground);
+        h_flex()
+            .id("log-search-field")
+            .test_support()
+            .w_full()
+            .flex_none()
+            .justify_end()
+            .pb(metrics::SPACE_2)
+            .map(|bar| {
+                crate::hosts::controls::list_search_keys(
+                    bar,
+                    &self.search,
+                    &self.focus,
+                    cx,
+                    Self::focus_first_match,
+                    |this, window, cx| {
+                        this.search
+                            .update(cx, |input, cx| input.set_value("", window, cx));
+                        this.filters_changed(cx);
+                        this.focus.focus(window, cx);
+                    },
+                )
+            })
+            .child(div().flex_1().min_w_0().max_w(metrics::rpx(360.)).child(
+                widgets::text_input_with(
+                    Input::new(&self.search).prefix(icon).cleanable(true),
+                    &self.search,
+                    "log-search",
+                    false,
+                    window,
+                    cx,
+                ),
+            ))
+    }
 
     fn render_header(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = cx.theme();
@@ -372,7 +659,10 @@ impl LogsScreen {
                 crate::language::label(strings::SORT_OLDEST)
             })
             .height(metrics::rpx(28.))
-            .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.toggle_sort(cx)));
+            .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
+                this.toggle_sort(cx);
+                this.focus.focus(window, cx);
+            }));
         let saved = ControlButton::new("log-saved-filter", ControlKind::Ghost)
             .icon(if self.saved_only {
                 Lucide::BookmarkCheck
@@ -385,7 +675,10 @@ impl LogsScreen {
                 crate::language::label(strings::SAVED_ONLY)
             })
             .height(metrics::rpx(28.))
-            .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.toggle_saved_only(cx)));
+            .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
+                this.toggle_saved_only(cx);
+                this.focus.focus(window, cx);
+            }));
         h_flex()
             .id("log-header")
             .test_support()
@@ -422,11 +715,58 @@ impl LogsScreen {
             )
     }
 
-    fn render_row(&self, entry: &ConnectionLogView, cx: &mut Context<Self>) -> AnyElement {
+    fn render_selection_bar(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        h_flex()
+            .id("log-selection-bar")
+            .test_support()
+            .w_full()
+            .flex_none()
+            .gap(metrics::SPACE_2)
+            .p(metrics::SPACE_2)
+            .border_t_1()
+            .border_color(cx.theme().border)
+            .child(widgets::caption(
+                strings::selected(self.selection.len()),
+                cx,
+            ))
+            .child(div().flex_1())
+            .child(
+                ControlButton::new("log-copy-selection", ControlKind::Neutral)
+                    .icon(Lucide::Copy)
+                    .label(crate::language::label(crate::i18n::menu::COPY))
+                    .tooltip(strings::copy_hint())
+                    .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
+                        this.copy_selected(window, cx);
+                        this.focus.focus(window, cx);
+                    })),
+            )
+            .child(
+                ControlButton::new("log-clear-selection", ControlKind::Ghost)
+                    .icon(Lucide::X)
+                    .tooltip(crate::language::tr(
+                        "Clear selection (Esc)",
+                        "Снять выделение (Esc)",
+                    ))
+                    .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
+                        this.select(None, cx);
+                        this.focus.focus(window, cx);
+                    })),
+            )
+    }
+
+    fn render_row(
+        &self,
+        entry: &ConnectionLogView,
+        selected: bool,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let theme = cx.theme();
         let tokens = crate::theme::tokens(cx);
         let id = entry.record_id;
-        let selected = self.selected == Some(id);
+        let current = self.cursor() == Some(id);
+        let keyboard_cursor =
+            current && self.focus.is_focused(window) && window.last_input_was_keyboard();
         let hover = theme.secondary_hover;
         let (date, times) = date_lines(entry);
         let secondary = |text: String| {
@@ -446,12 +786,15 @@ impl LogsScreen {
                 .as_ref()
                 .map(|os| crate::session_ui::bridge::os_family(os.family)),
         );
-        // A keyboard focus stop: Enter opens the details like a click.
         h_flex()
             .id(row_id(id))
+            .role(gpui::Role::ListBoxOption)
+            .aria_label(format!("{date} {times} · {}", entry.title))
+            .aria_selected(selected)
+            .when(current, |this| this.aria_active_descendant())
             .test_support()
-            .tab_index(0)
-            .focus_ring_visible(theme.colors.list, cx)
+            .relative()
+            .flex_none()
             .w_full()
             .min_h(metrics::rpx(52.))
             .px(metrics::SPACE_2)
@@ -532,9 +875,31 @@ impl LogsScreen {
                         })),
                 ),
             )
-            .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
-                let next = (this.selected != Some(id)).then_some(id);
-                this.select(next, cx)
+            .when(keyboard_cursor, |this| {
+                this.child(
+                    div()
+                        .absolute()
+                        .inset_0()
+                        .border(metrics::FOCUS_RING_WIDTH)
+                        .border_color(theme.ring),
+                )
+            })
+            .on_click(cx.listener(move |this, event: &ClickEvent, window, cx| {
+                this.focus.focus(window, cx);
+                let modifiers = event.modifiers();
+                if !modifiers.shift && !modifiers.secondary() && this.selected() == Some(id) {
+                    this.select(None, cx);
+                } else {
+                    let order = if modifiers.shift {
+                        this.shown_ids()
+                    } else {
+                        Vec::new()
+                    };
+                    this.select_row(id, modifiers, &order);
+                    // The selection bar may have just shortened the viewport.
+                    this.reveal_cursor();
+                    cx.notify();
+                }
             }))
             .into_any_element()
     }
@@ -544,8 +909,11 @@ impl LogsScreen {
         let theme = cx.theme();
         let screen = cx.entity().downgrade();
         let header = DetailsHeader::new(crate::language::label(strings::PANEL_TITLE)).on_collapse(
-            move |_, _, cx| {
-                let _ = screen.update(cx, |screen, cx| screen.select(None, cx));
+            move |_, window, cx| {
+                let _ = screen.update(cx, |screen, cx| {
+                    screen.select(None, cx);
+                    screen.focus.focus(window, cx);
+                });
             },
         );
         let row = |id: &'static str, label: &'static str, value: String| {
@@ -698,15 +1066,18 @@ impl LogsScreen {
 
 impl Render for LogsScreen {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let shown: Vec<ConnectionLogView> = self.shown().into_iter().cloned().collect();
-        let rows: Vec<AnyElement> = shown
-            .iter()
-            .map(|entry| self.render_row(entry, cx))
+        let selected: HashSet<_> = self.selection.ids().iter().copied().collect();
+        let rows: Vec<AnyElement> = self
+            .shown()
+            .into_iter()
+            .map(|entry| self.render_row(entry, selected.contains(&entry.record_id), window, cx))
             .collect();
         let theme = cx.theme();
         let empty = (rows.is_empty() && self.loading.is_none()).then(|| {
             let (title, body) = if self.failed {
                 (crate::language::label(strings::LOAD_FAILED), None)
+            } else if !self.search.read(cx).value().trim().is_empty() {
+                (strings::no_matches(), None)
             } else if self.saved_only && !self.entries.is_empty() {
                 (crate::language::label(strings::NO_SAVED), None)
             } else {
@@ -734,11 +1105,19 @@ impl Render for LogsScreen {
         });
         let main = v_flex()
             .id("log-main")
+            .role(gpui::Role::ListBox)
+            .aria_label(crate::language::label(crate::i18n::nav::LOGS))
+            .track_focus(&self.focus)
+            .when(self.cursor().is_none(), |this| {
+                this.focus_ring_visible(cx.theme().colors.list, cx)
+            })
+            .on_key_down(cx.listener(Self::on_key_down))
             .flex_1()
             .min_w_0()
             .h_full()
             .px(CONTENT_PADDING)
             .pt(metrics::SPACE_4)
+            .child(self.render_search(window, cx))
             .child(self.render_header(cx))
             .children(empty)
             .when(!rows.is_empty(), |this| {
@@ -749,8 +1128,12 @@ impl Render for LogsScreen {
                         .flex_1()
                         .min_h_0()
                         .overflow_y_scroll()
+                        .track_scroll(&self.scroll)
                         .children(rows),
                 )
+            })
+            .when(!self.selection.is_empty(), |this| {
+                this.child(self.render_selection_bar(cx))
             });
         h_flex()
             .id("logs-screen")
@@ -761,10 +1144,14 @@ impl Render for LogsScreen {
             .when(
                 self.selected_entry().is_some() && crate::shell::details::overlays_in(window),
                 |screen| {
-                    screen.on_key_down(cx.listener(|this, event: &gpui::KeyDownEvent, _, cx| {
-                        if event.keystroke.key == "escape" {
+                    screen.on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
+                        if event.keystroke.key == "escape"
+                            && !event.keystroke.modifiers.modified()
+                            && !window.has_active_dialog(cx)
+                        {
                             cx.stop_propagation();
                             this.select(None, cx);
+                            this.focus.focus(window, cx);
                         }
                     }))
                 },

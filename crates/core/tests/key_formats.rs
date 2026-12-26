@@ -205,7 +205,7 @@ fn sources() -> Vec<Source> {
     });
 
     use rsa::pkcs1::EncodeRsaPrivateKey as _;
-    let private = rsa::RsaPrivateKey::new(&mut OsRng, 2048).expect("rsa");
+    let private = rsa::PrivateKey::new(&mut OsRng, 2048).expect("rsa");
     out.push(Source {
         name: "rsa2048",
         pkcs8: private.to_pkcs8_der().expect("pkcs8").as_bytes().to_vec(),
@@ -461,7 +461,7 @@ fn unusable_texts_say_why() {
     ));
     // RSA under 2048 bits.
     use rsa::pkcs1::EncodeRsaPrivateKey as _;
-    let small = rsa::RsaPrivateKey::new(&mut OsRng, 1024).expect("rsa 1024");
+    let small = rsa::PrivateKey::new(&mut OsRng, 1024).expect("rsa 1024");
     let text = pem(
         "RSA PRIVATE KEY",
         small.to_pkcs1_der().unwrap().as_bytes(),

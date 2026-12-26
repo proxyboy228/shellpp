@@ -79,7 +79,9 @@ pub fn host_links(tabs: &[SavedTab]) -> Vec<RecordRef> {
     let mut links: Vec<RecordRef> = Vec::new();
     for tab in tabs {
         for session in tab.root.sessions() {
-            if let SavedSession::Host(link) | SavedSession::Telnet(link) = session
+            if let SavedSession::Host(link)
+            | SavedSession::Tmux { host: link, .. }
+            | SavedSession::Telnet(link) = session
                 && !links.iter().any(|known| known.record_id == link.record_id)
             {
                 links.push(*link);

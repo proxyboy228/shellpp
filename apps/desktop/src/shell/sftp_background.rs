@@ -43,7 +43,7 @@ impl Shell {
             return;
         };
         let style = self.tab_style(id);
-        let Some((_, TabContent::Sftp { host, screen })) =
+        let Some((_, TabContent::Sftp { host, screen, .. })) =
             self.contents.iter_mut().find(|(key, _)| *key == id)
         else {
             return;
@@ -97,6 +97,7 @@ impl Shell {
             new_id,
             TabContent::Sftp {
                 host,
+                initial_folder: None,
                 screen: Some(screen),
             },
         ));

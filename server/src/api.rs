@@ -38,6 +38,10 @@ use crate::state::Shared;
 
 type AppState = Arc<Shared>;
 
+/// Match the client's request deadline. Only the body read is timed here,
+/// so this cannot interrupt a transaction.
+const BODY_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(60);
+
 /// A JSON body; a malformed one is `400 bad_request`, an oversized one
 /// `413 payload_too_large` (section 8).
 pub struct Body<T>(pub T);
@@ -50,7 +54,10 @@ where
     type Rejection = ApiError;
 
     async fn from_request(request: Request, state: &S) -> Result<Self, Self::Rejection> {
-        match Json::<T>::from_request(request, state).await {
+        let body = tokio::time::timeout(BODY_TIMEOUT, Json::<T>::from_request(request, state))
+            .await
+            .map_err(|_| ApiError::bad_request("incomplete JSON body"))?;
+        match body {
             Ok(Json(value)) => Ok(Body(value)),
             Err(JsonRejection::BytesRejection(rejection))
                 if rejection.status() == StatusCode::PAYLOAD_TOO_LARGE =>
@@ -63,6 +70,22 @@ where
             }
             Err(_) => Err(ApiError::bad_request("malformed JSON body")),
         }
+    }
+}
+
+/// Reserve space after authentication, before buffering a large push.
+struct PushBody(PushRequest, tokio::sync::OwnedSemaphorePermit);
+
+impl FromRequest<AppState> for PushBody {
+    type Rejection = ApiError;
+
+    async fn from_request(request: Request, state: &AppState) -> ApiResult<Self> {
+        let slot = state.push_slots.clone().try_acquire_owned().map_err(|_| {
+            state.db.metrics.push_full.increment();
+            ApiError::rate_limited(5)
+        })?;
+        let Body(body) = Body::from_request(request, state).await?;
+        Ok(Self(body, slot))
     }
 }
 
@@ -401,6 +424,10 @@ pub fn router(state: AppState) -> Router {
         // the base64 envelopes; a larger body is `413`.
         .layer(DefaultBodyLimit::max(limits::MAX_PUSH_BODY_BYTES as usize))
         .fallback(not_found)
+        .layer(middleware::from_fn_with_state(
+            state.clone(),
+            crate::metrics::observe,
+        ))
         .with_state(state)
 }
 
@@ -431,6 +458,7 @@ async fn readyz(State(state): State<AppState>) -> Response {
     } else {
         (
             StatusCode::SERVICE_UNAVAILABLE,
+            axum::Extension(crate::metrics::DbFailure),
             Json(Health {
                 status: "unavailable".to_owned(),
             }),
@@ -883,14 +911,16 @@ async fn push(
     State(state): State<AppState>,
     Auth(principal): Auth,
     PathParam(vault_id): PathParam<Uuid>,
-    Body(request): Body<PushRequest>,
+    PushBody(request, slot): PushBody,
 ) -> ApiResult<Response> {
     state
         .limiters
         .push(principal.device_id)
         .map_err(ApiError::rate_limited)?;
     let defaults = (state.config.quota_max_records, state.config.quota_max_bytes);
-    let response = state
+    // Keep the reservation with the work if the client disconnects, and
+    // with the response until it has been serialized otherwise.
+    let (response, _slot) = state
         .db
         .run(TxKind::Write, move |tx| {
             records::push(
@@ -901,6 +931,7 @@ async fn push(
                 defaults,
                 model::now(),
             )
+            .map(|response| (response, slot))
         })
         .await?;
     Ok(Json(response).into_response())
@@ -925,6 +956,189 @@ mod tests {
         })
         .unwrap();
         Shared::new(crate::db::Db::open("sqlite::memory:").unwrap(), config)
+    }
+
+    #[tokio::test]
+    async fn metrics_are_local_and_count_database_errors_without_request_data() {
+        use tower::ServiceExt as _;
+        let state = state();
+        let api = router(state.clone());
+        let metrics = crate::metrics::router(&state);
+        let get = |path| {
+            axum::http::Request::get(path)
+                .body(axum::body::Body::empty())
+                .unwrap()
+        };
+        assert_eq!(
+            api.clone().oneshot(get("/metrics")).await.unwrap().status(),
+            404
+        );
+        // The unmigrated database has no server_state table.
+        let answer = api
+            .clone()
+            .oneshot(get("/v1/server?x=private-marker"))
+            .await
+            .unwrap();
+        assert_eq!(answer.status(), 500);
+        crate::migrate::migrate(&state.db).unwrap();
+        assert_eq!(api.oneshot(get("/readyz")).await.unwrap().status(), 200);
+        let failures = Router::new()
+            .route(
+                "/limited",
+                axum::routing::get(|| async { ApiError::rate_limited(5) }),
+            )
+            .route(
+                "/busy",
+                axum::routing::get(|| async { ApiError::from(crate::db::DbError::Unavailable) }),
+            )
+            .layer(middleware::from_fn_with_state(
+                state.clone(),
+                crate::metrics::observe,
+            ));
+        assert_eq!(
+            failures
+                .clone()
+                .oneshot(get("/limited"))
+                .await
+                .unwrap()
+                .status(),
+            429
+        );
+        assert_eq!(failures.oneshot(get("/busy")).await.unwrap().status(), 503);
+        for _ in 0..2 {
+            let response = metrics.clone().oneshot(get("/metrics")).await.unwrap();
+            assert_eq!(response.status(), 200);
+            assert_eq!(response.headers()["cache-control"], "no-store");
+            let body = axum::body::to_bytes(response.into_body(), 4096)
+                .await
+                .unwrap();
+            let text = std::str::from_utf8(&body).unwrap();
+            for expected in [
+                "http_requests_total 5",
+                "http_429_total 1",
+                "http_503_total 1",
+                "http_5xx_total 2",
+                "db_errors_total 2",
+                "db_waiting 0",
+                "db_active 0",
+            ] {
+                assert!(text.contains(&format!("shellpp_{expected}\n")), "{text}");
+            }
+            assert!(!text.contains("private-marker"));
+            assert!(!text.contains("server_state"));
+        }
+        drop(state);
+        assert_eq!(
+            metrics.oneshot(get("/metrics")).await.unwrap().status(),
+            503
+        );
+    }
+
+    #[tokio::test]
+    async fn push_capacity_is_checked_before_parsing_and_returned_on_drop() {
+        let state = state();
+        let request = |body: &'static str| {
+            axum::http::Request::post("/")
+                .header("content-type", "application/json")
+                .body(axum::body::Body::from(body))
+                .unwrap()
+        };
+        let mut pushes = Vec::new();
+        for _ in 0..crate::state::MAX_PUSHES {
+            pushes.push(
+                PushBody::from_request(request(r#"{"items":[]}"#), &state)
+                    .await
+                    .unwrap(),
+            );
+        }
+        let refused = PushBody::from_request(request("invalid"), &state)
+            .await
+            .err()
+            .unwrap();
+        assert_eq!(refused.status, StatusCode::TOO_MANY_REQUESTS);
+        assert_eq!(state.db.metrics.push_full.get(), 1);
+        assert!(refused.retry_after.is_some());
+        drop(pushes);
+        let malformed = PushBody::from_request(request("invalid"), &state)
+            .await
+            .err()
+            .unwrap();
+        assert_eq!(malformed.status, StatusCode::BAD_REQUEST);
+        assert_eq!(
+            state.push_slots.available_permits(),
+            crate::state::MAX_PUSHES
+        );
+    }
+
+    #[tokio::test]
+    async fn an_incomplete_body_returns_its_push_slot_at_the_deadline() {
+        use crate::state::MAX_PUSHES;
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        use tokio::time::{Duration, timeout};
+
+        // A test route with only the body extractor. Wait until it holds
+        // the slot before advancing the clock, independent of socket timing.
+        let state = state();
+        let app = Router::new()
+            .route("/", post(|_: PushBody| async { StatusCode::OK }))
+            .with_state(state.clone());
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let task = tokio::spawn(axum::serve(listener, app).into_future());
+        let mut client = tokio::net::TcpStream::connect(addr).await.unwrap();
+        client
+            .write_all(
+                b"POST / HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\
+              Content-Type: application/json\r\nContent-Length: 12\r\n\r\n{",
+            )
+            .await
+            .unwrap();
+        let margin = Duration::from_secs(5);
+        timeout(margin, async {
+            while state.push_slots.available_permits() == MAX_PUSHES {
+                tokio::task::yield_now().await;
+            }
+        })
+        .await
+        .unwrap();
+        tokio::time::pause();
+        tokio::time::advance(BODY_TIMEOUT + Duration::from_millis(1)).await;
+        tokio::time::resume();
+        let mut answer = String::new();
+        timeout(margin, client.read_to_string(&mut answer))
+            .await
+            .unwrap()
+            .unwrap();
+        assert!(answer.starts_with("HTTP/1.1 400 "));
+        assert!(answer.contains("incomplete JSON body"));
+        assert_eq!(state.push_slots.available_permits(), MAX_PUSHES);
+        task.abort();
+    }
+
+    #[tokio::test]
+    async fn cancelling_the_server_releases_its_state_and_shutdown_signal() {
+        let shared = state();
+        crate::migrate::migrate(&shared.db).unwrap();
+        let state_ref = Arc::downgrade(&shared);
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let (ready, started) = tokio::sync::oneshot::channel();
+        let (stop, shutdown) = tokio::sync::oneshot::channel::<()>();
+        let server = tokio::spawn(crate::serve_on(listener, shared, async move {
+            ready.send(()).unwrap();
+            let _ = shutdown.await;
+        }));
+        started.await.unwrap();
+        server.abort();
+        assert!(server.await.unwrap_err().is_cancelled());
+        // The runtime is still alive. Neither periodic task nor the signal
+        // listener should outlive the cancelled server.
+        tokio::time::timeout(std::time::Duration::from_secs(3), async {
+            while state_ref.upgrade().is_some() || !stop.is_closed() {
+                tokio::task::yield_now().await;
+            }
+        })
+        .await
+        .expect("server resources still live");
     }
 
     /// Cross review (D174): with every slot busy, at most

@@ -15,9 +15,11 @@
 //!   `REPEATABLE READ`, a SQLite read transaction in WAL mode).
 
 use std::sync::{Arc, Condvar, Mutex};
+use std::time::Duration;
 
 use time::OffsetDateTime;
 use time::format_description::well_known::Rfc3339;
+use tokio::sync::Semaphore;
 use uuid::Uuid;
 
 /// A value passed to or read from a statement.
@@ -202,10 +204,17 @@ pub enum Backend {
     Postgres,
 }
 
-/// The database of the server.
+const POSTGRES_CONNECTIONS: usize = 8;
+const MAX_WAITING: usize = 64;
+const MAX_WAIT: Duration = Duration::from_secs(10);
+
+/// The database of the server. All clones share the same admission limits.
 #[derive(Clone)]
 pub struct Db {
     inner: Arc<Inner>,
+    slots: Arc<Semaphore>,
+    waiting: Arc<Semaphore>,
+    pub(crate) metrics: Arc<crate::metrics::Counters>,
 }
 
 impl std::fmt::Debug for Db {
@@ -219,6 +228,15 @@ impl std::fmt::Debug for Db {
 enum Inner {
     Sqlite(Mutex<rusqlite::Connection>),
     Postgres(PgPool),
+}
+
+impl Inner {
+    fn capacity(&self) -> usize {
+        match self {
+            Self::Sqlite(_) => 1,
+            Self::Postgres(pool) => pool.max,
+        }
+    }
 }
 
 /// RFC 3339 UTC with milliseconds, the text form of times in SQLite.
@@ -242,6 +260,23 @@ fn parse_time(text: &str) -> Result<OffsetDateTime, DbError> {
 }
 
 impl Db {
+    fn new(inner: Inner) -> Self {
+        let capacity = inner.capacity();
+        Self {
+            inner: Arc::new(inner),
+            slots: Arc::new(Semaphore::new(capacity)),
+            waiting: Arc::new(Semaphore::new(MAX_WAITING)),
+            metrics: Arc::default(),
+        }
+    }
+
+    pub(crate) fn load(&self) -> (usize, usize) {
+        (
+            self.inner.capacity() - self.slots.available_permits(),
+            MAX_WAITING - self.waiting.available_permits(),
+        )
+    }
+
     /// Opens `url`: `sqlite://<path>` (`sqlite::memory:` for tests) or
     /// `postgres://...`.
     pub fn open(url: &str) -> Result<Db, DbError> {
@@ -258,13 +293,12 @@ impl Db {
                  PRAGMA synchronous = FULL; PRAGMA busy_timeout = 5000;",
             )
             .map_err(sqlite_error)?;
-            Ok(Db {
-                inner: Arc::new(Inner::Sqlite(Mutex::new(conn))),
-            })
+            Ok(Self::new(Inner::Sqlite(Mutex::new(conn))))
         } else if url.starts_with("postgres://") || url.starts_with("postgresql://") {
-            Ok(Db {
-                inner: Arc::new(Inner::Postgres(PgPool::new(url.to_owned(), 8)?)),
-            })
+            Ok(Self::new(Inner::Postgres(PgPool::new(
+                url.to_owned(),
+                POSTGRES_CONNECTIONS,
+            )?)))
         } else {
             Err(DbError::Failed(
                 "SHELLPP_DATABASE_URL must start with sqlite: or postgres://".to_owned(),
@@ -291,25 +325,18 @@ impl Db {
                 let mut conn = conn
                     .lock()
                     .unwrap_or_else(std::sync::PoisonError::into_inner);
-                let begin = match kind {
-                    TxKind::Read => "BEGIN DEFERRED",
-                    TxKind::Write => "BEGIN IMMEDIATE",
+                let behavior = match kind {
+                    TxKind::Read => rusqlite::TransactionBehavior::Deferred,
+                    TxKind::Write => rusqlite::TransactionBehavior::Immediate,
                 };
-                conn.execute_batch(begin).map_err(sqlite_error)?;
-                let mut tx = SqliteTx { conn: &mut conn };
-                match f(&mut tx) {
-                    Ok(value) => {
-                        if let Err(error) = conn.execute_batch("COMMIT") {
-                            let _ = conn.execute_batch("ROLLBACK");
-                            return Err(E::from(sqlite_error(error)));
-                        }
-                        Ok(value)
-                    }
-                    Err(error) => {
-                        let _ = conn.execute_batch("ROLLBACK");
-                        Err(error)
-                    }
-                }
+                // Roll back before releasing the one connection, including
+                // when the worker unwinds or COMMIT itself fails.
+                let transaction = conn
+                    .transaction_with_behavior(behavior)
+                    .map_err(sqlite_error)?;
+                let value = f(&mut SqliteTx { conn: &transaction })?;
+                transaction.commit().map_err(sqlite_error)?;
+                Ok(value)
             }
             Inner::Postgres(pool) => {
                 let mut client = pool.get()?;
@@ -351,7 +378,10 @@ impl Db {
         }
     }
 
-    /// Runs `f` in a transaction on a blocking thread.
+    /// Wait asynchronously for capacity before dispatching to a blocking
+    /// thread. A full or expired queue returns 503 without starting a
+    /// transaction. Once dispatched, the worker owns the slot until the
+    /// transaction ends, even if its HTTP request goes away.
     pub async fn run<T, E>(
         &self,
         kind: TxKind,
@@ -361,8 +391,25 @@ impl Db {
         T: Send + 'static,
         E: From<DbError> + Send + 'static,
     {
+        let waiting = self.waiting.try_acquire().map_err(|_| {
+            self.metrics.queue_full.increment();
+            DbError::Unavailable
+        })?;
+        let slot = tokio::time::timeout(MAX_WAIT, self.slots.clone().acquire_owned())
+            .await
+            .map_err(|_| {
+                self.metrics.queue_timeout.increment();
+                DbError::Unavailable
+            })?
+            .map_err(|_| DbError::Unavailable)?;
+        drop(waiting);
         let db = self.clone();
-        match tokio::task::spawn_blocking(move || db.tx(kind, f)).await {
+        match tokio::task::spawn_blocking(move || {
+            let _slot = slot;
+            db.tx(kind, f)
+        })
+        .await
+        {
             Ok(result) => result,
             Err(_) => Err(E::from(DbError::Failed("task failed".to_owned()))),
         }
@@ -441,7 +488,7 @@ fn pg_error(error: postgres::Error) -> DbError {
 }
 
 struct SqliteTx<'a> {
-    conn: &'a mut rusqlite::Connection,
+    conn: &'a rusqlite::Connection,
 }
 
 fn to_sqlite(value: &Val) -> rusqlite::types::Value {
@@ -847,12 +894,85 @@ impl PgPool {
 mod tests {
     use super::*;
 
+    async fn wait_for_queue(db: &Db, count: usize) {
+        // The queue deadline test pauses Tokio time. Use the real clock
+        // for the test watchdog so a regression cannot spin forever.
+        let deadline = std::time::Instant::now() + Duration::from_secs(10);
+        while db.waiting.available_permits() != MAX_WAITING - count {
+            assert!(
+                std::time::Instant::now() < deadline,
+                "expected {count} waiters"
+            );
+            tokio::task::yield_now().await;
+        }
+    }
+
     #[test]
     fn placeholders_are_numbered() {
         assert_eq!(
             number_placeholders("SELECT a FROM t WHERE b = ? AND c = ?"),
             "SELECT a FROM t WHERE b = $1 AND c = $2"
         );
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn database_queue_bounds_waiters_and_wait_time() {
+        let db = Db::open("sqlite::memory:").unwrap();
+        let running = db.slots.try_acquire().unwrap();
+        let mut queued = tokio::task::JoinSet::new();
+        for _ in 0..MAX_WAITING {
+            let db = db.clone();
+            queued.spawn(async move { db.run(TxKind::Read, |_| Ok::<_, DbError>(())).await });
+        }
+        wait_for_queue(&db, MAX_WAITING).await;
+        let now = tokio::time::Instant::now();
+        let refused = db.run(TxKind::Read, |_| Ok::<_, DbError>(())).await;
+        assert!(matches!(refused, Err(DbError::Unavailable)));
+        assert_eq!(now.elapsed(), Duration::ZERO);
+        tokio::time::advance(MAX_WAIT).await;
+        while let Some(result) = queued.join_next().await {
+            assert!(matches!(result.unwrap(), Err(DbError::Unavailable)));
+        }
+        assert_eq!(db.waiting.available_permits(), MAX_WAITING);
+        assert_eq!(db.metrics.queue_full.get(), 1);
+        assert_eq!(db.metrics.queue_timeout.get(), MAX_WAITING as u64);
+        drop(running);
+        db.run(TxKind::Read, |_| Ok::<_, DbError>(()))
+            .await
+            .unwrap();
+    }
+
+    #[tokio::test]
+    async fn cancelling_a_request_only_releases_work_that_has_not_started() {
+        let db = Db::open("sqlite::memory:").unwrap();
+        let (started, ready) = tokio::sync::oneshot::channel();
+        let (release, finish) = std::sync::mpsc::channel::<()>();
+        let worker = db.clone();
+        let active = tokio::spawn(async move {
+            worker
+                .run(TxKind::Write, move |_| {
+                    started.send(()).unwrap();
+                    let _ = finish.recv();
+                    Ok::<_, DbError>(())
+                })
+                .await
+        });
+        ready.await.unwrap();
+        active.abort();
+        assert!(active.await.unwrap_err().is_cancelled());
+        assert_eq!(db.slots.available_permits(), 0);
+
+        let pending = db.clone();
+        let queued =
+            tokio::spawn(async move { pending.run(TxKind::Write, |_| Ok::<_, DbError>(())).await });
+        wait_for_queue(&db, 1).await;
+        queued.abort();
+        assert!(queued.await.unwrap_err().is_cancelled());
+        assert_eq!(db.waiting.available_permits(), MAX_WAITING);
+        release.send(()).unwrap();
+        db.run(TxKind::Read, |_| Ok::<_, DbError>(()))
+            .await
+            .unwrap();
     }
 
     #[test]
@@ -900,6 +1020,23 @@ mod tests {
         assert_eq!(row[5], Val::Time(now));
         assert_eq!(row[6], Val::Json(serde_json::json!({"k": 1})));
         assert_eq!(time_text(now), "2026-10-20T15:30:15.000Z");
+    }
+
+    #[test]
+    fn sqlite_rolls_back_after_a_panicking_worker() {
+        let db = Db::open("sqlite::memory:").unwrap();
+        db.batch("CREATE TABLE t (i INTEGER PRIMARY KEY)").unwrap();
+        let worker = db.clone();
+        let task = std::thread::spawn(move || {
+            worker.tx(TxKind::Write, |tx| -> Result<(), DbError> {
+                tx.exec("INSERT INTO t VALUES (1)", &[])?;
+                panic!("interrupted transaction");
+            })
+        });
+        assert!(task.join().is_err());
+        // The same connection must accept the same write again.
+        db.tx(TxKind::Write, |tx| tx.exec("INSERT INTO t VALUES (1)", &[]))
+            .unwrap();
     }
 
     #[test]

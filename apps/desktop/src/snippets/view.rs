@@ -31,6 +31,7 @@ use crate::hosts::controls::{self, ControlButton, ControlKind, ICON_SIZE};
 use crate::hosts::layout as grid;
 use crate::panels::widgets;
 use crate::shell::details::{self, DetailsHeader, ResizeDetails, ResizePreview};
+use crate::state::Selection;
 use crate::theme::focus::FocusRingExt as _;
 use crate::theme::{self, metrics};
 
@@ -40,8 +41,14 @@ const SEARCH_MAX_WIDTH: gpui::Rems = metrics::rpx(320.);
 const DIALOG_WIDTH: gpui::Rems = metrics::rpx(420.);
 
 /// A plain menu item with a stable id; `danger` items use `--danger`.
-fn menu_item(id: &'static str, label: &'static str, danger: bool, cx: &App) -> AnyElement {
+fn menu_item(
+    id: &'static str,
+    label: impl Into<SharedString>,
+    danger: bool,
+    cx: &App,
+) -> AnyElement {
     let theme = cx.theme();
+    let label: SharedString = label.into();
     div()
         .id(id)
         .test_support()
@@ -55,12 +62,35 @@ fn menu_item(id: &'static str, label: &'static str, danger: bool, cx: &App) -> A
         .into_any_element()
 }
 
+fn remove_label(count: usize) -> String {
+    format!("{} ({count})", crate::language::label(strings::REMOVE))
+}
+
 /// The snippet menu: Run, Edit, Remove.
-fn snippet_menu(menu: PopupMenu, screen: gpui::WeakEntity<SnippetsScreen>, id: Uuid) -> PopupMenu {
+fn snippet_menu(
+    menu: PopupMenu,
+    screen: gpui::WeakEntity<SnippetsScreen>,
+    id: Uuid,
+    count: usize,
+) -> PopupMenu {
     let run = screen.clone();
     let duplicate = screen.clone();
     let favorite = screen.clone();
     let edit = screen.clone();
+    let remove = PopupMenuItem::element(move |_, cx| {
+        let label = if count > 1 {
+            remove_label(count)
+        } else {
+            crate::language::label(strings::REMOVE).to_owned()
+        };
+        menu_item("snippet-menu-remove", label, true, cx)
+    })
+    .on_click(move |_, window, cx| {
+        let _ = screen.update(cx, |screen, cx| screen.confirm_remove(id, window, cx));
+    });
+    if count > 1 {
+        return menu.min_w(px(200.)).item(remove);
+    }
     menu.min_w(px(200.))
         .item(
             PopupMenuItem::element(|_, cx| {
@@ -93,19 +123,7 @@ fn snippet_menu(menu: PopupMenu, screen: gpui::WeakEntity<SnippetsScreen>, id: U
                 menu_item("snippet-menu-duplicate", "Duplicate", false, cx)
             })
             .on_click(move |_, window, cx| {
-                let _ = duplicate.update(cx, |screen, cx| {
-                    screen.leave_then(window, cx, move |screen, window, cx| {
-                        let Some(copy) = screen.snippet(id).cloned() else {
-                            return;
-                        };
-                        let state = screen.state.clone();
-                        screen.selected = None;
-                        screen.form = Some(cx.new(|cx| {
-                            super::form::SnippetForm::duplicate(&copy, state, window, cx)
-                        }));
-                        cx.notify();
-                    })
-                });
+                let _ = duplicate.update(cx, |screen, cx| screen.duplicate(id, window, cx));
             }),
         )
         .item(
@@ -134,19 +152,7 @@ fn snippet_menu(menu: PopupMenu, screen: gpui::WeakEntity<SnippetsScreen>, id: U
             }),
         )
         .separator()
-        .item(
-            PopupMenuItem::element(|_, cx| {
-                menu_item(
-                    "snippet-menu-remove",
-                    crate::language::label(strings::REMOVE),
-                    true,
-                    cx,
-                )
-            })
-            .on_click(move |_, window, cx| {
-                let _ = screen.update(cx, |screen, cx| screen.confirm_remove(id, window, cx));
-            }),
-        )
+        .item(remove)
 }
 
 /// The package menu: Open, Rename, Remove.
@@ -494,6 +500,38 @@ pub(super) fn open_package_dialog(
 impl SnippetsScreen {
     // -- Action bar --------------------------------------------------------------
 
+    fn focus_first_result(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        // Move only the grid selection. Opening a card here would
+        // replace the editor or prompt about an unrelated draft.
+        if let Some(&ix) = self.shown_packages.first() {
+            self.selection.clear();
+            self.package_cursor = Some(self.packages[ix].record.record_id);
+        } else if let Some(&ix) = self.shown.first() {
+            self.package_cursor = None;
+            self.selection.apply(
+                self.snippets[ix].record.record_id,
+                super::SelectMode::Replace,
+                &[],
+            );
+        } else {
+            return;
+        }
+        self.focus_grid_from_search(window, cx);
+    }
+
+    fn clear_search(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.search
+            .update(cx, |input, cx| input.set_value("", window, cx));
+        self.refilter(cx);
+        self.focus_grid_from_search(window, cx);
+    }
+
+    fn focus_grid_from_search(&self, window: &mut Window, cx: &mut Context<Self>) {
+        self.grid_scroll.set_offset(Default::default());
+        self.focus.focus(window, cx);
+        cx.notify();
+    }
+
     fn render_search(&self, window: &Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = cx.theme();
         let tokens = theme::tokens(cx);
@@ -505,6 +543,16 @@ impl SnippetsScreen {
         h_flex()
             .id("snippet-search-field")
             .test_support()
+            .map(|bar| {
+                controls::list_search_keys(
+                    bar,
+                    &self.search,
+                    &self.focus,
+                    cx,
+                    Self::focus_first_result,
+                    Self::clear_search,
+                )
+            })
             .relative()
             .flex_1()
             .min_w(SEARCH_MIN_WIDTH)
@@ -602,9 +650,34 @@ impl SnippetsScreen {
                     .child(new_menu),
             )
             .child(history)
+            .when(
+                !showing_history && !self.selection.is_empty() && self.form.is_none(),
+                |bar| {
+                    bar.child(
+                        ControlButton::new("snippet-clear-selection", ControlKind::Ghost)
+                            .icon(Lucide::X)
+                            .tooltip(crate::language::tr(
+                                "Clear selection (Esc)",
+                                "Снять выделение (Esc)",
+                            ))
+                            .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
+                                this.close_panel(cx);
+                                this.focus.focus(window, cx);
+                            })),
+                    )
+                    .child(
+                        ControlButton::new("snippet-remove-selection", ControlKind::Neutral)
+                            .label(remove_label(self.selection.len()))
+                            .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
+                                this.confirm_selected(window, cx)
+                            })),
+                    )
+                },
+            )
             .child(
                 h_flex()
-                    .flex_1()
+                    .flex_grow(1.)
+                    .flex_basis(SEARCH_MIN_WIDTH)
                     .min_w_0()
                     .justify_end()
                     // Shell History has its own search.
@@ -691,7 +764,11 @@ impl SnippetsScreen {
             .gap(metrics::SPACE_3)
             .px(metrics::SPACE_3)
             .rounded(metrics::RADIUS_CARD)
-            .bg(theme.secondary)
+            .bg(if selected {
+                theme::tokens(cx).accent_subtle.hsla()
+            } else {
+                theme.secondary
+            })
             .border_1()
             .border_color(if selected {
                 theme.primary
@@ -737,9 +814,11 @@ impl SnippetsScreen {
         let screen = cx.entity().downgrade();
         // With nothing selected the ring marks the first folder, where the
         // arrows start.
-        let first = self.selected.is_none()
-            && self.package_cursor.is_none()
-            && self.shown_package_ids().first() == Some(&id);
+        let first = self.grid_cursor().is_none()
+            && self
+                .shown_packages
+                .first()
+                .is_some_and(|ix| self.packages[*ix].record.record_id == id);
         let keyboard_cursor = (self.package_cursor == Some(id) || first)
             && self.focus.is_focused(window)
             && window.last_input_was_keyboard();
@@ -785,19 +864,22 @@ impl SnippetsScreen {
     fn render_snippet(
         &self,
         snippet: &SnippetView,
+        selected: bool,
         width: f32,
         window: &Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let id = snippet.record.record_id;
-        let selected = self.selected == Some(id);
+        let count = if selected { self.selection.len() } else { 1 };
         // With nothing selected the ring marks the first card, where the
         // arrows start.
-        let first = self.selected.is_none()
-            && self.package_cursor.is_none()
-            && self.shown_package_ids().is_empty()
-            && self.shown_ids().first() == Some(&id);
-        let keyboard_cursor = (selected || first)
+        let first = self.grid_cursor().is_none()
+            && self.shown_packages.is_empty()
+            && self
+                .shown
+                .first()
+                .is_some_and(|ix| self.snippets[*ix].record.record_id == id);
+        let keyboard_cursor = (self.grid_cursor() == Some(id) || first)
             && self.focus.is_focused(window)
             && window.last_input_was_keyboard();
         let package = snippet
@@ -813,14 +895,18 @@ impl SnippetsScreen {
             None => strings::targets(snippet.target_host_ids.len()),
         };
         let screen = cx.entity().downgrade();
+        let title = card_title(snippet);
         self.card_frame(card_id(id), selected, width, cx)
+            .role(gpui::Role::Button)
+            .aria_label(title.clone())
+            .aria_selected(selected)
             .test_support()
             .child(widgets::tile(
                 Lucide::Braces,
                 TagColor::Graphite,
                 metrics::HOST_TILE_SIZE,
             ))
-            .child(Self::texts(card_title(snippet), subtitle, cx))
+            .child(Self::texts(title, subtitle, cx))
             // Sync kept another version of the snippet (UI 13.6).
             .when(
                 self.state.read(cx).sync_conflicted().contains(&id),
@@ -842,19 +928,22 @@ impl SnippetsScreen {
             })
             .on_click(cx.listener(move |this, event: &ClickEvent, window, cx| {
                 this.focus.focus(window, cx);
-                if event.click_count() >= 2 {
-                    this.run(id, window, cx);
-                } else if this.selected != Some(id) {
+                let modifiers = event.modifiers();
+                if modifiers.shift || modifiers.secondary() {
+                    this.extend_selection(id, modifiers, window, cx);
+                } else if event.click_count() == 2 {
+                    this.run_from_menu(id, window, cx);
+                } else {
                     this.select(Some(id), window, cx);
                 }
             }))
             .context_menu(move |menu, window, cx| {
                 let _ = screen.update(cx, |screen, cx| {
-                    if screen.selected != Some(id) {
+                    if !screen.selection.contains(&id) {
                         screen.select(Some(id), window, cx);
                     }
                 });
-                snippet_menu(menu, screen.clone(), id)
+                snippet_menu(menu, screen.clone(), id, count)
             })
             .into_any_element()
     }
@@ -944,16 +1033,7 @@ impl SnippetsScreen {
         )
         .absolute()
         .size_full();
-        let packages: Vec<SnippetPackageView> = self
-            .shown_packages
-            .iter()
-            .map(|index| self.packages[*index].clone())
-            .collect();
-        let snippets: Vec<SnippetView> = self
-            .shown
-            .iter()
-            .map(|index| self.snippets[*index].clone())
-            .collect();
+        let selected: std::collections::HashSet<_> = self.selection.ids().iter().copied().collect();
         let wrap = || {
             div()
                 .w_full()
@@ -961,25 +1041,22 @@ impl SnippetsScreen {
                 .flex_wrap()
                 .gap(metrics::HOST_CARD_GAP)
         };
-        let package_section = (!packages.is_empty()).then(|| {
-            v_flex()
-                .id("snippet-packages")
-                .test_support()
-                .w_full()
-                .pb(metrics::SPACE_4)
-                .child(Self::section_title(
-                    crate::language::label(strings::PACKAGES),
-                    cx,
-                ))
-                .child(
-                    wrap().children(
-                        packages
-                            .iter()
-                            .map(|package| self.render_package(package, card_width, window, cx)),
-                    ),
-                )
-        });
-        let snippet_section = (!snippets.is_empty()).then(|| {
+        let package_section =
+            (!self.shown_packages.is_empty()).then(|| {
+                v_flex()
+                    .id("snippet-packages")
+                    .test_support()
+                    .w_full()
+                    .pb(metrics::SPACE_4)
+                    .child(Self::section_title(
+                        crate::language::label(strings::PACKAGES),
+                        cx,
+                    ))
+                    .child(wrap().children(self.shown_packages.iter().map(|ix| {
+                        self.render_package(&self.packages[*ix], card_width, window, cx)
+                    })))
+            });
+        let snippet_section = (!self.shown.is_empty()).then(|| {
             v_flex()
                 .id("snippet-list")
                 .test_support()
@@ -988,13 +1065,16 @@ impl SnippetsScreen {
                     crate::language::label(strings::SNIPPETS),
                     cx,
                 ))
-                .child(
-                    wrap().children(
-                        snippets
-                            .iter()
-                            .map(|snippet| self.render_snippet(snippet, card_width, window, cx)),
-                    ),
-                )
+                .child(wrap().children(self.shown.iter().map(|ix| {
+                    let snippet = &self.snippets[*ix];
+                    self.render_snippet(
+                        snippet,
+                        selected.contains(&snippet.record.record_id),
+                        card_width,
+                        window,
+                        cx,
+                    )
+                })))
         });
         div()
             .id("snippet-grid")
@@ -1003,6 +1083,7 @@ impl SnippetsScreen {
             .min_h_0()
             .w_full()
             .overflow_y_scroll()
+            .track_scroll(&self.grid_scroll)
             .px(CONTENT_PADDING)
             .pb(metrics::SPACE_4)
             .child(
@@ -1043,7 +1124,7 @@ impl SnippetsScreen {
         }
         if let Some(id) = edited {
             let screen = screen.clone();
-            header = header.menu(move |menu, _, _| snippet_menu(menu, screen.clone(), id));
+            header = header.menu(move |menu, _, _| snippet_menu(menu, screen.clone(), id, 1));
         }
         let danger = theme.danger;
         let danger_hover = theme.danger_hover;
@@ -1173,41 +1254,117 @@ impl SnippetsScreen {
         )
     }
 
-    /// Arrows move over the folders, then the snippets; Enter opens the
-    /// folder or runs the selected snippet; Delete removes it; Esc closes
-    /// the panel, then leaves the package.
+    /// Plain arrows visit folders too. Range selection and Ctrl+A apply
+    /// only to the snippets in the current grid.
+    fn duplicate(&mut self, id: Uuid, window: &mut Window, cx: &mut Context<Self>) {
+        self.leave_then(window, cx, move |screen, window, cx| {
+            let Some(copy) = screen.snippet(id).cloned() else {
+                return;
+            };
+            let state = screen.state.clone();
+            screen.close_panel(cx);
+            screen.form =
+                Some(cx.new(|cx| super::form::SnippetForm::duplicate(&copy, state, window, cx)));
+            cx.notify();
+        });
+    }
+
     fn on_key_down(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
-        let keystroke = &event.keystroke;
-        if keystroke.modifiers.modified() {
+        if !self.focus.is_focused(window) || window.has_active_dialog(cx) || self.history.is_some()
+        {
             return;
         }
-        let packages = self.shown_package_ids();
-        let ids: Vec<Uuid> = packages.iter().copied().chain(self.shown_ids()).collect();
-        let current = self
-            .package_cursor
-            .or(self.selected)
-            .and_then(|id| ids.iter().position(|shown| *shown == id));
-        let arrow = match keystroke.key.as_str() {
+        if crate::hosts::controls::list_navigation(
+            self,
+            event,
+            window,
+            cx,
+            |screen| &screen.search,
+            Self::reload,
+        ) {
+            return;
+        }
+        let edit = crate::hosts::controls::edit_label_key(&event.keystroke);
+        let duplicate = event.keystroke.key == "d"
+            && event.keystroke.modifiers == gpui::Modifiers::secondary_key();
+        if edit || duplicate {
+            cx.stop_propagation();
+            if !event.is_held
+                && let Some(id) = self.selection.single()
+            {
+                if duplicate {
+                    self.duplicate(id, window, cx);
+                } else {
+                    self.select(Some(id), window, cx);
+                    if self.selected == Some(id)
+                        && let Some(form) = &self.form
+                    {
+                        form.update(cx, |form, cx| form.select_label(window, cx));
+                    }
+                }
+            }
+            return;
+        }
+        let selection_key = crate::state::selection::SelectionKey::parse(&event.keystroke);
+        if let Some(action) = selection_key {
+            cx.stop_propagation();
+            if !event.is_held {
+                let mut selection = self.selection.clone();
+                action.apply(&mut selection, &self.shown_ids());
+                self.select_cards(selection, window, cx);
+            }
+            return;
+        }
+        let keystroke = &event.keystroke;
+        let modifiers = keystroke.modifiers;
+        let key = keystroke.key.as_str();
+        if modifiers == gpui::Modifiers::secondary_key() && key == "f" {
+            cx.stop_propagation();
+            self.search
+                .update(cx, |search, cx| search.focus(window, cx));
+            return;
+        }
+        if modifiers == gpui::Modifiers::secondary_key() && key == "a" {
+            cx.stop_propagation();
+            if !self.shown.is_empty() {
+                let mut selection = Selection::default();
+                selection.select_all(self.shown_ids());
+                self.select_cards(selection, window, cx);
+            }
+            return;
+        }
+        let extend = modifiers.shift
+            && !modifiers.alt
+            && (grid::Arrow::from_key(key).is_some() || matches!(key, "home" | "end"));
+        if modifiers.modified() && !extend {
+            return;
+        }
+        match key {
+            "enter" if event.is_held => {
+                // Holding Enter after opening a package must not run a snippet.
+                cx.stop_propagation();
+                return;
+            }
             "enter" if self.package_cursor.is_some() => {
                 cx.stop_propagation();
                 self.enter_package(self.package_cursor, cx);
                 return;
             }
             "enter" => {
-                if let Some(id) = self.selected {
+                if let Some(id) = self.selection.single() {
                     cx.stop_propagation();
-                    self.run(id, window, cx);
+                    self.run_from_menu(id, window, cx);
                 }
                 return;
             }
-            "delete" => {
-                if let Some(id) = self.selected {
+            "delete" | "backspace" => {
+                if !self.selection.is_empty() {
                     cx.stop_propagation();
-                    self.confirm_remove(id, window, cx);
+                    self.confirm_selected(window, cx);
                 }
                 return;
             }
-            "escape" if self.form.is_some() => {
+            "escape" if self.form.is_some() || self.grid_cursor().is_some() => {
                 cx.stop_propagation();
                 self.leave_panel(window, cx);
                 return;
@@ -1217,29 +1374,46 @@ impl SnippetsScreen {
                 self.enter_package(None, cx);
                 return;
             }
-            key => match crate::hosts::layout::Arrow::from_key(key) {
-                Some(arrow) => arrow,
-                None => return,
-            },
-        };
-        let Some(next) = crate::hosts::sections_target(
-            packages.len(),
-            ids.len() - packages.len(),
-            current,
-            self.columns,
-            arrow,
-        ) else {
-            return;
-        };
-        cx.stop_propagation();
-        if next < packages.len() {
-            // A folder: the cursor stands on it, the snippet panel closes.
-            self.package_cursor = Some(ids[next]);
-            self.select(None, window, cx);
-            cx.notify();
+            _ => {}
+        }
+        let packages = if extend {
+            Vec::new()
         } else {
-            self.package_cursor = None;
-            self.select(Some(ids[next]), window, cx);
+            self.shown_package_ids()
+        };
+        let ids: Vec<Uuid> = packages.iter().copied().chain(self.shown_ids()).collect();
+        if ids.is_empty() {
+            return;
+        }
+        let current = self
+            .grid_cursor()
+            .and_then(|id| ids.iter().position(|shown| *shown == id));
+        let next = match key {
+            "home" => Some(0),
+            "end" => Some(ids.len() - 1),
+            _ => grid::Arrow::from_key(key).and_then(|arrow| {
+                crate::hosts::sections_target(
+                    packages.len(),
+                    self.shown.len(),
+                    current,
+                    self.columns,
+                    arrow,
+                )
+            }),
+        };
+        let Some(next) = next else { return };
+        cx.stop_propagation();
+        let id = ids[next];
+        if extend {
+            self.extend_selection(id, modifiers, window, cx);
+        } else if next < packages.len() {
+            self.leave_then(window, cx, move |screen, _, cx| {
+                screen.close_panel(cx);
+                screen.package_cursor = Some(id);
+                screen.retain_shown();
+            });
+        } else {
+            self.select(Some(id), window, cx);
         }
     }
 }

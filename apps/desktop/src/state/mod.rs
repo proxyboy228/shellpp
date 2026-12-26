@@ -607,8 +607,17 @@ impl AppState {
 
     /// Applies a click on a record; `order` is the record order on screen.
     pub fn select(&mut self, id: Uuid, mode: SelectMode, order: &[Uuid], cx: &mut Context<Self>) {
+        self.update_selection(cx, |selection| selection.apply(id, mode, order));
+    }
+
+    /// Publish a single change even for a large bulk selection.
+    pub(crate) fn update_selection(
+        &mut self,
+        cx: &mut Context<Self>,
+        update: impl FnOnce(&mut Selection),
+    ) {
         let before = self.selection.clone();
-        self.selection.apply(id, mode, order);
+        update(&mut self.selection);
         if self.selection != before {
             cx.emit(AppStateEvent::SelectionChanged);
             cx.notify();
@@ -626,11 +635,11 @@ impl AppState {
     /// Keeps only the selected records that are in `visible` (the cards on
     /// screen): a search or a tag filter never leaves hidden cards selected.
     pub fn retain_selection(&mut self, visible: &[Uuid], cx: &mut Context<Self>) {
-        let before = self.selection.clone();
-        self.selection.retain(|id| visible.contains(id));
-        if self.selection != before {
-            cx.emit(AppStateEvent::SelectionChanged);
-            cx.notify();
+        if self.selection.len() <= 1 {
+            self.update_selection(cx, |selection| selection.retain(|id| visible.contains(id)));
+        } else {
+            let visible: std::collections::HashSet<_> = visible.iter().copied().collect();
+            self.update_selection(cx, |selection| selection.retain(|id| visible.contains(id)));
         }
     }
 
