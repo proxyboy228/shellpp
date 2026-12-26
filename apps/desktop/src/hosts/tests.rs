@@ -373,6 +373,282 @@ fn quick_connect_opens_a_session_and_its_target_can_be_saved(cx: &mut TestAppCon
     ui.finish(cx);
 }
 
+fn set_desktops(ui: &Screen, cx: &mut TestAppContext, desktops: &[(Uuid, &str, &str)]) {
+    set_desktops_at(ui, cx, "pc.office.lan", desktops);
+}
+
+fn set_desktops_at(
+    ui: &Screen,
+    cx: &mut TestAppContext,
+    host: &str,
+    desktops: &[(Uuid, &str, &str)],
+) {
+    let rows = desktops
+        .iter()
+        .map(|(id, name, username)| {
+            json!({
+                "id": id, "name": name, "via": null,
+                "details": { "host": host, "port": 3389, "domain": "LAB", "username": username }
+            })
+        })
+        .collect::<Vec<_>>();
+    ui.state.update(cx, |state, cx| {
+        state
+            .core()
+            .unwrap()
+            .save_device_preference("rdp_profiles_v1", json!(rows))
+            .unwrap();
+        state.reload_rdp_profiles(cx);
+    });
+    ui.frame(cx, |_, _| {});
+}
+
+#[gpui_kit::test]
+fn rdp_and_vault_hosts_share_both_layouts_and_only_compatible_actions(cx: &mut TestAppContext) {
+    let (ui, ids) = Screen::open(
+        cx,
+        1280.,
+        &[
+            json!({"address":"server.lan", "label":"Gateway", "tags":["Work"]}),
+            json!({"name":"Lab"}),
+        ],
+    );
+    let (gateway, folder) = (ids[0], ids[1]);
+    let desktop = Uuid::new_v4();
+    set_desktops(&ui, cx, &[(desktop, "Desktop", "operator")]);
+    assert!(ui.visible(cx, host_card_id(desktop)));
+    assert!(ui.visible(cx, host_card_id(gateway)));
+    ui.screen.update(cx, |screen, cx| {
+        screen.set_sort(HostsSort::Name, cx);
+        screen.set_layout(HostsLayout::List, cx);
+        assert_eq!(screen.visible_host_ids(), [desktop, gateway]);
+        assert!(!menu::entry_ids(&screen.context_menu_for(desktop, cx)).contains(&"menu-connect"));
+    });
+    ui.frame(cx, |window, cx| {
+        for column in ["name", "address", "user", "tags"] {
+            let a = window.find(list_cell_id(gateway, column)).bounds();
+            let b = window.find(list_cell_id(desktop, column)).bounds();
+            assert_eq!(a.left(), b.left());
+            assert_eq!(a.size, b.size);
+        }
+        window.click(host_card_id(desktop), cx);
+        window.press("s", cx);
+        window.press("enter", cx);
+    });
+    assert!(ui.sessions().is_empty());
+    assert!(ui.take_requests().iter().any(
+        |r| matches!(r, HostsRequest::OpenRdpProfile { id, new_window: false } if *id == desktop)
+    ));
+    ui.frame(cx, |window, cx| {
+        click_with(
+            window,
+            host_card_id(gateway),
+            Modifiers::secondary_key(),
+            cx,
+        )
+    });
+    assert!(!ui.visible(cx, "hosts-remove-selection"));
+    ui.frame(cx, |window, cx| window.press("enter", cx));
+    assert_eq!(ui.sessions().len(), 1);
+    assert_eq!(ui.sessions()[0].host, Some(gateway));
+    assert!(
+        ui.take_requests()
+            .iter()
+            .any(|r| matches!(r, HostsRequest::OpenRdpProfile { id, .. } if *id == desktop))
+    );
+    ui.screen.update(cx, |screen, cx| {
+        screen.toggle_tag("Work", cx);
+        assert_eq!(screen.visible_host_ids(), [gateway]);
+        screen.clear_tags(cx);
+    });
+    ui.frame(cx, |window, cx| window.click(group_card_id(folder), cx));
+    assert!(!ui.visible(cx, host_card_id(desktop)));
+    assert!(
+        ui.state
+            .read_with(cx, |state, _| state.host(desktop).is_none())
+    );
+    ui.finish(cx);
+}
+
+#[gpui_kit::test]
+fn rdp_search_never_turns_a_shared_address_into_ssh(cx: &mut TestAppContext) {
+    let (ui, _) = Screen::open(cx, 1280., &[]);
+    let (admin, support) = (Uuid::new_v4(), Uuid::new_v4());
+    set_desktops(
+        &ui,
+        cx,
+        &[(admin, "Admin", "alex"), (support, "Поддержка", "help")],
+    );
+    for text in ["pc.office.lan", "pc.office.lan:3389", "protocol:rdp"] {
+        ui.type_search(cx, text);
+        ui.frame(cx, |window, cx| window.press("enter", cx));
+        ui.screen.read_with(cx, |screen, _| {
+            assert_eq!(screen.visible_host_ids(), [admin, support]);
+            assert!(!screen.connect_enabled());
+        });
+        assert!(ui.sessions().is_empty());
+    }
+    for text in [
+        "protocol:rdp user:help port:3389",
+        "поддержка",
+        "help@pc.office.lan:3389",
+    ] {
+        ui.type_search(cx, text);
+        assert_eq!(
+            ui.screen.read_with(cx, |s, _| s.visible_host_ids()),
+            [support]
+        );
+    }
+    ui.frame(cx, |window, cx| window.press("enter", cx));
+    assert!(ui.sessions().is_empty());
+    assert!(
+        ui.take_requests()
+            .iter()
+            .any(|r| matches!(r, HostsRequest::OpenRdpProfile { id, .. } if *id == support))
+    );
+    ui.type_search(cx, "ssh pc.office.lan");
+    ui.frame(cx, |window, cx| window.press("enter", cx));
+    assert_eq!(ui.sessions()[0].kind, SessionKind::Ssh);
+    ui.finish(cx);
+}
+
+#[gpui_kit::test]
+fn desktop_search_resolves_domain_logins_and_equivalent_ip_addresses(cx: &mut TestAppContext) {
+    let (ui, _) = Screen::open(cx, 1280., &[]);
+    let desktop = Uuid::new_v4();
+    let rows = [(desktop, "Office", "alex")];
+    set_desktops(&ui, cx, &rows);
+    for text in [r"LAB\missing@pc.office.lan:3389", "other@pc.office.lan"] {
+        ui.type_search(cx, text);
+        ui.frame(cx, |window, cx| window.press("enter", cx));
+        assert!(
+            !ui.screen
+                .read_with(cx, |screen, _| screen.connect_enabled())
+        );
+        assert!(ui.sessions().is_empty());
+    }
+    ui.type_search(cx, "other@pc.office.lan:22");
+    ui.frame(cx, |window, cx| window.press("enter", cx));
+    assert_eq!(ui.sessions()[0].kind, SessionKind::Ssh);
+    ui.take_requests();
+    for (host, text) in [
+        ("pc.office.lan", r"LAB\alex@pc.office.lan:3389"),
+        ("2001:db8::1", "2001:0db8:0000:0000:0000:0000:0000:0001"),
+        (
+            "2001:0db8:0000:0000:0000:0000:0000:0001",
+            "[2001:db8::1]:3389",
+        ),
+    ] {
+        set_desktops_at(&ui, cx, host, &rows);
+        ui.type_search(cx, text);
+        assert_eq!(
+            ui.screen
+                .read_with(cx, |screen, _| screen.visible_host_ids()),
+            [desktop]
+        );
+        ui.frame(cx, |window, cx| window.press("enter", cx));
+        assert!(ui.sessions().is_empty());
+        assert!(
+            ui.take_requests()
+                .iter()
+                .any(|r| matches!(r, HostsRequest::OpenRdpProfile { id, .. } if *id == desktop))
+        );
+    }
+    ui.finish(cx);
+}
+
+#[gpui_kit::test]
+fn explicit_ssh_command_wins_over_a_desktop_named_like_it(cx: &mut TestAppContext) {
+    let (ui, _) = Screen::open(cx, 1280., &[]);
+    let command = "ssh pc.office.lan";
+    set_desktops(&ui, cx, &[(Uuid::new_v4(), command, "alex")]);
+    ui.type_search(cx, command);
+    ui.frame(cx, |window, cx| window.press("enter", cx));
+    let sessions = ui.sessions();
+    assert_eq!(sessions.len(), 1);
+    assert_eq!(sessions[0].kind, SessionKind::Ssh);
+    assert_eq!(sessions[0].target.as_ref().unwrap().host, "pc.office.lan");
+    assert!(
+        !ui.take_requests()
+            .iter()
+            .any(|r| matches!(r, HostsRequest::OpenRdpProfile { .. }))
+    );
+    ui.finish(cx);
+}
+
+#[gpui_kit::test]
+fn unreadable_desktops_require_explicit_ssh_until_refresh(cx: &mut TestAppContext) {
+    let (ui, ids) = Screen::open(cx, 1280., &[json!({"address": "gateway.lan"})]);
+    ui.state.update(cx, |state, cx| {
+        state
+            .core()
+            .unwrap()
+            .save_device_preference("rdp_profiles_v1", json!({"invalid": true}))
+            .unwrap();
+        state.reload_rdp_profiles(cx);
+    });
+    for text in ["pc.office.lan", "gateway.lan", "user@pc.office.lan:3389"] {
+        ui.type_search(cx, text);
+        ui.frame(cx, |window, cx| window.press("enter", cx));
+        assert!(ui.sessions().is_empty());
+        assert!(
+            !ui.screen
+                .read_with(cx, |screen, _| screen.connect_enabled())
+        );
+    }
+    ui.type_search(cx, "ssh -p 2222 pc.office.lan");
+    ui.frame(cx, |window, cx| window.press("enter", cx));
+    assert_eq!(ui.sessions()[0].target.as_ref().unwrap().port, Some(2222));
+    ui.type_search(cx, "");
+    ui.frame(cx, |window, cx| {
+        window.click(host_card_id(ids[0]), cx);
+        window.press("enter", cx);
+    });
+    assert_eq!(ui.sessions()[1].host, Some(ids[0]));
+    ui.state.update(cx, |state, cx| {
+        state
+            .core()
+            .unwrap()
+            .save_device_preference("rdp_profiles_v1", Value::Null)
+            .unwrap();
+        state.reload_records(cx);
+    });
+    ui.type_search(cx, "pc.office.lan");
+    ui.frame(cx, |window, cx| window.press("enter", cx));
+    assert_eq!(
+        ui.sessions()[2].target.as_ref().unwrap().host,
+        "pc.office.lan"
+    );
+    ui.finish(cx);
+}
+
+#[gpui_kit::test]
+fn rdp_hover_menu_removes_only_the_confirmed_profile(cx: &mut TestAppContext) {
+    let (ui, _) = Screen::open(cx, 1280., &[]);
+    let id = Uuid::new_v4();
+    set_desktops(&ui, cx, &[(id, "Desktop", "alex")]);
+    let remove = |cx: &mut TestAppContext| {
+        ui.frame(cx, |window, cx| window.hover(host_card_id(id), cx));
+        ui.frame(cx, |window, cx| {
+            window.click(SharedString::from(format!("actions-{id}")), cx)
+        });
+        ui.frame(cx, |window, cx| window.click("menu-remove", cx));
+        assert!(ui.visible(cx, "remove-confirm"));
+    };
+    remove(cx);
+    set_desktops(&ui, cx, &[(id, "Changed", "help")]);
+    ui.frame(cx, |window, cx| window.click("remove-confirm", cx));
+    assert!(ui.visible(cx, host_card_id(id)));
+    remove(cx);
+    ui.frame(cx, |window, cx| window.click("remove-confirm", cx));
+    assert!(!ui.visible(cx, host_card_id(id)));
+    assert!(
+        ui.state
+            .read_with(cx, |state, _| state.rdp_profiles().is_empty())
+    );
+    ui.finish(cx);
+}
+
 #[gpui_kit::test]
 fn clicks_select_open_and_connect(cx: &mut TestAppContext) {
     let (ui, ids) = Screen::open(

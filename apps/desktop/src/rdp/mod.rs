@@ -2,6 +2,7 @@
 //! Cancellation and lock drop all three together.
 mod clipboard;
 mod form;
+mod pending;
 mod route;
 mod screen;
 #[cfg(test)]
@@ -23,18 +24,47 @@ use crate::language::tr;
 use crate::panels::widgets;
 use crate::session_ui::dialog;
 use crate::state::AppState;
-use crate::theme::metrics;
+use crate::theme::{self, metrics};
 use form::Form;
+pub(crate) use form::{Profile, read_profiles};
 use screen::Screen;
 
 pub(crate) struct TitleChanged(pub String);
 
+/// Device-only destinations change independently of the synced vault.
+pub(crate) struct ProfilesChanged;
+impl EventEmitter<ProfilesChanged> for AppState {}
+
+/// The confirmation applies to the exact snapshot shown in Hosts. Never
+/// overwrite a profile edited in another window while the dialog was open.
+pub(crate) fn remove_profiles(
+    state: &mut AppState,
+    snapshot: &[Profile],
+    ids: &std::collections::HashSet<uuid::Uuid>,
+    cx: &mut Context<AppState>,
+) -> Result<(), ()> {
+    let mut current = read_profiles(state)?;
+    if current != snapshot {
+        return Err(());
+    }
+    current.retain(|p| !ids.contains(&p.id));
+    if snapshot.len() - current.len() != ids.len() {
+        return Err(());
+    }
+    form::write_profiles(state, &current)?;
+    state.reload_rdp_profiles(cx);
+    Ok(())
+}
+
 pub(crate) struct RdpTab {
     form: Form,
     focus: FocusHandle,
+    pending_scroll: gpui::ScrollHandle,
     generation: u64,
     attempt: Option<Attempt>,
     failure: Option<Failure>,
+    #[cfg(any(test, feature = "screenshots"))]
+    preview_certificate: bool,
 }
 
 struct Attempt {
@@ -56,7 +86,7 @@ enum Clipboard {
     Unavailable,
 }
 
-fn endpoint(host: &str, port: u16) -> String {
+pub(crate) fn endpoint(host: &str, port: u16) -> String {
     if host.contains(':') && !host.starts_with('[') {
         format!("[{host}]:{port}")
     } else {
@@ -136,10 +166,25 @@ impl RdpTab {
         Self {
             form: Form::new(state, host.unwrap_or_default(), window, cx),
             focus: cx.focus_handle(),
+            pending_scroll: gpui::ScrollHandle::new(),
             generation: 0,
             attempt: None,
             failure: None,
+            #[cfg(any(test, feature = "screenshots"))]
+            preview_certificate: false,
         }
+    }
+
+    pub(crate) fn from_profile(
+        state: Entity<AppState>,
+        profile: Profile,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        // Matching by address would lose the user's choice of account or gateway.
+        let mut tab = Self::new(state, None, window, cx);
+        tab.form.load_profile(profile, window, cx);
+        tab
     }
 
     /// Also covers a pending connection, which must be cancelled on lock.
@@ -168,8 +213,9 @@ impl RdpTab {
 
     fn stop(&mut self, cx: &mut Context<Self>) {
         self.deactivate(cx);
+        self.pending_scroll.set_offset(Default::default());
         if self.attempt.take().is_some() {
-            cx.emit(TitleChanged("RDP".into()));
+            cx.emit(TitleChanged(self.form.tab_title()));
         }
     }
 
@@ -265,6 +311,7 @@ impl RdpTab {
                 }
             }
             Event::CheckingCertificate { sha256, no_san } => {
+                self.pending_scroll.set_offset(Default::default());
                 attempt.stage = Stage::Certificate { sha256, no_san };
             }
             Event::Authenticating => attempt.stage = Stage::Authenticating,
@@ -380,113 +427,6 @@ impl RdpTab {
         }
     }
 
-    fn pending(&self, attempt: &Attempt, cx: &mut Context<Self>) -> impl IntoElement + use<> {
-        let generation = self.generation;
-        let title = match attempt.stage {
-            Stage::Certificate { .. } => {
-                tr("Verify the RDP certificate", "Проверка сертификата RDP")
-            }
-            Stage::Authenticating => tr("Signing in…", "Вход в систему…"),
-            _ => tr("Connecting…", "Подключение…"),
-        };
-        let mut content = v_flex()
-            .id("rdp-pending")
-            .test_support()
-            .gap(metrics::SPACE_4)
-            .child(dialog::title(title, cx))
-            .child(dialog::key_row(
-                "rdp-endpoint",
-                tr("Server", "Сервер"),
-                attempt.endpoint.clone(),
-                false,
-                cx,
-            ))
-            .when_some(attempt.gateway.clone(), |content, gateway| {
-                content.child(dialog::key_row(
-                    "rdp-gateway",
-                    tr("Via", "Через"),
-                    gateway,
-                    false,
-                    cx,
-                ))
-            });
-        let mut buttons = vec![
-            dialog::button(
-                "rdp-cancel",
-                tr("Cancel", "Отмена"),
-                dialog::Kind::Neutral,
-                true,
-                cx,
-            )
-            .on_click(cx.listener(move |tab, _: &ClickEvent, window, cx| {
-                if generation == tab.generation {
-                    tab.finish(None, window, cx);
-                }
-            }))
-            .into_any_element(),
-        ];
-        if let Stage::Certificate { sha256, no_san } = &attempt.stage {
-            let fingerprint = shellpp_core::sync::fingerprint_text(sha256);
-            let reason = if *no_san {
-                tr(
-                    "This server issued its own certificate without a DNS name or IP address in the SAN.",
-                    "Сервер выдал себе сертификат без DNS-имени или IP-адреса в SAN.",
-                )
-            } else {
-                tr(
-                    "The certificate issuer is unknown.",
-                    "Издатель сертификата неизвестен.",
-                )
-            };
-            content = content
-                .child(dialog::body(reason, cx))
-                .child(dialog::body(tr(
-                    "Compare the full SHA-256 with a trusted server console. Cancel if it differs or you cannot verify it.",
-                    "Сверьте весь SHA-256 через доверенную консоль сервера. Если он отличается или проверить его нельзя, отмените подключение.",
-                ), cx))
-                .child(dialog::key_row(
-                    "rdp-fingerprint",
-                    tr("SHA-256 fingerprint", "Отпечаток SHA-256"),
-                    fingerprint_lines(&fingerprint),
-                    true,
-                    cx,
-                ));
-            buttons.push(
-                dialog::button(
-                    "rdp-accept",
-                    tr("Connect once", "Подключиться один раз"),
-                    dialog::Kind::Neutral,
-                    true,
-                    cx,
-                )
-                .on_click(cx.listener(move |tab, _: &ClickEvent, window, cx| {
-                    tab.accept_certificate(generation, false, window, cx);
-                }))
-                .into_any_element(),
-            );
-            buttons.push(
-                dialog::button(
-                    "rdp-remember",
-                    tr("Trust and remember", "Доверять и запомнить"),
-                    dialog::Kind::Neutral,
-                    true,
-                    cx,
-                )
-                .on_click(cx.listener(move |tab, _: &ClickEvent, window, cx| {
-                    tab.accept_certificate(generation, true, window, cx);
-                }))
-                .into_any_element(),
-            );
-            content = content.child(widgets::caption(tr(
-                "Remember on this device for this address, port and route. A different certificate will block sign-in.",
-                "Запомнить на этом устройстве для этого адреса, порта и маршрута. При смене сертификата вход будет остановлен.",
-            ),cx));
-        }
-        // No default Enter action for a certificate. Only the explicit button
-        // may allow this attempt to continue.
-        content.child(dialog::buttons(buttons))
-    }
-
     fn clipboard_control(
         &self,
         state: Clipboard,
@@ -552,14 +492,10 @@ impl RdpTab {
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
         let generation = self.generation;
-        let toolbar = h_flex()
+        let toolbar = session_bar(cx)
             .id("rdp-toolbar")
             .test_support()
-            .flex_none()
             .flex_wrap()
-            .gap(metrics::SPACE_2)
-            .px(metrics::SPACE_2)
-            .py(metrics::SPACE_1)
             .child(attempt.route_label())
             .child(widgets::caption(
                 tr(
@@ -614,6 +550,57 @@ impl RdpTab {
     }
 }
 
+fn session_bar(cx: &App) -> gpui::Div {
+    h_flex()
+        .flex_none()
+        .gap(metrics::SPACE_2)
+        .px(metrics::SPACE_3)
+        .py(metrics::SPACE_1)
+        .bg(cx.theme().sidebar)
+        .border_b_1()
+        .border_color(cx.theme().border)
+        .child(
+            gpui_kit::component::Icon::new(gpui_kit::assets::IconName::Monitor)
+                .size(metrics::FONT_SIZE_HEADING)
+                .flex_none()
+                .text_color(cx.theme().muted_foreground),
+        )
+}
+
+/// Keep the same content width as the route picker, inside the panel's
+/// padding and the two one-pixel borders.
+fn panel(cx: &App) -> gpui::Div {
+    v_flex()
+        .w(metrics::to_px(dialog::CARD_WIDTH + metrics::SPACE_5 * 2., cx) + gpui::px(2.))
+        .max_w_full()
+        .p(metrics::SPACE_5)
+        .bg(cx.theme().popover)
+        .text_color(cx.theme().popover_foreground)
+        .border_1()
+        .border_color(cx.theme().border)
+        .rounded(metrics::RADIUS_OVERLAY)
+        .shadow(theme::shadow_modal(cx))
+}
+
+/// On a popover the neutral fill and the panel can be the same color.
+fn neutral_button(
+    id: impl Into<gpui::ElementId>,
+    label: impl Into<SharedString>,
+    cx: &App,
+) -> gpui_kit::component::button::Button {
+    dialog::button(id, label, dialog::Kind::Neutral, true, cx)
+        .border_1()
+        .border_color(cx.theme().input)
+}
+
+fn footer(buttons: impl IntoIterator<Item = gpui::AnyElement>, cx: &App) -> gpui::Div {
+    dialog::buttons(buttons)
+        .flex_none()
+        .border_t_1()
+        .border_color(cx.theme().border)
+        .pt(metrics::SPACE_4)
+}
+
 /// Keep all 32 bytes visible even with larger interface text.
 fn fingerprint_lines(value: &str) -> String {
     value
@@ -634,7 +621,7 @@ impl Render for RdpTab {
             .track_focus(&self.focus)
             .bg(cx.theme().colors.list)
             .text_color(cx.theme().foreground);
-        let content = match &self.attempt {
+        let pending = match &self.attempt {
             Some(
                 attempt @ Attempt {
                     stage: Stage::Online { screen, .. },
@@ -646,13 +633,9 @@ impl Render for RdpTab {
             Some(attempt) => {
                 if let Some(view) = attempt.ssh_view(cx) {
                     let generation = self.generation;
-                    let toolbar = h_flex()
+                    let toolbar = session_bar(cx)
                         .id("rdp-tunnel-bar")
                         .test_support()
-                        .flex_none()
-                        .gap(metrics::SPACE_2)
-                        .px(metrics::SPACE_2)
-                        .py(metrics::SPACE_1)
                         .child(attempt.route_label())
                         .child(
                             ControlButton::new("rdp-cancel-tunnel", ControlKind::Neutral)
@@ -671,30 +654,40 @@ impl Render for RdpTab {
                             .child(div().relative().flex_1().min_h_0().child(view)),
                     );
                 }
-                self.pending(attempt, cx).into_any_element()
-            }
-            None => self
-                .form
-                .render(self.failure, window, cx)
-                .into_any_element(),
-        };
-        root.overflow_y_scroll()
-            .when(self.attempt.is_some(), |root| {
-                root.key_context(dialog::KEY_CONTEXT).on_action(cx.listener(
-                    |tab, _: &dialog::Dismiss, window, cx| {
-                        tab.finish(None, window, cx);
-                    },
+                Some(self.pending(
+                    &attempt.stage,
+                    attempt.endpoint.clone(),
+                    attempt.gateway.clone(),
+                    cx,
                 ))
-            })
-            .child(
-                div()
-                    .min_h_full()
-                    .w_full()
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .p(metrics::SPACE_4)
-                    .child(v_flex().w(dialog::CARD_WIDTH).max_w_full().child(content)),
-            )
+            }
+            #[cfg(any(test, feature = "screenshots"))]
+            None if self.preview_certificate => Some(self.preview_panel(cx)),
+            None => None,
+        };
+        let root = root.bg(cx.theme().background);
+        if let Some(pending) = pending {
+            return root
+                .flex()
+                .items_center()
+                .justify_center()
+                .p(metrics::SPACE_4)
+                .key_context(dialog::KEY_CONTEXT)
+                .on_key_down(cx.listener(Self::scroll_pending))
+                .on_action(cx.listener(|tab, _: &dialog::Dismiss, window, cx| {
+                    tab.cancel_pending(window, cx);
+                }))
+                .child(pending);
+        }
+        root.overflow_y_scroll().child(
+            div()
+                .min_h_full()
+                .w_full()
+                .flex()
+                .items_center()
+                .justify_center()
+                .p(metrics::SPACE_4)
+                .child(panel(cx).child(self.form.render(self.failure, window, cx))),
+        )
     }
 }

@@ -1,11 +1,16 @@
 //! RDP connection details never enter the saved host or workspace models.
 
 use super::*;
+use gpui_kit::assets::IconName as Lucide;
 use gpui_kit::component::checkbox::Checkbox;
 use gpui_kit::component::input::{Input, InputEvent, InputState};
+use gpui_kit::component::tooltip::Tooltip;
+use gpui_kit::component::{Icon, IconName, Sizable as _};
 use shellpp_rdp::Config;
 mod profiles;
-use profiles::{Page, Profile};
+use profiles::Page;
+pub(super) use profiles::write as write_profiles;
+pub(crate) use profiles::{Profile, read as read_profiles};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Field {
@@ -23,7 +28,7 @@ impl Field {
             Self::Port => tr("Port", "Порт"),
             Self::Username => tr("Username", "Имя пользователя"),
             Self::Domain => tr("Domain (optional)", "Домен (необязательно)"),
-            Self::Password => tr("Password", "Пароль"),
+            Self::Password => tr("Password (not saved)", "Пароль (не сохраняется)"),
         }
     }
 
@@ -126,6 +131,13 @@ impl Form {
         form
     }
 
+    pub(super) fn tab_title(&self) -> String {
+        self.profile
+            .as_ref()
+            .map(|profile| profile.name.clone())
+            .unwrap_or_else(|| "RDP".into())
+    }
+
     pub(super) fn lock(&mut self) {
         // Lock can arrive without a Window. Discard both the masked editor
         // (including its undo history) and its Enter subscription.
@@ -134,6 +146,8 @@ impl Form {
         // the prefilled address with a direct route on unlock.
         if self.page.as_ref().is_some_and(|page| page.host.is_none()) {
             self.page = None;
+        } else if let Some(page) = &mut self.page {
+            page.deleting = None;
         }
         self.route.close();
         self.reset_options();
@@ -336,136 +350,148 @@ impl Form {
             cx,
         )
         .on_click(cx.listener(|tab, _: &ClickEvent, window, cx| tab.connect(window, cx)));
-        let compatibility = v_flex()
-            .gap(metrics::SPACE_1)
-            .child(
-                Checkbox::new("rdp-allow-tls-only")
-                    .label(tr("Allow TLS without NLA", "Разрешить TLS без NLA"))
-                    .checked(self.allow_tls_only)
-                    .on_click(cx.listener(|tab, checked: &bool, _, cx| {
-                        tab.form.allow_tls_only = *checked;
-                        cx.notify();
-                    })),
-            )
-            .child(
-                widgets::caption(
-                    tr(
-                        "For older servers only. Without Network Level Authentication (NLA), the client sends the password to the server over TLS.",
-                        "Для старых серверов. Без предварительной сетевой аутентификации (NLA) клиент отправляет пароль серверу по защищённому соединению TLS.",
-                    ),
-                    cx,
-                )
-                .when(self.allow_tls_only, |hint| hint.text_color(cx.theme().warning)),
-            );
-        let clipboard = v_flex()
-            .gap(metrics::SPACE_1)
-            .child(
-                Checkbox::new("rdp-clipboard")
-                    .label(tr("Share clipboard text", "Обмен текстом через буфер"))
-                    .checked(self.clipboard)
-                    .on_click(cx.listener(|tab, checked: &bool, _, cx| {
-                        tab.form.clipboard = *checked;
-                        cx.notify();
-                    })),
-            )
-            .child(widgets::caption(clipboard_hint(), cx));
+        let save = neutral_button(
+            "rdp-save-profile",
+            if self.profile.is_some() {
+                tr("Edit profile…", "Изменить профиль…")
+            } else {
+                tr("Save to Hosts…", "Сохранить в «Хосты»…")
+            },
+            cx,
+        )
+        .on_click(cx.listener(|tab, _: &ClickEvent, window, cx| tab.profiles(true, window, cx)));
+        let title = self
+            .profile
+            .as_ref()
+            .map(|p| p.name.as_str())
+            .unwrap_or_else(|| tr("Remote desktop", "Удалённый рабочий стол"));
         v_flex()
             .id("rdp-form")
             .test_support()
-            .gap(metrics::SPACE_3)
+            .gap(
+                if window.viewport_size().height <= metrics::to_px(metrics::rpx(640.), cx) {
+                    metrics::SPACE_2
+                } else {
+                    metrics::SPACE_3
+                },
+            )
             .child(
-                h_flex()
-                    .flex_wrap()
-                    .justify_between()
-                    .gap(metrics::SPACE_2)
-                    .child(
-                        dialog::title(
-                            self.profile
-                                .as_ref()
-                                .map(|p| p.name.clone())
-                                .unwrap_or_else(|| {
-                                    tr("Remote desktop · RDP", "Удалённый рабочий стол · RDP")
-                                        .to_owned()
-                                }),
-                            cx,
-                        )
-                        .min_w_0()
-                        .truncate(),
-                    )
-                    .child(
-                        widgets::text_button(
-                            "rdp-profiles",
-                            tr("Saved desktops", "Сохранённые"),
-                            true,
-                            cx,
-                        )
-                        .on_click(cx.listener(
-                            |tab, _: &ClickEvent, window, cx| tab.profiles(false, window, cx),
-                        )),
-                    ),
+                heading(title.to_owned(), cx).child(
+                    ControlButton::new("rdp-profiles", ControlKind::Ghost)
+                        .height(metrics::HEIGHT_TAB)
+                        .icon(Lucide::List)
+                        .label(tr("Saved desktops…", "Профили…"))
+                        .on_click(cx.listener(|tab, _: &ClickEvent, window, cx| {
+                            tab.profiles(false, window, cx)
+                        })),
+                ),
             )
             .child(route)
             .child(endpoint)
             .child(account)
             .child(password)
-            .child(clipboard)
-            .child(compatibility)
+            .child(self.options(cx))
             .when_some(failure, |view, failure| {
-                view.child(
-                    dialog::body(message(failure), cx)
-                        .id("rdp-message")
-                        .test_support()
-                        .when(failure != Failure::Closed, |label| {
-                            label.text_color(cx.theme().danger)
-                        }),
-                )
+                view.child(connection_message(failure, cx))
             })
-            .child(
-                h_flex()
-                    .flex_wrap()
-                    .justify_between()
-                    .gap(metrics::SPACE_2)
-                    .child(widgets::caption(
-                        tr("Password is not saved", "Пароль не сохраняется"),
-                        cx,
-                    ))
-                    .child(
-                        h_flex()
-                            .gap(metrics::SPACE_2)
-                            .child(
-                                widgets::text_button(
-                                    "rdp-save-profile",
-                                    if self.profile.is_some() {
-                                        tr("Edit profile", "Изменить профиль")
-                                    } else {
-                                        tr("Save profile", "Сохранить профиль")
-                                    },
-                                    true,
-                                    cx,
-                                )
-                                .on_click(cx.listener(
-                                    |tab, _: &ClickEvent, window, cx| {
-                                        tab.profiles(true, window, cx)
-                                    },
-                                )),
-                            )
-                            .child(submit),
-                    ),
-            )
+            .child(footer(
+                [save.into_any_element(), submit.into_any_element()],
+                cx,
+            ))
             .into_any_element()
     }
+
+    fn options(&self, cx: &Context<RdpTab>) -> impl IntoElement + use<> {
+        let clipboard = Checkbox::new("rdp-clipboard")
+            .label(tr("Share clipboard text", "Обмен текстом через буфер"))
+            .text_size(metrics::FONT_SIZE_BODY)
+            .checked(self.clipboard)
+            .on_change(cx.listener(|tab, checked: &bool, _, cx| {
+                tab.form.clipboard = *checked;
+                cx.notify();
+            }))
+            .child(widgets::caption(clipboard_hint(), cx));
+        let compatibility = Checkbox::new("rdp-allow-tls-only")
+            .label(tr("Allow TLS without NLA", "Разрешить TLS без NLA"))
+            .text_size(metrics::FONT_SIZE_BODY)
+            .checked(self.allow_tls_only)
+            .on_change(cx.listener(|tab, checked: &bool, _, cx| {
+                tab.form.allow_tls_only = *checked;
+                cx.notify();
+            }))
+            .child(
+                widgets::caption(
+                    tr(
+                        "Only for older servers. Without NLA, the server receives your password over TLS.",
+                        "Только для старых серверов. Без NLA сервер получит ваш пароль по TLS.",
+                    ),
+                    cx,
+                )
+                .when(self.allow_tls_only, |hint| hint.text_color(cx.theme().warning)),
+            );
+        v_flex()
+            .gap(metrics::SPACE_3)
+            .child(clipboard)
+            .child(compatibility)
+    }
+}
+
+fn heading(title: impl Into<SharedString>, cx: &App) -> gpui::Div {
+    let title = title.into();
+    h_flex()
+        .gap(metrics::SPACE_2)
+        .child(
+            Icon::new(Lucide::Monitor)
+                .size(metrics::FONT_SIZE_TITLE)
+                .flex_none()
+                .text_color(cx.theme().muted_foreground),
+        )
+        .child(
+            dialog::title(title.clone(), cx)
+                .id("rdp-heading")
+                .min_w_0()
+                .flex_1()
+                .truncate()
+                .tooltip(move |window, cx| Tooltip::new(title.clone()).build(window, cx)),
+        )
+}
+
+fn connection_message(failure: Failure, cx: &App) -> impl IntoElement + use<> {
+    let is_error = failure != Failure::Closed;
+    h_flex()
+        .id("rdp-message")
+        .test_support()
+        .items_start()
+        .gap(metrics::SPACE_2)
+        .when(is_error, |row| {
+            row.p(metrics::SPACE_3)
+                .rounded(metrics::RADIUS_CONTROL)
+                .bg(crate::theme::tokens(cx).danger_subtle.hsla())
+                .child(
+                    Icon::new(IconName::TriangleAlert)
+                        .small()
+                        .flex_none()
+                        .text_color(cx.theme().danger),
+                )
+        })
+        .child(
+            dialog::body(message(failure), cx)
+                .flex_1()
+                .min_w_0()
+                .when(is_error, |body| body.text_color(cx.theme().foreground)),
+        )
 }
 
 fn clipboard_hint() -> &'static str {
     if cfg!(target_os = "macos") {
         tr(
             "Cmd+C copies text from the active remote desktop. Cmd+V and Send text share your local text with it. Up to 256 KiB.",
-            "Cmd+C копирует текст с активного удалённого рабочего стола. Cmd+V и «Отправить текст» передают туда ваш текст. До 256 КиБ.",
+            "Cmd+C копирует текст с сервера. Cmd+V и «Отправить текст» передают ваш текст на активный сервер. До 256 КиБ.",
         )
     } else {
         tr(
             "Ctrl+C copies text from the active remote desktop. Ctrl+V and Send text share your local text with it. Up to 256 KiB.",
-            "Ctrl+C копирует текст с активного удалённого рабочего стола. Ctrl+V и «Отправить текст» передают туда ваш текст. До 256 КиБ.",
+            "Ctrl+C копирует текст с сервера. Ctrl+V и «Отправить текст» передают ваш текст на активный сервер. До 256 КиБ.",
         )
     }
 }

@@ -122,10 +122,12 @@ impl Route {
             .offset(metrics::to_px(metrics::SPACE_1, cx));
         if let Some(search) = &self.search {
             let viewport = window.viewport_size();
-            let width = metrics::to_px(dialog::CARD_WIDTH, cx)
-                .min(viewport.width - metrics::to_px(metrics::SPACE_4, cx) * 2.);
+            // Match the field inside the tab margin, dialog padding and two
+            // one-pixel borders, even when the window narrows at high zoom.
+            let inset = metrics::to_px(metrics::SPACE_4 + metrics::SPACE_5, cx) + gpui::px(1.);
+            let width = metrics::to_px(dialog::CARD_WIDTH, cx).min(viewport.width - inset * 2.);
             // Reserve room for the title, trigger, search and window margins.
-            let max_rows = (viewport.height - metrics::scaled(200., cx)).clamp(
+            let max_rows = (viewport.height - inset - metrics::scaled(192., cx)).clamp(
                 metrics::scaled(52., cx),
                 metrics::to_px(widgets::PICKER_MAX_HEIGHT, cx),
             );

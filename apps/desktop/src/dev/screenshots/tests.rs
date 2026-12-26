@@ -111,6 +111,12 @@ fn the_full_set_covers_every_state_in_both_themes() {
         // Run 5, plan 9 (D87, D88).
         "host-panel-telnet",
         "serial-dialog",
+        "rdp-hosts",
+        "rdp-hosts-list",
+        "rdp-details",
+        "rdp-saved-form",
+        "rdp-profiles",
+        "rdp-certificate",
         "rdp-form",
         "rdp-routes",
         "rdp-ssh-form",
@@ -190,6 +196,8 @@ fn the_full_set_covers_every_state_in_both_themes() {
         "logs",
         "settings-shortcuts",
         "settings-appearance",
+        "rdp-form",
+        "rdp-certificate",
         "new-tab",
         "terminal-tofu",
         "terminal-host-key-changed",
@@ -215,7 +223,7 @@ fn the_full_set_covers_every_state_in_both_themes() {
             assert!(files.contains(&name), "{name}");
         }
     }
-    assert_eq!(ShotState::ALL.len(), 128);
+    assert_eq!(ShotState::ALL.len(), 134);
     assert_eq!(
         files.len(),
         2 * (ShotState::BASE.len() + ShotState::ALL.len() + ShotState::MINIMUM.len())
@@ -425,9 +433,11 @@ async fn every_demo_state_is_reached(cx: &mut TestAppContext) {
             let _ = handle.update(cx, |_, window, _| window.remove_window());
         });
     }
-    // Settings written by the states (the list view) were put back.
+    // The host layout, ordering and temporary desktops were reset.
     cx.update(|cx| {
         assert_eq!(state.read(cx).hosts_layout(), HostsLayout::Tiles);
+        assert_eq!(state.read(cx).hosts_sort(), HostsSort::Manual);
+        assert!(state.read(cx).rdp_profiles().is_empty());
     });
     state.update(cx, |state, _| state.shutdown());
 }

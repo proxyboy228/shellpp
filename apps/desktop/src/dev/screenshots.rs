@@ -62,7 +62,7 @@ use crate::hosts::tag_filter::tag_option_id;
 use crate::profile::TempProfile;
 use crate::shell::{Section, Shell, TopTab};
 use crate::state::AppState;
-use crate::state::hosts_view::HostsLayout;
+use crate::state::hosts_view::{HostsLayout, HostsSort};
 use crate::theme::{self, Appearance};
 
 /// One window content size in logical pixels.
@@ -345,6 +345,17 @@ pub enum ShotState {
     HostPanelTelnet,
     /// New Serial Connection with the run's two ports.
     SerialDialog,
+    /// SSH hosts and saved RDP desktops in the same grid and list.
+    RdpHosts,
+    RdpHostsList,
+    /// Host details for a saved desktop with an SSH route.
+    RdpDetails,
+    /// A specific saved desktop opened from Hosts.
+    RdpSavedForm,
+    /// The saved desktops picker with two routes to the same address.
+    RdpProfiles,
+    /// Offline preview of a self-signed certificate without a SAN.
+    RdpCertificate,
     /// Direct Remote Desktop form without a connection.
     RdpForm,
     /// SSH route picker with more gateways than fit in the viewport.
@@ -571,7 +582,7 @@ impl ShotState {
     pub const BASE: [Self; 3] = [Self::Root, Self::Group, Self::HostPanel];
     /// Every state, in capture order (the terminal states last: they run
     /// against the SSH test server, the host key change last of all).
-    pub const ALL: [Self; 128] = [
+    pub const ALL: [Self; 134] = [
         Self::Root,
         Self::Group,
         Self::HostPanel,
@@ -637,6 +648,12 @@ impl ShotState {
         Self::Unlock,
         Self::HostPanelTelnet,
         Self::SerialDialog,
+        Self::RdpHosts,
+        Self::RdpHostsList,
+        Self::RdpDetails,
+        Self::RdpSavedForm,
+        Self::RdpProfiles,
+        Self::RdpCertificate,
         Self::RdpForm,
         Self::RdpRoutes,
         Self::RdpSshForm,
@@ -772,7 +789,7 @@ impl ShotState {
     /// The states at the minimum window size: the Hosts screen without and
     /// with the details panel, the tallest lock screen, and (run 6, D96: at
     /// every interface zoom) the other main screens.
-    pub const MINIMUM: [Self; 14] = [
+    pub const MINIMUM: [Self; 16] = [
         Self::Root,
         Self::HostPanel,
         Self::FirstRun,
@@ -784,6 +801,8 @@ impl ShotState {
         Self::Logs,
         Self::SettingsShortcuts,
         Self::SettingsAppearance,
+        Self::RdpForm,
+        Self::RdpCertificate,
         Self::NewTab,
         Self::TerminalTofu,
         Self::TerminalHostKeyChanged,
@@ -836,6 +855,12 @@ impl ShotState {
             Self::SettingsShortcuts => "settings-shortcuts",
             Self::HostPanelTelnet => "host-panel-telnet",
             Self::SerialDialog => "serial-dialog",
+            Self::RdpHosts => "rdp-hosts",
+            Self::RdpHostsList => "rdp-hosts-list",
+            Self::RdpDetails => "rdp-details",
+            Self::RdpSavedForm => "rdp-saved-form",
+            Self::RdpProfiles => "rdp-profiles",
+            Self::RdpCertificate => "rdp-certificate",
             Self::RdpForm => "rdp-form",
             Self::RdpRoutes => "rdp-routes",
             Self::RdpSshForm => "rdp-ssh-form",
@@ -1765,6 +1790,7 @@ pub async fn reset_demo(
         });
         screen.update(cx, |screen, cx| {
             screen.set_layout(HostsLayout::Tiles, cx);
+            screen.set_sort(HostsSort::Manual, cx);
             let active: Vec<String> = screen.filter().tags().to_vec();
             for tag in active {
                 screen.toggle_tag(&tag, cx);
@@ -1777,8 +1803,9 @@ pub async fn reset_demo(
             state.clear_selection(cx);
             state.set_location(None, cx);
         });
-        // The Telnet host of the stage 9 states.
+        // The Telnet host and saved desktops of the stage 9 states.
         stage9_shot::remove_telnet_host(state, cx);
+        stage9_shot::remove_rdp_profiles(state, cx);
         // The workspace and the serial settings of the run 6 states.
         run6_shot::remove_workspace(state, cx);
         run6_shot::forget_serial(state, cx);
@@ -2034,6 +2061,12 @@ pub async fn reach_state(
         }
         ShotState::HostPanelTelnet
         | ShotState::SerialDialog
+        | ShotState::RdpHosts
+        | ShotState::RdpHostsList
+        | ShotState::RdpDetails
+        | ShotState::RdpSavedForm
+        | ShotState::RdpProfiles
+        | ShotState::RdpCertificate
         | ShotState::RdpForm
         | ShotState::RdpRoutes
         | ShotState::RdpSshForm => stage9_shot::reach(cx, handle, root, state, shot_state).await,
@@ -2343,6 +2376,12 @@ impl<V: Fn(&str) -> bool> Facts<V> {
             | ShotState::SettingsAppearance => Err("checked with the stage 6 screens"),
             ShotState::HostPanelTelnet
             | ShotState::SerialDialog
+            | ShotState::RdpHosts
+            | ShotState::RdpHostsList
+            | ShotState::RdpDetails
+            | ShotState::RdpSavedForm
+            | ShotState::RdpProfiles
+            | ShotState::RdpCertificate
             | ShotState::RdpForm
             | ShotState::RdpRoutes
             | ShotState::RdpSshForm

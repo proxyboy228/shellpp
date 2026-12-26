@@ -41,6 +41,7 @@ mod duplicates;
 pub mod layout;
 mod marquee;
 pub mod menu;
+mod profiles;
 mod searches;
 pub mod strings;
 pub mod tag_filter;
@@ -63,12 +64,13 @@ use shellpp_core::service::dto::MovePosition;
 use uuid::Uuid;
 
 use crate::state::hosts_view::{
-    self, HostsFilter, HostsLayout, HostsListing, HostsSort, TagCount, group_tree, subtree_of,
+    self, HostsFilter, HostsLayout, HostsSort, TagCount, group_tree, subtree_of,
 };
 use crate::state::{AppState, AppStateEvent, GroupItem, HostItem, SelectMode};
 use crate::sync_ui::duplicates::DuplicatesHint;
 use columns::{Column, ListColumns};
 use layout::BarPlan;
+use profiles::{HostCard, HostsListing};
 use tag_filter::{TagFilterEvent, TagFilterMenu};
 
 pub use address::{QuickTarget, parse_address};
@@ -150,6 +152,8 @@ pub enum HostsRequest {
     DismissRecordPanel,
     /// Open a session tab.
     OpenSession(SessionRequest),
+    /// Load this exact local profile, including its route, into a new RDP form.
+    OpenRdpProfile { id: Uuid, new_window: bool },
     /// Open the host panel with the focus in Address (E, Edit Host Details;
     /// lead decision 8).
     EditHost(Uuid),
@@ -250,6 +254,7 @@ pub struct HostsScreen {
     sort: HostsSort,
     /// Snapshot of the state's lists, refreshed on `RecordsChanged`.
     hosts: Rc<Vec<HostItem>>,
+    profiles: Rc<Vec<crate::rdp::Profile>>,
     groups: Rc<Vec<GroupItem>>,
     listing: HostsListing,
     /// Every tag in use (the names of `tag_options`).
@@ -356,6 +361,12 @@ impl HostsScreen {
                 AppStateEvent::LockChanged(_) => this.refresh(cx),
                 AppStateEvent::AutoLockDue => {}
             });
+        let profiles_subscription = cx.subscribe(
+            &state,
+            |this: &mut Self, _, _: &crate::rdp::ProfilesChanged, cx| {
+                this.refresh(cx);
+            },
+        );
         let tag_menu = cx.new(|cx| TagFilterMenu::new(window, cx));
         let tag_subscription = cx.subscribe(
             &tag_menu,
@@ -396,6 +407,7 @@ impl HostsScreen {
             layout,
             sort,
             hosts: Rc::default(),
+            profiles: Rc::default(),
             groups: Rc::default(),
             listing: HostsListing::default(),
             tags: Vec::new(),
@@ -422,7 +434,12 @@ impl HostsScreen {
             last_click: None,
             reveal: None,
             duplicates_hint,
-            _subscriptions: vec![search_subscription, state_subscription, tag_subscription],
+            _subscriptions: vec![
+                search_subscription,
+                state_subscription,
+                profiles_subscription,
+                tag_subscription,
+            ],
         };
         this.refresh(cx);
         this
@@ -463,7 +480,7 @@ impl HostsScreen {
         self.listing
             .hosts
             .iter()
-            .map(|&ix| self.hosts[ix].record_id)
+            .map(|&card| self.card_id(card))
             .collect()
     }
 
@@ -483,12 +500,7 @@ impl HostsScreen {
             .groups
             .first()
             .map(|&ix| self.groups[ix].record_id)
-            .or_else(|| {
-                self.listing
-                    .hosts
-                    .first()
-                    .map(|&ix| self.hosts[ix].record_id)
-            })
+            .or_else(|| self.listing.hosts.first().map(|&card| self.card_id(card)))
     }
 
     /// Every card on screen: groups first, then hosts (selection order).
@@ -505,7 +517,7 @@ impl HostsScreen {
         self.listing
             .hosts
             .iter()
-            .map(|&ix| self.hosts[ix].record_id)
+            .map(|&card| self.card_id(card))
             .filter(|id| selection.contains(id))
             .collect()
     }
@@ -596,6 +608,9 @@ impl HostsScreen {
     /// The context menu a right click on `card` would show (the model).
     pub fn context_menu_for(&self, card: Uuid, cx: &App) -> Vec<MenuEntry> {
         let targets = self.menu_targets(card, cx);
+        if self.includes_profile(&targets) {
+            return menu::profile_actions(targets.len(), self.only_profiles(&targets));
+        }
         let move_targets = self.move_targets(&targets, cx);
         if self.is_group(card) {
             menu::group_menu(targets.len(), &move_targets)
@@ -717,14 +732,7 @@ impl HostsScreen {
     // not clone the full vault or rebuild the tag picker per keystroke.
     fn apply_query(&mut self, cx: &mut Context<Self>) {
         let location = self.state.read(cx).location();
-        self.listing = hosts_view::listing_with_activity(
-            &self.hosts,
-            &self.groups,
-            location,
-            &self.filter,
-            self.sort,
-            &self.activity,
-        );
+        self.listing = self.build_listing(location);
         self.ensure_activity(cx);
         self.update_search_target(cx);
         self.layout_key = (0, 0, 0);
@@ -766,6 +774,7 @@ impl HostsScreen {
             };
         }
         self.hosts = state.hosts();
+        self.profiles = state.rdp_profiles();
         self.groups = state.groups();
         let location = state.location();
         self.tag_options = hosts_view::tag_counts(&self.hosts);
@@ -781,14 +790,7 @@ impl HostsScreen {
             self.tag_menu
                 .update(cx, |menu, cx| menu.set_options(options, selected, cx));
         }
-        self.listing = hosts_view::listing_with_activity(
-            &self.hosts,
-            &self.groups,
-            location,
-            &self.filter,
-            self.sort,
-            &self.activity,
-        );
+        self.listing = self.build_listing(location);
         self.ensure_activity(cx);
         self.update_search_target(cx);
         // Force a rebuild of the rows on the next render.
@@ -798,16 +800,7 @@ impl HostsScreen {
 
     fn update_search_target(&mut self, cx: &mut Context<Self>) {
         let text = self.filter.text().trim();
-        let structured = hosts_view::structured(text);
-        let target = if text.is_empty() || structured {
-            SearchTarget::None
-        } else if let Some(host) = exact_match(&self.hosts, text) {
-            SearchTarget::Saved(host)
-        } else if let Some(target) = parse_address(text) {
-            SearchTarget::Quick(target)
-        } else {
-            SearchTarget::None
-        };
+        let target = self.search_destination(text, cx);
         let was_enabled = self.connect_enabled();
         self.search_target = target;
         if was_enabled != self.connect_enabled() {
@@ -830,6 +823,7 @@ impl HostsScreen {
     fn title_of(&self, id: Uuid) -> Option<String> {
         self.host(id)
             .map(|host| host.title().to_owned())
+            .or_else(|| self.profile(id).map(|profile| profile.name.clone()))
             .or_else(|| self.group(id).map(|group| group.name.clone()))
     }
 
@@ -861,6 +855,12 @@ impl HostsScreen {
                 state.select(id, mode, order, cx);
             }
         });
+    }
+
+    // Click counts may span windows. Never activate the last card of a
+    // window that lost focus between the first and second press.
+    pub(crate) fn reset_last_click(&mut self) {
+        self.last_click = None;
     }
 
     /// Single click: select and open the panel; Ctrl/Shift: change the
@@ -975,7 +975,11 @@ impl HostsScreen {
             if !event.is_held
                 && let [id] = self.selected_on_screen(cx).as_slice()
             {
-                if rename {
+                if self.profile(*id).is_some() {
+                    if rename || details {
+                        self.connect_primary(&[*id], false, cx);
+                    }
+                } else if rename {
                     cx.emit(HostsRequest::Rename(*id));
                 } else if details {
                     if self.is_group(*id) {
@@ -1087,7 +1091,7 @@ impl HostsScreen {
             "e" => {
                 if let Some(id) = selection.single().filter(|id| !self.is_group(*id)) {
                     cx.stop_propagation();
-                    cx.emit(HostsRequest::EditHost(id));
+                    self.run_command(MenuCommand::EditHost, vec![id], window, cx);
                 }
             }
             "delete" | "backspace" if !selection.is_empty() => {
@@ -1127,13 +1131,29 @@ impl HostsScreen {
             return;
         }
         let selected: HashSet<_> = ids.iter().copied().collect();
-        let hosts = self
+        let cards = self
             .listing
             .hosts
             .iter()
-            .map(|&ix| &self.hosts[ix])
-            .filter(|host| selected.contains(&host.record_id));
-        let Some(lines) = format.lines(hosts) else {
+            .copied()
+            .filter(|&card| selected.contains(&self.card_id(card)));
+        let lines = if format == batch::CopyFormat::Address {
+            cards
+                .map(|card| {
+                    batch::CopyFormat::address(match card {
+                        HostCard::Vault(ix) => &self.hosts[ix].address,
+                        HostCard::Rdp(ix) => &self.profiles[ix].details.host,
+                    })
+                    .map(str::to_owned)
+                })
+                .collect()
+        } else {
+            format.lines(cards.filter_map(|card| match card {
+                HostCard::Vault(ix) => Some(&self.hosts[ix]),
+                HostCard::Rdp(_) => None,
+            }))
+        };
+        let Some(lines) = lines else {
             cx.emit(HostsEvent::Toast(
                 crate::language::tr(
                     "Nothing copied. Check the addresses, usernames and SSH ports.",
@@ -1240,6 +1260,15 @@ impl HostsScreen {
     /// Enter or Connect in the search bar (UI 2.1).
     fn connect_from_search(&mut self, _window: &mut Window, cx: &mut Context<Self>) {
         match self.search_target.clone() {
+            SearchTarget::None
+                if !self.state.read(cx).rdp_profiles_available()
+                    && !self.filter.text().trim().is_empty() =>
+            {
+                cx.emit(HostsEvent::Toast(crate::language::tr(
+                    "Could not read RDP profiles. Select a host card or use an explicit ssh command.",
+                    "Не удалось прочитать профили RDP. Выберите карточку хоста или укажите команду ssh.",
+                ).into()));
+            }
             SearchTarget::None => {}
             SearchTarget::Saved(id) => self.connect_primary(&[id], false, cx),
             // The offer to save the host (2.1) comes from the shell once the
@@ -1344,10 +1373,13 @@ impl HostsScreen {
         }
     }
 
-    /// Connects each host with its primary protocol: Telnet for a host
-    /// whose `primary_protocol` is Telnet, else SSH (D87).
+    /// Local desktops have no SSH record, even if an address is shared.
     fn connect_primary(&mut self, ids: &[Uuid], new_window: bool, cx: &mut Context<Self>) {
         for &id in ids {
+            if self.profile(id).is_some() {
+                cx.emit(HostsRequest::OpenRdpProfile { id, new_window });
+                continue;
+            }
             let kind = if self.host(id).is_some_and(HostItem::primary_telnet) {
                 SessionKind::Telnet
             } else {
@@ -1381,31 +1413,41 @@ impl HostsScreen {
             return;
         }
         let protocol = match kind {
-            Some(SessionKind::Sftp) => "SFTP",
-            Some(SessionKind::Telnet) => "Telnet",
-            Some(SessionKind::Ssh) => "SSH",
+            Some(SessionKind::Sftp) => "SFTP".to_owned(),
+            Some(SessionKind::Telnet) => "Telnet".to_owned(),
+            Some(SessionKind::Ssh) => "SSH".to_owned(),
             None => {
                 let selected: HashSet<_> = ids.iter().copied().collect();
+                let rdp = self
+                    .profiles
+                    .iter()
+                    .filter(|p| selected.contains(&p.id))
+                    .count();
                 let telnet = self
                     .hosts
                     .iter()
                     .filter(|host| selected.contains(&host.record_id) && host.primary_telnet())
                     .count();
-                if telnet == 0 {
-                    "SSH"
-                } else if telnet == ids.len() {
-                    "Telnet"
-                } else {
-                    "SSH / Telnet"
-                }
+                [
+                    (telnet + rdp < ids.len()).then_some("SSH"),
+                    (telnet > 0).then_some("Telnet"),
+                    (rdp > 0).then_some("RDP"),
+                ]
+                .into_iter()
+                .flatten()
+                .collect::<Vec<_>>()
+                .join(" / ")
             }
             Some(SessionKind::Terminal | SessionKind::Serial | SessionKind::Rdp) => return,
         };
         let generation = self.state.read(cx).records_generation();
         let vault = self.state.read(cx).vault_id();
+        let profiles = self
+            .includes_profile(&ids)
+            .then(|| Rc::downgrade(&self.profiles));
         let screen = cx.entity().downgrade();
         dialogs::open_connect_confirmation(
-            strings::connect_title(ids.len(), protocol),
+            strings::connect_title(ids.len(), &protocol),
             strings::connect_body(new_window),
             window,
             cx,
@@ -1415,6 +1457,9 @@ impl HostsScreen {
                     if !state.is_unlocked()
                         || state.vault_id() != vault
                         || state.records_generation() != generation
+                        || profiles.as_ref().is_some_and(|snapshot| {
+                            !snapshot.ptr_eq(&Rc::downgrade(&screen.profiles))
+                        })
                         || screen.selected_hosts(cx) != ids
                     {
                         cx.emit(HostsEvent::Toast(strings::selection_changed().into()));
@@ -1530,6 +1575,20 @@ impl HostsScreen {
             .filter(|id| !self.is_group(*id))
             .collect();
         let alt = window.modifiers().alt;
+        // Device profiles are not vault records. A shortcut or a mixed
+        // selection must never send them to a vault action or SSH launcher.
+        if self.includes_profile(&records)
+            && !matches!(
+                command,
+                MenuCommand::QuickConnect
+                    | MenuCommand::ConnectNewWindow
+                    | MenuCommand::CopyAddress
+                    | MenuCommand::Remove
+                    | MenuCommand::EditHost
+            )
+        {
+            return;
+        }
         match command {
             MenuCommand::QuickConnect => self.connect_selection(hosts, None, alt, window, cx),
             MenuCommand::ConnectNewWindow => self.connect_selection(hosts, None, true, window, cx),
@@ -1561,7 +1620,11 @@ impl HostsScreen {
             MenuCommand::EditMultiple => batch::open(self.state.clone(), hosts, None, window, cx),
             MenuCommand::EditHost => {
                 if let [id] = hosts.as_slice() {
-                    cx.emit(HostsRequest::EditHost(*id));
+                    if self.profile(*id).is_some() {
+                        self.connect_primary(&hosts, false, cx);
+                    } else {
+                        cx.emit(HostsRequest::EditHost(*id));
+                    }
                 }
             }
             MenuCommand::Collaborate | MenuCommand::MoveToVault => {
@@ -1816,6 +1879,10 @@ impl HostsScreen {
         if records.is_empty() {
             return;
         }
+        if self.includes_profile(&records) {
+            self.confirm_remove_profiles(records, window, cx);
+            return;
+        }
         let groups = records.iter().filter(|id| self.is_group(**id)).count();
         let non_empty = records
             .iter()
@@ -1913,6 +1980,9 @@ impl HostsScreen {
     /// Whether a drop onto group `target` is allowed (never into itself or
     /// below a dragged group).
     fn can_drop_into(&self, dragged: &DraggedCards, target: Option<Uuid>) -> bool {
+        if self.includes_profile(&dragged.ids) {
+            return false;
+        }
         let Some(target) = target else {
             return true;
         };
@@ -1927,6 +1997,7 @@ impl HostsScreen {
     fn can_reorder(&self, dragged: &DraggedCards, target: Uuid) -> bool {
         self.sort == HostsSort::Manual
             && !self.filter.is_active()
+            && !self.includes_profile(&dragged.ids)
             && dragged.groups.is_empty()
             && !dragged.ids.contains(&target)
     }

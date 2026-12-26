@@ -116,6 +116,7 @@ pub enum TopTab {
 pub enum Panel {
     Host(Entity<HostPanel>),
     Group(Entity<GroupPanel>),
+    Rdp { id: Uuid, connect: FocusHandle },
 }
 
 /// The record a details panel showed when the app locked (UI 13.3: unlock
@@ -124,6 +125,7 @@ pub enum Panel {
 enum PanelTarget {
     Host(Uuid),
     Group(Uuid),
+    Rdp(Uuid),
 }
 
 /// The shell of each open window, so window-level calls find it.
@@ -638,10 +640,26 @@ impl Shell {
         let subscriptions = vec![
             cx.subscribe_in(&hosts, window, Self::on_hosts_event),
             cx.subscribe_in(&hosts, window, Self::on_hosts_request),
+            cx.subscribe_in(
+                &state,
+                window,
+                |shell, _, _: &crate::rdp::ProfilesChanged, window, cx| {
+                    if let Some(Panel::Rdp { id, .. }) = &shell.panel {
+                        if shell.hosts.read(cx).profile(*id).is_some() {
+                            cx.notify();
+                        } else if shell.details_focus.contains_focused(window, cx) {
+                            shell.close_rdp_panel(window, cx);
+                        } else {
+                            shell.close_panel(cx);
+                        }
+                    }
+                },
+            ),
             cx.observe(&notifications, |_, _, cx| cx.notify()),
             cx.observe_window_activation(window, |shell, window, cx| {
                 if !window.is_window_active() {
                     shell.hide_tab_switcher(cx);
+                    shell.hosts.update(cx, |hosts, _| hosts.reset_last_click());
                 }
             }),
             // The update button of the top bar follows the update found in
@@ -1859,6 +1877,7 @@ impl Shell {
         let target = match &self.panel {
             Some(Panel::Host(panel)) => panel.read(cx).record_id().map(PanelTarget::Host),
             Some(Panel::Group(panel)) => panel.read(cx).record_id().map(PanelTarget::Group),
+            Some(Panel::Rdp { id, .. }) => Some(PanelTarget::Rdp(*id)),
             None => return,
         };
         self.panel_before_lock = target;
@@ -1877,6 +1896,9 @@ impl Shell {
             }
             Some(PanelTarget::Group(id)) if self.state.read(cx).group(id).is_some() => {
                 self.open_group_panel(Some(id), window, cx);
+            }
+            Some(PanelTarget::Rdp(id)) if self.hosts.read(cx).profile(id).is_some() => {
+                self.open_rdp_panel(id, cx);
             }
             _ => return,
         }
@@ -1899,7 +1921,7 @@ impl Shell {
         match &self.panel {
             Some(Panel::Host(panel)) => panel.update(cx, |panel, cx| panel.flush(cx)),
             Some(Panel::Group(panel)) => panel.update(cx, |panel, cx| panel.flush(cx)),
-            None => {}
+            Some(Panel::Rdp { .. }) | None => {}
         }
     }
 
@@ -1911,6 +1933,9 @@ impl Shell {
         cx: &mut Context<Self>,
     ) {
         match event {
+            HostsEvent::OpenHost(id) if self.hosts.read(cx).profile(*id).is_some() => {
+                self.open_rdp_panel(*id, cx);
+            }
             HostsEvent::OpenHost(id) => self.open_host_panel(Some(*id), window, cx),
             HostsEvent::NewHost => self.open_host_panel(None, window, cx),
             HostsEvent::EditGroup(id) => self.open_group_panel(Some(*id), window, cx),
@@ -1931,11 +1956,15 @@ impl Shell {
                 let saved = match &self.panel {
                     Some(Panel::Host(panel)) => panel.read(cx).record_id().is_some(),
                     Some(Panel::Group(panel)) => panel.read(cx).record_id().is_some(),
+                    Some(Panel::Rdp { .. }) => true,
                     None => false,
                 };
                 if saved && self.state.read(cx).selection().len() > 1 {
                     self.close_panel(cx);
                 }
+            }
+            HostsRequest::OpenRdpProfile { id, new_window } => {
+                self.open_desktop(*id, *new_window, window, cx);
             }
             // The Serial button asks for the port first (D88).
             HostsRequest::OpenSession(request) if request.kind == hosts::SessionKind::Serial => {
@@ -2009,6 +2038,8 @@ impl Shell {
                     panel.update(cx, |panel, cx| {
                         panel.set_search_has_address(has_address, cx)
                     });
+                } else if matches!(self.panel, Some(Panel::Rdp { .. })) {
+                    cx.notify();
                 }
             }
         }
@@ -2620,6 +2651,7 @@ impl Shell {
                 Panel::Group(panel) => {
                     panel.update(cx, |panel, cx| panel.focus_name(window, cx));
                 }
+                Panel::Rdp { connect, .. } => connect.focus(window, cx),
             },
         }
     }
@@ -2628,6 +2660,9 @@ impl Shell {
         let (panel, entity_id) = match self.panel.as_ref()? {
             Panel::Host(panel) => (panel.clone().into_any_element(), panel.entity_id()),
             Panel::Group(panel) => (panel.clone().into_any_element(), panel.entity_id()),
+            Panel::Rdp { id, connect } => {
+                (self.rdp_panel(*id, connect, cx)?, self.hosts.entity_id())
+            }
         };
         let theme = cx.theme();
         let duration = motion::normal(cx);
@@ -4038,8 +4073,15 @@ impl Render for Shell {
             // A click in the shell while the focus is elsewhere (or nowhere)
             // brings it back, so the shell's shortcuts keep working; the
             // clicked control may then take the focus itself.
-            .capture_any_mouse_down(cx.listener(|this, _, window, cx| {
+            .capture_any_mouse_down(cx.listener(|this, event, window, cx| {
                 this.hide_tab_switcher(cx);
+                if this.top_tab == TopTab::Vaults
+                    && this.section == Section::Hosts
+                    && let Some(Panel::Rdp { id, .. }) = &this.panel
+                {
+                    this.hosts
+                        .update(cx, |screen, cx| screen.profile_mouse_down(*id, event, cx));
+                }
                 if !this.focus.contains_focused(window, cx) {
                     window.focus(&this.focus, cx);
                 }

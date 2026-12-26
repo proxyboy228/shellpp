@@ -55,8 +55,9 @@ for the other restore modes.
 
 ### Remote Desktop (RDP)
 
-In desktop builds with RDP, choose **RDP** on Hosts or **New RDP Connection**
-in the app menu. To reuse a saved address, right-click one host and choose
+Choose **RDP** on Hosts, **New host** ▾ → **New RDP host…**, or
+**New RDP Connection** in the app menu. To reuse a saved SSH host’s
+address, right-click that host and choose
 **Connect** > **via RDP…**. Hold Alt to open a separate window.
 
 - If one RDP profile matches the address, Shell++ fills in the form.
@@ -69,15 +70,20 @@ in the app menu. To reuse a saved address, right-click one host and choose
 #### Saved desktops
 
 Fill in the host, port, username, optional domain and connection route.
-Choose **Save profile**, give the desktop a name and click **Save**.
+Choose **Save to Hosts…**, give the desktop a name and click **Save**.
 You can save a profile before entering a password.
 
+- The desktop appears at the top level of **Hosts** with a monitor icon.
+  Click it to see the account and route. Double-click or press Enter to
+  open that exact profile. Search for `protocol:rdp` to see only desktops.
+  If several profiles share an address, choose the one you want from the results.
 - Open **Saved desktops** and search by profile name, address, username,
   domain or SSH gateway address. Click a result to load it. In this list,
   Enter loads the first match. Check the details before connecting.
 - To update a profile, load it, change the fields, choose **Edit profile**
   and click **Save**. Choose **New desktop** in the list to start fresh.
-- To remove a profile, click **Delete** and then **Confirm** in the list.
+- To remove a profile, right-click it in **Hosts** and choose **Remove**,
+  or click **Delete** and then **Confirm** in **Saved desktops**.
   Saved certificate trust is managed separately.
 
 Shell++ encrypts profiles and remembered certificate fingerprints on this

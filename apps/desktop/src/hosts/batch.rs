@@ -28,13 +28,14 @@ pub(super) enum CopyFormat {
 }
 
 impl CopyFormat {
+    pub(super) fn address(address: &str) -> Option<&str> {
+        (!address.is_empty() && !address.chars().any(char::is_control)).then_some(address)
+    }
+
     /// Keep a command to a single destination argument across shells. An
     /// address or login accepted by the vault may contain shell syntax.
     fn line(self, host: &HostItem) -> Option<String> {
-        let address = host.address.as_str();
-        if address.is_empty() || address.chars().any(char::is_control) {
-            return None;
-        }
+        let address = Self::address(&host.address)?;
         if self == Self::Address {
             return Some(address.to_owned());
         }

@@ -13,6 +13,88 @@ fn view(shell: &Entity<Shell>, id: SessionId, cx: &mut TestAppContext) -> Entity
 }
 
 #[gpui_kit::test]
+fn saving_a_desktop_updates_hosts_and_opens_the_exact_account(cx: &mut TestAppContext) {
+    let ui = Ui::open(cx);
+    let shell = ui.shell(cx);
+    ui.save_host(web(), cx);
+    for user in ["admin", "operator"] {
+        ui.click("rdp", cx);
+        ui.input("pc.office.lan", cx);
+        ui.click("rdp-username", cx);
+        ui.input(user, cx);
+        ui.click("rdp-save-profile", cx);
+        ui.press(app_key("ctrl-a", "cmd-a"), cx);
+        ui.input(user, cx);
+        ui.click("rdp-profile-confirm", cx);
+        let tab = ui.tabs(cx)[0].clone();
+        assert_eq!(tab.title().as_ref(), user);
+        ui.click(tab.close_element_id(), cx);
+    }
+    let profiles = ui.state.read_with(cx, |state, _| state.rdp_profiles());
+    assert_eq!(profiles.len(), 2);
+    let id = profiles[1].id;
+    let card = hosts::host_card_id(id);
+    assert!(ui.visible(card.clone(), cx));
+    ui.click(card.clone(), cx);
+    assert!(ui.visible("rdp-details", cx));
+    ui.press("shift-f6", cx);
+    ui.press("enter", cx);
+    let tab = ui.tabs(cx)[0].clone();
+    assert_eq!(tab.kind(), SessionKind::Rdp);
+    assert_eq!(tab.host(), None);
+    assert_eq!(tab.title().as_ref(), "admin");
+    assert!(ui.focused("rdp-password", cx));
+    assert!(!ui.visible("rdp-profile-page", cx));
+    cx.update_window(ui.handle, |_, window, _| {
+        assert_eq!(window.find("rdp-username").value(), Some("admin"));
+        assert_eq!(window.find("rdp-port").value(), Some("3389"));
+    })
+    .unwrap();
+    ui.click("rdp-profiles", cx);
+    ui.click("rdp-profile-0", cx);
+    assert_eq!(ui.tabs(cx)[0].title().as_ref(), "operator");
+    ui.click(tab.close_element_id(), cx);
+    ui.click("panel-close", cx);
+    // Let the first click reflow the grid before the second press.
+    // The pointer is over the panel but still belongs to the original card.
+    ui.click(card, cx);
+    assert!(ui.visible("rdp-details", cx));
+    cx.update_window(ui.handle, |_, window, cx| {
+        let position = window.mouse_position();
+        let panel = window.find("rdp-details").bounds();
+        assert!(panel.contains(&position), "{position:?} outside {panel:?}");
+        window.dispatch_event(
+            MouseDownEvent {
+                button: MouseButton::Left,
+                position,
+                click_count: 2,
+                modifiers: Modifiers::default(),
+                first_mouse: false,
+            }
+            .to_platform_input(),
+            cx,
+        );
+        window.dispatch_event(
+            MouseUpEvent {
+                button: MouseButton::Left,
+                position,
+                click_count: 2,
+                modifiers: Modifiers::default(),
+            }
+            .to_platform_input(),
+            cx,
+        );
+    })
+    .unwrap();
+    ui.frame(cx);
+    assert_eq!(ui.tabs(cx).len(), 1);
+    assert_eq!(ui.tabs(cx)[0].title().as_ref(), "admin");
+    assert!(ui.launches().is_empty());
+    assert!(cx.update(|cx| shell.read(cx).snapshot(cx).is_empty()));
+    ui.finish(cx);
+}
+
+#[gpui_kit::test]
 fn rdp_host_menu_prefills_only_the_address_and_preserves_a_custom_title(cx: &mut TestAppContext) {
     let ui = Ui::open(cx);
     let host = ui.save_host(web(), cx);

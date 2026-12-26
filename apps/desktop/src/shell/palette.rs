@@ -134,21 +134,23 @@ impl Shell {
         }
         if self.top_tab == TopTab::Vaults
             && self.section == Section::Hosts
-            && !self.hosts.read(cx).selected_hosts(cx).is_empty()
+            && let hosts = self.hosts.read(cx)
+            && let selected = hosts.selected_hosts(cx)
+            && !selected.is_empty()
         {
-            cmds.extend([
-                (
-                    "selected_connect",
-                    tr("Connect selected hosts", "Подключить выбранные хосты"),
-                ),
-                (
+            cmds.push((
+                "selected_connect",
+                tr("Connect selected hosts", "Подключить выбранные хосты"),
+            ));
+            if !hosts.includes_profile(&selected) {
+                cmds.push((
                     "selected_sftp",
                     tr(
                         "Open selected hosts in SFTP",
                         "Открыть выбранные хосты в SFTP",
                     ),
-                ),
-            ]);
+                ));
+            }
         }
         let source = self
             .sidebar_target(cx)

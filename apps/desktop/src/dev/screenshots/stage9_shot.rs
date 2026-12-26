@@ -9,6 +9,8 @@
 //!   run ([`telnet_port`]: a login prompt, nothing more).
 //! - The serial states use [`DemoPorts`], the serial backend of the run:
 //!   two ports, and a port that answers like a network device's console.
+//! - RDP uses two saved profiles in the temporary demo vault and a static
+//!   certificate preview. Neither the gateway nor the desktop is contacted.
 //!
 //! Nothing here needs the SSH test server, hardware or the network.
 
@@ -22,18 +24,27 @@ use gpui::{AnyWindowHandle, AppContext as _, AsyncApp, Entity};
 use gpui_kit::test::TestWindowExt as _;
 use serde_json::json;
 use shellpp_term_local::serial::{self, PortInfo, SerialConfig, SerialError, SerialSession};
+use uuid::Uuid;
 
 use super::{ScreenshotError, ShotState, click, press, settle, shell_of};
 use crate::app::RootView;
+use crate::hosts::host_card_id;
 use crate::session_ui::{Phase, SessionPane};
 use crate::sessions::SerialBackend;
 use crate::shell::{Panel, SessionKind, SessionRequest, Shell, TopTab};
 use crate::state::AppState;
+use crate::state::hosts_view::{HostsLayout, HostsSort};
 
 /// The states of this module.
-pub const STATES: [ShotState; 7] = [
+pub const STATES: [ShotState; 13] = [
     ShotState::HostPanelTelnet,
     ShotState::SerialDialog,
+    ShotState::RdpHosts,
+    ShotState::RdpHostsList,
+    ShotState::RdpDetails,
+    ShotState::RdpSavedForm,
+    ShotState::RdpProfiles,
+    ShotState::RdpCertificate,
     ShotState::RdpForm,
     ShotState::RdpRoutes,
     ShotState::RdpSshForm,
@@ -202,6 +213,61 @@ pub fn remove_telnet_host(state: &Entity<AppState>, cx: &mut gpui::App) {
     }
 }
 
+// -- Saved desktops --------------------------------------------------------
+
+const DIRECT: Uuid = Uuid::from_u128(1);
+const VIA_SSH: Uuid = Uuid::from_u128(2);
+
+/// Two accounts on one desktop. Opening the second card must keep the SSH
+/// route and the account, even though its address alone would be ambiguous.
+fn save_rdp_profiles(
+    state: &Entity<AppState>,
+    cx: &mut AsyncApp,
+    shot: ShotState,
+) -> Result<(), ScreenshotError> {
+    let hosts = cx.update(|cx| state.read(cx).hosts());
+    let gateway = hosts
+        .first()
+        .ok_or_else(|| failed(shot, "no demo SSH gateway"))?;
+    let via = json!([
+        { "record_id": gateway.record_id, "vault_id": gateway.vault_id },
+        gateway.address, gateway.port.unwrap_or(22)
+    ]);
+    let profile = |id: Uuid, name: &str, user: &str, via: serde_json::Value| {
+        json!({
+            "id": id, "name": name, "via": via,
+            "details": {
+                "host": "workstation.lan", "port": 3389, "username": user, "domain": "OFFICE"
+            },
+        })
+    };
+    let profiles = json!([
+        profile(DIRECT, "01 · Office workstation", "alex", json!(null)),
+        profile(VIA_SSH, "02 · Remote support", "support", via)
+    ]);
+    cx.update(|cx| {
+        state.update(cx, |state, cx| {
+            state
+                .core()
+                .ok_or_else(|| failed(shot, "no demo profile"))?
+                .save_device_preference("rdp_profiles_v1", profiles)
+                .map_err(|_| failed(shot, "could not save demo desktops"))?;
+            state.reload_rdp_profiles(cx);
+            Ok(())
+        })
+    })
+}
+
+pub fn remove_rdp_profiles(state: &Entity<AppState>, cx: &mut gpui::App) {
+    let profiles = state.read(cx).rdp_profiles();
+    if !profiles.is_empty() {
+        let ids = [DIRECT, VIA_SSH].into();
+        let _ = state.update(cx, |state, cx| {
+            crate::rdp::remove_profiles(state, &profiles, &ids, cx)
+        });
+    }
+}
+
 // -- Reaching and checking the states --------------------------------------
 
 /// The active session pane of the window.
@@ -269,6 +335,52 @@ pub async fn reach(
                     panel.read(cx).reveal_telnet();
                 }
             });
+            settle(cx, handle).await
+        }
+        ShotState::RdpHosts
+        | ShotState::RdpHostsList
+        | ShotState::RdpDetails
+        | ShotState::RdpSavedForm => {
+            save_rdp_profiles(state, cx, shot)?;
+            // Put both desktops in the first viewport next to the SSH hosts.
+            cx.update(|cx| {
+                let screen = shell.read(cx).hosts_screen().clone();
+                screen.update(cx, |screen, cx| screen.set_sort(HostsSort::Name, cx));
+            });
+            settle(cx, handle).await?;
+            if shot == ShotState::RdpHostsList {
+                click(cx, handle, super::VIEW_LIST)?;
+            } else if matches!(shot, ShotState::RdpDetails | ShotState::RdpSavedForm) {
+                cx.update_window(handle, |_, window, cx| {
+                    let card = host_card_id(VIA_SSH);
+                    if !super::fully_visible(window, &card) {
+                        return Err(failed(shot, "no saved desktop card"));
+                    }
+                    if shot == ShotState::RdpDetails {
+                        window.click(card, cx);
+                    } else {
+                        window.double_click(card, cx);
+                    }
+                    Ok(())
+                })
+                .map_err(|_| ScreenshotError::WindowClosed)??;
+            }
+            settle(cx, handle).await
+        }
+        ShotState::RdpProfiles => {
+            save_rdp_profiles(state, cx, shot)?;
+            click(cx, handle, "rdp")?;
+            settle(cx, handle).await?;
+            click(cx, handle, "rdp-profiles")?;
+            settle(cx, handle).await
+        }
+        ShotState::RdpCertificate => {
+            click(cx, handle, "rdp")?;
+            settle(cx, handle).await?;
+            let tab = cx
+                .update(|cx| shell.read(cx).rdp_tabs().next().cloned())
+                .ok_or_else(|| failed(shot, "no RDP tab"))?;
+            cx.update(|cx| tab.update(cx, |tab, cx| tab.preview_certificate(cx)));
             settle(cx, handle).await
         }
         ShotState::RdpForm | ShotState::RdpRoutes | ShotState::RdpSshForm => {
@@ -353,12 +465,39 @@ pub fn check(
                 ShotState::HostPanelTelnet => (!shown("host-telnet-warning"))
                     .then_some("the Telnet block and its warning are not on screen"),
                 ShotState::SerialDialog => (!shown("serial-dialog")).then_some("no Serial dialog"),
+                ShotState::RdpHosts | ShotState::RdpHostsList => {
+                    let layout = shell.read(cx).hosts_screen().read(cx).layout();
+                    let cards = super::visible_cards(window);
+                    ((layout == HostsLayout::List) != (shot == ShotState::RdpHostsList)
+                        || cards.len() < 3
+                        || !cards.contains(&host_card_id(DIRECT))
+                        || !cards.contains(&host_card_id(VIA_SSH)))
+                    .then_some("SSH hosts and both desktops must be visible together")
+                }
+                ShotState::RdpDetails => (!shown("rdp-details")).then_some("no desktop details"),
+                ShotState::RdpSavedForm => (!shown("rdp-form")
+                    || !shown("rdp-ssh-hint")
+                    || window
+                        .try_find("rdp-username")
+                        .is_none_or(|input| input.value() != Some("support")))
+                .then_some("the selected desktop lost its account or SSH route"),
+                ShotState::RdpProfiles => (!shown("rdp-profile-0") || !shown("rdp-profile-1"))
+                    .then_some("missing saved desktops"),
+                ShotState::RdpCertificate => (!shown("rdp-pending")
+                    || !shown("rdp-fingerprint")
+                    || ["rdp-cancel", "rdp-accept", "rdp-remember"]
+                        .into_iter()
+                        .any(|id| !super::fully_visible(window, id)))
+                .then_some("incomplete certificate prompt"),
                 ShotState::RdpRoutes => {
                     (!shown("rdp-route-search") || !shown("rdp-gateways") || !shown("rdp-direct"))
                         .then_some("missing RDP gateway list")
                 }
                 ShotState::RdpForm | ShotState::RdpSshForm => (!shown("rdp-form")
-                    || !shown("rdp-connect")
+                    || !shown("rdp-host")
+                    || window.try_find("rdp-connect").is_none()
+                    || (window.viewport_size().height >= super::MAIN_SIZE.logical().height
+                        && !shown("rdp-connect"))
                     || shown("rdp-route-search")
                     || (shot == ShotState::RdpSshForm && !shown("rdp-ssh-hint")))
                 .then_some("incomplete RDP form"),

@@ -119,6 +119,9 @@ pub struct AppState {
     /// The personal vault (`None` while locked).
     vault_id: Option<Uuid>,
     hosts: Rc<Vec<HostItem>>,
+    // Kept separate from host records so SSH, export and sync never see these.
+    // None means locked or unreadable, distinct from a known-empty list.
+    rdp_profiles: Option<Rc<Vec<crate::rdp::Profile>>>,
     groups: Rc<Vec<GroupItem>>,
     /// The workspaces' ids and names (UI 4.5), read with the records.
     workspaces: Rc<Vec<WorkspaceItem>>,
@@ -215,6 +218,7 @@ impl AppState {
             open_error: None,
             vault_id: None,
             hosts: Rc::default(),
+            rdp_profiles: None,
             groups: Rc::default(),
             workspaces: Rc::default(),
             location: None,
@@ -250,6 +254,7 @@ impl AppState {
             lock: LockState::Locked,
             vault_id: None,
             hosts: Rc::default(),
+            rdp_profiles: None,
             groups: Rc::default(),
             workspaces: Rc::default(),
             location: None,
@@ -567,6 +572,30 @@ impl AppState {
         self.require_core()?.records_query(query)
     }
 
+    pub(crate) fn rdp_profiles(&self) -> Rc<Vec<crate::rdp::Profile>> {
+        self.rdp_profiles.clone().unwrap_or_default()
+    }
+
+    pub(crate) fn rdp_profiles_available(&self) -> bool {
+        self.rdp_profiles.is_some()
+    }
+
+    fn load_rdp_profiles(&mut self) {
+        self.rdp_profiles = crate::rdp::read_profiles(self).ok().map(Rc::new);
+    }
+
+    pub(crate) fn reload_rdp_profiles(&mut self, cx: &mut Context<Self>) {
+        let previous = self.rdp_profiles();
+        self.load_rdp_profiles();
+        let current = self.rdp_profiles();
+        self.update_selection(cx, |selection| {
+            selection.retain(|id| {
+                !previous.iter().any(|p| p.id == *id) || current.iter().any(|p| p.id == *id)
+            });
+        });
+        cx.emit(crate::rdp::ProfilesChanged);
+    }
+
     // -- Navigation and selection --------------------------------------------
 
     /// The group the Hosts screen shows (`None`: the top level).
@@ -786,6 +815,9 @@ impl AppState {
     /// Tells the screens to read the records again (a setting that changes
     /// what they list, such as `logs.retention_days`).
     pub fn reload_records(&mut self, cx: &mut Context<Self>) {
+        if self.is_unlocked() && !self.rdp_profiles_available() {
+            self.reload_rdp_profiles(cx);
+        }
         self.records_written(cx);
     }
 
@@ -892,6 +924,7 @@ impl AppState {
             drop(core);
         }
         self.hosts = Rc::default();
+        self.rdp_profiles = None;
         self.groups = Rc::default();
         self.selection.clear();
         if let Some(dirs) = &self.dirs {
@@ -975,6 +1008,7 @@ impl AppState {
         } else {
             self.vault_id = None;
             self.hosts = Rc::default();
+            self.rdp_profiles = None;
             self.groups = Rc::default();
             self.workspaces = Rc::default();
             // A lock keeps the place (open group, selection): after unlock the
@@ -997,6 +1031,7 @@ impl AppState {
     }
 
     fn load_unlocked(&mut self) {
+        self.load_rdp_profiles();
         self.vault_id = self.core.as_ref().and_then(|core| {
             core.vaults().ok().and_then(|vaults| {
                 vaults
@@ -1058,6 +1093,10 @@ impl AppState {
         self.selection.retain(|id| {
             hosts.iter().any(|host| host.record_id == *id)
                 || groups.iter().any(|group| group.record_id == *id)
+                || self
+                    .rdp_profiles
+                    .as_ref()
+                    .is_some_and(|profiles| profiles.iter().any(|profile| profile.id == *id))
         });
     }
 }

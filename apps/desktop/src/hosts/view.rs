@@ -41,7 +41,7 @@ use super::layout::{BarLabels, BarMeasure, BarPlan};
 use super::menu::{self, CommandHandler};
 use super::searches;
 use super::{
-    DraggedCards, HostsEvent, HostsScreen, Row, SearchTarget, SessionKind, group_card_id,
+    DraggedCards, HostCard, HostsEvent, HostsScreen, Row, SearchTarget, SessionKind, group_card_id,
     host_card_id, layout, list_cell_id, strings, tag_chip_id, tag_filter,
 };
 use crate::language::tr;
@@ -305,7 +305,7 @@ impl HostsScreen {
                 .listing
                 .hosts
                 .iter()
-                .filter(|&&ix| selection.contains(&self.hosts[ix].record_id))
+                .filter(|&&card| selection.contains(&self.card_id(card)))
                 .count();
             let groups = self
                 .listing
@@ -388,6 +388,8 @@ impl HostsScreen {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let full = matches!(plan.labels, BarLabels::Full);
+        let selection = self.selected_on_screen(cx);
+        let can_remove = !self.includes_profile(&selection) || self.only_profiles(&selection);
         let connect = crate::language::label(strings::CONNECT);
         let remove = crate::language::label(strings::MENU_REMOVE);
         h_flex()
@@ -438,20 +440,22 @@ impl HostsScreen {
                         })),
                 )
             })
-            .child(
-                ControlButton::new("hosts-remove-selection", ControlKind::Neutral)
-                    .icon(Lucide::Trash)
-                    .map(|button| {
-                        if full {
-                            button.label(remove)
-                        } else {
-                            button.tooltip(remove)
-                        }
-                    })
-                    .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
-                        this.confirm_remove(this.selected_on_screen(cx), window, cx);
-                    })),
-            )
+            .when(can_remove, |bar| {
+                bar.child(
+                    ControlButton::new("hosts-remove-selection", ControlKind::Neutral)
+                        .icon(Lucide::Trash)
+                        .map(|button| {
+                            if full {
+                                button.label(remove)
+                            } else {
+                                button.tooltip(remove)
+                            }
+                        })
+                        .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
+                            this.confirm_remove(this.selected_on_screen(cx), window, cx);
+                        })),
+                )
+            })
             .into_any_element()
     }
 
@@ -482,8 +486,23 @@ impl HostsScreen {
             .rounded_sides(false, true)
             .dropdown_menu(move |menu, _, cx| {
                 let new_group = screen.clone();
+                let new_rdp = screen.clone();
                 let import = screen.clone();
                 menu.min_w(metrics::scaled(200., cx))
+                    .item(
+                        PopupMenuItem::element(|_, cx| {
+                            menu_text("new-rdp-host", tr("New RDP host…", "Новый хост RDP…"), cx)
+                        })
+                        .on_click(move |_, window, cx| {
+                            let _ = new_rdp.update(cx, |screen, cx| {
+                                screen.open_connection(
+                                    SessionKind::Rdp,
+                                    window.modifiers().alt,
+                                    cx,
+                                );
+                            });
+                        }),
+                    )
                     .item(
                         PopupMenuItem::element(|_, cx| {
                             menu_text("new-group", crate::language::label(strings::NEW_GROUP), cx)
@@ -1219,7 +1238,7 @@ impl HostsScreen {
         })
     }
 
-    fn render_host_card(&self, ix: usize, window: &Window, cx: &mut Context<Self>) -> AnyElement {
+    fn vault_host_body(&self, ix: usize, cx: &Context<Self>) -> (Vec<AnyElement>, bool, bool) {
         let host = &self.hosts[ix];
         let id = host.record_id;
         // Inside a folder the group is known; filtered results come from
@@ -1295,8 +1314,66 @@ impl HostsScreen {
                 .into_any_element(),
             );
         }
+        (body, favorite, conflict)
+    }
+
+    fn profile_body(&self, profile: &crate::rdp::Profile, cx: &Context<Self>) -> Vec<AnyElement> {
+        let fields = self.card_fields;
+        let color = if fields.has(searches::COLOR) {
+            TagColor::Ocean
+        } else {
+            TagColor::Graphite
+        };
+        let icon = tile(color, Lucide::Monitor, self.tile_size()).into_any_element();
+        let d = &profile.details;
+        let account = if d.domain.is_empty() {
+            d.username.clone()
+        } else {
+            format!("{}\\{}", d.domain, d.username)
+        };
+        match self.layout {
+            HostsLayout::Tiles => {
+                let mut parts = Vec::new();
+                if fields.has(searches::USER) {
+                    parts.push(account);
+                }
+                if fields.has(searches::ADDRESS) && profile.name != d.host {
+                    parts.push(d.host.clone());
+                }
+                if fields.has(searches::PORT) || d.port != 3389 {
+                    parts.push(d.port.to_string());
+                }
+                parts.push("RDP".to_owned());
+                vec![
+                    icon,
+                    self.render_texts(profile.name.clone(), parts.join(" · "), cx),
+                ]
+            }
+            HostsLayout::List => self.render_cells(
+                profile.id,
+                icon,
+                profile.name.clone(),
+                crate::rdp::endpoint(&d.host, d.port),
+                account,
+                div().truncate().child("RDP").into_any_element(),
+                cx,
+            ),
+        }
+    }
+
+    fn render_host_card(
+        &self,
+        card: HostCard,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let id = self.card_id(card);
+        let rdp = matches!(card, HostCard::Rdp(_));
+        let (body, favorite, conflict) = match card {
+            HostCard::Vault(ix) => self.vault_host_body(ix, cx),
+            HostCard::Rdp(ix) => (self.profile_body(&self.profiles[ix], cx), false, false),
+        };
         let screen = cx.entity().downgrade();
-        let drag = self.drag_value(id, cx);
         let drop_bg = cx.theme().drop_target;
         let reorder_screen = cx.entity().downgrade();
         let hover_group: SharedString = format!("host-actions-{id}").into();
@@ -1317,7 +1394,11 @@ impl HostsScreen {
                             SharedString::from(format!("connect-{id}")),
                             ControlKind::HostAction,
                         )
-                        .icon(Lucide::SquareTerminal)
+                        .icon(if rdp {
+                            Lucide::Monitor
+                        } else {
+                            Lucide::SquareTerminal
+                        })
                         .height(INNER_BUTTON_HEIGHT)
                         .tooltip(tr("Connect", "Подключиться"))
                         .on_click(cx.listener(
@@ -1327,26 +1408,28 @@ impl HostsScreen {
                             },
                         )),
                     )
-                    .child(
-                        ControlButton::new(
-                            SharedString::from(format!("files-{id}")),
-                            ControlKind::HostAction,
+                    .when(!rdp, |bar| {
+                        bar.child(
+                            ControlButton::new(
+                                SharedString::from(format!("files-{id}")),
+                                ControlKind::HostAction,
+                            )
+                            .icon(Lucide::FolderOpen)
+                            .height(INNER_BUTTON_HEIGHT)
+                            .tooltip("SFTP")
+                            .on_click(cx.listener(
+                                move |this, event: &ClickEvent, _, cx| {
+                                    cx.stop_propagation();
+                                    this.connect_hosts(
+                                        &[id],
+                                        SessionKind::Sftp,
+                                        event.modifiers().alt,
+                                        cx,
+                                    );
+                                },
+                            )),
                         )
-                        .icon(Lucide::FolderOpen)
-                        .height(INNER_BUTTON_HEIGHT)
-                        .tooltip("SFTP")
-                        .on_click(cx.listener(
-                            move |this, event: &ClickEvent, _, cx| {
-                                cx.stop_propagation();
-                                this.connect_hosts(
-                                    &[id],
-                                    SessionKind::Sftp,
-                                    event.modifiers().alt,
-                                    cx,
-                                );
-                            },
-                        )),
-                    )
+                    })
                 },
             )
             .child(
@@ -1360,7 +1443,11 @@ impl HostsScreen {
                 .dropdown_menu(move |menu, window, cx| {
                     menu::build_popup(
                         menu,
-                        menu::quick_actions(favorite),
+                        if rdp {
+                            menu::profile_actions(1, true)
+                        } else {
+                            menu::quick_actions(favorite)
+                        },
                         handler.clone(),
                         window,
                         cx,
@@ -1371,27 +1458,35 @@ impl HostsScreen {
             .cursor_pointer()
             .group(hover_group)
             .role(gpui::Role::Button)
-            .aria_label(host.title().to_owned())
+            .aria_label(match card {
+                HostCard::Vault(ix) => self.hosts[ix].title().to_owned(),
+                HostCard::Rdp(ix) => format!("{} · RDP", self.profiles[ix].name),
+            })
             .on_click(cx.listener(move |this, event: &ClickEvent, window, cx| {
                 this.on_host_click(id, event, window, cx)
             }))
-            .on_drag(drag, |dragged: &DraggedCards, _, _, cx| {
-                cx.new(|_| DragPreview {
-                    label: dragged.label.clone(),
+            .when(!rdp, |card| {
+                card.on_drag(
+                    self.drag_value(id, cx),
+                    |dragged: &DraggedCards, _, _, cx| {
+                        cx.new(|_| DragPreview {
+                            label: dragged.label.clone(),
+                        })
+                    },
+                )
+                .can_drop(move |value, _, cx| {
+                    let Some(dragged) = value.downcast_ref::<DraggedCards>() else {
+                        return false;
+                    };
+                    reorder_screen
+                        .upgrade()
+                        .is_some_and(|screen| screen.read(cx).can_reorder(dragged, id))
                 })
+                .drag_over::<DraggedCards>(move |style, _, _, _| style.bg(drop_bg))
+                .on_drop(cx.listener(
+                    move |this, dragged: &DraggedCards, _, cx| this.drop_on_host(dragged, id, cx),
+                ))
             })
-            .can_drop(move |value, _, cx| {
-                let Some(dragged) = value.downcast_ref::<DraggedCards>() else {
-                    return false;
-                };
-                reorder_screen
-                    .upgrade()
-                    .is_some_and(|screen| screen.read(cx).can_reorder(dragged, id))
-            })
-            .drag_over::<DraggedCards>(move |style, _, _, _| style.bg(drop_bg))
-            .on_drop(cx.listener(move |this, dragged: &DraggedCards, _, cx| {
-                this.drop_on_host(dragged, id, cx)
-            }))
             .children(body)
             // Conflict badges take precedence over hover controls, even
             // when the localized label occupies most of a narrow card.
@@ -1402,15 +1497,8 @@ impl HostsScreen {
                 };
                 let (entries, handler) = screen.update(cx, |screen, cx| {
                     let records = screen.prepare_menu(id, cx);
-                    let targets = screen.move_targets(&records, cx);
-                    let workspaces = screen.workspaces(cx);
                     (
-                        menu::host_menu(
-                            records.len(),
-                            &targets,
-                            &workspaces,
-                            screen.all_telnet(&records),
-                        ),
+                        screen.context_menu_for(id, cx),
                         screen.menu_handler(records, cx),
                     )
                 });
@@ -1487,9 +1575,8 @@ impl HostsScreen {
                 };
                 let (entries, handler) = screen.update(cx, |screen, cx| {
                     let records = screen.prepare_menu(id, cx);
-                    let targets = screen.move_targets(&records, cx);
                     (
-                        menu::group_menu(records.len(), &targets),
+                        screen.context_menu_for(id, cx),
                         screen.menu_handler(records, cx),
                     )
                 });
@@ -1531,9 +1618,9 @@ impl HostsScreen {
             }
             Row::Hosts(start) => {
                 let end = (start + columns).min(self.listing.hosts.len());
-                let items: Vec<usize> = self.listing.hosts[start..end].to_vec();
+                let items = &self.listing.hosts[start..end];
                 let mut row = container();
-                for item in items {
+                for &item in items {
                     row = row.child(self.render_host_card(item, window, cx));
                 }
                 row.into_any_element()
@@ -1557,7 +1644,8 @@ impl HostsScreen {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let theme = cx.theme();
-        let vault_empty = self.hosts.is_empty() && self.groups.is_empty();
+        let vault_empty =
+            self.hosts.is_empty() && self.groups.is_empty() && self.profiles.is_empty();
         let quick = match &self.search_target {
             SearchTarget::Quick(target) if self.filter.is_active() => Some(target.clone()),
             _ => None,

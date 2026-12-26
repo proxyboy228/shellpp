@@ -46,13 +46,15 @@
     terminal-scrollback, broadcast-tabs, broadcast-marks, sidebar-snippets,
     sidebar-history, sidebar-appearance, sidebar-font,
     and those of stage 9: telnet-tab, serial-tab (and, without a session,
-    host-panel-telnet, serial-dialog, rdp-form, rdp-routes and rdp-ssh-form);
+    host-panel-telnet, serial-dialog, rdp-hosts, rdp-hosts-list, rdp-details,
+    rdp-saved-form, rdp-profiles, rdp-certificate, rdp-form, rdp-routes and
+    rdp-ssh-form);
     and those of stage 3: keychain, keychain-key-panel, keychain-generate,
     keychain-import-unknown, keychain-conflict, keychain-empty;
   - 960x600 (the minimum window size): root, host-panel, first-run, and the
     other main screens (run 6, D96): sftp-local, keychain, forwarding-cards,
-    snippets, known-hosts, logs, settings-shortcuts, new-tab, terminal-tofu,
-    terminal-host-key-changed;
+    snippets, known-hosts, logs, settings-shortcuts, rdp-form, rdp-certificate,
+    new-tab, terminal-tofu, terminal-host-key-changed;
   - any other size: root, group, host-panel.
 
   Stage 3, the data transfer dialogs (1280x800, after new-host; temporary

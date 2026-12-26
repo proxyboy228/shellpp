@@ -487,6 +487,52 @@ pub fn host_menu(
     ]
 }
 
+/// Only commands that work for every selected destination. A local
+/// desktop cannot be moved into a vault or opened as an SSH session.
+pub(crate) fn profile_actions(count: usize, only_profiles: bool) -> Vec<MenuEntry> {
+    use crate::language::tr;
+    let mut entries = vec![
+        MenuEntry::command(
+            "menu-quick-connect",
+            if only_profiles {
+                tr("Open RDP…", "Открыть RDP…")
+            } else {
+                crate::language::label(strings::CONNECT)
+            },
+            MenuCommand::QuickConnect,
+        )
+        .hint(crate::language::label(strings::KEY_ENTER)),
+        MenuEntry::command(
+            "menu-connect-window",
+            tr("Open in new window", "Открыть в новом окне"),
+            MenuCommand::ConnectNewWindow,
+        )
+        .hint("N"),
+        MenuEntry::command(
+            "menu-copy-address",
+            if count == 1 {
+                tr("Copy address", "Скопировать адрес")
+            } else {
+                tr("Copy addresses", "Скопировать адреса")
+            },
+            MenuCommand::CopyAddress,
+        )
+        .hint("C"),
+    ];
+    if only_profiles {
+        entries.push(MenuEntry::Separator);
+        entries.push(
+            MenuEntry::command(
+                "menu-remove",
+                crate::language::label(strings::MENU_REMOVE),
+                MenuCommand::Remove,
+            )
+            .danger(),
+        );
+    }
+    entries
+}
+
 /// Hover actions always target the card under the pointer, even with a
 /// multi-selection. Keep the contextual bulk menu separate.
 pub(super) fn quick_actions(favorite: bool) -> Vec<MenuEntry> {
