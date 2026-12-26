@@ -234,8 +234,8 @@ fn opaque_bgra(source: &[u8]) -> Vec<u8> {
         (u128::from_le_bytes(*block) | 0xff000000_ff000000_ff000000_ff000000).to_le_bytes()
     }));
     let mut bgra = pixels.into_flattened();
-    for pixel in tail.chunks_exact(4) {
-        bgra.extend_from_slice(&[pixel[0], pixel[1], pixel[2], 255]);
+    for &[b, g, r, _] in tail.as_chunks::<4>().0 {
+        bgra.extend_from_slice(&[b, g, r, 255]);
     }
     bgra
 }

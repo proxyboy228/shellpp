@@ -398,14 +398,7 @@ async fn exercise(scenario: Scenario) {
                 deltas.push(now.duration_since(last).as_secs_f64() * 1000.);
                 last = now;
             }
-            deltas.sort_by(f64::total_cmp);
-            let n = deltas.len();
-            println!(
-                "RDP loopback 720p: {:.1} frames/s, delivery p50 {:.1} ms, p95 {:.1} ms",
-                n as f64 / start.elapsed().as_secs_f64(),
-                deltas[n / 2],
-                deltas[n * 95 / 100]
-            );
+            report_motion(&mut deltas, start.elapsed());
             drop(connection);
             return;
         }
@@ -517,6 +510,21 @@ async fn exercise(scenario: Scenario) {
         login.disconnect().await;
         server.shutdown().await;
     }
+}
+
+#[allow(
+    clippy::print_stderr,
+    reason = "report only synthetic frame timings in the manual benchmark"
+)]
+fn report_motion(deltas: &mut [f64], elapsed: Duration) {
+    deltas.sort_by(f64::total_cmp);
+    let n = deltas.len();
+    eprintln!(
+        "RDP loopback 720p: {:.1} frames/s, delivery p50 {:.1} ms, p95 {:.1} ms",
+        n as f64 / elapsed.as_secs_f64(),
+        deltas[n / 2],
+        deltas[n * 95 / 100]
+    );
 }
 
 #[tokio::test]
