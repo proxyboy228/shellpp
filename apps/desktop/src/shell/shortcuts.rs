@@ -558,6 +558,23 @@ fn binding(id: &str, keys: &str, context: Option<&str>) -> Option<KeyBinding> {
     }
 }
 
+/// Initial bindings before a profile is available. Use the same defaults
+/// that apply() can later remove. For example, Cmd+Shift+D is Split Down
+/// on Mac, not the PC Split Right key with Cmd substituted for Ctrl.
+pub(crate) fn bind_defaults(cx: &mut App, scopes: &[Scope]) {
+    let preset = Preset::platform();
+    let bindings = SHORTCUTS
+        .iter()
+        .filter(|shortcut| scopes.contains(&shortcut.scope))
+        .flat_map(|shortcut| {
+            shortcut
+                .defaults(preset)
+                .iter()
+                .filter_map(move |key| binding(shortcut.id, key, shortcut.scope.context()))
+        });
+    cx.bind_keys(bindings);
+}
+
 /// The keys each action was bound to last, to unbind them before the next
 /// binding.
 #[derive(Default)]

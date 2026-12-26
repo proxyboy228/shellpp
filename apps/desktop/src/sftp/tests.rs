@@ -1049,7 +1049,7 @@ fn remote_editor_against_openssh(cx: &mut TestAppContext) {
     ui.settle(cx);
     ui.click(cx, "sftp-replace-all");
     ui.click(cx, "sftp-find-close");
-    cx.update_window(ui.handle, |_, w, cx| w.press("ctrl-s", cx))
+    cx.update_window(ui.handle, |_, w, cx| w.press("secondary-s", cx))
         .unwrap();
     ui.settle(cx);
     assert!(ui.visible(cx, "sftp-review"));

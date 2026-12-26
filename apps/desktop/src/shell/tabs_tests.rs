@@ -930,6 +930,51 @@ fn a_pane_choosing_a_host_cannot_be_split(cx: &mut TestAppContext) {
     ui.finish(cx);
 }
 
+/// Clearing a shortcut must remove every startup binding, including Mac
+/// combinations that differ from PC by more than just the modifier.
+#[gpui_kit::test]
+fn disabling_shortcuts_leaves_no_hidden_mac_bindings(cx: &mut TestAppContext) {
+    let ui = Ui::open(cx);
+    let id = ui.open_tab(SessionRequest::new(SessionKind::Local), cx);
+    let pane = ui.pane(id, cx);
+    ui.set_phase(&pane, Phase::Running, cx);
+    let group = ui.group(id, cx);
+    let disabled = json!({
+        "split_right": null, "split_down": null, "find": null, "close_tab": null
+    });
+    cx.update(|cx| shortcuts::apply(disabled.as_object().unwrap(), shortcuts::Preset::Mac, cx));
+    for key in [
+        "cmd-d",
+        "cmd-shift-d",
+        "cmd-shift-e",
+        "cmd-f",
+        "cmd-shift-f",
+        "cmd-w",
+        "cmd-shift-w",
+        "ctrl-shift-d",
+        "ctrl-shift-e",
+        "ctrl-shift-f",
+        "ctrl-shift-w",
+    ] {
+        ui.press(key, cx);
+        assert_eq!(ui.tabs(cx).len(), 1, "{key}");
+        assert_eq!(
+            group.read_with(cx, |group, _| group.pane_count()),
+            1,
+            "{key}"
+        );
+        assert!(!ui.visible("terminal-sidebar", cx), "{key}");
+    }
+
+    // Restoring the Mac set re-enables its actual split and close keys.
+    cx.update(|cx| shortcuts::apply(&Default::default(), shortcuts::Preset::Mac, cx));
+    ui.press("cmd-shift-d", cx);
+    assert_eq!(group.read_with(cx, |group, _| group.pane_count()), 2);
+    ui.press("cmd-w", cx);
+    assert_eq!(group.read_with(cx, |group, _| group.pane_count()), 1);
+    ui.finish(cx);
+}
+
 /// UI 4.7, 12.5: Ctrl+Shift+W closes the active pane of a tab with splits,
 /// then the tab.
 #[gpui_kit::test]

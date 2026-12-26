@@ -48,7 +48,6 @@ impl Ui {
             crate::testing::init_ui(cx);
             crate::terminal::init(cx);
             crate::shell::actions::bind_keys(cx);
-            bind_keys(cx);
         });
         let state = cx.new(|cx| AppState::new(TestProfile::new().into_unlocked(), cx));
         cx.update(|cx| {

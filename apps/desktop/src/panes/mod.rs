@@ -42,8 +42,7 @@ use std::rc::Rc;
 use gpui::prelude::*;
 use gpui::{
     AnyElement, App, Bounds, Context, DragMoveEvent, Entity, EventEmitter, FocusHandle, Focusable,
-    IntoElement, KeyBinding, Pixels, SharedString, Subscription, Window, canvas, div, px, relative,
-    size,
+    IntoElement, Pixels, SharedString, Subscription, Window, canvas, div, px, relative, size,
 };
 use gpui_kit::TestSupportExt as _;
 use gpui_kit::assets::IconName;
@@ -92,19 +91,10 @@ gpui_kit::actions!(
     ]
 );
 
-/// The keys of UI 12.5 for splits (`secondary` is Cmd on macOS). They are
-/// bound in the group's context, so they work in its terminals (the
-/// terminal passes Ctrl+Shift and Ctrl+Alt+arrow keys to the app).
+/// Split and focus shortcuts in the pane group's context.
 pub fn bind_keys(cx: &mut App) {
-    let context = Some(KEY_CONTEXT);
-    cx.bind_keys([
-        KeyBinding::new("secondary-shift-d", SplitRight, context),
-        KeyBinding::new("secondary-shift-e", SplitDown, context),
-        KeyBinding::new("secondary-alt-left", FocusLeft, context),
-        KeyBinding::new("secondary-alt-right", FocusRight, context),
-        KeyBinding::new("secondary-alt-up", FocusUp, context),
-        KeyBinding::new("secondary-alt-down", FocusDown, context),
-    ]);
+    use crate::shell::shortcuts::{Scope, bind_defaults};
+    bind_defaults(cx, &[Scope::Panes]);
 }
 
 /// What a pane group tells the window shell.
