@@ -2781,3 +2781,22 @@ The desktop keeps the saved host link and the literal tmux session name in each 
 Only the explicit tmux dialog can create a session. Restore and reconnect attach by exact name, including when a workspace came from another device. A missing session leaves the pane available for a retry. The saved name identifies the session on the host as currently configured. Reusing the name on the server will also reuse that mapping. A rename requires saving the updated workspace. Nothing examines commands or output to infer tmux use in an ordinary shell.
 
 The existing restore mode, dormant tabs, host checks, workspace preview and connection queue still apply. The Android workspace preview marks these panes as desktop-only. See [the data model](data-model.md) and [the desktop guide](guide/04-terminal.md).
+
+### 228. Temporary Linux D-Bus advisory exception for RC7
+
+On 2026-12-27 the refreshed RustSec database flagged
+[RUSTSEC-2026-0724](https://rustsec.org/advisories/RUSTSEC-2026-0724.html)
+in the desktop workspace. A local peer with permission to send D-Bus messages
+to the app can interrupt its D-Bus connection. Linux users may have to restart
+Shell++ to use the affected desktop services again.
+
+The first fixed release is zbus 6.9.0. Cargo rejected a direct update of both
+locked versions. keyring 3.6.3 requires zbus 4 and GPUI's ashpd 0.13.13
+requires zbus 5. Updating notify-rust alone would leave both affected branches
+in the graph.
+
+Under D210, the client policy temporarily exempts only this advisory. The
+server policy is unchanged. RC7 documents the remaining risk in its release
+notes and both desktop READMEs. Recheck both dependency paths by 2027-01-10
+or before the next release, whichever comes first. Remove the exception as
+soon as both paths have compatible fixes.

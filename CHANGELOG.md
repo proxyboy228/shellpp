@@ -26,6 +26,11 @@ or the [portable ZIP](https://github.com/proxyboy228/shellpp/releases/download/v
 Use a writable local installation and standard user rights.
 [Read the update guide](https://github.com/proxyboy228/shellpp/blob/v1.0.0-rc.7/docs/release.md#installing-from-the-desktop-app-after-rc6).
 
+**Known Linux limitation.** A local application allowed to send Shell++ D-Bus
+messages can interrupt desktop integrations until you restart Shell++.
+The current keyring and GPUI dependencies still require affected versions
+of [zbus](https://rustsec.org/advisories/RUSTSEC-2026-0724.html).
+
 The macOS preview is signed ad hoc without Apple notarization. This release
 also includes the sync server as a Docker image and a Linux x64 archive.
 Android has its own release process.

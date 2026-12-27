@@ -35,7 +35,10 @@ feature-depth = 1
 
 [advisories]
 # RUSTSEC-2023-0071 was retired with rsa 0.10.0. Flag stale exceptions.
-ignore = []
+# D228. Recheck by 2027-01-10 and before the next release, whichever comes first.
+ignore = [
+    { id = "RUSTSEC-2026-0724", reason = "Linux D-Bus availability. keyring needs zbus 4 and GPUI needs 5. The fix requires 6.9.0. Review by 2027-01-10 (D228)." },
+]
 unused-ignored-advisory = "deny"
 # Unmaintained and unsound notices fail for crates that the workspace depends
 # on directly. Transitive notices come from GPUI (gpui-kit) and keyring and
