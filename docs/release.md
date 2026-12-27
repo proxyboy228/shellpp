@@ -183,16 +183,16 @@ Download the package and its matching `<file>.minisig` into the same
 folder. Put the repository's [`release/minisign.pub`](../release/minisign.pub)
 there as well. Run the minisign command for the file you chose.
 
-For the Windows installer in 1.0.0-rc.5, run
+For the Windows installer in 1.0.0-rc.6, run
 
 ```
-minisign -V -p minisign.pub -m shellpp-1.0.0-rc.5-windows-x64-setup.exe
+minisign -V -p minisign.pub -m shellpp-1.0.0-rc.6-windows-x64-setup.exe
 ```
 
 For the portable Windows ZIP, run
 
 ```
-minisign -V -p minisign.pub -m shellpp-1.0.0-rc.5-windows-x64.zip
+minisign -V -p minisign.pub -m shellpp-1.0.0-rc.6-windows-x64.zip
 ```
 
 Look for `Signature and comment signature verified` and check that the

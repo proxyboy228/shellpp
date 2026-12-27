@@ -4,26 +4,33 @@ English | [Русский](README.ru.md)
 
 Shell++ is an SSH and RDP client for Windows, Linux and Apple Silicon Macs. Manage hosts, open terminals and remote desktops in tabs, and transfer files over SFTP. Your vault works locally without an account. For end-to-end encrypted sync, you can run your own [sync server](server/README.md).
 
-## Download Shell++ 1.0.0-rc.5
+## Download Shell++ 1.0.0-rc.6
 
 | Platform | Download | Notes |
 |---|---|---|
-| Windows x64 | [Installer (.exe)](https://github.com/proxyboy228/shellpp/releases/download/v1.0.0-rc.5/shellpp-1.0.0-rc.5-windows-x64-setup.exe) · [Portable ZIP](https://github.com/proxyboy228/shellpp/releases/download/v1.0.0-rc.5/shellpp-1.0.0-rc.5-windows-x64.zip) | Both include the same app. The installer adds a Start menu shortcut. |
-| Linux x64 | [Desktop (.tar.gz)](https://github.com/proxyboy228/shellpp/releases/download/v1.0.0-rc.5/shellpp-1.0.0-rc.5-linux-x64.tar.gz) | glibc 2.35 or later, X11 or Wayland |
-| macOS | [Preview (.zip)](https://github.com/proxyboy228/shellpp/releases/download/v1.0.0-rc.5/shellpp-1.0.0-rc.5-macos-arm64.zip) | Apple Silicon only. No Apple notarization. |
-| Sync server | [Docker image](https://github.com/proxyboy228/shellpp/releases/download/v1.0.0-rc.5/shellpp-server-1.0.0-rc.5-docker-image.tar.gz) · [Linux x64 binary](https://github.com/proxyboy228/shellpp/releases/download/v1.0.0-rc.5/shellpp-server-1.0.0-rc.5-linux-x64.tar.gz) | Optional for desktop users |
+| Windows x64 | [Installer (.exe)](https://github.com/proxyboy228/shellpp/releases/download/v1.0.0-rc.6/shellpp-1.0.0-rc.6-windows-x64-setup.exe) | Installs for your Windows account and adds a Start menu shortcut. |
+| Windows x64 | [Portable ZIP](https://github.com/proxyboy228/shellpp/releases/download/v1.0.0-rc.6/shellpp-1.0.0-rc.6-windows-x64.zip) | Extract and run `shellpp.exe`. Both packages use the same vault by default. |
+| Linux x64 | [Desktop (.tar.gz)](https://github.com/proxyboy228/shellpp/releases/download/v1.0.0-rc.6/shellpp-1.0.0-rc.6-linux-x64.tar.gz) | glibc 2.35 or later, X11 or Wayland |
+| macOS | [Preview (.zip)](https://github.com/proxyboy228/shellpp/releases/download/v1.0.0-rc.6/shellpp-1.0.0-rc.6-macos-arm64.zip) | Apple Silicon only. No Apple notarization. |
+| Sync server | [Docker image](https://github.com/proxyboy228/shellpp/releases/download/v1.0.0-rc.6/shellpp-server-1.0.0-rc.6-docker-image.tar.gz) · [Linux x64 binary](https://github.com/proxyboy228/shellpp/releases/download/v1.0.0-rc.6/shellpp-server-1.0.0-rc.6-linux-x64.tar.gz) | Optional for desktop users |
 
-[Release notes and signatures](https://github.com/proxyboy228/shellpp/releases/tag/v1.0.0-rc.5) · [SHA256SUMS](https://github.com/proxyboy228/shellpp/releases/download/v1.0.0-rc.5/SHA256SUMS) · [Verify a download](docs/release.md#checking-a-download) · [Installation](#installing)
+[Release notes and signatures](https://github.com/proxyboy228/shellpp/releases/tag/v1.0.0-rc.6) · [SHA256SUMS](https://github.com/proxyboy228/shellpp/releases/download/v1.0.0-rc.6/SHA256SUMS) · [Verify a download](docs/release.md#checking-a-download) · [Installation](#installing)
 
-If you're using an earlier release candidate, download RC5 manually. By default, the app only offers stable releases.
+If you're using an earlier release candidate, download RC6 manually. By default, the app only offers stable releases.
+
+## What's new in RC6
+
+- **Windows startup.** Both Windows packages now embed the compiled DirectX shaders. Previously, Shell++ could close on startup if the shader source folder used during the build was missing. If graphics initialization still fails, Shell++ displays a diagnostic code.
+- **[Remote Desktop](docs/guide/04-terminal.md#use-the-desktop).** Switch to full screen, fit the desktop to its tab or choose a fixed resolution. With a saved password, you can enable up to three reconnect attempts after a network interruption. Restored tabs wait for you to connect after unlocking.
+- **[RDP clipboard](docs/guide/04-terminal.md#copy-files-through-rdp).** Sharing is off by default. Enable text sharing, then opt in to images or files separately. Confirm files before pasting them remotely. For incoming files, choose a local folder. Existing files are kept.
+- **[SFTP](docs/guide/05-sftp-forwarding-snippets.md#comparing-folders).** Press **Shift+F3** to compare names, types and sizes in the two current folders. Queue missing files in either direction without overwriting or deleting anything. Press **F3** to preview PNG, JPEG or WebP images in either panel.
+- **[Appearance](docs/guide/01-first-run.md#appearance-and-session-restore).** Choose from five palettes for the whole app or edit your own light and dark colors. Terminal colors stay independent. You can [transfer preferences](docs/guide/07-export-and-migration.md#transfer-preferences) between computers or export just your custom theme.
 
 ## SSH and RDP in one host list
 
-In **Hosts**, choose **RDP** to connect directly or through a saved SSH host. Choose **Save to Hosts…** to keep the account and route. Search for `protocol:rdp` to see only remote desktops, then double-click a profile to open it.
+In **Hosts**, choose **RDP** to connect directly or through a saved SSH host. Choose **Save to Hosts…** to set a name, group, tags and favorite status. Search for `protocol:rdp is:favorite` to see your favorite desktops. Double-click to open a profile or press **F2** to edit it without connecting.
 
-The published RC5 prompts for the password on every connection. Builds from this branch offer **Remember password on this device** for double-click sign-in. Press F2 to edit without connecting. RDP profiles sync with hosts and groups. Passwords, trusted certificate fingerprints and clipboard permissions stay on each device. [Learn how to verify an RDP certificate](docs/guide/04-terminal.md#verify-the-rdp-certificate).
-
-Builds from this branch also include [full-screen RDP and resolution controls](docs/guide/04-terminal.md), [folder comparison and image previews in SFTP](docs/guide/05-sftp-forwarding-snippets.md) and [theme and settings transfer](docs/guide/01-first-run.md).
+Enable **Remember password on this device** when saving a profile for double-click sign-in. [Profile sync](docs/guide/04-terminal.md#saved-desktops) follows the **Hosts and groups, including RDP** setting. Each device keeps its own passwords, [certificate trust](docs/guide/04-terminal.md#verify-the-rdp-certificate) and clipboard permissions.
 
 | Dark theme | Light theme |
 |---|---|
@@ -42,12 +49,12 @@ The screenshots use fictional hosts and accounts on a test network.
 
 ## Status
 
-The [RC5 release](https://github.com/proxyboy228/shellpp/releases/tag/v1.0.0-rc.5) includes the desktop apps and the sync server. Desktop features include
+The [RC6 release](https://github.com/proxyboy228/shellpp/releases/tag/v1.0.0-rc.6) includes the desktop apps and the sync server. Desktop features include
 
 - hosts and groups with tags, search and quick connect (`ssh user@host`), and Recently deleted;
 - a keychain: SSH keys (generated or imported), identities, FIDO2 security keys on Windows, a built-in SSH agent, agent forwarding and Known Hosts;
 - an SSH terminal with tabs, split panes, workspaces and broadcast input, a local terminal, Telnet and serial connections, highlighting rules, autocomplete from the host's history (off by default), connection logs and session recordings;
-- SFTP with a local and a remote panel and a transfer queue;
+- SFTP with two panels, a transfer queue, folder comparison and image previews.
 - [RDP in a desktop tab](docs/guide/04-terminal.md#remote-desktop-rdp) with saved profiles, per-route certificate verification and optional clipboard sharing for text, images and files.
 - port forwarding (local, remote and dynamic), jump hosts and proxies;
 - snippets and scripts on many hosts, and optional script generation through an OpenAI-compatible API or a local model you set up yourself (off by default; a description goes only to the address you set);
@@ -85,7 +92,7 @@ password handy because the preview cannot remember the device key in Keychain.
 
 ### Windows
 
-Starting with 1.0.0-rc.5, choose one of two Windows x64 downloads. Both contain the same `shellpp.exe`. [Verify the minisign signature](docs/release.md#checking-a-download) of the file you choose. SmartScreen may warn because the installer and the app have no Authenticode signatures.
+Choose either Windows x64 download. Both contain the same `shellpp.exe`. [Verify the minisign signature](docs/release.md#checking-a-download) of the file you choose. SmartScreen may warn because the installer and the app have no Authenticode signatures.
 
 - **Installer** — Run `shellpp-<version>-windows-x64-setup.exe` to install Shell++ for your Windows account and add a Start menu shortcut. Uninstall it through **Settings → Apps → Installed apps**. Your vault and other data stay in place.
 - **Portable ZIP** — Extract `shellpp-<version>-windows-x64.zip` to a folder of your choice and run `shellpp.exe`. To remove the app, close it and delete the extracted files.
@@ -114,7 +121,7 @@ What it needs:
 Install for your user:
 
 ```sh
-version=1.0.0-rc.5
+version=1.0.0-rc.6
 tar -xzf "shellpp-$version-linux-x64.tar.gz"
 cd "shellpp-$version-linux-x64"
 install -Dm755 shellpp ~/.local/bin/shellpp
@@ -170,6 +177,9 @@ To build both Windows packages, put NSIS (`makensis.exe`) on your `PATH` and run
 
 ## Known limitations
 
+- **RDP profiles.** Vault exports exclude RDP profiles and passwords. To sync profiles, update both computers and enable host sync on each. Enter your password and verify the certificate on each new device.
+- **RDP file transfers.** The server must allow clipboard file redirection. Each transfer supports up to 16 regular files totalling 16 MiB. Saving requires a local file system that supports hard links. Use SFTP for folders or larger transfers.
+- **SFTP comparison.** Only the current folder in each panel is compared. Files with the same name and size can have different contents. The one-way copy skips subfolders, links and existing names.
 - **Windows:** the executable is not code-signed (D7), so SmartScreen may warn once. Flags (regional indicator emoji) are drawn as two letters: Windows has no flag glyphs (D210). In the local panel of SFTP, renaming a file to the same name in another case (`readme` to `README`) is refused as "already there" (D224).
 - **Linux:** checked in containers, not yet on a real desktop. FIDO2 security keys do not sign on Linux in 1.0: the release is built without the USB HID support that nobody could check with a real key yet (D173). Without a Secret Service provider there is no "Remember on this device" (D5).
 - **Terminal:** an emoji with the emoji presentation selector (VS16) takes two cells, so a program that counts it as one can put the cursor one column off; the cells after an emoji sequence stay blank (D92, D206). More in [docs/compatibility.md](docs/compatibility.md).

@@ -6,6 +6,34 @@ the release workflow takes the section whose heading names the tag's
 version (`docs/release.md`). The Android app has versions of its own
 ([docs/mobile/](docs/mobile/README.md)).
 
+## [1.0.0-rc.6]
+
+- Sync [RDP profiles](https://github.com/proxyboy228/shellpp/blob/v1.0.0-rc.6/docs/guide/04-terminal.md#remote-desktop-rdp)
+  across devices with **Hosts and groups, including RDP**. Existing profiles
+  migrate automatically. Review edits made on two devices in Conflicts.
+  Remembered RDP passwords, certificate trust and clipboard permissions stay
+  on each device. Vault exports still exclude RDP profiles.
+- [Copy files in either direction](https://github.com/proxyboy228/shellpp/blob/v1.0.0-rc.6/docs/guide/04-terminal.md#copy-files-through-rdp)
+  via the RDP clipboard. Enable **Share clipboard text** and **Also share files**
+  before connecting. Confirm each upload and choose where to save incoming
+  files. Each transfer can contain up to 16 regular files totalling 16 MiB.
+  Images have a separate permission.
+- Use full screen, adjust RDP resolution and opt in to reconnecting after
+  a network interruption. Save a password on this device to connect by
+  double-clicking a host. Restored tabs wait for you to connect.
+- Compare folders in SFTP, preview images and retry failed transfers.
+- Choose a colour scheme for the whole app, edit your own colours and
+  transfer themes and preferences between devices. The terminal palette
+  remains independent. Settings adapt to smaller windows and show the
+  current interface scale with a reset to 100%.
+- Windows builds embed the graphics shaders needed at startup. Choose
+  the per-user installer or the portable ZIP. Both contain the same app.
+- Update `rustix` to 1.1.6 for [RUSTSEC-2026-0486](https://rustsec.org/advisories/RUSTSEC-2026-0486.html)
+  in the desktop and sync server workspaces.
+
+The macOS preview runs on Apple Silicon and is signed ad hoc without Apple
+notarization. The Android app is versioned and distributed separately.
+
 ## [1.0.0-rc.5]
 
 - Open [Remote Desktop](https://github.com/proxyboy228/shellpp/blob/v1.0.0-rc.5/docs/guide/04-terminal.md#remote-desktop-rdp) in a

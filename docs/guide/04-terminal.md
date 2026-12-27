@@ -223,7 +223,7 @@ The RDP server must allow file redirection through the clipboard.
 - **To the remote desktop** — copy files in your file manager, focus the
   remote folder and press **Ctrl+V** (**Cmd+V** on Mac). Check the destination
   and selection before choosing **Paste files**. If your clipboard does not
-  expose files to Shell++, use **Send files…** on the session toolbar.
+  expose files to Shell++, use **Paste files…** on the session toolbar.
   On Linux, if Shell++ cannot verify the clipboard format, it may ask
   before pasting text. Cancel if you meant to send files.
 - **From the remote desktop** — select files there and press **Ctrl+C**.
