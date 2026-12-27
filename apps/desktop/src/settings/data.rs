@@ -24,9 +24,11 @@ use shellpp_core::service::dto::SettingsSetInput;
 
 use super::{SettingsView, layout::heading, strings};
 use crate::hosts::controls::{ControlButton, ControlKind};
+use crate::language::tr;
 use crate::panels::widgets;
 use crate::theme::focus::FocusRingExt as _;
 use crate::theme::metrics;
+use crate::updates::flow::{self, Failure, Status};
 
 /// The answers to name conflicts (5.7), as stored.
 pub const CONFLICTS: [(&str, &str); 4] = [
@@ -38,13 +40,6 @@ pub const CONFLICTS: [(&str, &str); 4] = [
 
 /// Parallel transfers offered (the setting takes 1 to 10).
 pub const PARALLEL: [u64; 6] = [1, 2, 3, 4, 6, 10];
-
-/// What Check now found (Settings > Updates, D97).
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum UpdateStatus {
-    Checking,
-    Done(Result<crate::updates::Outcome, crate::updates::CheckError>),
-}
 
 /// Retention periods offered, in days.
 pub const RETENTION: [u64; 5] = [7, 30, 90, 180, 365];
@@ -543,11 +538,9 @@ impl SettingsView {
     /// The update source as it is typed: written when it is empty (the
     /// default) or an https:// address; otherwise marked, not written.
     pub(super) fn manifest_url_changed(&mut self, cx: &mut Context<Self>) {
+        flow::source_changed(cx);
         let text = self.manifest_url.read(cx).value().trim().to_owned();
-        self.manifest_url_invalid = !text.is_empty()
-            && (!text.to_ascii_lowercase().starts_with("https://")
-                || text.contains(char::is_whitespace)
-                || text.len() > 2048);
+        self.manifest_url_invalid = !text.is_empty() && !crate::updates::valid_source(&text);
         if self.manifest_url_invalid {
             cx.notify();
             return;
@@ -564,30 +557,162 @@ impl SettingsView {
     pub fn reset_manifest_url(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.manifest_url
             .update(cx, |input, cx| input.set_value("", window, cx));
+        flow::source_changed(cx);
         self.manifest_url_invalid = false;
         self.set_value(crate::updates::MANIFEST_URL, Value::Null, cx);
     }
 
     /// Check now: the same check as Help > Check for updates (1.4).
     pub fn check_updates_now(&mut self, cx: &mut Context<Self>) {
-        if self.update_status == Some(UpdateStatus::Checking) {
-            return;
+        if !self.manifest_url_invalid {
+            flow::check_now(self.state.read(cx).core().cloned(), cx, |_, _| {});
         }
-        let url = crate::updates::manifest_url(&self.values(cx));
-        let core = self.state.read(cx).core().cloned();
-        self.update_status = Some(UpdateStatus::Checking);
-        let task = cx.background_spawn(async move {
-            crate::updates::check(&url, crate::updates::current_version())
-        });
-        self.update_work = Some(cx.spawn(async move |this, cx| {
-            let result = task.await;
-            let _ = this.update(cx, |this, cx| {
-                crate::updates::remember(&result, core.as_deref(), cx);
-                this.update_status = Some(UpdateStatus::Done(result));
-                cx.notify();
-            });
-        }));
-        cx.notify();
+    }
+
+    fn render_update_actions(&self, window: &Window, cx: &mut Context<Self>) -> AnyElement {
+        let status = flow::status(cx);
+        let found = crate::updates::found(cx);
+        let ready = matches!(status, Status::Ready | Status::Failed(Failure::Busy));
+        let downloading = matches!(status, Status::Downloading(..) | Status::Preparing);
+        let version = crate::updates::current_version();
+        let mut panel = v_flex().gap(metrics::SPACE_2).child(
+            h_flex()
+                .items_center()
+                .flex_wrap()
+                .gap(metrics::SPACE_3)
+                .child(heading(crate::language::label(strings::UPDATES), cx))
+                .child(widgets::caption(format!("Shell++ {version}"), cx)),
+        );
+        let mut buttons = h_flex().flex_wrap().gap(metrics::SPACE_2);
+
+        let message = match status {
+            Status::Idle => found
+                .as_ref()
+                .map(|(v, _)| crate::updates::strings::available(v)),
+            Status::Checking => {
+                Some(crate::language::label(crate::updates::strings::CHECKING).into())
+            }
+            Status::Current => Some(crate::updates::strings::up_to_date(version)),
+            Status::CheckFailed(error) => Some(crate::updates::strings::failed(error)),
+            Status::Downloading(_, 0) => {
+                Some(tr("Checking the package…", "Проверяем пакет…").into())
+            }
+            Status::Downloading(read, total) => Some(format!(
+                "{} {}% · {:.1} / {:.1} {}",
+                tr("Downloading", "Загрузка"),
+                read * 100 / total,
+                read as f64 / 1_048_576.0,
+                total as f64 / 1_048_576.0,
+                tr("MiB", "МиБ")
+            )),
+            Status::Preparing => Some(tr("Preparing the update…", "Подготовка обновления…").into()),
+            Status::Ready => found.as_ref().map(|(v, _)| {
+                format!(
+                    "Shell++ {v} · {}",
+                    tr(
+                        "Verified and ready to install",
+                        "Проверено и готово к установке"
+                    )
+                )
+            }),
+            Status::Failed(reason) => Some(crate::updates::strings::update_failed(reason).into()),
+            Status::Restarting => Some(tr("Restarting…", "Перезапуск…").into()),
+        };
+        if let Some(text) = message {
+            let error = matches!(status, Status::CheckFailed(_) | Status::Failed(_));
+            panel = panel.child(
+                div()
+                    .id("settings-updates-status")
+                    .test_support()
+                    .text_size(metrics::FONT_SIZE_BODY)
+                    .text_color(if error {
+                        cx.theme().danger
+                    } else {
+                        cx.theme().popover_foreground
+                    })
+                    .child(text),
+            );
+        }
+        if let Status::Downloading(read, total) = status
+            && total > 0
+        {
+            panel = panel.child(
+                div()
+                    .w_full()
+                    .h(metrics::SPACE_1)
+                    .rounded_full()
+                    .bg(cx.theme().muted)
+                    .child(
+                        div()
+                            .h_full()
+                            .rounded_full()
+                            .bg(cx.theme().primary)
+                            .w(gpui::relative(read as f32 / total as f32)),
+                    ),
+            );
+        }
+        if ready {
+            panel = panel.child(widgets::caption(tr(
+                "Restarting closes all windows and disconnects active sessions. Save your work first.",
+                "При перезапуске закроются все окна и завершатся активные сеансы. Сохраните изменения.",
+            ), cx));
+            buttons = buttons.child(
+                ControlButton::new("settings-updates-install", ControlKind::Accent)
+                    .label(tr("Install and restart", "Установить и перезапустить"))
+                    .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
+                        if this.state.read(cx).is_unlocked() {
+                            flow::install_and_restart(cx);
+                        }
+                    })),
+            );
+        } else if found.is_some()
+            && !status.busy()
+            && !matches!(
+                status,
+                Status::CheckFailed(_) | Status::Failed(Failure::Unsupported | Failure::Invalid)
+            )
+        {
+            buttons = buttons.child(
+                ControlButton::new("settings-updates-download", ControlKind::Accent)
+                    .label(if super::layout::single_pane(window, cx) {
+                        tr("Download", "Скачать")
+                    } else {
+                        tr("Download update", "Скачать обновление")
+                    })
+                    .disabled(self.manifest_url_invalid)
+                    .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
+                        if let Some(core) = this.state.read(cx).core().cloned() {
+                            flow::start_download(&core, cx);
+                        }
+                    })),
+            );
+        }
+        if downloading || ready {
+            buttons = buttons.child(
+                ControlButton::new("settings-updates-cancel", ControlKind::Neutral)
+                    .label(tr("Cancel", "Отмена"))
+                    .on_click(|_, _, cx| flow::cancel(cx)),
+            );
+        } else if status != Status::Restarting {
+            buttons = buttons.child(
+                ControlButton::new("settings-updates-check", ControlKind::Neutral)
+                    .label(crate::language::label(strings::UPDATE_CHECK_NOW))
+                    .disabled(status.busy() || self.manifest_url_invalid)
+                    .on_click(
+                        cx.listener(|this, _: &ClickEvent, _, cx| this.check_updates_now(cx)),
+                    ),
+            );
+        }
+        if let Some((_, page)) = found
+            && !status.busy()
+        {
+            buttons = buttons.child(
+                ControlButton::new("settings-updates-open", ControlKind::Ghost)
+                    .label(tr("Release notes", "Что нового"))
+                    .on_click(move |_, _, cx| cx.open_url(&page)),
+            );
+        }
+        panel.child(buttons).into_any_element()
     }
 
     pub(super) fn render_updates(&self, window: &Window, cx: &mut Context<Self>) -> AnyElement {
@@ -610,59 +735,12 @@ impl SettingsView {
         .on_click(
             cx.listener(|this, _: &ClickEvent, window, cx| this.reset_manifest_url(window, cx)),
         );
-        let checking = self.update_status == Some(UpdateStatus::Checking);
-        let check = ControlButton::new("settings-updates-check", ControlKind::Neutral)
-            .label(crate::language::label(strings::UPDATE_CHECK_NOW))
-            .disabled(checking)
-            .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.check_updates_now(cx)));
-        let theme = cx.theme();
-        let status = self.update_status.as_ref().map(|status| {
-            let (text, color, page): (String, _, Option<String>) = match status {
-                UpdateStatus::Checking => (
-                    crate::language::label(crate::updates::strings::CHECKING).to_owned(),
-                    theme.muted_foreground,
-                    None,
-                ),
-                UpdateStatus::Done(Ok(crate::updates::Outcome::Newer { version, page })) => (
-                    crate::updates::strings::available(version),
-                    theme.foreground,
-                    Some(page.clone()),
-                ),
-                UpdateStatus::Done(Ok(crate::updates::Outcome::UpToDate)) => (
-                    crate::updates::strings::up_to_date(crate::updates::current_version()),
-                    theme.muted_foreground,
-                    None,
-                ),
-                UpdateStatus::Done(Err(error)) => {
-                    (crate::updates::strings::failed(*error), theme.danger, None)
-                }
-            };
-            h_flex()
-                .id("settings-updates-status")
-                .test_support()
-                .gap(metrics::SPACE_3)
-                .items_center()
-                .child(
-                    div()
-                        .text_size(metrics::FONT_SIZE_BODY)
-                        .text_color(color)
-                        .child(text),
-                )
-                .children(page.map(|page| {
-                    widgets::outline_button(
-                        "settings-updates-open",
-                        None,
-                        crate::language::label(crate::updates::strings::OPEN_PAGE),
-                        cx,
-                    )
-                    .on_click(move |_: &ClickEvent, _, cx| cx.open_url(&page))
-                }))
-        });
+        let actions = self.render_update_actions(window, cx);
         v_flex()
             .id("settings-updates")
             .test_support()
             .gap(metrics::SPACE_4)
-            .child(heading(crate::language::label(strings::UPDATES), cx))
+            .child(actions)
             .child(switch_row(
                 "settings-updates-auto-row",
                 crate::language::label(strings::AUTO_UPDATE_CHECK),
@@ -696,12 +774,6 @@ impl SettingsView {
                             cx,
                         ))
                     }),
-            )
-            .child(
-                v_flex()
-                    .gap(metrics::SPACE_2)
-                    .child(h_flex().child(check))
-                    .children(status),
             )
             .into_any_element()
     }

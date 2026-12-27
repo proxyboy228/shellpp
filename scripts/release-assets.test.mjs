@@ -14,7 +14,7 @@ test('historical releases through RC4 still require seven signed files', () => {
   }
 })
 test('RC5 and later require all nine signed files, including both Windows packages', () => {
-  for (const tag of ['v1.0.0-rc.5', 'v1.0.0-rc.6', 'v1.0.0-rc.10', 'v1.0.0', 'v1.0.1']) {
+  for (const tag of ['v1.0.0-rc.5', 'v1.0.0-rc.6', 'v1.0.0-rc.7', 'v1.0.0-rc.10', 'v1.0.0', 'v1.0.1']) {
     const v = tag.slice(1)
     const files = [
       `shellpp-${v}-windows-x64.zip`, `shellpp-${v}-windows-x64-setup.exe`,

@@ -259,11 +259,9 @@ pub struct SettingsView {
     /// SFTP: the program for Open.
     open_program: Entity<gpui_kit::component::input::InputState>,
     /// Updates: the update source (empty: the default), whether the text
-    /// is not an https:// address, and the last Check now (D97).
+    /// is not an https:// address.
     manifest_url: Entity<gpui_kit::component::input::InputState>,
     manifest_url_invalid: bool,
-    update_status: Option<data::UpdateStatus>,
-    update_work: Option<Task<()>>,
     /// Logs: how many entries "Clear the log" removed.
     cleared: Option<usize>,
     /// Shortcuts: the action whose keys are being recorded, and the focus
@@ -338,7 +336,10 @@ impl SettingsView {
         let manifest_url = cx.new(|cx| {
             gpui_kit::component::input::InputState::new(window, cx)
                 .default_value(source)
-                .placeholder(crate::updates::DEFAULT_MANIFEST_URL)
+                .placeholder(crate::language::tr(
+                    "GitHub (default)",
+                    "GitHub (по умолчанию)",
+                ))
         });
         let source_subscription = cx.subscribe(
             &manifest_url,
@@ -371,14 +372,18 @@ impl SettingsView {
             open_program,
             manifest_url,
             manifest_url_invalid: false,
-            update_status: None,
-            update_work: None,
             cleared: None,
             recording: None,
             shortcut_search,
             shortcut_conflicts_only: false,
             shortcuts_focus: cx.focus_handle(),
-            _subscriptions: vec![subscription, source_subscription, shortcut_subscription],
+            _subscriptions: vec![
+                subscription,
+                source_subscription,
+                shortcut_subscription,
+                cx.observe_global::<crate::updates::flow::Operation>(|_, cx| cx.notify()),
+                cx.observe_global::<crate::updates::Found>(|_, cx| cx.notify()),
+            ],
         }
     }
 

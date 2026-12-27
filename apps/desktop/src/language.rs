@@ -267,14 +267,14 @@ fn russian(en: &str) -> &str {
         }
         "Team" => "Команда",
         "Check for updates at launch" => "Проверять обновления при запуске",
-        "A check is a plain request for the update manifest, without any identifiers, at most once a day. Nothing is downloaded or installed: an update found is a notice with its release page." => {
-            "Раз в сутки Shell++ запрашивает сведения о версии без идентификаторов. Если есть обновление, появится ссылка на страницу выпуска. Загрузка и установка выполняются вручную."
+        "Check once a day without sending identifiers. You choose when to download and install updates." => {
+            "Проверка раз в сутки без отправки идентификаторов. Вы сами выбираете, когда скачать и установить обновление."
         }
         "Update source" => "Источник обновлений",
-        "The update manifest (latest.json) of the project's releases." => {
-            "Манифест обновлений проекта (latest.json)."
+        "Use the default source or an HTTPS link to latest.json. This setting can be exported. Never enter secrets." => {
+            "Оставьте источник по умолчанию или укажите HTTPS-ссылку на latest.json. Адрес попадает в экспорт настроек. Не указывайте пароли и токены."
         }
-        "Use an https:// address" => "Введите адрес с https://",
+        "Enter an HTTPS address with a file name" => "Укажите HTTPS-адрес файла обновлений",
         "Reset to Default" => "По умолчанию",
         "Check Now" => "Проверить",
         "Sync server" => "Сервер синхронизации",
@@ -1989,7 +1989,6 @@ fn russian(en: &str) -> &str {
         "The export contains private keys. Import stores them in Keychain and links matching hosts that have no credentials." => {
             "В файле есть закрытые ключи. Они сохранятся в связке ключей и будут назначены подходящим хостам без учётных данных."
         }
-        "Open Release Page" => "Открыть страницу выпуска",
         "Checking for updates…" => "Проверка обновлений…",
         "Enter a label." => "Введите название.",
         "Use at most 256 characters." => "Допускается до 256 символов.",

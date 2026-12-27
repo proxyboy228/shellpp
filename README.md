@@ -4,27 +4,27 @@ English | [Русский](README.ru.md)
 
 Shell++ is an SSH and RDP client for Windows, Linux and Apple Silicon Macs. Manage hosts, open terminals and remote desktops in tabs, and transfer files over SFTP. Your vault works locally without an account. For end-to-end encrypted sync, you can run your own [sync server](server/README.md).
 
-## Download Shell++ 1.0.0-rc.6
+## Download Shell++ 1.0.0-rc.7
 
 | Platform | Download | Notes |
 |---|---|---|
-| Windows x64 | [Installer (.exe)](https://github.com/proxyboy228/shellpp/releases/download/v1.0.0-rc.6/shellpp-1.0.0-rc.6-windows-x64-setup.exe) | Installs for your Windows account and adds a Start menu shortcut. |
-| Windows x64 | [Portable ZIP](https://github.com/proxyboy228/shellpp/releases/download/v1.0.0-rc.6/shellpp-1.0.0-rc.6-windows-x64.zip) | Extract and run `shellpp.exe`. Both packages use the same vault by default. |
-| Linux x64 | [Desktop (.tar.gz)](https://github.com/proxyboy228/shellpp/releases/download/v1.0.0-rc.6/shellpp-1.0.0-rc.6-linux-x64.tar.gz) | glibc 2.35 or later, X11 or Wayland |
-| macOS | [Preview (.zip)](https://github.com/proxyboy228/shellpp/releases/download/v1.0.0-rc.6/shellpp-1.0.0-rc.6-macos-arm64.zip) | Apple Silicon only. No Apple notarization. |
-| Sync server | [Docker image](https://github.com/proxyboy228/shellpp/releases/download/v1.0.0-rc.6/shellpp-server-1.0.0-rc.6-docker-image.tar.gz) · [Linux x64 binary](https://github.com/proxyboy228/shellpp/releases/download/v1.0.0-rc.6/shellpp-server-1.0.0-rc.6-linux-x64.tar.gz) | Optional for desktop users |
+| Windows x64 | [Installer (.exe)](https://github.com/proxyboy228/shellpp/releases/download/v1.0.0-rc.7/shellpp-1.0.0-rc.7-windows-x64-setup.exe) | Installs for your Windows account and adds a Start menu shortcut. |
+| Windows x64 | [Portable ZIP](https://github.com/proxyboy228/shellpp/releases/download/v1.0.0-rc.7/shellpp-1.0.0-rc.7-windows-x64.zip) | Extract and run `shellpp.exe`. Both packages use the same vault by default. |
+| Linux x64 | [Desktop (.tar.gz)](https://github.com/proxyboy228/shellpp/releases/download/v1.0.0-rc.7/shellpp-1.0.0-rc.7-linux-x64.tar.gz) | glibc 2.35 or later, X11 or Wayland |
+| macOS | [Preview (.zip)](https://github.com/proxyboy228/shellpp/releases/download/v1.0.0-rc.7/shellpp-1.0.0-rc.7-macos-arm64.zip) | Apple Silicon only. No Apple notarization. |
+| Sync server | [Docker image](https://github.com/proxyboy228/shellpp/releases/download/v1.0.0-rc.7/shellpp-server-1.0.0-rc.7-docker-image.tar.gz) · [Linux x64 binary](https://github.com/proxyboy228/shellpp/releases/download/v1.0.0-rc.7/shellpp-server-1.0.0-rc.7-linux-x64.tar.gz) | Optional for desktop users |
 
-[Release notes and signatures](https://github.com/proxyboy228/shellpp/releases/tag/v1.0.0-rc.6) · [SHA256SUMS](https://github.com/proxyboy228/shellpp/releases/download/v1.0.0-rc.6/SHA256SUMS) · [Verify a download](docs/release.md#checking-a-download) · [Installation](#installing)
+[Release notes and signatures](https://github.com/proxyboy228/shellpp/releases/tag/v1.0.0-rc.7) · [SHA256SUMS](https://github.com/proxyboy228/shellpp/releases/download/v1.0.0-rc.7/SHA256SUMS) · [Verify a download](docs/release.md#checking-a-download) · [Installation](#installing)
 
-If you're using an earlier release candidate, download RC6 manually. By default, the app only offers stable releases.
+**Upgrading from RC6 or earlier?** Download RC7 above and install it manually. Starting with RC7, Shell++ can install future desktop updates from [Settings → Updates](#updates).
 
-## What's new in RC6
+## What's new in RC7
 
-- **Windows startup.** Both Windows packages now embed the compiled DirectX shaders. Previously, Shell++ could close on startup if the shader source folder used during the build was missing. If graphics initialization still fails, Shell++ displays a diagnostic code.
-- **[Remote Desktop](docs/guide/04-terminal.md#use-the-desktop).** Switch to full screen, fit the desktop to its tab or choose a fixed resolution. With a saved password, you can enable up to three reconnect attempts after a network interruption. Restored tabs wait for you to connect after unlocking.
-- **[RDP clipboard](docs/guide/04-terminal.md#copy-files-through-rdp).** Sharing is off by default. Enable text sharing, then opt in to images or files separately. Confirm files before pasting them remotely. For incoming files, choose a local folder. Existing files are kept.
-- **[SFTP](docs/guide/05-sftp-forwarding-snippets.md#comparing-folders).** Press **Shift+F3** to compare names, types and sizes in the two current folders. Queue missing files in either direction without overwriting or deleting anything. Press **F3** to preview PNG, JPEG or WebP images in either panel.
-- **[Appearance](docs/guide/01-first-run.md#appearance-and-session-restore).** Choose from five palettes for the whole app or edit your own light and dark colors. Terminal colors stay independent. You can [transfer preferences](docs/guide/07-export-and-migration.md#transfer-preferences) between computers or export just your custom theme.
+- **In-app updates** for the Windows installer and portable editions, Linux x64 and macOS on Apple Silicon. Check for a newer version and read its release notes before downloading.
+- **Verified downloads.** Shell++ checks the signatures of the manifest and package, the file size and SHA-256. You can follow the progress or cancel. Only **Install and restart** replaces the app.
+- **Release candidates** can find newer RCs as well as stable releases. The optional daily check at startup only notifies you.
+
+[Previous changes in RC6](https://github.com/proxyboy228/shellpp/releases/tag/v1.0.0-rc.6) include RDP profile sync, clipboard file transfers, SFTP folder comparison and custom themes.
 
 ## SSH and RDP in one host list
 
@@ -49,7 +49,7 @@ The screenshots use fictional hosts and accounts on a test network.
 
 ## Status
 
-The [RC6 release](https://github.com/proxyboy228/shellpp/releases/tag/v1.0.0-rc.6) includes the desktop apps and the sync server. Desktop features include
+The [RC7 release](https://github.com/proxyboy228/shellpp/releases/tag/v1.0.0-rc.7) includes the desktop apps and the sync server. Desktop features include
 
 - hosts and groups with tags, search and quick connect (`ssh user@host`), and Recently deleted;
 - a keychain: SSH keys (generated or imported), identities, FIDO2 security keys on Windows, a built-in SSH agent, agent forwarding and Known Hosts;
@@ -60,7 +60,7 @@ The [RC6 release](https://github.com/proxyboy228/shellpp/releases/tag/v1.0.0-rc.
 - snippets and scripts on many hosts, and optional script generation through an OpenAI-compatible API or a local model you set up yourself (off by default; a description goes only to the address you set);
 - import from `~/.ssh/config`, `known_hosts`, PuTTY sessions, Termix JSON, CSV and Shell++ JSON. Export to JSON (plain or encrypted), `~/.ssh/config`, OpenSSH keys and `known_hosts`.
 - sync of your personal vault between devices through your own server ([server/README.md](server/README.md)): end-to-end encrypted, with conflict copies, a recovery key and optional TOTP;
-- an update check that only tells you about a new release and checks its signature.
+- [signed desktop updates](#updates) with a separate confirmation before restart.
 
 Not in 1.0:
 
@@ -121,7 +121,7 @@ What it needs:
 Install for your user:
 
 ```sh
-version=1.0.0-rc.6
+version=1.0.0-rc.7
 tar -xzf "shellpp-$version-linux-x64.tar.gz"
 cd "shellpp-$version-linux-x64"
 install -Dm755 shellpp ~/.local/bin/shellpp
@@ -137,7 +137,7 @@ The server is optional: the app works without it. A release has it as a Docker i
 
 ### Updates
 
-**Help → Check for Updates** verifies the update manifest's minisign signature and offers to open the release page. You download and install the app yourself. You can enable a daily check at startup in Settings. The [default GitHub update source](docs/release.md#how-the-app-checks-for-updates) only lists stable releases.
+To [update Shell++](docs/release.md#installing-from-the-desktop-app-after-rc6) from RC7 onwards, go to **Settings → Updates → Check Now**, then **Download update**. After verification, save your work, finish any SFTP transfers and choose **Install and restart**. Restarting closes every window and disconnects active sessions. Run Shell++ as a standard user from a writable local folder. If a system administrator manages the installation, use the same installation method to upgrade.
 
 ## Building from source
 

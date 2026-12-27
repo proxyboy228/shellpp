@@ -467,7 +467,7 @@ Enforcement (stage 0 decision):
 - `shellpp://invite/<invitation_token>?server=<origin>` carries the invitation token. This is an accepted exception (D14): the token is single-use, valid 7 days, stored by the server only as a hash, revocable, and grants nothing by itself. Acceptance needs a signed-in account, and access needs the owner's fingerprint confirmation. The client sends the token only in request bodies and never logs it.
 - The `otpauth://` URI from TOTP setup is shown only as a QR code, with the secret as text next to it, inside the app (UI 13.5); it is never passed to the OS, opened as a link or logged.
 - External links opened by the app (Documentation, Report a Bug, Changelog, terminal links) never carry app data.
-- The update check is a plain GET without identifiers; its User-Agent is `shellpp/<version>` (D7, D97), and nothing else of ours is sent (no cookies; a source with a user part is refused).
+- Update checks use GET requests with User-Agent `shellpp/<version>` and no cookies or device identifiers. A source containing a user name is refused.
 
 ### 9.3 Plaintext on disk
 
@@ -769,8 +769,8 @@ Rules (stage 0 decision):
 
 ### 13.4 Updates
 
-- tauri-plugin-updater with the project's own signing key; the public key is built into the app, and packages without a valid signature are rejected (D7). (Run 8, D170: the GPUI app downloads nothing; the update manifest `latest.json` counts only with its minisign signature made with the release key built into the app (`release/minisign.pub`), and every release file is signed with it; docs/release.md.)
-- The automatic check is off by default; "Check for updates" in Help is always available; the request is a plain GET of the manifest without identifiers (D7).
+- The GPUI app verifies the manifest and package with the built-in minisign public key. It checks the package name, size, SHA-256 and signed comment before staging the files. See the [desktop update flow](release.md#how-the-app-checks-for-updates).
+- The startup check is opt-in. The user starts the package download and confirms installation separately. The app declines elevated installs.
 - A custom update source (Settings → Updates) must be `https` and does not change the signature key. (stage 0 decision)
 - A stable build is never offered a pre-release, whatever source it reads; a pre-release build is offered a newer pre-release or the release. A manifest address that answers 404 is reported as "no published release yet", never as an update. (D225, D226)
 - The updater private key is never in the repository; it is held by the owner or as a CI secret. (stage 0 decision)

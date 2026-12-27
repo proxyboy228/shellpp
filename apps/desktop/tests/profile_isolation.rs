@@ -47,6 +47,32 @@ fn is_empty_dir(path: &Path) -> bool {
         .unwrap_or(false)
 }
 
+/// During an update the old process keeps the pipe until shutdown. The
+/// replacement must not open the same profile or empty its temp directory.
+#[test]
+fn update_restart_waits_for_profile_shutdown() {
+    let home = tempfile::tempdir().unwrap();
+    let profile = home.path().join("shared");
+    let mut child = shellpp(home.path())
+        .env(shellpp_desktop::ENV_TEST, "1")
+        .env(ids::ENV_DATA_DIR, &profile)
+        .args(["--after-update", "--print-data-dir"])
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    std::thread::sleep(std::time::Duration::from_millis(300));
+    assert!(child.try_wait().unwrap().is_none());
+    drop(child.stdin.take());
+    let result = child.wait_with_output().unwrap();
+    assert!(result.status.success());
+    assert_eq!(
+        Path::new(String::from_utf8_lossy(&result.stdout).trim()),
+        profile
+    );
+    assert!(is_empty_dir(home.path()));
+}
+
 /// `SHELLPP_TEST=1` without `SHELLPP_DATA_DIR`: the launch fails loudly
 /// before anything is created, so a test can never fall back to the
 /// permanent profile.

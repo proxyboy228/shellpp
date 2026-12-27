@@ -1,10 +1,5 @@
-//! The update check (UI 1.4 Help > Check for updates, 12.7; D7, D97):
-//! notification only. One HTTPS GET of the update manifest (the release's
-//! `latest.json`, its `version` compared with this build's by semver),
-//! without identifiers: the only header of ours is
-//! `User-Agent: shellpp/<version>`. Nothing is downloaded or installed; an
-//! update found is a toast and an item of the Help menu that open the
-//! release page in the system browser.
+//! Signed desktop updates. Checking, downloading and installing are
+//! separate operations. Only the first can run automatically.
 //!
 //! Manual "Check now" works always; the check at launch only when
 //! `updates.auto_check` is on (off by default, principle 2), at most once a
@@ -20,6 +15,9 @@ use std::time::Duration;
 use gpui::{App, Global};
 use serde_json::Value;
 
+mod download;
+pub(crate) mod flow;
+mod install;
 pub mod signature;
 pub mod strings;
 #[cfg(test)]
@@ -67,9 +65,7 @@ pub enum CheckError {
     /// error status.
     #[error("the update source did not answer")]
     Unreachable,
-    /// The manifest's address answered 404: the source has published no
-    /// release yet (GitHub's "latest" never points at a pre-release, so a
-    /// release candidate meets this until the first release; D225, item 11).
+    /// No eligible release in the index, or the manifest returned HTTP 404.
     #[error("the update source has no published release yet")]
     NoRelease,
     /// An answer that is not a manifest with a semver `version`.
@@ -180,7 +176,18 @@ fn at_launch_with(
 /// a user part (`user@`) is refused, so no `Authorization` is sent and
 /// `http://127.0.0.1:@elsewhere/` is not "this machine".
 fn allowed(url: &str) -> Result<bool, CheckError> {
-    let uri: ureq::http::Uri = url.trim().parse().map_err(|_| CheckError::NotHttps)?;
+    let url = url.trim();
+    // Appending ".minisig" to a bare hostname would change its authority.
+    // Require a file path even when a query string follows the hostname.
+    let path = url.split_once('?').map_or(url, |(url, _)| url);
+    if url.contains(['#', '\\'])
+        || !path
+            .split_once("://")
+            .is_some_and(|(_, rest)| rest.contains('/') && !rest.ends_with('/'))
+    {
+        return Err(CheckError::NotHttps);
+    }
+    let uri: ureq::http::Uri = url.parse().map_err(|_| CheckError::NotHttps)?;
     let authority = uri.authority().ok_or(CheckError::NotHttps)?;
     if authority.as_str().contains('@') {
         return Err(CheckError::NotHttps);
@@ -192,6 +199,10 @@ fn allowed(url: &str) -> Result<bool, CheckError> {
         }
         _ => Err(CheckError::NotHttps),
     }
+}
+
+pub(crate) fn valid_source(url: &str) -> bool {
+    url.len() <= 2048 && !url.contains(char::is_whitespace) && allowed(url) == Ok(true)
 }
 
 /// Asks `url` for the manifest and its signature, checks the signature
@@ -207,8 +218,18 @@ fn check_with(
     current: &str,
     key: Option<&signature::PublicKey>,
 ) -> Result<Outcome, CheckError> {
+    let body = verified_manifest(url, current, key)?;
+    compare(&body, current)
+}
+
+fn verified_manifest(
+    url: &str,
+    current: &str,
+    key: Option<&signature::PublicKey>,
+) -> Result<Vec<u8>, CheckError> {
     let https = allowed(url)?;
     let key = key.ok_or(CheckError::NoKey)?;
+    let url = url.trim();
     let mut config = ureq::Agent::config_builder();
     if !https {
         // This machine: never through a proxy of the environment.
@@ -217,11 +238,31 @@ fn check_with(
     let agent: ureq::Agent = config
         .timeout_global(Some(TIMEOUT))
         .https_only(https)
-        .max_redirects(5)
+        // Never forward a mirror's query token. GitHub redirects the
+        // public release URLs to its asset CDN.
+        .max_redirects(if https && !url.contains('?') { 5 } else { 0 })
         .http_status_as_error(true)
         .user_agent(format!("shellpp/{current}"))
         .build()
         .into();
+    // GitHub's "latest" excludes release candidates. An RC build also
+    // follows newer RCs until stable. The index is an untrusted hint:
+    // only a matching signed manifest can announce an update.
+    let candidate = if url == DEFAULT_MANIFEST_URL
+        && semver::Version::parse(current).is_ok_and(|v| v.pre.as_str().starts_with("rc."))
+    {
+        let releases = fetch(
+            &agent,
+            "https://api.github.com/repos/proxyboy228/shellpp/releases?per_page=20",
+            2 * 1024 * 1024,
+        )
+        .map_err(|_| CheckError::Unreachable)?;
+        Some(latest_candidate(&releases)?)
+    } else {
+        None
+    };
+    let pinned = candidate.as_deref().map(release_manifest);
+    let url = pinned.as_deref().unwrap_or(url);
     // The manifest and its signature are two requests, and "latest" can
     // move between them (a release published in that second): a mismatch
     // asks for both once more.
@@ -246,11 +287,50 @@ fn check_with(
         })?;
         let sig = String::from_utf8(sig).map_err(|_| CheckError::BadSignature)?;
         match key.verify(&body, &sig) {
-            Ok(comment) if names_manifest(comment, &body) => return compare(&body, current),
+            Ok(comment) if names_manifest(comment, &body) => {
+                if let Some(version) = &candidate
+                    && comment != format!("shellpp {version} latest.json")
+                {
+                    return Err(CheckError::BadSignature);
+                }
+                return Ok(body);
+            }
             Err(signature::SignatureError::Mismatch) if !retried => retried = true,
             _ => return Err(CheckError::BadSignature),
         }
     }
+}
+
+fn release_manifest(version: &str) -> String {
+    format!(
+        "{}/releases/download/v{version}/latest.json",
+        env!("CARGO_PKG_REPOSITORY")
+    )
+}
+
+fn latest_candidate(index: &[u8]) -> Result<String, CheckError> {
+    #[derive(serde::Deserialize)]
+    struct Release {
+        tag_name: String,
+        draft: bool,
+    }
+    let releases: Vec<Release> =
+        serde_json::from_slice(index).map_err(|_| CheckError::BadManifest)?;
+    releases
+        .into_iter()
+        .filter(|r| !r.draft)
+        .filter_map(|r| semver::Version::parse(r.tag_name.strip_prefix('v')?).ok())
+        .filter(|v| {
+            v.build.is_empty()
+                && (v.pre.is_empty()
+                    || v.pre
+                        .as_str()
+                        .strip_prefix("rc.")
+                        .is_some_and(|s| s.parse::<u64>().is_ok()))
+        })
+        .max()
+        .map(|v| v.to_string())
+        .ok_or(CheckError::NoRelease)
 }
 
 /// Whether a verified trusted comment is the one the release workflow
@@ -287,6 +367,9 @@ fn fetch(agent: &ureq::Agent, url: &str, max: u64) -> Result<Vec<u8>, Fetch> {
         ureq::Error::StatusCode(status) => Fetch::Status(status),
         _ => Fetch::Failed,
     })?;
+    if response.status() != ureq::http::StatusCode::OK {
+        return Err(Fetch::Status(response.status().as_u16()));
+    }
     let mut body = Vec::new();
     response
         .body_mut()

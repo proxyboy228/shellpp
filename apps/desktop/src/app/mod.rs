@@ -167,6 +167,7 @@ fn launch_gui(launch: Launch, startup: startup::Startup) {
                 // go of the core before it closes.
                 crate::shell::release_all_sessions(cx);
                 quit_state.update(cx, |state, _| state.shutdown());
+                crate::updates::flow::on_shutdown(cx);
                 async {}
             })
             .detach();

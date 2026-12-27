@@ -247,7 +247,7 @@ pub fn entries() -> Vec<MenuEntry> {
 }
 
 /// `entries` with the update found in this run (D97): Help gets an item
-/// with its version, after Check for updates, that opens its release page.
+/// with its version, after Check for updates, that opens Settings > Updates.
 pub fn with_update(mut entries: Vec<MenuEntry>, version: Option<&str>) -> Vec<MenuEntry> {
     let Some(version) = version else {
         return entries;
@@ -276,7 +276,7 @@ pub fn with_update(mut entries: Vec<MenuEntry>, version: Option<&str>) -> Vec<Me
                 MenuEntry::item(
                     "menu-update-available",
                     crate::updates::strings::menu_available(version),
-                    || Box::new(OpenReleasePage),
+                    || Box::new(OpenUpdates),
                 ),
             );
         }

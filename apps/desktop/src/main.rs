@@ -57,6 +57,7 @@ Environment:
 /// The parsed command line.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 struct Args {
+    after_update: bool,
     print_data_dir: bool,
     help: bool,
     demo: bool,
@@ -102,6 +103,7 @@ fn parse_args(args: impl IntoIterator<Item = OsString>) -> Result<Args, ArgsErro
         .map(|arg| arg.to_string_lossy().into_owned());
     while let Some(arg) = args.next() {
         match arg.as_str() {
+            "--after-update" => parsed.after_update = true,
             "--print-data-dir" => parsed.print_data_dir = true,
             "--help" | "-h" => parsed.help = true,
             "--demo" if dev_tools => parsed.demo = true,
@@ -180,6 +182,15 @@ fn main() -> ExitCode {
             return fail(USAGE.trim_end());
         }
     };
+    if args.after_update {
+        // The previous process owns the write end up to profile shutdown.
+        // Do not touch the live instance's tmp files before then.
+        use std::io::{IsTerminal as _, Read as _};
+        let mut input = std::io::stdin().lock();
+        if !input.is_terminal() {
+            let _ = input.read_exact(&mut [0u8; 1]);
+        }
+    }
     if args.help {
         print_line(USAGE.trim_end());
         return ExitCode::SUCCESS;
@@ -365,6 +376,7 @@ mod tests {
     #[test]
     fn plain_run_and_diagnostics() {
         assert_eq!(parse(&[]).unwrap(), Args::default());
+        assert!(parse(&["--after-update"]).unwrap().after_update);
         assert!(parse(&["--print-data-dir"]).unwrap().print_data_dir);
         assert!(parse(&["--help"]).unwrap().help);
         assert_eq!(

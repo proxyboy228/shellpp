@@ -472,6 +472,40 @@ fn updates_settings_are_written(cx: &mut TestAppContext) {
     drop(profile);
 }
 
+#[gpui::test]
+fn update_download_is_cancellable_and_install_is_explicit(cx: &mut TestAppContext) {
+    use crate::updates::flow::{self, Failure, Status};
+    let ui = Ui::open(cx, TestProfile::new().into_unlocked());
+    ui.press("secondary-,", cx);
+    ui.click("settings-nav-updates", cx);
+    cx.update(|cx| {
+        cx.set_global(crate::updates::Found(Some((
+            "9.9.9".to_owned(),
+            "https://example.com".to_owned(),
+        ))));
+        flow::simulate(Status::Downloading(512, 1024), cx);
+    });
+    ui.settle(cx);
+    assert!(ui.visible("settings-updates-cancel", cx));
+    assert!(!ui.visible("settings-updates-install", cx));
+    ui.click("settings-updates-cancel", cx);
+    assert!(ui.visible("settings-updates-download", cx));
+    for status in [Status::Ready, Status::Failed(Failure::Busy)] {
+        cx.update(|cx| flow::simulate(status, cx));
+        ui.settle(cx);
+        assert!(ui.visible("settings-updates-install", cx));
+        assert!(!ui.visible("settings-updates-download", cx));
+        assert!(ui.visible("settings-updates-cancel", cx));
+    }
+    ui.click("settings-updates-cancel", cx);
+    assert_eq!(cx.update(|cx| flow::status(cx)), Status::Idle);
+    cx.update(|cx| flow::simulate(Status::Failed(Failure::Invalid), cx));
+    ui.settle(cx);
+    assert!(!ui.visible("settings-updates-install", cx));
+    assert!(ui.visible("settings-updates-check", cx));
+    ui.finish(cx);
+}
+
 /// Types `text` into the field with element id `id` (its text replaced).
 fn type_into(ui: &Ui, id: &str, text: &str, cx: &mut TestAppContext) {
     click(ui, id, cx);

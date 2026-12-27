@@ -6,6 +6,30 @@ the release workflow takes the section whose heading names the tag's
 version (`docs/release.md`). The Android app has versions of its own
 ([docs/mobile/](docs/mobile/README.md)).
 
+## [1.0.0-rc.7]
+
+**Upgrading from RC6 or earlier?** Download and install RC7 manually once.
+For Windows x64, choose the [per-user installer](https://github.com/proxyboy228/shellpp/releases/download/v1.0.0-rc.7/shellpp-1.0.0-rc.7-windows-x64-setup.exe)
+or the [portable ZIP](https://github.com/proxyboy228/shellpp/releases/download/v1.0.0-rc.7/shellpp-1.0.0-rc.7-windows-x64.zip).
+
+### Update Shell++ from the desktop app
+
+- Open **Settings → Updates → Check Now** to find future releases on Windows
+  x64, Linux x64 and macOS on Apple Silicon. RC builds also find newer
+  release candidates. The optional daily startup check only notifies you.
+- Select **Download update** to see progress or cancel. Shell++ verifies
+  the signed manifest and package, including the file size and SHA-256.
+- Save your work and finish SFTP transfers in all windows, then choose
+  **Install and restart**. Restarting disconnects sessions. If the new
+  process cannot start, Shell++ attempts to restore the previous version.
+
+Use a writable local installation and standard user rights.
+[Read the update guide](https://github.com/proxyboy228/shellpp/blob/v1.0.0-rc.7/docs/release.md#installing-from-the-desktop-app-after-rc6).
+
+The macOS preview is signed ad hoc without Apple notarization. This release
+also includes the sync server as a Docker image and a Linux x64 archive.
+Android has its own release process.
+
 ## [1.0.0-rc.6]
 
 - Sync [RDP profiles](https://github.com/proxyboy228/shellpp/blob/v1.0.0-rc.6/docs/guide/04-terminal.md#remote-desktop-rdp)

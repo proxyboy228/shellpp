@@ -93,7 +93,7 @@
   (`docs/design-system.md`, 6). [decision]
 - On the right:
   - update button (visible only when a check of this run has found an update, see 12.7),
-    with the download icon and the version in its tooltip; a click opens the release page,
+    with the download icon and the version in its tooltip. A click opens Settings → Updates,
     as the toast and the item of the Help menu do (D97, D100). [decision]
   - notification center (see 1.5);
   - button to show and hide the terminal sidebar (only when a session
@@ -193,9 +193,9 @@
 10. Help ▸: documentation, report an issue (link to issues), check for
     updates, about. [decision] "Check for updates" is always available, even when the
     automatic check is off (see 12.7). [decision] It says what it found in a toast: an
-    update with "Open Release Page", or that this is the latest version, or why the check
+    update with "View update", or that this is the latest version, or why the check
     failed ("Checking for updates…" shows at once). While an update is known, Help also has
-    "Open the Shell++ X.Y.Z Release Page", which opens it in the system browser. (D97)
+    "Update Shell++ to X.Y.Z…", which opens Settings → Updates.
 11. Lock (Ctrl+Shift+L): lock the app now (see 13.3).
 12. — separator —
 13. Exit. While sessions, port forwards or file transfers are active, Exit asks for
@@ -1977,27 +1977,22 @@ changed like the app's. Keys the user set stay when the set changes.
 
 ### 12.7 Updates [decision]
 
-Notification only (D97): the app never downloads or installs an update; it says that one
-exists and opens its release page in the system browser.
+In builds after RC6, the Help menu, title bar and update notification
+lead to the same **Updates** section. All windows share one operation.
 
-- Automatic update check ("Check for updates at launch"): toggle, off by default. When it
-  is on, the app checks the update source at launch, at most once a day.
-- The explanation under the toggle says that a check is a plain request for the update
-  manifest, without any identifiers, and that nothing is downloaded or installed.
-- Update source: a URL field (`https://` only; another text is marked and not saved), the
-  project repository's releases by default
-  (`https://github.com/proxyboy228/shellpp/releases/latest/download/latest.json`), with a
-  "Reset to Default" button.
-- "Check Now" button: the same check as Help ▸ Check for updates (1.4); its result shows
-  below it ("Checking for updates…", the update with "Open Release Page", the latest
-  version, or why it failed).
-- An update found at launch is a toast with "Open Release Page" in every window; a check at
-  launch that finds nothing or fails shows nothing.
-- A stable version is never offered a pre-release (a release candidate), whatever the
-  source; a pre-release is offered a newer pre-release or the release. While the source has
-  no published release (the manifest's address answers 404: GitHub's "latest" never points
-  at a pre-release), the check says so: "the update source has no published release yet"
-  (D225, D226).
+- **Check for updates at launch** starts off. When enabled it checks at most
+  once a day. A newer release shows a notification. Checking never installs
+  a release or downloads the application archive.
+- **Check Now** reports progress, the available version, the current version
+  or a reason for failure. **Release notes** opens the release page.
+- **Download update** shows progress and supports cancellation. The download
+  continues if the user dismisses Settings. Changing the source discards it.
+- **Install and restart** appears only after verification and staging. The
+  app warns about closing sessions across windows and blocks restart during
+  active SFTP transfers. **Cancel** discards the package.
+- The source defaults to the project's releases. A custom source must be
+  an HTTPS manifest file. **Reset to Default** restores the original source.
+  See [release selection and verification](release.md#how-the-app-checks-for-updates).
 
 ---
 

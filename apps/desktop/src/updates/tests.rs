@@ -27,13 +27,13 @@ const KNOWN_SIGNATURE: &str = include_str!("testdata/latest.json.minisig");
 const KNOWN_LEGACY: &str = include_str!("testdata/latest.json.legacy.minisig");
 
 /// A minisign key of the test, generated for each run.
-struct Signer {
+pub(super) struct Signer {
     id: [u8; 8],
     key: SigningKey,
 }
 
 impl Signer {
-    fn new() -> Self {
+    pub(super) fn new() -> Self {
         let mut seed = [0u8; 32];
         let mut id = [0u8; 8];
         getrandom::fill(&mut seed).expect("os random");
@@ -54,12 +54,12 @@ impl Signer {
         format!("untrusted comment: minisign public key of the test\n{line}\n")
     }
 
-    fn public(&self) -> PublicKey {
+    pub(super) fn public(&self) -> PublicKey {
         PublicKey::parse(&self.public_file()).expect("a key")
     }
 
     /// The `.minisig` file of `data`, as minisign makes it (prehashed).
-    fn sign(&self, data: &[u8], comment: &str) -> String {
+    pub(super) fn sign(&self, data: &[u8], comment: &str) -> String {
         let hash = Blake2b512::digest(data);
         let file_sig = self.key.sign(&hash).to_bytes();
         let mut sig = Vec::from(*b"ED");
@@ -155,6 +155,43 @@ fn serve_with(answer: impl Fn(&str) -> (&'static str, String) + Send + 'static) 
         requests,
         head,
     }
+}
+
+#[test]
+#[ignore = "queries public GitHub releases and verifies the published manifest"]
+fn public_rc_discovery_checks_a_real_signed_release() {
+    let outcome = check(DEFAULT_MANIFEST_URL, "1.0.0-rc.1").unwrap();
+    assert!(matches!(outcome, Outcome::Newer { .. }));
+}
+
+#[test]
+fn rc_discovery_ignores_drafts_foreign_tags_and_non_desktop_versions() {
+    let response = br#"[
+        {"tag_name":"v1.0.0-rc.3","draft":false},
+        {"tag_name":"v1.0.0-rc.11","draft":false},
+        {"tag_name":"v1.0.0-rc.9","draft":false},
+        {"tag_name":"v2.0.0","draft":true},
+        {"tag_name":"v2.0.0-beta.2","draft":false},
+        {"tag_name":"android-v9.0.0","draft":false},
+        {"tag_name":"v3.0.0-rc.3/../other","draft":false}
+    ]"#;
+    assert_eq!(latest_candidate(response).as_deref(), Ok("1.0.0-rc.11"));
+    let response = br#"[{"tag_name":"v1.0.0-rc.11","draft":false},
+        {"tag_name":"v1.0.0","draft":false}]"#;
+    assert_eq!(latest_candidate(response).as_deref(), Ok("1.0.0"));
+    assert_eq!(latest_candidate(b"[]"), Err(CheckError::NoRelease));
+    assert_eq!(latest_candidate(b"{}"), Err(CheckError::BadManifest));
+}
+
+#[test]
+fn a_partial_response_is_not_a_signed_manifest() {
+    let server = serve("206 Partial Content", "{}");
+    let key = Signer::new().public();
+    assert_eq!(
+        check_with(&server.url, "1.0.0", Some(&key)),
+        Err(CheckError::Unreachable)
+    );
+    assert_eq!(server.requests.load(Ordering::SeqCst), 1);
 }
 
 #[test]
@@ -301,6 +338,18 @@ fn only_a_minisign_key_is_a_key() {
 
 #[test]
 fn the_signature_sits_next_to_the_manifest() {
+    for source in [
+        "https://example.com",
+        "https://example.com?channel=/rc",
+        "https://example.com:8443",
+        "https://example.com/",
+        "https://example.com/x#fragment",
+    ] {
+        assert!(!valid_source(source), "{source}");
+    }
+    assert!(valid_source(
+        "https://example.com:8443/latest.json?channel=rc"
+    ));
     assert_eq!(
         signature_url(DEFAULT_MANIFEST_URL),
         "https://github.com/proxyboy228/shellpp/releases/latest/download/latest.json.minisig"

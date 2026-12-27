@@ -14,10 +14,10 @@ pub const LOGS: &str = "Logs";
 pub const SHORTCUTS: &str = "Shortcuts";
 pub const UPDATES: &str = "Updates";
 pub const AUTO_UPDATE_CHECK: &str = "Check for updates at launch";
-pub const AUTO_UPDATE_CHECK_HINT: &str = "A check is a plain request for the update manifest, without any identifiers, at most once a day. Nothing is downloaded or installed: an update found is a notice with its release page.";
+pub const AUTO_UPDATE_CHECK_HINT: &str = "Check once a day without sending identifiers. You choose when to download and install updates.";
 pub const UPDATE_SOURCE: &str = "Update source";
-pub const UPDATE_SOURCE_HINT: &str = "The update manifest (latest.json) of the project's releases.";
-pub const UPDATE_SOURCE_INVALID: &str = "Use an https:// address";
+pub const UPDATE_SOURCE_HINT: &str = "Use the default source or an HTTPS link to latest.json. This setting can be exported. Never enter secrets.";
+pub const UPDATE_SOURCE_INVALID: &str = "Enter an HTTPS address with a file name";
 pub const UPDATE_SOURCE_RESET: &str = "Reset to Default";
 pub const UPDATE_CHECK_NOW: &str = "Check Now";
 

@@ -435,35 +435,20 @@ fn check_updates_at_launch(core: std::sync::Arc<shellpp_core::Core>, cx: &mut Ap
     if !crate::updates::due_at_launch(&values, crate::updates::now()) {
         return;
     }
-    let task = cx
-        .background_executor()
-        .spawn(async move { crate::updates::at_launch(&values, crate::updates::now()) });
-    cx.spawn(async move |cx| {
-        let Some(result) = task.await else {
-            return;
-        };
-        cx.update(|cx| {
-            // Failed or not, the next check at launch is a day later.
-            crate::updates::remember(&result, Some(&core), cx);
-            if let Ok(crate::updates::Outcome::Newer { version, page }) = result {
-                for shell in all_shells(cx) {
-                    let page = page.clone();
-                    shell.update(cx, |shell, cx| {
-                        shell.push_toast(update_toast(&version, page), cx);
-                    });
-                }
+    crate::updates::flow::check_now(Some(core), cx, |result, cx| {
+        if let Ok(crate::updates::Outcome::Newer { version, .. }) = result {
+            for shell in all_shells(cx) {
+                shell.update(cx, |shell, cx| shell.push_toast(update_toast(&version), cx));
             }
-        });
-    })
-    .detach();
+        }
+    });
 }
 
-/// The toast of an update found: its version and the release page.
-fn update_toast(version: &str, page: String) -> Toast {
+fn update_toast(version: &str) -> Toast {
     Toast::new(crate::updates::strings::available(version)).action_with_id(
         "toast-update-open",
-        crate::language::label(crate::updates::strings::OPEN_PAGE),
-        move |_, cx| cx.open_url(&page),
+        crate::language::tr("View update", "К обновлению"),
+        |window, cx| window.dispatch_action(Box::new(OpenUpdates), cx),
     )
 }
 
@@ -598,8 +583,6 @@ pub struct Shell {
     /// The tabs of Broadcast input (UI 4.4, D86): what is typed in a
     /// member pane of one goes to the member panes of all.
     broadcast_tabs: Vec<SessionId>,
-    /// Help > Check for updates while it runs (one at a time, D97).
-    update_check: Option<gpui::Task<()>>,
     /// The Ctrl+K search over this window (UI 6), while open.
     search: Option<(Entity<SearchOverlay>, Subscription)>,
     /// Give the keyboard focus back to the shell at the next render (the
@@ -784,7 +767,6 @@ impl Shell {
             renaming: None,
             broadcast_tabs: Vec::new(),
             search: None,
-            update_check: None,
             focus_shell: false,
             focus_page: false,
             _subscriptions: subscriptions,
@@ -1094,11 +1076,9 @@ impl Shell {
         crate::theme::zoom::change(core.as_deref(), up, cx);
     }
 
-    /// Help > Check for updates (UI 1.4, D97): asks the update source now
-    /// and says what it found (an update with its release page).
+    /// Help and Settings share a single check across windows.
     pub fn check_for_updates(&mut self, cx: &mut Context<Self>) {
-        // One check at a time; it says it started (it may take seconds).
-        if self.update_check.is_some() {
+        if crate::updates::flow::status(cx).busy() {
             return;
         }
         self.toast(
@@ -1106,23 +1086,10 @@ impl Shell {
             cx,
         );
         let core = self.state.read(cx).core().cloned();
-        let values: serde_json::Map<String, serde_json::Value> = core
-            .as_ref()
-            .and_then(|core| core.settings_get().ok())
-            .map(|values| values.into_iter().collect())
-            .unwrap_or_default();
-        let url = crate::updates::manifest_url(&values);
-        let task = cx.background_spawn(async move {
-            crate::updates::check(&url, crate::updates::current_version())
+        let shell = cx.weak_entity();
+        crate::updates::flow::check_now(core, cx, move |result, cx| {
+            let _ = shell.update(cx, |shell, cx| shell.update_checked(result, cx));
         });
-        self.update_check = Some(cx.spawn(async move |this, cx| {
-            let result = task.await;
-            let _ = this.update(cx, |shell, cx| {
-                shell.update_check = None;
-                crate::updates::remember(&result, core.as_deref(), cx);
-                shell.update_checked(result, cx);
-            });
-        }));
     }
 
     /// The toast of Help > Check for updates.
@@ -1132,8 +1099,8 @@ impl Shell {
         cx: &mut Context<Self>,
     ) {
         match result {
-            Ok(crate::updates::Outcome::Newer { version, page }) => {
-                self.push_toast(update_toast(&version, page), cx);
+            Ok(crate::updates::Outcome::Newer { version, .. }) => {
+                self.push_toast(update_toast(&version), cx);
             }
             Ok(crate::updates::Outcome::UpToDate) => self.toast(
                 crate::updates::strings::up_to_date(crate::updates::current_version()),
@@ -2510,13 +2477,13 @@ impl Shell {
             .shadow(theme::shadow_overlay(cx))
             .content(move |_, _, cx| render_notification_list(&list, cx));
         // The update button, only while a check of this run found an update
-        // (UI 1.1, D100): it opens the release page, as the toast does.
+        // (UI 1.1, D100): it opens Settings > Updates, as the toast does.
         let update = crate::updates::found(cx).map(|(version, _)| {
             title_bar::icon_button("top-bar-update", Lucide::Download, cx)
                 .accessibility_label(crate::updates::strings::update_button(&version))
                 .tooltip(crate::updates::strings::update_button(&version))
                 .on_click(|_: &ClickEvent, window, cx| {
-                    window.dispatch_action(Box::new(OpenReleasePage), cx);
+                    window.dispatch_action(Box::new(OpenUpdates), cx);
                 })
         });
         // The terminal sidebar button, on session tabs only (UI 1.1, 4.2).
@@ -4246,12 +4213,15 @@ impl Render for Shell {
             .on_action(cx.listener(|this, _: &ExportData, window, cx| {
                 crate::data_transfer::open_export(this.state.clone(), window, cx);
             }))
-            // Notification only (UI 1.4, 12.7; D97).
+            // Manual update check and signed desktop packages.
             .on_action(cx.listener(|this, _: &CheckForUpdates, _, cx| this.check_for_updates(cx)))
-            .on_action(cx.listener(|_, _: &OpenReleasePage, _, cx| {
-                if let Some((_, page)) = crate::updates::found(cx) {
-                    cx.open_url(&page);
-                }
+            .on_action(cx.listener(|this, _: &OpenUpdates, window, cx| {
+                crate::settings::open_section(
+                    this.state.clone(),
+                    crate::settings::Section::Updates,
+                    window,
+                    cx,
+                );
             }))
             .on_action(
                 cx.listener(|this, _: &About, _, cx| this.toast(i18n::menu::about_text(), cx)),

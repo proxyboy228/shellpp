@@ -728,18 +728,17 @@ Stage 0 has one Linux job for the frontend (D1). From stage 1 (stage 0 decision)
 
 ### 10.1 Client packages and updates
 
-Stage 9; summary of D7.
+The GPUI client supports updates from the app in builds after RC6 (UI 12.7).
 
-| OS | Package | In-app update | Notes |
-|---|---|---|---|
-| Windows | NSIS installer, per user | yes | registers `shellpp://` |
-| macOS | `.dmg` | yes | Developer ID signing and notarization are the owner's decision; unsigned builds hide "remember on this device" and biometrics (D7, UI 13.4) |
-| Linux | AppImage | yes | bundled LGPL libraries are listed in `THIRD_PARTY_NOTICES.md` (D4) |
-| Linux | `.deb` | no, the package manager updates it | depends on the system WebKitGTK |
+| OS | Installed copy | Update package |
+|---|---|---|
+| Windows x64 | Per-user installer or portable copy | Executable from the portable ZIP |
+| macOS Apple Silicon | Writable Shell++.app bundle | Complete bundle from the release archive |
+| Linux x64 | User-owned executable | Executable from the release archive |
 
-- `tauri-plugin-updater` with the project's own updater signing key. The public key is built into the app; the private key exists only as a CI secret. An update whose signature does not verify is not installed (UI 12.7). (Run 6, D97: the GPUI app only notifies, nothing is downloaded or installed; the in-app update of this table waits for the owner. Run 8, D170: the manifest it reads is signed with minisign and checked with the key built into the app; the release workflow `.github/workflows/release.yml` builds and signs the files of a draft release, docs/release.md.)
+- The [release workflow](release.md#how-the-app-checks-for-updates) signs each package and the update manifest with minisign. The updater verifies both with the public key built into the app before staging a new version. Only a user action starts the download or installs the new version.
 - The automatic check is off by default; when the user turns it on, it runs at launch. Help ▸ Check for updates and "Check now" always work (UI 1.4, 12.7).
-- The check is a plain GET of a static manifest (default URL in section 7) with User-Agent `shellpp/<version>` (D97). The endpoint has no version, target or device placeholders; the manifest lists all platforms (D7).
+- Requests carry a Shell++ version User-Agent without device identifiers. Stable builds check the default manifest in section 7. Release candidates use GitHub's public list of releases to locate the signed manifest for a versioned tag.
 - The update source is a local setting (Settings → Updates, UI 12.7).
 - Installers register the URL scheme; development and e2e builds do not.
 

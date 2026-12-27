@@ -162,20 +162,39 @@ when:
   never offered a release candidate, whatever source it reads; a release
   candidate is offered a newer one or the release.
 
-When "latest" changes between the two requests (a release published in
-that second), the app asks for both once more. A signature that the server
-cannot send right now (5xx, 429) is "the update source did not answer", not
-an unsigned update. A manifest address that answers 404 is "the update
-source has no published release yet": GitHub's "latest" never points at a
-pre-release, so until the first stable release is published every build of
-a release candidate (`1.0.0-rc.1`) gets this answer, and a release candidate
-is never told about the next one.
+When the latest release changes between requests, the client retries a
+mismatched signature once. A missing manifest (HTTP 404) and an unavailable
+source are reported separately.
 
-Otherwise the check says why ("the update is not signed with the Shell++
-release key", "this build has no key to check updates with"). A different
-update source in Settings changes where the manifest comes from, never the
-key. The app still downloads and installs nothing: it opens the release
-page.
+### Installing from the desktop app (after RC6)
+
+Stable builds use GitHub's latest stable release. RC builds check the 20
+most recent public releases for the highest desktop stable or RC version.
+The index only selects a tag. Both the signature and the version in the
+signed manifest at that tag must agree before the app offers an update.
+A custom HTTPS source must point to a manifest file. Place the archives and
+their signatures alongside it. Use a public address without credentials
+because preferences can be exported.
+
+1. Choose **Settings → Updates → Check Now**. The optional daily check
+   can show an offer but never downloads or installs a package on its own.
+2. Select **Download update**. Shell++ checks the signed manifest again for
+   the chosen version, fetches the matching archive and its minisign
+   signature, and verifies its size, SHA-256, signature and trusted comment.
+   It stages the result in a private folder beside the application.
+3. Save your work and finish transfers in every window. Choose **Install
+   and restart** to close the sessions and restart with the same profile.
+   Active SFTP transfers block the restart. Cancelling discards the staged
+   update. If spawning the updated program fails, the updater attempts to
+   put the previous version back.
+
+Both Windows distributions use the same executable from the portable ZIP.
+The per-user installer registration is updated only for the registered
+copy. Linux replaces the executable, and macOS replaces the complete
+Apple Silicon app bundle after checking its code signature. Use a writable
+local installation with the original file name and standard user rights.
+For a system-managed installation, use its regular installation method.
+RC6 and earlier builds still require one manual upgrade.
 
 ## Checking a download
 
@@ -183,16 +202,16 @@ Download the package and its matching `<file>.minisig` into the same
 folder. Put the repository's [`release/minisign.pub`](../release/minisign.pub)
 there as well. Run the minisign command for the file you chose.
 
-For the Windows installer in 1.0.0-rc.6, run
+For the Windows installer in 1.0.0-rc.7, run
 
 ```
-minisign -V -p minisign.pub -m shellpp-1.0.0-rc.6-windows-x64-setup.exe
+minisign -V -p minisign.pub -m shellpp-1.0.0-rc.7-windows-x64-setup.exe
 ```
 
 For the portable Windows ZIP, run
 
 ```
-minisign -V -p minisign.pub -m shellpp-1.0.0-rc.6-windows-x64.zip
+minisign -V -p minisign.pub -m shellpp-1.0.0-rc.7-windows-x64.zip
 ```
 
 Look for `Signature and comment signature verified` and check that the

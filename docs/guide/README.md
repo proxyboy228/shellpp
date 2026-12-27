@@ -35,8 +35,8 @@ devices runs through a server you host yourself, if you want it at all.
 
 ## Getting Shell++
 
-Shell++ 1.0 is for Windows and Linux; the releases are on the project's
-[Releases](https://github.com/proxyboy228/shellpp/releases) page, each with
+The desktop app runs on Windows, Linux and macOS (Apple Silicon). Visit the project’s
+[Releases](https://github.com/proxyboy228/shellpp/releases) page for packages,
 `SHA256SUMS` and a minisign signature of every file
 ([docs/release.md](../release.md#checking-a-download) shows how to check a
 download).
@@ -51,9 +51,11 @@ download).
   Service provider for
   "Remember on this device") and the three commands that install it for your
   user. Linux is checked in containers, not yet on a real desktop.
-- **Updates:** Help > **Check for Updates** tells you about a new release and
-  opens its page; it never downloads or installs anything. A release
-  candidate (`1.0.0-rc.1`) sees no update until 1.0.0 is published.
+- **Updates.** Upgrade RC6 and earlier builds manually once. In newer builds,
+  choose **Settings → Updates → Check Now** and **Download update**.
+  After verification, save your work, finish SFTP transfers and choose
+  **Install and restart**. This closes all windows and sessions. The optional
+  daily check only notifies you. RC builds also find newer release candidates.
 
 You can also build it from source, as the
 [README](../../README.md#building-from-source) describes.

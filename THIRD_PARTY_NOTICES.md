@@ -633,6 +633,7 @@ means the crate is available under either license.
 | sys-locale | 0.3.2 | MIT OR Apache-2.0 | <https://github.com/1Password/sys-locale> |
 | taffy | 0.13.0 | MIT | <https://github.com/DioxusLabs/taffy> |
 | tap | 1.0.1 | MIT | <https://github.com/myrrlyn/tap> |
+| tempfile | 3.27.0 | MIT OR Apache-2.0 | <https://github.com/Stebalien/tempfile> |
 | tendril | 0.4.3 | MIT OR Apache-2.0 | <https://github.com/servo/tendril> |
 | thiserror | 1.0.69 | MIT OR Apache-2.0 | <https://github.com/dtolnay/thiserror> |
 | thiserror | 2.0.21 | MIT OR Apache-2.0 | <https://github.com/dtolnay/thiserror> |

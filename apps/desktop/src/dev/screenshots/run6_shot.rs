@@ -142,11 +142,18 @@ pub async fn reach(
         ShotState::SettingsUpdates => {
             let state = state.clone();
             cx.update_window(handle, |_, window, cx| {
-                crate::settings::open(state, window, cx);
+                // Demo only. Exercise the actionable layout without a
+                // network check or downloading anything.
+                cx.set_global(crate::updates::Found(Some((
+                    "1.1.0".to_owned(),
+                    "https://example.com/releases/v1.1.0".to_owned(),
+                ))));
+                // At high zoom the navigation list is a separate pane.
+                // Use the same entry point as the update notification.
+                crate::settings::open_section(state, crate::settings::Section::Updates, window, cx);
             })
             .map_err(|_| ScreenshotError::WindowClosed)?;
             settle(cx, handle).await?;
-            click(cx, handle, "settings-nav-updates")?;
             settle(cx, handle).await
         }
         _ => Err(failed(shot, "not a run 6 state")),
@@ -179,7 +186,14 @@ pub fn check(
         };
     }
     if shot == ShotState::SettingsUpdates {
-        return if all_shown(cx, &["settings-updates-auto", "settings-updates-check"])? {
+        return if all_shown(
+            cx,
+            &[
+                "settings-updates-auto",
+                "settings-updates-check",
+                "settings-updates-download",
+            ],
+        )? {
             Ok(())
         } else {
             Err(failed(shot, "the Updates section is not shown"))
