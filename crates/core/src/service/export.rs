@@ -169,7 +169,8 @@ pub fn device_setting(key: &str) -> bool {
 /// log only when asked for (D50).
 fn exported(kind: RecordKind, input: &DataExportInput) -> bool {
     match kind {
-        RecordKind::RecoveryKey => false,
+        // Existing export files and importers do not carry RDP profiles.
+        RecordKind::RecoveryKey | RecordKind::RdpProfile => false,
         RecordKind::HistoryEntry | RecordKind::HistoryHintState => input.include_history,
         RecordKind::ConnectionLogEntry => input.include_connection_log,
         _ => true,
@@ -901,8 +902,7 @@ impl Core {
                         })
                     }
                     RecordKind::LastSession => {
-                        let mut data = record.data().clone();
-                        data.remove("device_preferences");
+                        let mut data = super::last_session::snapshot_data(record.data());
                         if let Some(windows) = data.get_mut("windows").and_then(Value::as_array_mut)
                         {
                             for window in windows.iter_mut().filter_map(Value::as_object_mut) {

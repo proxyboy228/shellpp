@@ -5,6 +5,26 @@ English | [Русский](ru/07-export-and-migration.md)
 Your data always stays yours: you can export all of it at any time, with or
 without a sync server, in open formats.
 
+## Transfer preferences
+
+1. Open **Settings > Appearance > Transfer preferences**. Select
+   **Export preferences…** and save `shellpp-preferences.json`.
+2. On the other computer, open the same section and select **Import
+   preferences…**. Choose the preferences file (version 1, up to 32 KiB).
+   For a standalone color file, use **Import theme…** instead.
+3. Review the changes. Select **Apply** to save them together or **Cancel**
+   to keep your current settings. If preferences changed in another window,
+   reopen the file to check the updated preview.
+
+The file includes language and appearance, both variants of a saved custom
+theme, terminal display settings, host list layout, sorting and column widths,
+and whether new SFTP panels show hidden files. If the file has no custom theme,
+your saved colors stay available.
+
+The JSON is unencrypted. It excludes vault records, credentials, security
+settings, scripts, paths and automatic connection options. Interface zoom
+and the local font family stay specific to each computer.
+
 ## Export Data
 
 For an encrypted backup, open **Settings** > **Account & Sync** >

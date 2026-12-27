@@ -41,12 +41,13 @@ impl Shell {
             None => tr("Direct connection", "Прямое подключение").to_owned(),
         };
         let weak = self.hosts.downgrade();
+        let favorite = profile.favorite();
         let header = DetailsHeader::new(tr("RDP host details", "Сведения о хосте RDP"))
             .menu(move |menu, window, cx| {
                 let weak = weak.clone();
                 hosts::menu::build_popup(
                     menu,
-                    hosts::menu::profile_actions(1, true),
+                    hosts::menu::profile_actions(1, true, favorite),
                     std::rc::Rc::new(move |command, window, cx| {
                         let _ = weak.update(cx, |screen, cx| {
                             screen.run_command(command, vec![id], window, cx)
@@ -67,7 +68,11 @@ impl Shell {
         )
         .focus_handle(connect.clone())
         .icon(Lucide::Monitor)
-        .label(tr("Open RDP…", "Открыть RDP…"))
+        .label(if profile.saved_password() {
+            tr("Connect", "Подключиться")
+        } else {
+            tr("Open RDP…", "Открыть RDP…")
+        })
         .on_click(cx.listener(move |shell, event: &ClickEvent, window, cx| {
             shell.open_desktop(id, event.modifiers().alt, window, cx);
         }));
@@ -85,11 +90,32 @@ impl Shell {
             .when(!d.domain.is_empty(), |block| {
                 block.child(field(tr("Domain", "Домен"), d.domain.clone()))
             })
-            .child(field(tr("Route", "Маршрут"), route));
-        let hint = tr(
-            "Saved on this device. Open the profile to edit it or enter your password.",
-            "Профиль сохранён на этом устройстве. Откройте его, чтобы изменить настройки или ввести пароль.",
-        );
+            .child(field(tr("Route", "Маршрут"), route))
+            .when_some(
+                profile
+                    .group_id
+                    .filter(|id| self.state.read(cx).group(*id).is_some()),
+                |block, id| {
+                    block.child(field(
+                        tr("Group", "Группа"),
+                        self.state.read(cx).group_path_label(id),
+                    ))
+                },
+            )
+            .when(!profile.tags.is_empty(), |block| {
+                block.child(field(tr("Tags", "Теги"), profile.tags.join(", ")))
+            });
+        let hint = if profile.saved_password() {
+            tr(
+                "Password saved on this device. Edit the profile to change or forget it.",
+                "Пароль сохранён на этом устройстве. В профиле его можно изменить или удалить.",
+            )
+        } else {
+            tr(
+                "Saved on this device. Open the profile to edit it or enter your password.",
+                "Профиль сохранён на этом устройстве. Откройте его, чтобы изменить настройки или ввести пароль.",
+            )
+        };
         let body = v_flex()
             .id("rdp-details-body")
             .flex_1()
@@ -117,8 +143,25 @@ impl Shell {
                 .child(
                     h_flex()
                         .flex_none()
+                        .flex_wrap()
+                        .gap(metrics::SPACE_2)
                         .p(metrics::SPACE_4)
                         .justify_end()
+                        .when(profile.saved_password(), |row| {
+                            row.child(
+                                ControlButton::new("rdp-details-edit", ControlKind::Ghost)
+                                    .label(tr("Edit…", "Изменить…"))
+                                    .on_click(cx.listener(
+                                        move |shell, _: &ClickEvent, window, cx| {
+                                            if let Some(profile) =
+                                                shell.hosts.read(cx).profile(id).cloned()
+                                            {
+                                                shell.open_rdp_profile(profile, false, window, cx);
+                                            }
+                                        },
+                                    )),
+                            )
+                        })
                         .child(connect),
                 )
                 .into_any_element(),
@@ -137,37 +180,43 @@ impl Shell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        let Some(profile) = self.hosts.read(cx).profile(id).cloned() else {
+            return;
+        };
         if new_window {
             windows::open_in_new_window(
                 self.state.clone(),
                 window,
                 cx,
                 move |shell, window, cx| {
-                    shell.open_rdp_profile(id, window, cx);
+                    shell.open_rdp_profile(profile, true, window, cx);
                 },
             );
         } else {
-            self.open_rdp_profile(id, window, cx);
+            self.open_rdp_profile(profile, true, window, cx);
         }
     }
 
-    fn open_rdp_profile(&mut self, id: Uuid, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(profile) = self.hosts.read(cx).profile(id).cloned() else {
-            return;
-        };
+    pub(super) fn open_rdp_profile(
+        &mut self,
+        profile: crate::rdp::Profile,
+        connect: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<SessionId> {
         if !self.state.read(cx).is_unlocked()
             || !crate::rdp::read_profiles(self.state.read(cx))
                 .is_ok_and(|list| list.contains(&profile))
         {
             self.toast(tr("RDP profile unavailable", "Профиль RDP недоступен"), cx);
-            return;
+            return None;
         }
         let title = sessions::clean_title(&profile.name).unwrap_or_else(|| "RDP".into());
         let id = self
             .sessions
             .open(SessionRequest::new(SessionKind::Rdp).title(title));
         let tab = cx.new(|cx| RdpTab::from_profile(self.state.clone(), profile, window, cx));
-        let view = Self::observe_rdp(id, tab, cx);
+        let view = Self::observe_rdp(id, tab.clone(), cx);
         self.contents.push((
             id,
             TabContent::Rdp {
@@ -176,6 +225,10 @@ impl Shell {
             },
         ));
         self.after_open(id, cx);
+        if connect {
+            tab.update(cx, |tab, cx| tab.connect_saved(window, cx));
+        }
+        Some(id)
     }
 
     pub(crate) fn rdp_tabs(&self) -> impl Iterator<Item = &Entity<RdpTab>> {
@@ -270,9 +323,10 @@ impl Shell {
             }
         });
         // Text edits and incoming frames do not change the tab strip.
-        let mut last = status(tab.read(cx));
+        let snapshot = |tab: &RdpTab| (status(tab), tab.is_fullscreen());
+        let mut last = snapshot(tab.read(cx));
         let status_changed = cx.observe(&tab, move |_, tab, cx| {
-            let current = status(tab.read(cx));
+            let current = snapshot(tab.read(cx));
             if current != last {
                 last = current;
                 cx.notify();

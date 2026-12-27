@@ -80,6 +80,10 @@ fn the_full_set_covers_every_state_in_both_themes() {
         "empty",
         "list-view",
         "new-host",
+        "settings-security",
+        "settings-theme-editor",
+        "settings-theme-nord",
+        "settings-zoom",
         "quick-connect-toast",
         "tag-filter",
         "tag-chips",
@@ -115,8 +119,11 @@ fn the_full_set_covers_every_state_in_both_themes() {
         "rdp-hosts-list",
         "rdp-details",
         "rdp-saved-form",
+        "rdp-profile-editor",
         "rdp-profiles",
         "rdp-certificate",
+        "rdp-files-send",
+        "rdp-files-receive",
         "rdp-form",
         "rdp-routes",
         "rdp-ssh-form",
@@ -194,10 +201,16 @@ fn the_full_set_covers_every_state_in_both_themes() {
         "snippets",
         "known-hosts",
         "logs",
+        "settings-security",
         "settings-shortcuts",
         "settings-appearance",
+        "settings-theme-editor",
+        "settings-theme-nord",
+        "settings-zoom",
         "rdp-form",
         "rdp-certificate",
+        "rdp-files-send",
+        "rdp-files-receive",
         "new-tab",
         "terminal-tofu",
         "terminal-host-key-changed",
@@ -223,7 +236,7 @@ fn the_full_set_covers_every_state_in_both_themes() {
             assert!(files.contains(&name), "{name}");
         }
     }
-    assert_eq!(ShotState::ALL.len(), 134);
+    assert_eq!(ShotState::ALL.len(), 141);
     assert_eq!(
         files.len(),
         2 * (ShotState::BASE.len() + ShotState::ALL.len() + ShotState::MINIMUM.len())
@@ -384,6 +397,47 @@ fn test_window(
         .expect("test window")
 }
 
+/// Use direct clicks so an automatic scroll cannot hide a clipped control.
+#[gpui_kit::test]
+async fn compact_settings_icons_and_palette_are_available_without_scrolling(
+    cx: &mut TestAppContext,
+) {
+    use gpui_kit::test::TestWindowExt as _;
+
+    setup(cx);
+    let opened = TestProfile::new().into_unlocked();
+    let state = cx.new(|cx| AppState::new(opened, cx));
+    let (handle, root) = test_window(&state, MIN_SIZE, cx);
+    let mut app = cx.to_async();
+    settle(&mut app, handle).await.unwrap();
+    logs_shot::reach(&mut app, handle, &root, &state, ShotState::SettingsSecurity)
+        .await
+        .unwrap();
+    logs_shot::check(&mut app, handle, ShotState::SettingsSecurity).unwrap();
+    click(&mut app, handle, "settings-nav-appearance").unwrap();
+    settle(&mut app, handle).await.unwrap();
+    app.update_window(handle, |_, window, _| {
+        let icon = window.find("settings-nav-appearance").bounds().size;
+        assert!(
+            icon.width <= icon.height * 1.5,
+            "expected compact navigation"
+        );
+        let viewport = window.find("settings-section").bounds();
+        for id in ["palette-nord", "palette-edit"] {
+            let item = window.find(id);
+            assert!(item.visible(), "{id}");
+            assert!(item.bounds().top() >= viewport.top(), "{id}");
+            assert!(item.bounds().bottom() <= viewport.bottom(), "{id}");
+        }
+    })
+    .unwrap();
+    click(&mut app, handle, "settings-nav-security").unwrap();
+    settle(&mut app, handle).await.unwrap();
+    logs_shot::check(&mut app, handle, ShotState::SettingsSecurity).unwrap();
+    close_window(&mut app, handle);
+    state.update(cx, |state, _| state.shutdown());
+}
+
 /// Every demo state of the full set is reached from the reset state and
 /// passes its check, at 1280x800 and at the minimum size; the reset brings
 /// the window back to the plain root each time. The demo data (300 hosts,
@@ -422,6 +476,8 @@ async fn every_demo_state_is_reached(cx: &mut TestAppContext) {
             if let Err(error) = result {
                 failures.push(format!("{size}: {error}"));
             }
+            logs_shot::restore_appearance(&mut async_cx, &state, shot_state)
+                .expect("restore demo appearance");
         }
         assert!(failures.is_empty(), "{failures:#?}");
         // The reset returns to the plain root.
@@ -438,6 +494,8 @@ async fn every_demo_state_is_reached(cx: &mut TestAppContext) {
         assert_eq!(state.read(cx).hosts_layout(), HostsLayout::Tiles);
         assert_eq!(state.read(cx).hosts_sort(), HostsSort::Manual);
         assert!(state.read(cx).rdp_profiles().is_empty());
+        assert_eq!(theme::interface::Selection::current(cx).id(), "graphite");
+        assert_eq!(theme::zoom::current(cx), run_zoom() as f32 / 100.);
     });
     state.update(cx, |state, _| state.shutdown());
 }

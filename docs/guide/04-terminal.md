@@ -70,12 +70,21 @@ address, right-click that host and choose
 #### Saved desktops
 
 Fill in the host, port, username, optional domain and connection route.
-Choose **Save to Hosts…**, give the desktop a name and click **Save**.
-You can save a profile before entering a password.
+Choose **Save to Hosts…** and give the desktop a name. You can choose a
+group, add comma-separated tags and mark it as a favorite.
 
-- The desktop appears at the top level of **Hosts** with a monitor icon.
-  Click it to see the account and route. Double-click or press Enter to
-  open that exact profile. Search for `protocol:rdp` to see only desktops.
+- Password storage is off by default. To enable it, enter the password
+  before saving the profile and select **Remember password on this device**.
+  Double-click or press Enter in **Hosts** to start a connection with the
+  saved account. Without a saved password, the same action opens the form.
+  The certificate check applies in both cases.
+- Press **F2** or **Alt+Enter** to edit the profile without connecting.
+  Clear the password checkbox and save to forget it. A change to the host,
+  port, user, domain or SSH route also clears the old password on save.
+  **Allow TLS without NLA** always requires manual password entry.
+- The desktop appears in **Hosts** with a monitor icon.
+  Click it to see the account and route. Search for `protocol:rdp` to see only desktops.
+  To narrow the results, add `is:favorite` or a tag such as `tag:office`.
   If several profiles share an address, choose the one you want from the results.
 - Open **Saved desktops** and search by profile name, address, username,
   domain or SSH gateway address. Click a result to load it. In this list,
@@ -83,11 +92,16 @@ You can save a profile before entering a password.
 - To update a profile, load it, change the fields, choose **Edit profile**
   and click **Save**. Choose **New desktop** in the list to start fresh.
 - To remove a profile, right-click it in **Hosts** and choose **Remove**,
-  or click **Delete** and then **Confirm** in **Saved desktops**.
+  or click **Delete** and then **Delete profile** in **Saved desktops**.
   Saved certificate trust is managed separately.
 
-Shell++ encrypts profiles and remembered certificate fingerprints on this
-device and excludes them from sync and export. Loading a profile clears
+With **Hosts and groups, including RDP** enabled in [Account & Sync](06-sync.md),
+Shell++ syncs each profile's name, address, port, username, domain, SSH
+route, group and tags, including favorites. Deleting a profile also removes
+it from other devices when they sync. Existing profiles migrate on unlock.
+Enter your password and verify the certificate on each new device.
+Passwords, certificate trust and clipboard permissions stay local.
+Vault export excludes RDP profiles and credentials. Loading a profile clears
 the password and resets clipboard sharing and **Allow TLS without NLA**.
 If a saved SSH gateway is missing or its address or port changed, select
 it again. Shell++ stops the connection until you choose a valid route.
@@ -114,7 +128,7 @@ it again. Shell++ stops the connection until you choose a valid route.
 5. Shell++ checks the RDP certificate before sending RDP credentials.
    A certificate trusted by the system needs no confirmation unless it
    conflicts with a saved fingerprint. Shell++ clears the password field
-   on each attempt and never saves the RDP password.
+   on each attempt. A saved password never appears in the field.
 
 #### Verify the RDP certificate
 
@@ -162,9 +176,30 @@ fix a certificate error.
 
 Click the desktop to send input to it. Press **Ctrl+Alt+Home** to return
 keyboard control to Shell++. The toolbar can send **Ctrl+Alt+Del** or
-disconnect. The client requests 1280 × 720 and scales the image to fit.
-Locking Shell++ or closing the tab disconnects the session. RDP tabs are
-excluded from workspace restore and the password must be entered again.
+disconnect. Locking Shell++ or closing the tab disconnects the session.
+
+After unlock, restored RDP tabs always wait for **Connect**, even with
+**Reconnect automatically** and a saved password. Shell++ uses the latest
+details of each saved profile and skips deleted profiles and unsaved forms.
+The tab order and profile IDs stay on this device. They are excluded from
+named workspaces, export and sync. **Do not save** clears the last tab
+layout and keeps your saved profiles.
+
+**Resolution** defaults to **Fit to tab**. To keep a fixed size, select a
+resolution before connecting or click the current resolution on the toolbar.
+Servers that support RDP Display Control can resize the desktop while you
+work. On other servers Shell++ scales the image to fit and preserves its
+proportions. Reconnect in the same tab to request the selected resolution.
+
+Click **Full screen** on the toolbar to hide the tabs and use the whole
+display. To leave full screen, click the button at the top centre or press
+**Ctrl+Alt+Home**. The shortcut also returns keyboard control to Shell++.
+
+**Auto-reconnect** is off by default. After signing in with a saved password,
+use the circular arrows on the toolbar to allow up to three retries after
+network loss, with delays of 3, 6 and 12 seconds. Choose **Cancel** to stop.
+Disconnecting or locking Shell++ cancels any retry. Sign-in and certificate
+errors require your attention.
 
 **Clipboard sharing** is off by default. With the remote desktop focused,
 use **Ctrl+C** or **Ctrl+X** to copy remote text to this computer and
@@ -173,10 +208,37 @@ use **Ctrl+C** or **Ctrl+X** to copy remote text to this computer and
 without pressing Paste. Only send text you trust the remote computer to
 read. Connecting does not upload existing clipboard contents.
 
-Both sides must support RDP clipboard redirection. Only plain text up to
-256 KiB (UTF-8) is supported. Files and images stay local. Switching away
-cancels a pending paste. If the clipboard times out, reconnect to enable
-it again. Text already received can remain on the other computer.
+To copy images, enable **Share clipboard text**, then **Also share images**
+before connecting. Use **Ctrl+C** on a remote image and **Ctrl+V** to paste
+a local image into the remote desktop. On Mac you can also use **Cmd**.
+Local PNG, JPEG, WebP and BMP images are accepted up to 16 MiB, 2,097,152
+pixels and 4096 pixels per side. The remote desktop receives an opaque
+bitmap. When an image is accompanied by text, Shell++ uses the text.
+
+#### Copy files through RDP
+
+Before connecting, enable **Share clipboard text** and **Also share files**.
+The RDP server must allow file redirection through the clipboard.
+
+- **To the remote desktop** — copy files in your file manager, focus the
+  remote folder and press **Ctrl+V** (**Cmd+V** on Mac). Check the destination
+  and selection before choosing **Paste files**. If your clipboard does not
+  expose files to Shell++, use **Send files…** on the session toolbar.
+  On Linux, if Shell++ cannot verify the clipboard format, it may ask
+  before pasting text. Cancel if you meant to send files.
+- **From the remote desktop** — select files there and press **Ctrl+C**.
+  Choose a local folder and select **Save files**. Existing files are kept.
+  Select **Also copy saved files to my clipboard** to paste those files into
+  another local folder afterwards.
+
+Each operation accepts up to 16 regular files totalling 16 MiB. Only file
+names and contents are transferred. Choose a local folder on a file system
+that supports hard links. Use SFTP for folders or larger transfers.
+
+Both sides must support RDP clipboard redirection. Plain text is limited
+to 256 KiB (UTF-8). Switching away cancels a pending paste. If the clipboard
+times out, reconnect to enable it again. Content already received can
+remain on the other computer.
 
 ### Connecting, host keys and passwords
 
@@ -412,7 +474,7 @@ Enable **Autoreconnect** for automatic retries after a connection drops. To deta
 ### Rejoin tmux after restarting Shell++
 
 1. Use **Open tmux in new tab…**. Shell++ remembers the host and session name for each pane, including panes in a split tab. It does not track `tmux` commands typed into an ordinary shell.
-2. Choose **Settings → Appearance → Workspace after unlock → Reconnect automatically**. Leave the tabs open when quitting Shell++. The first unlock on the next launch restores the panes and attaches to their sessions. This setting applies to all saved tabs. With **Offer restore**, use **Restore** on the New tab page. With **Layout only**, start the tab manually.
+2. Choose **Settings → Appearance → Workspace after unlock → Reconnect automatically**. Leave the tabs open when quitting Shell++. The first unlock on the next launch restores the panes and attaches to their sessions. This setting applies to saved terminal tabs. With **Offer restore**, use **Restore** on the New tab page. With **Layout only**, start the tab manually.
 3. To reopen the same set of tabs on demand, save a workspace containing these panes. Check the host and tmux name in its preview, then choose **Connect**. Save older workspaces again with tmux tabs to include their names.
 
 Restore requires the exact session name on the saved host. If the session has ended, Shell++ leaves it closed. Use the menu to start a new one. If you rename a session in tmux, open it under the new name and update the workspace. The last launch snapshot stays on this device. Session names in named workspaces travel with them during sync and export.

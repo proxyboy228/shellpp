@@ -260,7 +260,7 @@ impl SettingsView {
     pub(super) fn render_diagnostics(&self, window: &Window, cx: &mut Context<Self>) -> AnyElement {
         let mut view = v_flex()
             .gap(metrics::SPACE_3)
-            .child(super::label(tr("Diagnostics", "Диагностика"), cx))
+            .child(super::layout::heading(tr("Diagnostics", "Диагностика"), cx))
             .child(crate::panels::widgets::caption(tr(
                 "Only the report below is copied. It excludes names, paths, server addresses and log contents.",
                 "Копируется только отчёт ниже. В нём нет имён, путей, адресов серверов и содержимого журналов.",

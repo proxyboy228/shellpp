@@ -328,7 +328,16 @@ fn interface_contrast_pairs_hold_in_both_themes() {
     let mut report = Report::default();
     interface_pairs("dark", &DARK, &mut report);
     interface_pairs("light", &LIGHT, &mut report);
-    report.finish(2 * 200);
+    for &id in super::scheme::PRESETS {
+        for dark in [false, true] {
+            interface_pairs(
+                &format!("{id} dark={dark}"),
+                &super::scheme::preset(id, dark),
+                &mut report,
+            );
+        }
+    }
+    report.finish(2 * (1 + super::scheme::PRESETS.len()) * 200);
 }
 
 /// Only our own themes, Graphite and Paper (the first two entries of the

@@ -63,6 +63,8 @@ pub(super) struct Ticket {
     peer: Peer,
     upload: bool,
     folder: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    missing_only: bool,
     local: PathBuf,
     remote: String,
     name: String,
@@ -85,6 +87,7 @@ impl Ticket {
             peer: Peer::connected(handle, &handle.sftp()?)?,
             upload,
             folder: job.entry.is_folder_like(),
+            missing_only: job.missing_only,
             local: local.clone(),
             remote: remote.clone(),
             name: job.entry.name.clone(),
@@ -100,6 +103,7 @@ impl Ticket {
         time.checked_sub(self.created)
             .is_some_and(|age| age < RETENTION)
             && self.local.is_absolute()
+            && !(self.missing_only && self.folder)
             && self.local.to_str().is_some()
             && self.remote.starts_with('/')
             && !self.remote.contains('\0')
@@ -614,10 +618,18 @@ impl Transfers {
         self.jobs.insert(
             id,
             Job {
-                original_channel: None,
+                missing_only: ticket.missing_only,
+                original_channels: None,
                 destination_channel: None,
                 route: format!("{} → {}", from.location(), to.location()),
-                options: CopyOptions::recover(self.bandwidth.clone(), ticket.id.as_u128()),
+                options: {
+                    let options = CopyOptions::recover(self.bandwidth.clone(), ticket.id.as_u128());
+                    if ticket.missing_only {
+                        options.duplicate_file()
+                    } else {
+                        options
+                    }
+                },
                 name: ticket.target.clone(),
                 entry,
                 from,
@@ -671,7 +683,7 @@ impl Transfers {
         } else {
             format!("{path} → {local}")
         };
-        let backup = ticket.upload.then(|| {
+        let backup = (ticket.upload && !ticket.missing_only).then(|| {
             let pattern = CopyOptions::backup_pattern(ticket.id.as_u128(), ticket.folder);
             format!(
                 "{} {pattern}",
@@ -824,6 +836,7 @@ mod tests {
             },
             upload: true,
             folder: false,
+            missing_only: false,
             local: std::env::temp_dir(),
             remote: "/tmp".into(),
             name: "file.bin".into(),
@@ -832,6 +845,27 @@ mod tests {
             modified: Some(11),
             identity: Some([9; 32]),
         }
+    }
+
+    #[test]
+    fn a_recovered_comparison_retains_its_no_replace_rule() {
+        let mut row = ticket(RecordRef {
+            vault_id: Uuid::new_v4(),
+            record_id: Uuid::new_v4(),
+        });
+        let legacy = serde_json::to_value(&row).unwrap();
+        assert!(legacy.get("missing_only").is_none());
+        assert!(
+            !serde_json::from_value::<Ticket>(legacy)
+                .unwrap()
+                .missing_only
+        );
+        row.missing_only = true;
+        let bytes = serde_json::to_vec(&row).unwrap();
+        let mut saved: Ticket = serde_json::from_slice(&bytes).unwrap();
+        assert!(saved.missing_only && saved.valid(now()));
+        saved.folder = true;
+        assert!(!saved.valid(now()));
     }
 
     #[gpui_kit::test]

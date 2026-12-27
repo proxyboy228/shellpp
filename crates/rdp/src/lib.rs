@@ -18,7 +18,7 @@ use secrecy::{ExposeSecret, SecretString};
 use tokio::io::{AsyncRead, AsyncWrite};
 use tokio::sync::{OwnedSemaphorePermit, Semaphore, oneshot, watch};
 
-pub use clipboard::MAX_TEXT_BYTES;
+pub use clipboard::{ClipboardFile, ClipboardImage, MAX_TEXT_BYTES};
 
 trait Wire: AsyncRead + AsyncWrite + Send + Sync + Unpin {}
 impl<T: AsyncRead + AsyncWrite + Send + Sync + Unpin> Wire for T {}
@@ -38,6 +38,10 @@ pub struct Config {
     pub allow_tls_only: bool,
     /// Negotiate text clipboard redirection only for this connection.
     pub clipboard: bool,
+    /// Also allow bounded bitmaps on the already enabled clipboard channel.
+    pub clipboard_images: bool,
+    /// Also allow user-approved file transfers on this clipboard channel.
+    pub clipboard_files: bool,
     pub width: u16,
     pub height: u16,
 }
@@ -193,10 +197,21 @@ pub enum Event {
     },
     Authenticating,
     Connected,
-    ClipboardReady,
+    /// Once the channel is ready, and again if negotiation changes support.
+    ClipboardReady {
+        files: bool,
+    },
     ClipboardText {
         gesture: u64,
         text: SecretString,
+    },
+    ClipboardImage {
+        gesture: u64,
+        image: ClipboardImage,
+    },
+    ClipboardFiles {
+        gesture: u64,
+        files: Vec<ClipboardFile>,
     },
     ClipboardFailed {
         unavailable: bool,
@@ -217,9 +232,10 @@ enum Command {
     ExpectCopy {
         gesture: u64,
         focus: u64,
+        text_only: bool,
     },
     Share {
-        text: SecretString,
+        data: clipboard::Content,
         key: Option<PasteKey>,
         focus: u64,
         _slot: OwnedSemaphorePermit,
@@ -272,28 +288,58 @@ impl InputSender {
     /// Queue the exact text authorized by a local paste action. No callback
     /// from a server can access or refresh the system clipboard.
     pub fn share_text(&self, text: SecretString, key: Option<PasteKey>) -> bool {
+        clipboard::valid_text(text.expose_secret())
+            && self.share(clipboard::Content::Text(text), key)
+    }
+
+    pub fn share_image(&self, image: ClipboardImage, key: Option<PasteKey>) -> bool {
+        self.share(clipboard::Content::Bitmap(image), key)
+    }
+
+    /// Submit the exact snapshot approved by the user. The peer can only
+    /// read from this snapshot, never access a path on the local machine.
+    pub fn share_files(&self, files: Vec<ClipboardFile>, key: Option<PasteKey>) -> bool {
+        ClipboardFile::valid_batch(&files) && self.share(clipboard::Content::Files(files), key)
+    }
+
+    fn share(&self, data: clipboard::Content, key: Option<PasteKey>) -> bool {
         let focus = *self.focus.borrow();
         // Bound queued clipboard data independently of mouse and key traffic.
-        let Ok(slot) = self.clipboard_slots.clone().try_acquire_owned() else {
+        let permits = match data {
+            clipboard::Content::Text(_) => 1,
+            clipboard::Content::Bitmap(_) | clipboard::Content::Files(_) => 4,
+        };
+        let Ok(slot) = self.clipboard_slots.clone().try_acquire_many_owned(permits) else {
             return false;
         };
-        clipboard::valid_text(text.expose_secret())
-            && self
-                .tx
-                .try_send(Command::Share {
-                    text,
-                    key,
-                    focus,
-                    _slot: slot,
-                })
-                .is_ok()
+        self.tx
+            .try_send(Command::Share {
+                data,
+                key,
+                focus,
+                _slot: slot,
+            })
+            .is_ok()
     }
 
     /// Arm one remote copy before forwarding the corresponding key press.
     pub fn expect_copy(&self, gesture: u64) -> bool {
+        self.arm_copy(gesture, false)
+    }
+
+    /// Alternate shortcuts such as Cut do not authorize a file download.
+    pub fn expect_text_copy(&self, gesture: u64) -> bool {
+        self.arm_copy(gesture, true)
+    }
+
+    fn arm_copy(&self, gesture: u64, text_only: bool) -> bool {
         let focus = *self.focus.borrow();
         self.tx
-            .try_send(Command::ExpectCopy { gesture, focus })
+            .try_send(Command::ExpectCopy {
+                gesture,
+                focus,
+                text_only,
+            })
             .is_ok()
     }
 }
@@ -309,6 +355,7 @@ struct Worker {
     events: Sender<Event>,
     input: Receiver<Command>,
     focus: watch::Receiver<u64>,
+    display: watch::Receiver<Option<(u16, u16)>>,
 }
 
 impl Worker {
@@ -344,6 +391,7 @@ impl Worker {
 /// Drop closes the connection, including during negotiation or certificate review.
 pub struct Connection {
     input: InputSender,
+    display: watch::Sender<Option<(u16, u16)>>,
     events: Receiver<Event>,
     shared: Arc<Shared>,
 }
@@ -373,6 +421,7 @@ impl Connection {
         let (tx, input) = async_channel::bounded(256);
         let (cancel, cancelled) = async_channel::bounded(1);
         let (focus, focus_rx) = watch::channel(0);
+        let (display, display_rx) = watch::channel(None);
         // Bound clipboard data even if the UI is temporarily unresponsive.
         let (events, rx) = async_channel::bounded(12);
         let shared = Arc::new(Shared::default());
@@ -381,6 +430,7 @@ impl Connection {
             input,
             events,
             focus: focus_rx,
+            display: display_rx,
         };
         std::thread::Builder::new()
             .name("shellpp-rdp".into())
@@ -412,6 +462,7 @@ impl Connection {
             .map_err(|_| Failure::Unavailable)?;
         Ok(Self {
             input: InputSender::new(tx, cancel, focus),
+            display,
             events: rx,
             shared,
         })
@@ -423,6 +474,20 @@ impl Connection {
 
     pub fn events(&self) -> Receiver<Event> {
         self.events.clone()
+    }
+
+    /// Ask for one primary monitor. A resize is best effort. Use the actual
+    /// frame size for painting and input until the server changes it.
+    /// A window drag only replaces the latest size, never keyboard input.
+    pub fn resize(&self, width: u16, height: u16) -> bool {
+        if width < 200 || height < 200 || !width.is_multiple_of(2) || !valid_size(width, height) {
+            return false;
+        }
+        self.display.send_if_modified(|current| {
+            let previous = current.replace((width, height));
+            previous != *current
+        });
+        !self.display.is_closed()
     }
 
     pub fn accept_certificate(&self) -> bool {

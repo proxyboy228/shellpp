@@ -392,15 +392,167 @@ fn set_desktops_at(
             })
         })
         .collect::<Vec<_>>();
+    save_desktop_rows(ui, cx, json!(rows));
+}
+
+fn save_desktop_rows(ui: &Screen, cx: &mut TestAppContext, rows: Value) {
     ui.state.update(cx, |state, cx| {
         state
             .core()
             .unwrap()
-            .save_device_preference("rdp_profiles_v1", json!(rows))
+            .save_device_preference("rdp_profiles_v1", rows)
             .unwrap();
         state.reload_rdp_profiles(cx);
     });
     ui.frame(cx, |_, _| {});
+}
+
+#[gpui_kit::test]
+fn desktop_group_membership_tag_counts_and_subtree_search(cx: &mut TestAppContext) {
+    let (ui, ids) = Screen::open(
+        cx,
+        1280.,
+        &[
+            json!({"address": "gateway.lan", "tags": ["Work"]}),
+            json!({"name": "Office"}),
+        ],
+    );
+    let parent = ids[1];
+    let child = ui.state.update(cx, |state, cx| {
+        state
+            .save_group(None, map(json!({"name":"Lab", "parent_id":parent})), cx)
+            .unwrap()
+            .record_id
+    });
+    let (desktop, orphan) = (Uuid::new_v4(), Uuid::new_v4());
+    let details = json!({"host":"pc.office.lan", "port":3389, "domain":"LAB", "username":"user"});
+    save_desktop_rows(
+        &ui,
+        cx,
+        json!([
+            {"id":desktop, "name":"Test PC", "via":null, "group_id":child, "details":details,
+             "tags":["Work","work","Favorite","Тест"]},
+            {"id":orphan, "name":"Ungrouped PC", "via":null, "group_id":Uuid::new_v4(), "details":details},
+        ]),
+    );
+    ui.screen.update(cx, |screen, cx| {
+        assert!(screen.visible_host_ids().contains(&orphan));
+        assert!(!screen.visible_host_ids().contains(&desktop));
+        assert_eq!(screen.listing.desktop_counts[&parent], 1);
+        assert_eq!(screen.listing.desktop_counts[&child], 1);
+        assert_eq!(
+            screen
+                .tag_options()
+                .iter()
+                .find(|t| t.key() == "work")
+                .unwrap()
+                .hosts,
+            2
+        );
+        screen.toggle_tag("wOrK", cx);
+        screen.toggle_tag("теСТ", cx);
+        assert_eq!(screen.visible_host_ids(), [desktop]);
+        screen.clear_tags(cx);
+    });
+    for (query, expected) in [
+        ("group:office tag:тест is:favorite", desktop),
+        ("protocol:rdp group:lab -tag:missing", desktop),
+        ("protocol:rdp is:ungrouped", orphan),
+        ("protocol:rdp -group:office", orphan),
+    ] {
+        ui.type_search(cx, query);
+        assert_eq!(
+            ui.screen.read_with(cx, |s, _| s.visible_host_ids()),
+            [expected]
+        );
+    }
+    ui.type_search(cx, "");
+    ui.frame(cx, |window, cx| window.click(group_card_id(parent), cx));
+    assert!(!ui.visible(cx, host_card_id(desktop)));
+    ui.type_search(cx, "protocol:rdp");
+    assert_eq!(
+        ui.screen.read_with(cx, |s, _| s.visible_host_ids()),
+        [desktop]
+    );
+    ui.type_search(cx, "");
+    ui.frame(cx, |window, cx| window.click(group_card_id(child), cx));
+    assert!(ui.visible(cx, host_card_id(desktop)));
+    ui.finish(cx);
+}
+
+#[gpui_kit::test]
+fn rdp_edit_keys_never_connect_and_favorites_only_apply_to_compatible_selections(
+    cx: &mut TestAppContext,
+) {
+    let (ui, ids) = Screen::open(cx, 1280., &[json!({"address":"server.lan"})]);
+    let (first, second) = (Uuid::new_v4(), Uuid::new_v4());
+    set_desktops(
+        &ui,
+        cx,
+        &[(first, "First", "one"), (second, "Second", "two")],
+    );
+    ui.frame(cx, |window, cx| window.click(host_card_id(first), cx));
+    for key in ["f2", "alt-enter", "e"] {
+        ui.frame(cx, |window, cx| window.press(key, cx));
+        let requests = ui.take_requests();
+        assert!(
+            requests
+                .iter()
+                .any(|r| matches!(r,HostsRequest::EditRdpProfile(id) if *id == first))
+        );
+        assert!(!requests.iter().any(|r| matches!(
+            r,
+            HostsRequest::OpenRdpProfile { .. } | HostsRequest::OpenSession(_)
+        )));
+    }
+    let favorites = |cx: &mut TestAppContext| {
+        ui.state.read_with(cx, |state, _| {
+            state
+                .rdp_profiles()
+                .iter()
+                .filter(|p| p.favorite())
+                .map(|p| p.id)
+                .collect::<Vec<_>>()
+        })
+    };
+    ui.frame(cx, |window, cx| window.press("f", cx));
+    assert_eq!(favorites(cx), [first]);
+    ui.screen.read_with(cx, |screen, cx| {
+        let menu = screen.context_menu_for(first, cx);
+        assert!(menu.iter().any(|item| matches!(
+            item,
+            MenuEntry::Command {
+                command: MenuCommand::SetFavorite(false),
+                ..
+            }
+        )));
+        assert!(menu::entry_ids(&menu).contains(&"menu-edit-host"));
+    });
+    ui.frame(cx, |window, cx| {
+        click_with(window, host_card_id(second), Modifiers::secondary_key(), cx)
+    });
+    ui.frame(cx, |window, cx| window.press("f", cx));
+    assert_eq!(favorites(cx), [first, second]);
+    ui.frame(cx, |window, cx| {
+        click_with(window, host_card_id(ids[0]), Modifiers::secondary_key(), cx)
+    });
+    ui.frame(cx, |window, cx| window.press("f", cx));
+    assert_eq!(favorites(cx), [first, second]);
+    ui.screen.read_with(cx, |screen, cx| {
+        let menu = screen.context_menu_for(first, cx);
+        let ids = menu::entry_ids(&menu);
+        assert!(!ids.contains(&"menu-favorite") && !ids.contains(&"menu-edit-host"));
+    });
+    assert!(
+        ui.state
+            .read_with(cx, |state, _| state.host(ids[0]).unwrap().tags.is_empty())
+    );
+    ui.frame(cx, |window, cx| {
+        click_with(window, host_card_id(ids[0]), Modifiers::secondary_key(), cx)
+    });
+    ui.frame(cx, |window, cx| window.press("f", cx));
+    assert!(favorites(cx).is_empty());
+    ui.finish(cx);
 }
 
 #[gpui_kit::test]

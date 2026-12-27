@@ -216,8 +216,7 @@ fn main() -> ExitCode {
     app::run(Launch {
         opened,
         appearance: args.appearance,
-    });
-    ExitCode::SUCCESS
+    })
 }
 
 fn log_start(demo: bool) {
@@ -323,10 +322,7 @@ fn run_demo(appearance: Appearance) -> ExitCode {
             return fail(&error.to_string());
         }
     };
-    app::run(Launch { opened, appearance });
-    // Reached where the platform returns from its run loop (Windows, Linux);
-    // the profile was already deleted at quit.
-    ExitCode::SUCCESS
+    app::run(Launch { opened, appearance })
 }
 
 #[cfg(not(feature = "dev-tools"))]

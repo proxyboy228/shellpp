@@ -166,11 +166,19 @@ enum Spot {
     Remote(Arc<Sftp>, String),
 }
 
+pub(super) enum Destination {
+    Folder(Place),
+    MissingOnly(Place),
+    Duplicate,
+}
+
 /// What a queued transfer does.
 struct Job {
-    // A duplicate is only meaningful on the exact connection where the
-    // user selected its source. Never keep the transport alive for a row.
-    original_channel: Option<std::sync::Weak<Sftp>>,
+    /// A comparison never grants permission to replace, even after retry.
+    missing_only: bool,
+    // A duplicate or server-to-server comparison belongs to the exact
+    // channels the user saw. Never keep transports alive for a row.
+    original_channels: Option<[std::sync::Weak<Sftp>; 2]>,
     destination_channel: Option<std::sync::Weak<Sftp>>,
     route: String,
     ticket: Option<Ticket>,
@@ -397,7 +405,7 @@ impl Transfers {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.enqueue(entries, from, Some(to), to_side, window, cx);
+        self.enqueue(entries, from, Destination::Folder(to), to_side, window, cx);
     }
 
     pub(super) fn duplicate(
@@ -408,21 +416,41 @@ impl Transfers {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.enqueue(vec![entry], place, None, side, window, cx);
+        self.enqueue(vec![entry], place, Destination::Duplicate, side, window, cx);
     }
 
-    fn enqueue(
+    pub(super) fn enqueue(
         &mut self,
         entries: Vec<Entry>,
         from: Place,
-        destination: Option<Place>,
+        destination: Destination,
         to_side: Side,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         // A duplicate must choose a free sibling even under Always replace.
-        let choice = destination.is_none().then_some(ConflictChoice::Rename);
-        let to = destination.unwrap_or_else(|| from.clone());
+        let missing_only = matches!(destination, Destination::MissingOnly(_));
+        let (to, choice) = match destination {
+            Destination::Duplicate => (from.clone(), Some(ConflictChoice::Rename)),
+            Destination::Folder(to) | Destination::MissingOnly(to) => (to, None),
+        };
+        let original_channels =
+            if (choice.is_some() || missing_only) && from.is_remote() && to.is_remote() {
+                let pin = |index: usize| {
+                    self.panels[index]
+                        .upgrade()
+                        .and_then(|panel| panel.read(cx).sftp())
+                        .map(|s| Arc::downgrade(&s))
+                        .unwrap_or_default()
+                };
+                let target = usize::from(to_side == Side::Right);
+                Some([
+                    pin(if missing_only { 1 - target } else { target }),
+                    pin(target),
+                ])
+            } else {
+                None
+            };
         let (parallel, _) = settings(&self.state, cx);
         self.queue
             .set_parallel(self.parallel_override.unwrap_or(parallel));
@@ -432,7 +460,9 @@ impl Transfers {
         for entry in entries {
             // Only one plain name goes into a path (never a separator, "."
             // or ".."), whatever a listing held.
-            if !super::panel::valid_name(&entry.name) {
+            if !super::panel::valid_name(&entry.name)
+                || (missing_only && entry.kind != listing::Kind::File)
+            {
                 continue;
             }
             let direction = direction(&from, &to);
@@ -446,26 +476,17 @@ impl Transfers {
                 _ => entry.name.clone(),
             };
             let mut job = Job {
+                missing_only,
                 route: format!("{} → {}", from.location(), to.location()),
                 destination_channel: None,
-                original_channel: if choice.is_some() && from.is_remote() {
-                    Some(
-                        self.panels[usize::from(to_side == Side::Right)]
-                            .upgrade()
-                            .and_then(|panel| panel.read(cx).sftp())
-                            .map(|s| Arc::downgrade(&s))
-                            .unwrap_or_default(),
-                    )
-                } else {
-                    None
-                },
+                original_channels: original_channels.clone(),
                 ticket: None,
                 checked: false,
                 fresh: false,
                 named: false,
                 options: {
                     let queued = CopyOptions::queued(self.bandwidth.clone());
-                    if choice.is_some() {
+                    if choice.is_some() || missing_only {
                         queued.duplicate_file()
                     } else {
                         queued
@@ -568,14 +589,14 @@ impl Transfers {
             cx.notify();
             return;
         };
-        if let Some(original) = &job.original_channel
-            && !matches!((&source,&target),(Spot::Remote(a,_),Spot::Remote(b,_)) if Arc::ptr_eq(a,b) && original.ptr_eq(&Arc::downgrade(a)))
+        if let Some([from, to]) = &job.original_channels
+            && !matches!((&source,&target),(Spot::Remote(a,_),Spot::Remote(b,_)) if from.ptr_eq(&Arc::downgrade(a)) && to.ptr_eq(&Arc::downgrade(b)))
         {
             self.queue.fail(
                 id,
                 tr(
-                    "Connection changed. Duplicate again.",
-                    "Подключение изменилось. Создайте копию заново.",
+                    "Connection changed. Start a new copy.",
+                    "Подключение изменилось. Начните копирование заново.",
                 ),
             );
             cx.notify();
@@ -597,13 +618,14 @@ impl Transfers {
             Spot::Local(_) => None,
         };
         let folder = job.entry.is_folder_like();
+        let missing_only = job.missing_only;
         let choice = job.choice;
         let resume = job.resume;
         let expected = job.existing;
         let mut options = job
             .options
             .new_attempt()
-            .replace(choice == Some(ConflictChoice::Replace));
+            .replace(!missing_only && choice == Some(ConflictChoice::Replace));
         if options.may_replace()
             && !folder
             && let Some(stamp) = expected
@@ -648,12 +670,24 @@ impl Transfers {
             "Target changed. Retry to confirm.",
             "Файл назначения изменился. Повторите передачу для подтверждения.",
         );
+        let occupied = tr(
+            "Target exists or could not be checked. Nothing replaced.",
+            "Файл назначения уже есть или недоступен для проверки. Замены не было.",
+        );
         let interrupted = tr(
             "Transfer interrupted. Retry to continue.",
             "Передача прервана. Нажмите «Повторить».",
         );
         let attempt = options.clone();
         let work = async move {
+            // A comparison applies only to a still-missing name. Bypass
+            // Always replace and Apply to all, including on recovered jobs.
+            if missing_only
+                && (choice != Some(ConflictChoice::Rename) || named)
+                && !absent(&target).await
+            {
+                return Outcome::Failed(occupied.to_owned());
+            }
             if check {
                 return recovery::prepare(
                     &source,
@@ -664,14 +698,15 @@ impl Transfers {
                 )
                 .await;
             }
-            if resume
+            if (resume || missing_only)
                 && let Some(stamp) = initial
                 && existing(&source).await != Some(stamp)
             {
                 return Outcome::Failed(changed_source.to_owned());
             }
             // A name that exists, unless already answered.
-            if choice.is_none()
+            if !missing_only
+                && choice.is_none()
                 && let Some(existing) = existing(&target).await
             {
                 return Outcome::Conflict(existing);
@@ -1276,6 +1311,15 @@ enum Outcome {
 
 fn reason(error: SftpError) -> String {
     error.to_string()
+}
+
+async fn absent(spot: &Spot) -> bool {
+    match spot {
+        Spot::Local(path) => tokio::fs::symlink_metadata(path)
+            .await
+            .is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound),
+        Spot::Remote(sftp, path) => matches!(sftp.stat(path).await, Err(SftpError::NotFound)),
+    }
 }
 
 /// The size and modification time of `spot` when it exists.

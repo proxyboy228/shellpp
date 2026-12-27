@@ -265,6 +265,7 @@ owner's own installation (D225, item 15; ROADMAP 2.3, "Not obtained"):
 
 ### Local Windows installer
 
+Install the Windows SDK with `fxc.exe` to compile the DirectX shaders.
 With NSIS (`makensis.exe`) on `PATH`, run
 
 ```powershell
@@ -274,6 +275,11 @@ powershell -ExecutionPolicy Bypass -File scripts\package-windows.ps1 -Installer
 The script packages a single build of `shellpp.exe` into both the portable
 ZIP and the installer in `target\package`. Without `-Installer` it skips the
 NSIS step. Only the release workflow adds minisign signatures.
+
+Use `-NoBuild` only with an existing `dist` build. The script rejects a
+GPUI renderer that imports `D3DCompileFromFile` because it looks up shader
+sources in the build machine's Cargo registry before opening the window.
+The `--print-data-dir` probe exits before graphics initialization.
 
 The [NSIS installer](../release/windows-installer.nsi) installs Shell++
 for the current user in `%LOCALAPPDATA%\Programs\Shell++` by default.

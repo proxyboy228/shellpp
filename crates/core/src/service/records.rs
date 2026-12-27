@@ -842,6 +842,21 @@ impl Core {
         }
         let moved: Vec<Uuid> = moves.iter().map(|(_, _, id)| *id).collect();
         let mut plan = Plan::default();
+        // Desktops use the same group tree, but have no SSH order key.
+        // Do not surface their internal row IDs in the SSH move result.
+        for desktop in parts.session.index.of_kind(RecordKind::RdpProfile) {
+            if let Some(group) = host::group_id(desktop.data())
+                && kinds.get(&group) == Some(&RecordKind::Group)
+            {
+                let parent = tree.nearest_ancestor_outside(&group, &removed);
+                let data = plan.entry(parts.session, desktop.kind, desktop.record_id);
+                if let Some(parent) = parent {
+                    data.insert("group_id".into(), json!(parent));
+                } else {
+                    data.remove("group_id");
+                }
+            }
+        }
         // The snippets of a removed package move out of it (data-model 10.2).
         for id in ids
             .iter()

@@ -39,9 +39,40 @@ you wait, 5 seconds at first and up to 5 minutes, also after a restart.
 
 ## Appearance and session restore
 
-In **Settings > Appearance**, choose a theme, interface size and **List
-density**. **Standard** is the default, **Compact** fits more items and
-**Comfortable** gives items more space.
+In **Settings > Appearance > Interface theme**, choose **System** to follow
+your computer or select **Light** or **Dark**. The five palettes apply
+immediately. Choose Graphite (default), Nord, Catppuccin, Gruvbox or Solarized.
+
+You can save one **Custom** theme per device. Select **Create theme…** or
+**Edit custom theme…** and choose the window background, sidebar, surface,
+text or accent. Enter a `#RRGGBB` value or use the RGB sliders.
+The preview shows any adjustment to accent brightness for contrast.
+Select **Save and apply**. Switch between light
+and dark to edit each variant separately. Choosing a preset keeps your
+custom colors.
+
+Use **Export custom theme…** to keep a copy of both variants in one JSON
+file. In the editor, **Export draft…** saves the colors to a file without
+applying them. Give each theme a different filename to keep several.
+
+Select **Import theme…** and choose a Shell++ theme file (version 1, up to
+16 KiB). Review the light and dark previews. Choose **Save and apply** for
+your first theme or **Replace and apply** to replace both saved variants.
+**Cancel** keeps your current colors.
+
+To copy the display settings for the app, terminal, Hosts and SFTP together,
+use [Transfer preferences](07-export-and-migration.md#transfer-preferences).
+
+Changing the palette keeps your **Interface size** (80–200%). Set terminal
+colors and font size separately in **Settings > Terminal**.
+
+When space is limited, open the section menu next to **Settings**.
+At the top of **Appearance**, the current percentage sits between **Smaller**
+and **Larger**. Use **Reset to 100%** (a circular arrow with **100%** in
+compact mode) to restore the default size.
+
+Under **List density**, **Standard** is the default, **Compact** fits more
+items and **Comfortable** gives items more space.
 
 Press Ctrl+Shift+P (Cmd+Shift+P on macOS) to open the command palette.
 Search for a setting such as **List density**, **Language** or **Font size

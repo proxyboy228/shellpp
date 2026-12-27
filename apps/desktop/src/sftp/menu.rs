@@ -138,6 +138,19 @@ pub fn panel_menu(
                 }
             })),
         ))
+        .when_some(
+            single.clone().filter(FilePanel::is_previewable),
+            |menu, entry| {
+                menu.item(menus::menu_item(
+                    crate::language::tr("Preview image…   F3", "Просмотреть изображение…   F3"),
+                    false,
+                    false,
+                    on(Rc::new(move |panel, window, cx| {
+                        FilePanel::preview(panel, generation, &entry, window, cx);
+                    })),
+                ))
+            },
+        )
         .when(!local, |menu| {
             menu.item(menus::menu_item(
                 crate::language::tr("Edit as text…   F4", "Редактировать текст…   F4"),
@@ -160,6 +173,16 @@ pub fn panel_menu(
                 }
             },
         ))
+        .when(actions, |menu| {
+            menu.item(menus::menu_item(
+                crate::language::tr("Compare folders…   Shift+F3", "Сравнить папки…   Shift+F3"),
+                false,
+                false,
+                on(Rc::new(|panel, _, cx| {
+                    panel.update(cx, |_, cx| cx.emit(PanelEvent::Compare));
+                })),
+            ))
+        })
         .when_some(directory, |menu, path| {
             menu.item(menus::menu_item(
                 crate::language::tr(

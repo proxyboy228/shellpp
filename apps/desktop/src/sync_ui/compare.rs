@@ -67,6 +67,7 @@ pub fn type_label(type_name: &str) -> &str {
         "highlight_rule" => "Highlighting rule",
         "workspace" => "Workspace",
         "host_filter" => crate::language::tr("Host filter", "Фильтр серверов"),
+        "rdp_profile" => crate::language::tr("RDP profile", "Профиль RDP"),
         "history_entry" => "History entry",
         "history_hint_state" => "History hint",
         "connection_log_entry" => "Connection log entry",
@@ -161,6 +162,9 @@ pub fn field_rows(item: &ConflictItem) -> Vec<FieldRow> {
     paths.dedup();
     paths
         .into_iter()
+        .filter(|path| {
+            item.original_type != "rdp_profile" || !matches!(path.as_str(), "id" | "target_id")
+        })
         .map(|path| FieldRow {
             differs: item.differences.iter().any(|difference| {
                 difference.path == *path

@@ -3,12 +3,12 @@
 use super::*;
 use crate::panels::picker;
 use crate::sessions::DirectGateway;
+use crate::state::records_edit::{has_tag, normalize_tag};
+use gpui_kit::component::menu::{DropdownMenu as _, PopupMenuItem};
 use gpui_kit::component::scroll::{Scrollbar, ScrollbarMode};
 use serde::{Deserialize, Serialize};
 use shellpp_core::service::dto::RecordRef;
 use uuid::Uuid;
-
-const KEY: &str = "rdp_profiles_v1";
 
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -26,9 +26,33 @@ pub(crate) struct Profile {
     pub(crate) name: String,
     pub(crate) details: Details,
     via: Option<(RecordRef, String, u16)>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(crate) tags: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) group_id: Option<Uuid>,
+    // Not part of the profile format, the host list never receives the secret.
+    #[serde(skip)]
+    revision: Option<Uuid>,
 }
 
 impl Profile {
+    pub(crate) fn favorite(&self) -> bool {
+        has_tag(&self.tags, "Favorite")
+    }
+
+    pub(in crate::rdp) fn set_favorite(&mut self, enabled: bool) {
+        if enabled && !self.favorite() {
+            self.tags.push("Favorite".into());
+        } else if !enabled {
+            self.tags
+                .retain(|tag| !tag.eq_ignore_ascii_case("Favorite"));
+        }
+    }
+
+    pub(crate) fn saved_password(&self) -> bool {
+        self.revision.is_some()
+    }
+
     pub(crate) fn gateway(&self) -> Option<(&str, u16)> {
         self.via
             .as_ref()
@@ -48,7 +72,9 @@ impl Profile {
     }
 
     pub(crate) fn matches(&self, query: &str) -> bool {
-        picker::matches(query, &self.name) || picker::matches(query, &self.caption())
+        picker::matches(query, &self.name)
+            || picker::matches(query, &self.caption())
+            || self.tags.iter().any(|tag| picker::matches(query, tag))
     }
 
     pub(crate) fn matches_host(&self, host: &str) -> bool {
@@ -70,6 +96,12 @@ pub(super) struct Page {
     scroll: gpui::ScrollHandle,
     pub host: Option<String>,
     editing: bool,
+    remember: bool,
+    had_password: bool,
+    tags: Option<Entry>,
+    tag_error: Option<&'static str>,
+    group_id: Option<Uuid>,
+    favorite: bool,
     // Another window can replace the details while keeping the same UUID.
     // Confirm only the exact profile the user saw when they chose Delete.
     pub(super) deleting: Option<Profile>,
@@ -77,27 +109,35 @@ pub(super) struct Page {
 }
 
 pub(crate) fn read(state: &AppState) -> Result<Vec<Profile>, ()> {
-    let value = state
-        .core()
-        .ok_or(())?
-        .device_preference(KEY)
-        .map_err(|_| ())?;
-    match value {
-        Some(value) => serde_json::from_value(value).map_err(|_| ()),
-        None => Ok(Vec::new()),
+    let (value, versions) = state.core().ok_or(())?.rdp_profiles().map_err(|_| ())?;
+    let mut profiles: Vec<Profile> = serde_json::from_value(value).map_err(|_| ())?;
+    for profile in &mut profiles {
+        profile.revision = versions.get(&profile.id).copied();
     }
+    Ok(profiles)
 }
 
-pub(in crate::rdp) fn write(state: &AppState, entries: &[Profile]) -> Result<(), ()> {
-    let value = if entries.is_empty() {
-        serde_json::Value::Null
-    } else {
-        serde_json::to_value(entries).map_err(|_| ())?
-    };
+// A pull may finish between the UI's read and the actual write. Check the
+// entire snapshot under the core's lock, including local password revisions.
+pub(in crate::rdp) fn write(
+    state: &AppState,
+    previous: &[Profile],
+    entries: &[Profile],
+    password: Option<(Uuid, Option<secrecy::SecretString>)>,
+) -> Result<(), ()> {
+    let revisions = previous
+        .iter()
+        .filter_map(|profile| Some((profile.id, profile.revision?)))
+        .collect();
     state
         .core()
         .ok_or(())?
-        .save_device_preference(KEY, value)
+        .save_rdp_profiles_if_unchanged(
+            &serde_json::to_value(previous).map_err(|_| ())?,
+            &revisions,
+            serde_json::to_value(entries).map_err(|_| ())?,
+            password,
+        )
         .map_err(|_| ())
 }
 
@@ -110,6 +150,53 @@ fn matching(state: &AppState, host: Option<&str>) -> Result<Vec<Profile>, ()> {
 }
 
 impl Form {
+    pub(super) fn matching_account(&self, cx: &App) -> Option<&Profile> {
+        let profile = self.profile.as_ref()?;
+        let via = self
+            .route
+            .selected
+            .as_ref()
+            .map(|g| (g.id, g.address.clone(), g.port));
+        (profile.details == self.details(cx).ok()? && profile.via == via).then_some(profile)
+    }
+
+    pub(in crate::rdp) fn offers_password(&self, cx: &App) -> bool {
+        !self.allow_tls_only
+            && self.matching_account(cx).is_some_and(|p| {
+                p.saved_password() && self.route.state.read(cx).rdp_profiles().contains(p)
+            })
+    }
+
+    // The SSH and certificate prompts can stay open while another window
+    // changes the route, deletes the desktop or replaces its password.
+    // Check before accepting the certificate or writing a new pin.
+    pub(in crate::rdp) fn recheck_login(&self, saved: bool, cx: &App) -> Result<(), Failure> {
+        self.route.resolve(cx)?;
+        if saved
+            && (!self.offers_password(cx)
+                || !read(self.route.state.read(cx))
+                    .is_ok_and(|list| self.profile.as_ref().is_some_and(|p| list.contains(p))))
+        {
+            return Err(Failure::Closed);
+        }
+        Ok(())
+    }
+
+    pub(super) fn saved_password(&self, cx: &App) -> Option<secrecy::SecretString> {
+        if !self.offers_password(cx) {
+            return None;
+        }
+        let profile = self.matching_account(cx)?;
+        let revision = profile.revision?;
+        self.route.resolve(cx).ok()?;
+        self.route
+            .state
+            .read(cx)
+            .core()?
+            .rdp_password(&serde_json::to_value(profile).ok()?, revision)
+            .ok()
+    }
+
     pub(super) fn prefill(&mut self, window: &mut Window, cx: &mut Context<RdpTab>) {
         let host = self.host.text(cx);
         if host.is_empty() {
@@ -180,14 +267,15 @@ impl Form {
             window,
             cx,
         );
+        let page_panel = |panel: gpui::Div, cx: &Context<RdpTab>| {
+            panel.key_context(dialog::KEY_CONTEXT).on_action(
+                cx.listener(|tab, _: &dialog::Dismiss, window, cx| tab.close_profiles(window, cx)),
+            )
+        };
         let mut view = v_flex()
             .id("rdp-profile-page")
             .test_support()
             .gap(metrics::SPACE_3)
-            .key_context(dialog::KEY_CONTEXT)
-            .on_action(
-                cx.listener(|tab, _: &dialog::Dismiss, window, cx| tab.close_profiles(window, cx)),
-            )
             .child(heading(title, cx).when(!page.editing, |header| {
                 let back = ControlButton::new("rdp-profile-back", ControlKind::Ghost)
                     .height(metrics::HEIGHT_TAB)
@@ -206,6 +294,40 @@ impl Form {
             })
             .child(widgets::field(label, input, page.error, cx));
         if page.editing {
+            let Some(tags) = &page.tags else {
+                return page_panel(form_panel("rdp-profile-scroll", view, [], cx), cx);
+            };
+            let tags_label = tr("Tags", "Теги");
+            let tags = widgets::text_input_with(
+                Input::new(&tags.input).aria_label(tags_label),
+                &tags.input,
+                "rdp-profile-tags",
+                page.tag_error.is_some(),
+                window,
+                cx,
+            );
+            let favorite = Checkbox::new("rdp-profile-favorite")
+                .label(tr("Favorite", "В избранном"))
+                .text_size(metrics::FONT_SIZE_BODY)
+                .checked(page.favorite)
+                .on_change(cx.listener(|tab, checked: &bool, _, cx| {
+                    if let Some(page) = tab.form.page.as_mut() {
+                        page.favorite = *checked;
+                        cx.notify();
+                    }
+                }));
+            let state = self.route.state.read(cx);
+            view = view
+                .when(!state.groups().is_empty(), |view| {
+                    view.child(widgets::field(
+                        tr("Group", "Группа"),
+                        page.group_picker(&self.route.state, cx),
+                        None,
+                        cx,
+                    ))
+                })
+                .child(widgets::field(tags_label, tags, page.tag_error, cx))
+                .child(favorite);
             let cancel = neutral_button("rdp-profile-back", tr("Cancel", "Отмена"), cx).on_click(
                 cx.listener(|tab, _: &ClickEvent, window, cx| tab.close_profiles(window, cx)),
             );
@@ -217,38 +339,78 @@ impl Form {
                 cx,
             )
             .on_click(cx.listener(|tab, _: &ClickEvent, window, cx| tab.save_profile(window, cx)));
-            return view
-                .child(widgets::caption(
+            let has_input =
+                !self.allow_tls_only && self.input(Field::Password).read(cx).text().len() != 0;
+            let check = Checkbox::new("rdp-profile-remember")
+                .label(if page.had_password && has_input {
+                    tr("Replace the saved password", "Заменить сохранённый пароль")
+                } else {
                     tr(
-                        "This encrypted profile appears in Hosts on this device only. It excludes your password, clipboard permissions and certificate trust.",
-                        "Зашифрованный профиль появится в разделе «Хосты» только на этом устройстве. Пароль, разрешение на обмен через буфер и доверие к сертификату в профиль не входят.",
-                    ),
+                        "Remember password on this device",
+                        "Запомнить пароль на этом устройстве",
+                    )
+                })
+                .text_size(metrics::FONT_SIZE_BODY)
+                .checked(page.remember)
+                .on_change(cx.listener(|tab, checked: &bool, _, cx| {
+                    if let Some(page) = tab.form.page.as_mut() {
+                        page.remember = *checked;
+                        page.error = None;
+                        cx.notify();
+                    }
+                }));
+            let body = view
+                .when(has_input || page.had_password, |view| view.child(check))
+                .child(widgets::caption(if page.had_password && !page.remember {
+                    tr("Saving will remove the stored password.", "При сохранении пароль будет удалён.")
+                } else if self.allow_tls_only {
+                    tr("With TLS without NLA enabled, enter the password manually each time.", "Если разрешён TLS без NLA, вводите пароль вручную при каждом подключении.")
+                } else if page.remember {
+                    tr("Double-click to connect. If host sync is enabled, this profile syncs too. The encrypted password stays on this device.", "Для подключения дважды нажмите на хост. Если включена синхронизация хостов, профиль появится на других устройствах. Зашифрованный пароль останется на этом устройстве.")
+                } else {
+                    tr(
+                        "If host sync is enabled, this profile syncs too. To save a password on this device, enter it on the connection form.",
+                        "Если включена синхронизация хостов, профиль появится на других устройствах. Чтобы запомнить пароль здесь, введите его в форме подключения.",
+                    )
+                },
                     cx,
-                ))
-                .child(footer([cancel.into_any_element(), save.into_any_element()], cx));
+                ));
+            return page_panel(
+                form_panel(
+                    "rdp-profile-scroll",
+                    body,
+                    [cancel.into_any_element(), save.into_any_element()],
+                    cx,
+                ),
+                cx,
+            );
         }
         let Ok(profiles) = matching(self.route.state.read(cx), page.host.as_deref()) else {
-            return view
-                .child(
-                    widgets::caption(
-                        tr(
-                            "Could not read saved desktops.",
-                            "Не удалось прочитать сохранённые профили.",
-                        ),
-                        cx,
-                    )
-                    .id("rdp-profile-read-error")
-                    .test_support()
-                    .text_color(cx.theme().danger),
+            let body = view.child(
+                widgets::caption(
+                    tr(
+                        "Could not read saved desktops.",
+                        "Не удалось прочитать сохранённые профили.",
+                    ),
+                    cx,
                 )
-                .child(footer(
+                .id("rdp-profile-read-error")
+                .test_support()
+                .text_color(cx.theme().danger),
+            );
+            return page_panel(
+                form_panel(
+                    "rdp-picker-scroll",
+                    body,
                     [
                         neutral_button("rdp-profile-retry", tr("Retry", "Повторить"), cx)
                             .on_click(cx.listener(|_, _: &ClickEvent, _, cx| cx.notify()))
                             .into_any_element(),
                     ],
                     cx,
-                ));
+                ),
+                cx,
+            );
         };
         let query = page.input.read(cx).value();
         let empty = profiles.is_empty();
@@ -313,7 +475,7 @@ impl Form {
                         )
                         .height(metrics::HEIGHT_TAB)
                         .label(if confirming {
-                            tr("Confirm", "Подтвердить")
+                            tr("Delete profile", "Удалить профиль")
                         } else {
                             tr("Delete", "Удалить")
                         })
@@ -345,8 +507,14 @@ impl Form {
                     .child(Scrollbar::vertical(&page.scroll).mode(ScrollbarMode::Always)),
             );
         }
+        if page.deleting.is_some() {
+            view = view.child(widgets::caption(tr(
+                "Sync will also remove this profile from your other devices. Trusted certificates are kept.",
+                "При синхронизации профиль удалится и с других устройств. Доверенные сертификаты сохранятся.",
+            ), cx));
+        }
         if page.host.is_some() {
-            return view;
+            return page_panel(form_panel("rdp-picker-scroll", view, [], cx), cx);
         }
         let new = neutral_button("rdp-profile-new", tr("New desktop", "Новый профиль"), cx)
             .on_click(cx.listener(|tab, _: &ClickEvent, window, cx| {
@@ -357,7 +525,10 @@ impl Form {
                 }
                 tab.close_profiles(window, cx);
             }));
-        view.child(footer([new.into_any_element()], cx))
+        page_panel(
+            form_panel("rdp-picker-scroll", view, [new.into_any_element()], cx),
+            cx,
+        )
     }
 }
 
@@ -395,7 +566,55 @@ impl RdpTab {
                 .map(|p| p.name.clone())
                 .unwrap_or(details.host);
         }
-        let page = Page::new(editing, None, value, window, cx);
+        let mut page = Page::new(editing, None, value, window, cx);
+        if editing {
+            let profile = self.form.profile.as_ref();
+            let state = self.form.route.state.read(cx);
+            page.group_id = match profile {
+                Some(p) => p.group_id.filter(|id| state.group(*id).is_some()),
+                None => state.location(),
+            };
+            page.favorite = profile.is_some_and(Profile::favorite);
+            let tags = profile
+                .map(|p| {
+                    p.tags
+                        .iter()
+                        .filter(|t| !t.eq_ignore_ascii_case("Favorite"))
+                        .cloned()
+                        .collect::<Vec<_>>()
+                        .join(", ")
+                })
+                .unwrap_or_default();
+            let input = cx.new(|cx| {
+                InputState::new(window, cx)
+                    .placeholder(tr("Separated by commas", "Через запятую"))
+                    .default_value(tags)
+            });
+            let subscription = cx.subscribe_in(
+                &input,
+                window,
+                |tab, _, event: &InputEvent, window, cx| match event {
+                    InputEvent::PressEnter { .. } => tab.save_profile(window, cx),
+                    InputEvent::Change => {
+                        if let Some(page) = tab.form.page.as_mut() {
+                            page.tag_error = None;
+                            cx.notify();
+                        }
+                    }
+                    _ => {}
+                },
+            );
+            page.tags = Some(Entry {
+                input,
+                _subscription: subscription,
+            });
+        }
+        page.had_password = editing
+            && self
+                .form
+                .matching_account(cx)
+                .is_some_and(Profile::saved_password);
+        page.remember = page.had_password;
         window.focus(&page.input.focus_handle(cx), cx);
         self.form.page = Some(page);
         cx.notify();
@@ -403,6 +622,50 @@ impl RdpTab {
 }
 
 impl Page {
+    fn group_picker(
+        &self,
+        state: &Entity<AppState>,
+        cx: &Context<RdpTab>,
+    ) -> impl IntoElement + use<> {
+        let selected = self.group_id;
+        let tab = cx.weak_entity();
+        let state = state.clone();
+        let root = tr("Top level", "Верхний уровень");
+        let title = selected
+            .map(|id| state.read(cx).group_path_label(id))
+            .unwrap_or_else(|| root.to_owned());
+        let editor = self.input.entity_id();
+        ControlButton::new("rdp-profile-group", ControlKind::Neutral)
+            .select_field()
+            .label(title.clone())
+            .tooltip(title)
+            .trailing_icon(Lucide::ChevronDown)
+            .dropdown_menu(move |mut menu, _, cx| {
+                let state = state.read(cx);
+                let groups = state.groups();
+                menu = menu.scrollable(true).min_w(metrics::scaled(200., cx));
+                for id in std::iter::once(None).chain(groups.iter().map(|g| Some(g.record_id))) {
+                    let name = id
+                        .map(|id| state.group_path_label(id))
+                        .unwrap_or_else(|| root.to_owned());
+                    let tab = tab.clone();
+                    menu = menu.item(PopupMenuItem::new(name).checked(selected == id).on_click(
+                        move |_, _, cx| {
+                            let _ = tab.update(cx, |tab, cx| {
+                                if let Some(page) = tab.form.page.as_mut()
+                                    && page.input.entity_id() == editor
+                                {
+                                    page.group_id = id;
+                                    cx.notify();
+                                }
+                            });
+                        },
+                    ));
+                }
+                menu
+            })
+    }
+
     fn new(
         editing: bool,
         host: Option<String>,
@@ -450,6 +713,12 @@ impl Page {
             scroll: gpui::ScrollHandle::new(),
             host,
             editing,
+            remember: false,
+            had_password: false,
+            tags: None,
+            tag_error: None,
+            group_id: None,
+            favorite: false,
             deleting: None,
             error: None,
         }
@@ -498,14 +767,15 @@ impl RdpTab {
         }
         page.deleting = None;
         let state = self.form.route.state.read(cx);
-        let Ok(mut list) = read(state) else {
+        let Ok(previous) = read(state) else {
             return self.profile_error(cx);
         };
+        let mut list = previous.clone();
         let Some(i) = list.iter().position(|p| p == profile) else {
             return self.profile_error(cx);
         };
         list.remove(i);
-        if write(state, &list).is_err() {
+        if write(state, &previous, &list, None).is_err() {
             return self.profile_error(cx);
         }
         self.form
@@ -531,6 +801,30 @@ impl RdpTab {
         if !page.editing {
             return;
         }
+        let remember = page.remember;
+        let group_id = page.group_id;
+        let favorite = page.favorite;
+        let Some(input) = &page.tags else {
+            return;
+        };
+        let mut tags = Vec::new();
+        for raw in input
+            .text(cx)
+            .split(',')
+            .filter(|raw| !raw.trim().is_empty())
+        {
+            let Ok(tag) = normalize_tag(raw) else {
+                page.tag_error = Some(tr(
+                    "Use up to 64 characters per tag.",
+                    "В одном теге может быть до 64 символов.",
+                ));
+                cx.notify();
+                return;
+            };
+            if !has_tag(&tags, &tag) {
+                tags.push(tag);
+            }
+        }
         let name = page.input.read(cx).value().trim().to_owned();
         if name.is_empty() || name.chars().count() > 128 || name.contains(char::is_control) {
             page.error = Some(tr("Use 1–128 characters.", "Введите от 1 до 128 символов."));
@@ -548,9 +842,13 @@ impl RdpTab {
             }
         };
         let state = self.form.route.state.read(cx);
-        let Ok(mut list) = read(state) else {
+        if group_id.is_some_and(|id| state.group(id).is_none()) {
+            return self.profile_error(cx);
+        }
+        let Ok(previous) = read(state) else {
             return self.profile_error(cx);
         };
+        let mut list = previous.clone();
         let id = if let Some(current) = &self.form.profile {
             let Some(i) = list.iter().position(|p| p == current) else {
                 return self.profile_error(cx);
@@ -559,20 +857,56 @@ impl RdpTab {
         } else {
             Uuid::new_v4()
         };
-        let profile = Profile {
+        let mut profile = Profile {
             id,
             name,
             details,
+            tags,
+            group_id,
             via: route.map(|(g, _)| (g.id, g.address, g.port)),
+            revision: None,
         };
+        if favorite {
+            profile.set_favorite(true);
+        }
         list.insert(0, profile.clone());
-        if write(state, &list).is_err() {
+        let password = self.form.input(Field::Password).read(cx);
+        let supplied = !self.form.allow_tls_only && password.text().len() != 0;
+        if remember
+            && !supplied
+            && !self
+                .form
+                .matching_account(cx)
+                .is_some_and(Profile::saved_password)
+        {
+            return self.profile_error(cx);
+        }
+        let change = if remember && !supplied {
+            // Renaming alone preserves a password. The core drops it on any
+            // change to the account, destination or gateway.
+            None
+        } else {
+            Some((id, remember.then(|| crate::lock::secret_text(password))))
+        };
+        if write(state, &previous, &list, change).is_err() {
             return self.profile_error(cx);
         }
         self.form
             .route
             .state
             .update(cx, |state, cx| state.reload_rdp_profiles(cx));
+        profile.revision = self
+            .form
+            .route
+            .state
+            .read(cx)
+            .rdp_profiles()
+            .iter()
+            .find(|p| p.id == id)
+            .and_then(|p| p.revision);
+        if remember && supplied {
+            self.form.password = Some(Entry::new(Field::Password, String::new(), window, cx));
+        }
         self.form.profile = Some(profile);
         cx.emit(TitleChanged(self.form.tab_title()));
         self.close_profiles(window, cx);
@@ -583,6 +917,69 @@ impl Details {
     fn validate(&self) -> Result<(), Failure> {
         Config::profile(&self.host, self.port, &self.username, Some(&self.domain)).map(|_| ())
     }
+}
+
+#[cfg(test)]
+#[gpui_kit::test]
+fn opt_in_password_is_never_prefilled_and_can_be_forgotten(cx: &mut gpui::TestAppContext) {
+    use crate::rdp::tests::{close, open};
+    use gpui_kit::test::TestWindowExt as _;
+    use secrecy::ExposeSecret as _;
+    let (handle, tab) = open("desktop.office", cx);
+    cx.update_window(handle, |_, window, cx| {
+        window.input("alex", cx);
+        window.click("rdp-password", cx);
+        window.input(" temporary ", cx);
+        window.click("rdp-save-profile", cx);
+        window.click("rdp-profile-tags", cx);
+        window.input("Office, lab, LAB", cx);
+        window.click("rdp-profile-favorite", cx);
+        window.click("rdp-profile-remember", cx);
+        window.click("rdp-profile-confirm", cx);
+        window.render_frame(cx);
+        assert!(tab.read(cx).password_is_empty(cx));
+        let state = tab.read(cx).form.route.state.clone();
+        let saved = state.read(cx).rdp_profiles()[0].clone();
+        assert_eq!(saved.tags, ["Office", "lab", "Favorite"]);
+        assert!(saved.favorite());
+        assert!(saved.saved_password());
+        assert!(!serde_json::to_string(&saved).unwrap().contains("temporary"));
+        tab.update(cx, |tab, cx| {
+            tab.form.load_profile(saved.clone(), window, cx);
+            assert!(tab.password_is_empty(cx));
+            assert!(tab.form.recheck_login(true, cx).is_ok());
+            let config = tab.form.take_config(window, cx).unwrap();
+            assert!(config.password.expose_secret() == " temporary ");
+            assert!(!config.allow_tls_only && !config.clipboard);
+            tab.form.allow_tls_only = true;
+            assert!(tab.form.saved_password(cx).is_none());
+            tab.form.allow_tls_only = false;
+        });
+        window.render_frame(cx);
+        window.click("rdp-username", cx);
+        window.input("x", cx);
+        assert!(tab.read(cx).form.saved_password(cx).is_none());
+        tab.update(cx, |tab, cx| {
+            tab.form.load_profile(saved.clone(), window, cx);
+            cx.notify();
+        });
+        window.render_frame(cx);
+        window.click("rdp-save-profile", cx);
+        window.click("rdp-profile-remember", cx);
+        window.click("rdp-profile-confirm", cx);
+        window.render_frame(cx);
+        assert!(!state.read(cx).rdp_profiles()[0].saved_password());
+        tab.update(cx, |tab, cx| {
+            tab.form.load_profile(saved, window, cx);
+            assert!(tab.form.saved_password(cx).is_none());
+            assert!(matches!(
+                tab.form.recheck_login(true, cx),
+                Err(Failure::Closed)
+            ));
+        });
+        close(&tab, window, cx);
+    })
+    .unwrap();
 }
 
 #[cfg(test)]
@@ -646,9 +1043,11 @@ fn renamed_profile_requires_a_new_delete_confirmation(cx: &mut gpui::TestAppCont
         window.click("rdp-profile-delete-0", cx);
         // Simulate an edit in a second window before the next frame.
         let state = tab.read(cx).form.route.state.clone();
-        let mut current = read(state.read(cx)).unwrap();
+        let original = read(state.read(cx)).unwrap();
+        let mut current = original.clone();
         current[0].name = "Renamed desktop".into();
-        write(state.read(cx), &current).unwrap();
+        write(state.read(cx), &original, &current, None).unwrap();
+        assert!(write(state.read(cx), &original, &[], None).is_err());
         state.update(cx, |state, cx| state.reload_rdp_profiles(cx));
         window.render_frame(cx);
         window.click("rdp-profile-delete-0", cx);

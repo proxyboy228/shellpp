@@ -12,6 +12,10 @@ use crate::state::AppState;
 use crate::state::security::AUTO_LOCK_CHOICES;
 use crate::testing::{TestProfile, app_key};
 
+mod interface;
+mod layout;
+mod preferences;
+
 struct Ui {
     state: Entity<AppState>,
     handle: AnyWindowHandle,
@@ -283,18 +287,18 @@ fn sections_and_a_missing_keychain(cx: &mut TestAppContext) {
         stored(&ui, "appearance.ui_theme", cx),
         serde_json::json!("auto")
     );
-    ui.click("hosts-compact", cx);
+    click(&ui, "hosts-compact", cx);
     assert_eq!(
         stored(&ui, "appearance.compact_hosts", cx),
         serde_json::json!(true)
     );
-    ui.click("hosts-standard", cx);
-    ui.click("restore-auto", cx);
+    click(&ui, "hosts-standard", cx);
+    click(&ui, "restore-auto", cx);
     assert_eq!(
         stored(&ui, "workspace.restore", cx),
         serde_json::json!("auto")
     );
-    ui.click("restore-never", cx);
+    click(&ui, "restore-never", cx);
     assert_eq!(
         stored(&ui, "workspace.restore", cx),
         serde_json::json!("never")
@@ -382,8 +386,7 @@ fn sftp_and_logs_settings_are_written(cx: &mut TestAppContext) {
     drop(profile);
 }
 
-/// Scrolls the settings section until `id` is on screen (the section is
-/// 420 px tall and scrolls); top first.
+/// Scrolls the settings section until `id` is on screen, top first.
 fn reveal(ui: &Ui, id: &str, cx: &mut TestAppContext) -> bool {
     use gpui::{ScrollDelta, point};
     // Wholly inside the scrolling section (or outside it, like the nav).
@@ -785,9 +788,6 @@ fn the_set_of_keys_and_the_terminal_keys(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn copy_uses_the_shown_diagnostics_snapshot(cx: &mut TestAppContext) {
-    use gpui::ParentElement as _;
-    use gpui_kit::component::WindowExt as _;
-
     let ui = Ui::open(cx, TestProfile::new().into_unlocked());
     let expected = cx
         .update_window(ui.handle, |_, window, cx| {
@@ -799,11 +799,7 @@ fn copy_uses_the_shown_diagnostics_snapshot(cx: &mut TestAppContext) {
                 view.diagnosis = Some(snapshot);
                 view
             });
-            window.open_dialog(cx, move |dialog, _, cx| {
-                dialog
-                    .w(crate::theme::metrics::to_px(super::WINDOW_WIDTH, cx))
-                    .child(view.clone())
-            });
+            super::layout::open(view, window, cx);
             expected
         })
         .unwrap();

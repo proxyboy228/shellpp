@@ -5,6 +5,8 @@ use super::{FileAttributes, OpenFlags, RemoteFile, Sftp, SftpError};
 use tokio::io::{AsyncReadExt as _, AsyncSeekExt as _, AsyncWriteExt as _};
 
 pub const EDIT_LIMIT: usize = 1024 * 1024;
+/// A whole binary preview stays in memory. Text editing keeps its own limit.
+pub const BINARY_PREVIEW_LIMIT: usize = 8 * 1024 * 1024;
 const PREVIEW_LIMIT: usize = 64 * 1024;
 
 #[derive(Clone, PartialEq, Eq)]
@@ -54,6 +56,8 @@ pub enum EditError {
     Attributes,
     #[error("The file is larger than 1 MiB")]
     TooLarge,
+    #[error("The preview is larger than 8 MiB")]
+    PreviewTooLarge,
     #[error(
         "Could not confirm the save. Check the original and the recovery file {0} in the same folder."
     )]
@@ -99,6 +103,24 @@ impl Sftp {
         self.document_chunk(path, None, 0).await
     }
 
+    /// Read one regular file for an in-memory preview. Check size before
+    /// opening it, then check the handle and the actual bytes independently.
+    pub async fn read_binary_preview(&self, path: &str) -> Result<Vec<u8>, EditError> {
+        let attrs = self
+            .session
+            .symlink_metadata(path)
+            .await
+            .map_err(|e| self.fail(e))?;
+        if !attrs.file_type().is_file() {
+            return Err(SftpError::NotAFile.into());
+        }
+        let size = attrs.size.ok_or(EditError::Attributes)?;
+        if size > BINARY_PREVIEW_LIMIT as u64 {
+            return Err(EditError::PreviewTooLarge);
+        }
+        self.checked_read(path, &attrs, 0, size).await
+    }
+
     /// Preview only. Return up to four bytes of context from the previous
     /// chunk so a UTF-8 scalar or surrogate pair can be reconstructed.
     pub async fn preview_page(
@@ -140,16 +162,38 @@ impl Sftp {
         }
         let offset = (page * PREVIEW_LIMIT as u64).saturating_sub(4);
         let remaining = size - offset;
-        let mut file = self.open_read(path).await?;
         let limit = if size > EDIT_LIMIT as u64 {
             remaining.min(PREVIEW_LIMIT as u64 + if page > 0 { 4 } else { 0 })
         } else {
             size
         };
-        let mut bytes = Vec::with_capacity(limit as usize);
+        let bytes = self.checked_read(path, &attrs, offset, limit).await?;
+        Ok(Document {
+            bytes,
+            size,
+            mode: mode & 0o7777,
+            uid,
+            gid,
+            modified: attrs.mtime,
+        })
+    }
+
+    async fn checked_read(
+        &self,
+        path: &str,
+        attrs: &FileAttributes,
+        offset: u64,
+        limit: u64,
+    ) -> Result<Vec<u8>, EditError> {
+        let remaining = attrs
+            .size
+            .and_then(|size| size.checked_sub(offset))
+            .ok_or(EditError::Attributes)?;
+        let mut file = self.open_read(path).await?;
+        let mut bytes = Vec::with_capacity(limit as usize + 1);
         let result = async {
             let opened = file.metadata().await.map_err(|e| self.fail(e))?;
-            if !attrs_match(&attrs, &opened) {
+            if !attrs_match(attrs, &opened) {
                 return Err(EditError::Conflict);
             }
             if offset > 0 {
@@ -163,18 +207,11 @@ impl Sftp {
                 .await
                 .map_err(|e| self.fail_io(e))?;
             let end = file.metadata().await.map_err(|e| self.fail(e))?;
-            if !attrs_match(&attrs, &end) || bytes.len() as u64 != remaining.min(limit + 1) {
+            if !attrs_match(attrs, &end) || bytes.len() as u64 != remaining.min(limit + 1) {
                 return Err(EditError::Conflict);
             }
             bytes.truncate(limit as usize);
-            Ok(Document {
-                bytes,
-                size,
-                mode: mode & 0o7777,
-                uid,
-                gid,
-                modified: attrs.mtime,
-            })
+            Ok(bytes)
         }
         .await;
         let _ = file.shutdown().await;

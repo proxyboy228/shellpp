@@ -204,6 +204,7 @@ means the crate is available under either license.
 | fdeflate | 0.3.7 | MIT OR Apache-2.0 | <https://github.com/image-rs/fdeflate> |
 | ff | 0.14.0 | MIT OR Apache-2.0 | <https://github.com/zkcrypto/ff> |
 | filedescriptor | 0.8.3 | MIT | <https://github.com/wezterm/wezterm> |
+| fixedbitset | 0.5.7 | MIT OR Apache-2.0 | <https://github.com/petgraph/fixedbitset> |
 | flagset | 0.4.7 | Apache-2.0 | <https://github.com/enarx/flagset> |
 | flate2 | 1.1.10 | MIT OR Apache-2.0 | <https://github.com/rust-lang/flate2-rs> |
 | float_next_after | 1.0.0 | MIT | <https://gitlab.com/bronsonbdevost/next_afterf> |
@@ -401,6 +402,7 @@ means the crate is available under either license.
 | nix | 0.29.0 | MIT | <https://github.com/nix-rust/nix> |
 | nix | 0.31.3 | MIT | <https://github.com/nix-rust/nix> |
 | nom | 7.1.3 | MIT | <https://github.com/Geal/nom> |
+| nom | 8.0.0 | MIT | <https://github.com/rust-bakery/nom> |
 | notify | 8.2.0 | CC0-1.0 | <https://github.com/notify-rs/notify.git> |
 | notify-rust | 4.18.2 | MIT OR Apache-2.0 | <https://github.com/hoodie/notify-rust> |
 | notify-types | 2.1.0 | MIT OR Apache-2.0 | <https://github.com/notify-rs/notify.git> |
@@ -444,6 +446,7 @@ means the crate is available under either license.
 | option-ext | 0.2.0 | MPL-2.0 | <https://github.com/soc/option-ext.git> |
 | ordered-float | 5.5.0 | MIT | <https://github.com/reem/rust-ordered-float> |
 | ordered-stream | 0.2.0 | MIT OR Apache-2.0 | <https://github.com/danieldg/ordered-stream> |
+| os_pipe | 1.2.3 | MIT | <https://github.com/oconnor663/os_pipe.rs> |
 | p256 | 0.14.0 | Apache-2.0 OR MIT | <https://github.com/RustCrypto/elliptic-curves> |
 | p384 | 0.14.0 | Apache-2.0 OR MIT | <https://github.com/RustCrypto/elliptic-curves> |
 | p521 | 0.14.1 | Apache-2.0 OR MIT | <https://github.com/RustCrypto/elliptic-curves> |
@@ -457,6 +460,7 @@ means the crate is available under either license.
 | pbkdf2 | 0.13.0 | MIT OR Apache-2.0 | <https://github.com/RustCrypto/password-hashes> |
 | pem-rfc7468 | 1.0.0 | Apache-2.0 OR MIT | <https://github.com/RustCrypto/formats> |
 | percent-encoding | 2.3.2 | MIT OR Apache-2.0 | <https://github.com/servo/rust-url/> |
+| petgraph | 0.8.3 | MIT OR Apache-2.0 | <https://github.com/petgraph/petgraph> |
 | phf | 0.11.3 | MIT | <https://github.com/rust-phf/rust-phf> |
 | phf | 0.13.1 | MIT | <https://github.com/rust-phf/rust-phf> |
 | phf_shared | 0.11.3 | MIT | <https://github.com/rust-phf/rust-phf> |
@@ -650,6 +654,7 @@ means the crate is available under either license.
 | tracing | 0.1.44 | MIT | <https://github.com/tokio-rs/tracing> |
 | tracing-core | 0.1.36 | MIT | <https://github.com/tokio-rs/tracing> |
 | tracing-subscriber | 0.3.23 | MIT | <https://github.com/tokio-rs/tracing> |
+| tree_magic_mini | 3.2.2 | MIT | <https://github.com/mbrubeck/tree_magic/> |
 | triomphe | 0.1.17 | MIT OR Apache-2.0 | <https://github.com/Manishearth/triomphe> |
 | try-lock | 0.2.5 | MIT | <https://github.com/seanmonstar/try-lock> |
 | ttf-parser | 0.25.1 | MIT OR Apache-2.0 | <https://github.com/harfbuzz/ttf-parser> |
@@ -730,6 +735,7 @@ means the crate is available under either license.
 | winnow | 1.0.4 | MIT | <https://github.com/winnow-rs/winnow> |
 | winreg | 0.10.1 | MIT | <https://github.com/gentoo90/winreg-rs> |
 | winscard | 0.5.0 | MIT OR Apache-2.0 | <https://github.com/devolutions/sspi-rs> |
+| wl-clipboard-rs | 0.9.4 | MIT OR Apache-2.0 | <https://github.com/YaLTeR/wl-clipboard-rs> |
 | wnaf | 0.14.1 | Apache-2.0 OR MIT | <https://github.com/RustCrypto/elliptic-curves> |
 | writeable | 0.6.4 | Unicode-3.0 | <https://github.com/unicode-org/icu4x> |
 | wyz | 0.5.1 | MIT | <https://github.com/myrrlyn/wyz> |

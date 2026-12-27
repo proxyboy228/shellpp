@@ -19,6 +19,49 @@ fn unlocked_state(cx: &mut TestAppContext) -> Entity<AppState> {
 }
 
 #[gpui_kit::test]
+fn host_sync_events_refresh_desktops_without_disrupting_other_selections(cx: &mut TestAppContext) {
+    let state = unlocked_state(cx);
+    let core = state.read_with(cx, |state, _| state.core().unwrap().clone());
+    let id = Uuid::new_v4();
+    let rows = json!([{
+        "id": id, "name":"Office", "via":null,
+        "details":{"host":"work.example.org","port":3389,"username":"alex","domain":""}
+    }]);
+    // Write via the core, bypassing the desktop form's immediate reload, as
+    // happens when another device creates or removes a desktop during a pull.
+    core.save_rdp_profiles_if_unchanged(&json!([]), &Default::default(), rows.clone(), None)
+        .unwrap();
+    cx.run_until_parked();
+    state.update(cx, |state, cx| {
+        let before = state.rdp_profiles();
+        assert_eq!(before.len(), 1);
+        assert_eq!(before[0].id, id);
+        assert!(state.hosts().is_empty());
+        state.select(id, SelectMode::Replace, &[id], cx);
+        state.on_core_event(
+            &CoreEvent {
+                v: 42,
+                kind: CoreEventKind::RecordsChanged {
+                    vault_id: state.vault_id().unwrap(),
+                    record_ids: vec![Uuid::now_v7()],
+                    classes: vec![RecordKind::Host.class()],
+                },
+            },
+            cx,
+        );
+        assert!(Rc::ptr_eq(&before, &state.rdp_profiles()));
+        assert!(state.selection().contains(&id));
+    });
+    core.save_rdp_profiles_if_unchanged(&rows, &Default::default(), json!([]), None)
+        .unwrap();
+    cx.run_until_parked();
+    state.read_with(cx, |state, _| {
+        assert!(state.rdp_profiles().is_empty());
+        assert!(state.selection().is_empty());
+    });
+}
+
+#[gpui_kit::test]
 fn loads_saves_and_navigates(cx: &mut TestAppContext) {
     let state = unlocked_state(cx);
     let events = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));

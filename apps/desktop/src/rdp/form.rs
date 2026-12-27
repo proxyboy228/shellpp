@@ -1,4 +1,4 @@
-//! RDP connection details never enter the saved host or workspace models.
+//! RDP profile editor and per-connection permissions.
 
 use super::*;
 use gpui_kit::assets::IconName as Lucide;
@@ -11,6 +11,31 @@ mod profiles;
 use profiles::Page;
 pub(super) use profiles::write as write_profiles;
 pub(crate) use profiles::{Profile, read as read_profiles};
+
+/// Keep the actions in reach when large text makes the fields taller than the tab.
+fn form_panel<const N: usize>(
+    id: &'static str,
+    body: impl IntoElement,
+    buttons: [gpui::AnyElement; N],
+    cx: &App,
+) -> gpui::Div {
+    // Let the focus ring extend past the fields inside the scroll clip.
+    let outset = metrics::FOCUS_RING_OFFSET + metrics::FOCUS_RING_WIDTH;
+    panel(cx)
+        .max_h_full()
+        .gap(metrics::SPACE_3)
+        .child(
+            div()
+                .id(id)
+                .test_support()
+                .min_h_0()
+                .mx(-outset)
+                .px(outset)
+                .overflow_y_scroll()
+                .child(body),
+        )
+        .when(N > 0, |view| view.child(footer(buttons, cx)))
+}
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Field {
@@ -28,7 +53,7 @@ impl Field {
             Self::Port => tr("Port", "Порт"),
             Self::Username => tr("Username", "Имя пользователя"),
             Self::Domain => tr("Domain (optional)", "Домен (необязательно)"),
-            Self::Password => tr("Password (not saved)", "Пароль (не сохраняется)"),
+            Self::Password => tr("Password", "Пароль"),
         }
     }
 
@@ -74,6 +99,9 @@ impl Entry {
                     if field != Field::Password && tab.failure.take().is_some() {
                         cx.notify();
                     }
+                    if matches!(field, Field::Username | Field::Domain) {
+                        cx.notify();
+                    }
                     if matches!(field, Field::Host | Field::Port) {
                         tab.form.destination_changed(window, cx);
                         cx.notify();
@@ -94,6 +122,7 @@ impl Entry {
 }
 
 pub(super) struct Form {
+    pub(super) display: display::Display,
     profile: Option<Profile>,
     page: Option<Page>,
     pub(super) route: route::Route,
@@ -104,6 +133,8 @@ pub(super) struct Form {
     password: Option<Entry>,
     allow_tls_only: bool,
     clipboard: bool,
+    clipboard_images: bool,
+    clipboard_files: bool,
     invalid: Option<Field>,
 }
 
@@ -115,6 +146,7 @@ impl Form {
         cx: &mut Context<RdpTab>,
     ) -> Self {
         let mut form = Self {
+            display: display::Display::default(),
             profile: None,
             page: None,
             route: route::Route::new(state, cx),
@@ -125,6 +157,8 @@ impl Form {
             password: Some(Entry::new(Field::Password, String::new(), window, cx)),
             allow_tls_only: false,
             clipboard: false,
+            clipboard_images: false,
+            clipboard_files: false,
             invalid: None,
         };
         form.prefill(window, cx);
@@ -158,6 +192,8 @@ impl Form {
     pub(super) fn reset_options(&mut self) {
         self.allow_tls_only = false;
         self.clipboard = false;
+        self.clipboard_images = false;
+        self.clipboard_files = false;
     }
 
     pub(super) fn destination_changed(&mut self, window: &mut Window, cx: &mut Context<RdpTab>) {
@@ -231,7 +267,28 @@ impl Form {
         })
     }
 
-    fn config(&self, cx: &App) -> Result<Config, Field> {
+    pub(super) fn uses_saved_password(&self, cx: &App) -> bool {
+        self.password
+            .as_ref()
+            .is_some_and(|entry| entry.input.read(cx).text().len() == 0)
+    }
+
+    pub(super) fn saved_login(&self, cx: &App) -> bool {
+        self.route.state.read(cx).is_unlocked()
+            && self.uses_saved_password(cx)
+            && self.offers_password(cx)
+    }
+
+    pub(super) fn retry_config(&self, window: &Window, cx: &App) -> Option<Config> {
+        if !self.saved_login(cx) {
+            return None;
+        }
+        // Re-read the exact saved revision without touching a password field
+        // or moving focus if another tab is now active.
+        self.config(window, cx).ok()
+    }
+
+    fn config(&self, window: &Window, cx: &App) -> Result<Config, Field> {
         let profiles::Details {
             host,
             port,
@@ -239,20 +296,25 @@ impl Form {
             domain,
         } = self.details(cx)?;
         let password = self.input(Field::Password).read(cx);
-        if password.text().len() == 0 {
-            return Err(Field::Password);
-        }
+        let password = if password.text().len() == 0 {
+            self.saved_password(cx).ok_or(Field::Password)?
+        } else {
+            crate::lock::secret_text(password)
+        };
+        let (width, height) = self.display.dimensions(window, cx);
         Ok(Config {
             host,
             port,
             username,
             domain: (!domain.is_empty()).then_some(domain),
-            password: crate::lock::secret_text(password),
+            password,
             certificate_sha256: None,
             allow_tls_only: self.allow_tls_only,
             clipboard: self.clipboard,
-            width: 1280,
-            height: 720,
+            clipboard_images: self.clipboard && self.clipboard_images,
+            clipboard_files: self.clipboard && self.clipboard_files,
+            width,
+            height,
         })
     }
 
@@ -265,7 +327,7 @@ impl Form {
         if self.page.is_some() || self.route.search_focus(cx).is_some() {
             return None;
         }
-        match self.config(cx) {
+        match self.config(window, cx) {
             Ok(config) => {
                 self.invalid = None;
                 self.input(Field::Password)
@@ -296,15 +358,20 @@ impl Form {
         let field = |key: Field, id: &'static str| {
             let input = self.input(key);
             let invalid = self.invalid == Some(key);
+            let label = if key == Field::Password && self.offers_password(cx) {
+                tr("Password (saved)", "Пароль (сохранён)")
+            } else {
+                key.label()
+            };
             let control = widgets::text_input_with(
-                Input::new(input).aria_label(key.label()),
+                Input::new(input).aria_label(label),
                 input,
                 id,
                 invalid,
                 window,
                 cx,
             );
-            widgets::field(key.label(), control, invalid.then(|| key.error()), cx)
+            widgets::field(label, control, invalid.then(|| key.error()), cx)
         };
         let endpoint = h_flex()
             .items_start()
@@ -337,6 +404,21 @@ impl Form {
                     .child(field(Field::Domain, "rdp-domain")),
             );
         let password = field(Field::Password, "rdp-password");
+        let password_and_resolution = h_flex()
+            .items_start()
+            .gap(metrics::SPACE_3)
+            .child(div().min_w_0().flex_1().child(password))
+            .child(
+                div()
+                    .flex_none()
+                    .w(metrics::rpx(156.))
+                    .child(widgets::field(
+                        tr("Resolution", "Разрешение"),
+                        self.display.picker(None, cx),
+                        None,
+                        cx,
+                    )),
+            );
         let label = if failure.is_some() {
             tr("Reconnect", "Переподключиться")
         } else {
@@ -365,7 +447,7 @@ impl Form {
             .as_ref()
             .map(|p| p.name.as_str())
             .unwrap_or_else(|| tr("Remote desktop", "Удалённый рабочий стол"));
-        v_flex()
+        let body = v_flex()
             .id("rdp-form")
             .test_support()
             .gap(
@@ -389,16 +471,18 @@ impl Form {
             .child(route)
             .child(endpoint)
             .child(account)
-            .child(password)
+            .child(password_and_resolution)
             .child(self.options(cx))
             .when_some(failure, |view, failure| {
                 view.child(connection_message(failure, cx))
-            })
-            .child(footer(
-                [save.into_any_element(), submit.into_any_element()],
-                cx,
-            ))
-            .into_any_element()
+            });
+        form_panel(
+            "rdp-form-scroll",
+            body,
+            [save.into_any_element(), submit.into_any_element()],
+            cx,
+        )
+        .into_any_element()
     }
 
     fn options(&self, cx: &Context<RdpTab>) -> impl IntoElement + use<> {
@@ -408,6 +492,10 @@ impl Form {
             .checked(self.clipboard)
             .on_change(cx.listener(|tab, checked: &bool, _, cx| {
                 tab.form.clipboard = *checked;
+                if !checked {
+                    tab.form.clipboard_images = false;
+                    tab.form.clipboard_files = false;
+                }
                 cx.notify();
             }))
             .child(widgets::caption(clipboard_hint(), cx));
@@ -432,6 +520,39 @@ impl Form {
         v_flex()
             .gap(metrics::SPACE_3)
             .child(clipboard)
+            .when(self.clipboard, |options| {
+                options.child(
+                    div().pl(metrics::SPACE_5).child(
+                        Checkbox::new("rdp-clipboard-images")
+                            .label(tr("Also share images", "Также передавать изображения"))
+                            .text_size(metrics::FONT_SIZE_BODY)
+                            .checked(self.clipboard_images)
+                            .on_change(cx.listener(|tab, checked: &bool, _, cx| {
+                                tab.form.clipboard_images = tab.form.clipboard && *checked;
+                                cx.notify();
+                            }))
+                            .child(widgets::caption(tr(
+                                "Copy and paste images up to 2 MP.",
+                                "Копирование и вставка изображений до 2 Мп.",
+                            ), cx)),
+                    )
+                ).child(
+                    div().pl(metrics::SPACE_5).child(
+                        Checkbox::new("rdp-clipboard-files")
+                            .label(tr("Also share files", "Также передавать файлы"))
+                            .text_size(metrics::FONT_SIZE_BODY)
+                            .checked(self.clipboard_files)
+                            .on_change(cx.listener(|tab, checked: &bool, _, cx| {
+                                tab.form.clipboard_files = tab.form.clipboard && *checked;
+                                cx.notify();
+                            }))
+                            .child(widgets::caption(tr(
+                                "Confirm each send and choose where to save incoming files. Up to 16 files and 16 MiB in total.",
+                                "Подтверждайте отправку и выбирайте папку для сохранения. До 16 файлов общим размером до 16 МиБ.",
+                            ), cx)),
+                    )
+                )
+            })
             .child(compatibility)
     }
 }
@@ -559,8 +680,8 @@ fn message(failure: Failure) -> &'static str {
             "Ошибка сеанса RDP. Проверьте настройки RDP, TLS и NLA на сервере.",
         ),
         Failure::Closed => tr(
-            "Session ended. Enter your password to reconnect.",
-            "Сеанс завершён. Чтобы подключиться заново, введите пароль.",
+            "Session ended. You can reconnect.",
+            "Сеанс завершён. Можно подключиться заново.",
         ),
         Failure::Unavailable => tr(
             "Could not start the RDP client. Try again.",
@@ -569,12 +690,27 @@ fn message(failure: Failure) -> &'static str {
     }
 }
 
-#[cfg(test)]
 impl RdpTab {
+    /// Only an unchanged, saved destination is eligible for local restore.
+    /// Resolve the current profile by ID again on the next launch.
+    pub(crate) fn restore_profile_id(&self, cx: &App) -> Option<uuid::Uuid> {
+        let id = self.form.matching_account(cx)?.id;
+        self.form
+            .route
+            .state
+            .read(cx)
+            .rdp_profiles()
+            .iter()
+            .any(|profile| profile.id == id)
+            .then_some(id)
+    }
+
+    #[cfg(test)]
     pub(crate) fn host_value(&self, cx: &App) -> String {
         self.form.host.text(cx)
     }
 
+    #[cfg(test)]
     pub(crate) fn password_is_empty(&self, cx: &App) -> bool {
         self.form
             .password

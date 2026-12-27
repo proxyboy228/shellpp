@@ -21,6 +21,7 @@ pub mod local_time;
 pub mod security_key;
 #[cfg(feature = "fido2-hid")]
 pub mod security_key_hid;
+pub(crate) mod startup;
 
 use std::sync::Arc;
 

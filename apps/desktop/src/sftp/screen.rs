@@ -235,6 +235,9 @@ impl SftpScreen {
             PanelEvent::Changed => cx.notify(),
             PanelEvent::ChangeSource(change) => self.change_source(side, *change, window, cx),
             PanelEvent::Link(enabled) => self.link(*enabled, window, cx),
+            PanelEvent::Compare => {
+                FilePanel::compare_folders([&self.left, &self.right], cx.weak_entity(), window, cx)
+            }
             PanelEvent::Step(step) => {
                 if !self
                     .panel(Self::other(side))
@@ -309,6 +312,17 @@ impl SftpScreen {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        self.copy_to_other(from, entries, false, window, cx);
+    }
+
+    pub(super) fn copy_to_other(
+        &mut self,
+        from: Side,
+        entries: Vec<Entry>,
+        missing_only: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let to = Self::other(from);
         let (Some(source), Some(target)) = (self.place(from, cx), self.place(to, cx)) else {
             return;
@@ -317,7 +331,18 @@ impl SftpScreen {
             return;
         }
         self.transfers.update(cx, |transfers, cx| {
-            transfers.add(entries, source, target, to, window, cx)
+            if missing_only {
+                transfers.enqueue(
+                    entries,
+                    source,
+                    super::queue::Destination::MissingOnly(target),
+                    to,
+                    window,
+                    cx,
+                );
+            } else {
+                transfers.add(entries, source, target, to, window, cx);
+            }
         });
         cx.notify();
     }

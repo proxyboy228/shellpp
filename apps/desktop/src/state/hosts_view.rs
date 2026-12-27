@@ -292,10 +292,15 @@ impl TagCount {
 /// Every tag in use with its host count (a host counts once per tag, in any
 /// spelling), sorted case-insensitively: the options of the tag filter.
 pub fn tag_counts(hosts: &[HostItem]) -> Vec<TagCount> {
+    count_tag_lists(hosts.iter().map(|host| host.tags.as_slice()))
+}
+
+/// Count across both stores without manufacturing vault records for desktops.
+pub(crate) fn count_tag_lists<'a>(lists: impl IntoIterator<Item = &'a [String]>) -> Vec<TagCount> {
     let mut tags: BTreeMap<String, TagCount> = BTreeMap::new();
-    for host in hosts {
+    for list in lists {
         let mut seen: HashSet<String> = HashSet::new();
-        for tag in &host.tags {
+        for tag in list {
             let key = tag.to_lowercase();
             if !seen.insert(key.clone()) {
                 continue;

@@ -49,6 +49,9 @@ shellpp-private-file.workspace = true
 
 # GPUI Kit re-exports GPUI (`gpui_kit::*`), gpui-component and the icons.
 gpui-kit.workspace = true
+# Enable this feature on gpui-kit-assets' existing dependency. Otherwise
+# dev builds read the default SVG icons from the builder's Cargo registry.
+rust-embed = { version = "8.13.0", features = ["debug-embed"] }
 # Version guards only (see the workspace Cargo.toml); never used in code.
 gpui-pre-pin.workspace = true
 
@@ -73,7 +76,7 @@ tracing-subscriber.workspace = true
 dirs.workspace = true
 # Strength indicator of the master password (lock::strength).
 zxcvbn.workspace = true
-arboard.workspace = true
+arboard = { workspace = true, features = ["image-data"] }
 # The terminal view (src/terminal) over the terminal model (shellpp-terminal,
 # run 13): the emulator's types and the parser thread's wake channel.
 shellpp-terminal.workspace = true
@@ -86,7 +89,7 @@ async-channel.workspace = true
 shellpp-sessions.workspace = true
 shellpp-ssh.workspace = true
 shellpp-rdp.workspace = true
-image = { version = "0.25.10", default-features = false }
+image = { version = "0.25.10", default-features = false, features = ["png", "jpeg", "webp", "bmp"] }
 shellpp-term-local.workspace = true
 tokio = { workspace = true, features = ["rt-multi-thread", "net", "io-util", "time", "sync", "macros"] }
 encoding_rs.workspace = true
@@ -126,10 +129,14 @@ keyring = { workspace = true, features = ["apple-native"] }
 # Linux: the Secret Service through zbus on its own async-io executor (GPUI
 # has no Tokio runtime, so not the "tokio" flavour).
 [target.'cfg(target_os = "linux")'.dependencies]
+# Ask Wayland for text/uri-list directly when the compositor supports
+# data-control. Arboard retains its X11 backend for other Linux sessions.
+arboard = { workspace = true, features = ["wayland-data-control"] }
 keyring = { workspace = true, features = ["async-secret-service", "crypto-rust", "async-io"] }
 
 [target.'cfg(unix)'.dependencies]
 libc.workspace = true
+rustix = { version = "1", features = ["fs"] }
 
 [build-dependencies]
 # The version resource of shellpp.exe on Windows (build.rs; D82). MIT/Apache;

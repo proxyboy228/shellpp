@@ -38,6 +38,255 @@ fn next_checkpoint(cx: &mut TestAppContext) {
     cx.run_until_parked();
 }
 
+fn restore_one(ui: &Ui, w: usize, i: usize, cx: &mut TestAppContext) {
+    let shell = ui.shell(cx);
+    cx.update_window(ui.handle, |_, window, cx| {
+        shell.update(cx, |view, cx| restore::restore_one(view, w, i, window, cx));
+    })
+    .unwrap();
+}
+
+fn desktop(id: Uuid, name: &str, host: &str) -> serde_json::Value {
+    json!({
+        "id": id, "name": name, "via": null,
+        "details": { "host": host, "port": 3389, "domain": "", "username": "alex" }
+    })
+}
+
+fn open_desktop_form(ui: &Ui, index: usize, cx: &mut TestAppContext) -> SessionId {
+    let shell = ui.shell(cx);
+    cx.update_window(ui.handle, |_, window, cx| {
+        let profile = ui.state.read(cx).rdp_profiles()[index].clone();
+        shell.update(cx, |shell, cx| {
+            shell.open_rdp_profile(profile, false, window, cx).unwrap()
+        })
+    })
+    .unwrap()
+}
+
+#[gpui_kit::test]
+fn desktop_only_auto_restore_never_uses_saved_credentials_and_never_clears_the_profile(
+    cx: &mut TestAppContext,
+) {
+    let id = Uuid::now_v7();
+    let mut profile = TestProfile::new();
+    {
+        let opened = profile.open_unlocked();
+        mode(&opened.core, "auto");
+        opened
+            .core
+            .save_rdp_profiles_with_password(
+                json!([desktop(id, "Office", "desktop.example")]),
+                id,
+                Some("temporary".into()),
+            )
+            .unwrap();
+        let nav = json!(["nav-hosts", true, 320.0, false]);
+        opened
+            .core
+            .last_session_save_with_window_state(
+                vec![],
+                json!({
+                    "main": nav, "windows": [],
+                    "rdp_windows": [{
+                        "index":0, "placement":{"navigation":nav, "geometry":null},
+                        "tabs":[[0,id,true,null,true]]
+                    }]
+                }),
+            )
+            .unwrap();
+    }
+    let ui = Ui::open_with_profile(cx, profile);
+    let shell = ui.shell(cx);
+    let core = cx.update(|cx| ui.state.read(cx).core().cloned().unwrap());
+    ui.frame(cx);
+    assert_eq!(ui.tabs(cx).len(), 1);
+    assert!(ui.visible("rdp-connect", cx));
+    cx.update(|cx| {
+        let view = shell.read(cx);
+        let tab = view.rdp_tabs().next().unwrap().read(cx);
+        assert!(tab.password_is_empty(cx));
+        assert!(!tab.is_connected());
+        assert_eq!(tab.restore_profile_id(cx), Some(id));
+        assert!(view.pinned.contains(&view.sessions.tabs()[0].id()));
+        assert!(view.snapshot(cx).is_empty());
+        assert!(ui.state.read(cx).rdp_profiles()[0].saved_password());
+    });
+    next_checkpoint(cx);
+    assert!(core.last_session().unwrap().is_none());
+    let placement = core.device_preference("window_state").unwrap().unwrap();
+    assert_eq!(placement["rdp_windows"][0]["tabs"][0][1], json!(id));
+    let encoded = placement.to_string();
+    for private in ["desktop.example", "Office", "temporary", "alex"] {
+        assert!(!encoded.contains(private));
+    }
+    // The Settings action immediately clears even a desktop-only offer.
+    mode(&core, "never");
+    cx.update(restore::forget);
+    core.last_session_save(vec![]).unwrap();
+    assert!(
+        core.device_preference("window_state")
+            .unwrap()
+            .unwrap()
+            .get("rdp_windows")
+            .is_none()
+    );
+    next_checkpoint(cx);
+    assert!(
+        core.device_preference("window_state")
+            .unwrap()
+            .unwrap()
+            .get("rdp_windows")
+            .is_none()
+    );
+    mode(&core, "offer");
+    cx.update(|cx| {
+        restore::forget_previous_launch(cx);
+        assert!(restore::load_previous_launch(&ui.state, cx));
+        assert!(!restore::can_restore(cx));
+        assert!(ui.state.read(cx).rdp_profiles()[0].saved_password());
+    });
+    drop(core);
+    ui.finish(cx);
+}
+
+#[gpui_kit::test]
+fn selective_desktop_restore_skips_unsaved_edits_and_opens_the_saved_tab_once(
+    cx: &mut TestAppContext,
+) {
+    let ui = Ui::open(cx);
+    let shell = ui.shell(cx);
+    let id = Uuid::now_v7();
+    ui.state.update(cx, |state, cx| {
+        state
+            .core()
+            .unwrap()
+            .save_device_preference(
+                "rdp_profiles_v1",
+                json!([desktop(id, "Office", "office.example")]),
+            )
+            .unwrap();
+        state.reload_rdp_profiles(cx);
+    });
+    open_desktop_form(&ui, 0, cx);
+    open_desktop_form(&ui, 0, cx);
+    ui.frame(cx);
+    ui.click("rdp-host", cx);
+    ui.input("x", cx);
+    next_checkpoint(cx);
+    cx.update(|cx| {
+        restore::forget_previous_launch(cx);
+        assert!(restore::load_previous_launch(&ui.state, cx));
+        assert_eq!(restore::choices(ui.state.read(cx), cx).len(), 1);
+    });
+    for tab in ui.tabs(cx) {
+        shell.update(cx, |view, cx| view.close_session(tab.id(), cx));
+    }
+    restore_one(&ui, 0, 0, cx);
+    restore_one(&ui, 0, 0, cx);
+    ui.frame(cx);
+    assert_eq!(ui.tabs(cx).len(), 1);
+    assert!(ui.visible("rdp-connect", cx));
+    cx.update(|cx| {
+        assert!(!restore::can_restore(cx));
+        let tab = shell.read(cx).rdp_tabs().next().unwrap().read(cx);
+        assert_eq!(tab.host_value(cx), "office.example");
+        assert!(!tab.is_connected());
+    });
+    ui.finish(cx);
+}
+
+#[gpui_kit::test]
+fn mixed_restore_preserves_tab_positions_and_uses_live_profiles(cx: &mut TestAppContext) {
+    use shellpp_core::service::dto::TagColor;
+    let ui = Ui::open(cx);
+    let shell = ui.shell(cx);
+    let core = cx.update(|cx| ui.state.read(cx).core().cloned().unwrap());
+    mode(&core, "layout");
+    let first = Uuid::now_v7();
+    let removed = Uuid::now_v7();
+    core.save_device_preference(
+        "rdp_profiles_v1",
+        json!([
+            desktop(first, "Before", "before.example"),
+            desktop(removed, "Old", "old.example")
+        ]),
+    )
+    .unwrap();
+    ui.state
+        .update(cx, |state, cx| state.reload_rdp_profiles(cx));
+    let left = ui.open_tab(SessionRequest::new(SessionKind::Local), cx);
+    let middle = open_desktop_form(&ui, 0, cx);
+    let right = ui.open_tab(SessionRequest::new(SessionKind::Local), cx);
+    open_desktop_form(&ui, 1, cx);
+    shell.update(cx, |view, cx| {
+        view.sessions.rename(left, Some("Left"));
+        view.sessions.rename(middle, Some("Private title"));
+        view.sessions.rename(right, Some("Right"));
+        view.marked.insert(middle, TagColor::Ocean);
+        view.set_top_tab(TopTab::Session(middle), cx);
+    });
+    next_checkpoint(cx);
+    assert_eq!(
+        core.last_session().unwrap().unwrap().windows[0].tabs.len(),
+        2
+    );
+    assert!(
+        !core
+            .device_preference("window_state")
+            .unwrap()
+            .unwrap()
+            .to_string()
+            .contains("Private title")
+    );
+    cx.update(|cx| {
+        restore::forget_previous_launch(cx);
+        assert!(restore::load_previous_launch(&ui.state, cx));
+    });
+    for tab in ui.tabs(cx) {
+        shell.update(cx, |view, cx| view.close_session(tab.id(), cx));
+    }
+    core.save_device_preference(
+        "rdp_profiles_v1",
+        json!([desktop(first, "After", "after.example")]),
+    )
+    .unwrap();
+    ui.state
+        .update(cx, |state, cx| state.reload_rdp_profiles(cx));
+    let choices = cx.update(|cx| restore::choices(ui.state.read(cx), cx));
+    assert_eq!(choices.len(), 4);
+    assert!(choices[1].2.ends_with("After"));
+    assert!(!choices[3].3);
+    restore_one(&ui, 0, 3, cx);
+    assert!(ui.tabs(cx).is_empty());
+    cx.update_window(ui.handle, |_, window, cx| {
+        let count = shell.update(cx, |view, cx| {
+            restore::restore_previous_launch(view, window, cx)
+        });
+        assert_eq!(count, 3);
+    })
+    .unwrap();
+    ui.frame(cx);
+    let tabs = ui.tabs(cx);
+    assert_eq!(
+        tabs.iter()
+            .map(|tab| tab.title().to_string())
+            .collect::<Vec<_>>(),
+        ["Left", "After", "Right"]
+    );
+    assert_eq!(ui.top_tab(cx), TopTab::Session(tabs[1].id()));
+    cx.update(|cx| {
+        let view = shell.read(cx);
+        let tab = view.rdp_tabs().next().unwrap().read(cx);
+        assert_eq!(tab.host_value(cx), "after.example");
+        assert_eq!(view.marked.get(&tabs[1].id()), Some(&TagColor::Ocean));
+        assert!(!tab.is_connected());
+    });
+    assert!(ui.visible("rdp-connect", cx));
+    drop(core);
+    ui.finish(cx);
+}
+
 #[gpui_kit::test]
 fn an_unused_offer_does_not_disable_checkpoints_or_reappear_after_closing_tabs(
     cx: &mut TestAppContext,
@@ -152,15 +401,13 @@ fn selective_restore_in_layout_mode_is_idle_and_uses_stable_indices(cx: &mut Tes
     let core = cx.update(|cx| ui.state.read(cx).core().cloned().unwrap());
     mode(&core, "layout");
     let shell = ui.shell(cx);
-    shell.update(cx, |view, cx| {
-        restore::restore_one(view, 0, 0, cx);
-        restore::restore_one(view, 0, 0, cx);
-    });
+    restore_one(&ui, 0, 0, cx);
+    restore_one(&ui, 0, 0, cx);
     ui.frame(cx);
     assert_eq!(ui.tabs(cx).len(), 1);
     assert!(ui.launches().is_empty());
     assert_eq!(cx.update(|cx| shell.read(cx).active_sessions(cx)), 0);
-    shell.update(cx, |view, cx| restore::restore_one(view, 0, 1, cx));
+    restore_one(&ui, 0, 1, cx);
     ui.frame(cx);
     assert_eq!(ui.tabs(cx).len(), 2);
     assert!(!cx.update(|cx| restore::can_restore(cx)));
@@ -426,7 +673,7 @@ fn layout_only_workspace_waits_for_explicit_start_after_checkpoint(cx: &mut Test
         restore::forget_previous_launch(cx);
         assert!(restore::load_previous_launch(&ui.state, cx));
     });
-    shell.update(cx, |view, cx| restore::restore_one(view, 0, 0, cx));
+    restore_one(&ui, 0, 0, cx);
     ui.frame(cx);
     assert_eq!(ui.tabs(cx)[0].host(), Some(host));
     assert!(ui.launches().is_empty());

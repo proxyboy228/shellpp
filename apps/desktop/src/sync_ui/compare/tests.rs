@@ -328,6 +328,24 @@ fn every_type_gets_the_field_list() {
         super::origin_text(&item, super::Side::Current),
         super::strings::VERSION_THIS_DEVICE
     );
+    let profile = ConflictItem {
+        original_type: "rdp_profile".into(),
+        current_data: Some(map(json!({
+            "id": Uuid::new_v4(), "target_id":Uuid::now_v7(),
+            "name":"Office", "details":{"host":"work.example.org"}
+        }))),
+        losing_data: None,
+        ..item
+    };
+    assert_eq!(super::type_label(&profile.original_type), "RDP profile");
+    let fields = super::field_rows(&profile);
+    assert_eq!(
+        fields
+            .iter()
+            .map(|row| row.path.as_str())
+            .collect::<Vec<_>>(),
+        ["details.host", "name"]
+    );
 }
 
 /// An original still here that this device cannot read is shown as

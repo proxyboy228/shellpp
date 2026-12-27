@@ -55,6 +55,8 @@ enum Kind {
     /// and 60 (decision D29); 1 stays valid for tests and older values.
     AutoLock,
     ThemeRef,
+    /// Two sets of interface colors, one per appearance, or no saved palette.
+    InterfaceColors,
     /// Object: action id -> shortcut string or `null`.
     ShortcutOverrides,
     /// List of hint ids.
@@ -103,6 +105,23 @@ fn definitions(os: OsKind) -> BTreeMap<String, Def> {
         "appearance.ui_theme",
         Kind::Enum(&["auto", "light", "dark"]),
         json!("auto"),
+    );
+    add(
+        "appearance.ui_palette",
+        Kind::Enum(&[
+            "graphite",
+            "nord",
+            "catppuccin",
+            "gruvbox",
+            "solarized",
+            "custom",
+        ]),
+        json!("graphite"),
+    );
+    add(
+        "appearance.custom_colors",
+        Kind::InterfaceColors,
+        Value::Null,
     );
     add(
         "workspace.restore",
@@ -356,6 +375,29 @@ fn check(kind: &Kind, value: &Value) -> Result<Value, ValidationReason> {
             },
         },
         Kind::ThemeRef => theme_ref(value, true),
+        Kind::InterfaceColors => {
+            if value.is_null() {
+                return Ok(Value::Null);
+            }
+            let modes = value.as_object().ok_or(Invalid)?;
+            // Background, sidebar, surface, foreground and accent as opaque RGB.
+            if modes.len() != 2
+                || !["dark", "light"].iter().all(|mode| {
+                    modes
+                        .get(*mode)
+                        .and_then(Value::as_array)
+                        .is_some_and(|colors| {
+                            colors.len() == 5
+                                && colors
+                                    .iter()
+                                    .all(|color| color.as_u64().is_some_and(|rgb| rgb <= 0xff_ffff))
+                        })
+                })
+            {
+                return Err(Invalid);
+            }
+            Ok(value.clone())
+        }
         Kind::ShortcutOverrides => {
             let object = value.as_object().ok_or(Invalid)?;
             if object.len() > 512 {
@@ -537,10 +579,31 @@ mod tests {
     }
 
     #[test]
+    fn interface_colors_are_bounded_pairs_and_optional() {
+        let valid = json!({"dark":[0,1,2,3,16777215], "light":[1,2,3,4,5]});
+        for value in [Value::Null, valid.clone()] {
+            assert_eq!(check(&Kind::InterfaceColors, &value), Ok(value));
+        }
+        for bad in [
+            json!([]),
+            json!([0, 1, 2, 3, 16777216]),
+            json!([0, 1, 2, 3, -1]),
+            json!([0, 1, 2, 3, "x"]),
+        ] {
+            let mut invalid = valid.clone();
+            invalid["light"] = bad;
+            assert!(check(&Kind::InterfaceColors, &invalid).is_err());
+        }
+        assert!(check(&Kind::InterfaceColors, &json!({"dark":[0,1,2,3,4]})).is_err());
+    }
+
+    #[test]
     fn defaults() {
         let settings = Settings::new(OsKind::Windows, &[]);
         let values = settings.values();
         assert_eq!(values["appearance.ui_theme"], json!("auto"));
+        assert_eq!(values["appearance.ui_palette"], json!("graphite"));
+        assert!(values["appearance.custom_colors"].is_null());
         assert_eq!(values["appearance.ui_zoom"], json!(1.0));
         assert_eq!(values[AUTO_LOCK_KEY], Value::Null);
         assert_eq!(values[SYSTEM_AGENT_WHILE_LOCKED_KEY], json!(false));

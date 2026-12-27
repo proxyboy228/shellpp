@@ -266,6 +266,10 @@ the rejected records.
   themes and highlighting rules sync by default; command history and the
   connection log do not. Turning a type off stops syncing it and deletes
   nothing.
+- **Hosts and groups, including RDP** also covers [saved desktops](04-terminal.md#saved-desktops).
+  To see the same profiles on two computers, use an updated desktop client
+  on both and enable this setting on each one. The RDP password and certificate
+  trust remain local to each computer.
 - **Conflicts**: when two devices changed the same item, the newer change
   is in place and the other version is kept. Account & Sync then shows
   "Conflicts: N", and the item's card (a host, key, snippet and so on) a

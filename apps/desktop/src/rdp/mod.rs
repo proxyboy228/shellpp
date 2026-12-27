@@ -1,8 +1,10 @@
 //! Each tab owns its RDP connection, optional SSH tunnel and event consumer.
 //! Cancellation and lock drop all three together.
 mod clipboard;
+mod display;
 mod form;
 mod pending;
+mod reconnect;
 mod route;
 mod screen;
 #[cfg(test)]
@@ -16,6 +18,7 @@ use gpui::{
     SharedString, Subscription, Task, Window, div,
 };
 use gpui_kit::TestSupportExt as _;
+use gpui_kit::base::ElementExt as _;
 use gpui_kit::component::{ActiveTheme as _, h_flex, v_flex};
 use shellpp_rdp::{Connection, Event, Failure, Input};
 
@@ -29,11 +32,38 @@ use form::Form;
 pub(crate) use form::{Profile, read_profiles};
 use screen::Screen;
 
+#[cfg(feature = "screenshots")]
+pub(crate) use clipboard::files::preview_files;
+
 pub(crate) struct TitleChanged(pub String);
 
-/// Device-only destinations change independently of the synced vault.
+/// A local or synced edit changed a desktop or its local credential.
 pub(crate) struct ProfilesChanged;
 impl EventEmitter<ProfilesChanged> for AppState {}
+
+pub(crate) fn favorite_profiles(
+    state: &mut AppState,
+    snapshot: &[Profile],
+    ids: &std::collections::HashSet<uuid::Uuid>,
+    enabled: bool,
+    cx: &mut Context<AppState>,
+) -> Result<(), ()> {
+    let mut current = read_profiles(state)?;
+    if current != snapshot || ids.is_empty() {
+        return Err(());
+    }
+    let mut count = 0;
+    for profile in current.iter_mut().filter(|p| ids.contains(&p.id)) {
+        profile.set_favorite(enabled);
+        count += 1;
+    }
+    if count != ids.len() {
+        return Err(());
+    }
+    form::write_profiles(state, snapshot, &current, None)?;
+    state.reload_rdp_profiles(cx);
+    Ok(())
+}
 
 /// The confirmation applies to the exact snapshot shown in Hosts. Never
 /// overwrite a profile edited in another window while the dialog was open.
@@ -51,17 +81,19 @@ pub(crate) fn remove_profiles(
     if snapshot.len() - current.len() != ids.len() {
         return Err(());
     }
-    form::write_profiles(state, &current)?;
+    form::write_profiles(state, snapshot, &current, None)?;
     state.reload_rdp_profiles(cx);
     Ok(())
 }
 
 pub(crate) struct RdpTab {
     form: Form,
+    fullscreen: Option<display::Fullscreen>,
     focus: FocusHandle,
     pending_scroll: gpui::ScrollHandle,
     generation: u64,
     attempt: Option<Attempt>,
+    retry_wait: Option<reconnect::Waiting>,
     failure: Option<Failure>,
     #[cfg(any(test, feature = "screenshots"))]
     preview_certificate: bool,
@@ -73,7 +105,11 @@ struct Attempt {
     gateway: Option<SharedString>,
     tunnel: Option<tunnel::Tunnel>,
     clipboard: Clipboard,
+    clipboard_images: bool,
+    clipboard_files: bool,
+    files_ready: bool,
     connection: Connection,
+    reconnect: Option<reconnect::Policy>,
     _events: Task<()>,
     stage: Stage,
 }
@@ -151,6 +187,7 @@ impl Focusable for RdpTab {
         match self.attempt.as_ref().map(|a| &a.stage) {
             Some(Stage::Online { screen, .. }) => screen.focus_handle(cx),
             Some(_) => self.focus.clone(),
+            None if self.retry_wait.is_some() => self.focus.clone(),
             None => self.form.focus_handle(cx),
         }
     }
@@ -163,12 +200,15 @@ impl RdpTab {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
+        cx.on_release(|tab, cx| tab.leave_fullscreen(cx)).detach();
         Self {
             form: Form::new(state, host.unwrap_or_default(), window, cx),
+            fullscreen: None,
             focus: cx.focus_handle(),
             pending_scroll: gpui::ScrollHandle::new(),
             generation: 0,
             attempt: None,
+            retry_wait: None,
             failure: None,
             #[cfg(any(test, feature = "screenshots"))]
             preview_certificate: false,
@@ -187,9 +227,17 @@ impl RdpTab {
         tab
     }
 
+    /// Only an explicit Hosts activation can start a saved connection.
+    /// Address suggestions, profile editing and workspace restore never do.
+    pub(crate) fn connect_saved(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.form.offers_password(cx) {
+            self.connect(window, cx);
+        }
+    }
+
     /// Also covers a pending connection, which must be cancelled on lock.
     pub(crate) fn is_connected(&self) -> bool {
-        self.attempt.is_some()
+        self.attempt.is_some() || self.retry_wait.is_some()
     }
 
     pub(crate) fn is_online(&self) -> bool {
@@ -199,6 +247,10 @@ impl RdpTab {
     }
 
     pub(crate) fn deactivate(&mut self, cx: &mut Context<Self>) {
+        if self.is_fullscreen() {
+            self.leave_fullscreen(cx);
+            cx.notify();
+        }
         if let Some(Stage::Online { screen, .. }) = self.attempt.as_ref().map(|a| &a.stage) {
             screen.update(cx, |screen, cx| screen.deactivate(cx));
         }
@@ -211,24 +263,46 @@ impl RdpTab {
         cx.notify();
     }
 
-    fn stop(&mut self, cx: &mut Context<Self>) {
+    fn drop_attempt(&mut self, cx: &mut Context<Self>) {
         self.deactivate(cx);
+        self.form.display.reset_screen();
         self.pending_scroll.set_offset(Default::default());
-        if self.attempt.take().is_some() {
+        self.attempt = None;
+    }
+
+    fn stop(&mut self, cx: &mut Context<Self>) {
+        let connected = self.is_connected();
+        self.drop_attempt(cx);
+        self.retry_wait = None;
+        if connected {
             cx.emit(TitleChanged(self.form.tab_title()));
         }
     }
 
     fn connect(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.attempt.is_some() {
+        if self.is_connected() {
             return;
         }
         self.failure = None;
-        let Some(mut config) = self.form.take_config(window, cx) else {
+        // take_config consumes the masked input, so record the source first.
+        let saved = self.form.uses_saved_password(cx);
+        let Some(config) = self.form.take_config(window, cx) else {
             cx.notify();
             return;
         };
+        self.start(config, saved.then(reconnect::Policy::default), window, cx);
+    }
+
+    fn start(
+        &mut self,
+        mut config: shellpp_rdp::Config,
+        reconnect: Option<reconnect::Policy>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let endpoint = endpoint(&config.host, config.port);
+        let clipboard_images = config.clipboard && config.clipboard_images;
+        let clipboard_files = config.clipboard && config.clipboard_files;
         let clipboard = if config.clipboard {
             Clipboard::Waiting
         } else {
@@ -281,6 +355,7 @@ impl RdpTab {
                 }
             }
         });
+        let focus = self.retry_wait.take().is_none() || self.focus.contains_focused(window, cx);
         cx.emit(TitleChanged(format!("RDP · {endpoint}")));
         self.attempt = Some(Attempt {
             target,
@@ -288,11 +363,17 @@ impl RdpTab {
             gateway,
             tunnel,
             clipboard,
+            clipboard_images,
+            clipboard_files,
+            files_ready: false,
             connection,
+            reconnect,
             _events: task,
             stage: Stage::Connecting,
         });
-        window.focus(&self.focus_handle(cx), cx);
+        if focus {
+            window.focus(&self.focus_handle(cx), cx);
+        }
         cx.notify();
     }
 
@@ -303,6 +384,7 @@ impl RdpTab {
         match event {
             Event::RecheckTrust { expected } => {
                 if let Err(error) = attempt.connection.accept_certificate_if(|| {
+                    self.form.recheck_login(attempt.reconnect.is_some(), cx)?;
                     attempt
                         .target
                         .recheck(self.form.route.state.read(cx), expected)
@@ -317,13 +399,25 @@ impl RdpTab {
             Event::Authenticating => attempt.stage = Stage::Authenticating,
             Event::Connected => {
                 let input = attempt.connection.input();
-                let screen = cx
-                    .new(|cx| Screen::new(input, attempt.clipboard != Clipboard::Off, window, cx));
+                let screen = cx.new(|cx| {
+                    Screen::new(
+                        input,
+                        attempt.clipboard != Clipboard::Off,
+                        attempt.clipboard_images,
+                        attempt.route(),
+                        window,
+                        cx,
+                    )
+                });
                 let release = cx.subscribe_in(
                     &screen,
                     window,
                     |tab, view, _: &screen::ReleaseFocus, window, cx| {
                         if view.focus_handle(cx).is_focused(window) {
+                            if tab.is_fullscreen() {
+                                tab.leave_fullscreen(cx);
+                                cx.notify();
+                            }
                             window.focus(&tab.focus, cx);
                         }
                     },
@@ -341,16 +435,22 @@ impl RdpTab {
                 if let Some(frame) = attempt.connection.take_frame()
                     && let Stage::Online { screen, .. } = &attempt.stage
                 {
+                    if self.form.display.frame_size(frame.width, frame.height) {
+                        cx.notify();
+                    }
                     screen.update(cx, |screen, cx| screen.frame(frame, cx));
                 }
                 return;
             }
-            Event::ClipboardReady => {
+            Event::ClipboardReady { files } => {
                 if attempt.clipboard != Clipboard::Off
                     && let Stage::Online { screen, .. } = &attempt.stage
                 {
                     attempt.clipboard = Clipboard::Ready;
-                    screen.update(cx, |screen, cx| screen.clipboard_ready(window, cx));
+                    attempt.files_ready = files && attempt.clipboard_files;
+                    screen.update(cx, |screen, cx| {
+                        screen.clipboard_ready(attempt.files_ready, cx)
+                    });
                 }
             }
             Event::ClipboardText { gesture, text } => {
@@ -363,14 +463,37 @@ impl RdpTab {
                 }
                 return;
             }
+            Event::ClipboardImage { gesture, image } => {
+                if attempt.clipboard_images
+                    && attempt.clipboard == Clipboard::Ready
+                    && let Stage::Online { screen, .. } = &attempt.stage
+                {
+                    screen.update(cx, |screen, cx| {
+                        screen.clipboard_image(gesture, image, window, cx)
+                    });
+                }
+                return;
+            }
+            Event::ClipboardFiles { gesture, files } => {
+                if attempt.files_ready
+                    && attempt.clipboard == Clipboard::Ready
+                    && let Stage::Online { screen, .. } = &attempt.stage
+                {
+                    screen.update(cx, |screen, cx| {
+                        screen.clipboard_files(gesture, files, window, cx)
+                    });
+                }
+                return;
+            }
             Event::ClipboardFailed { unavailable } => {
                 if attempt.clipboard == Clipboard::Off {
                     return;
                 }
                 if unavailable {
                     attempt.clipboard = Clipboard::Unavailable;
+                    attempt.files_ready = false;
                     if let Stage::Online { screen, .. } = &attempt.stage {
-                        screen.update(cx, |screen, _| screen.clipboard_unavailable());
+                        screen.update(cx, |screen, cx| screen.clipboard_unavailable(cx));
                     }
                 }
                 let message = if unavailable {
@@ -380,14 +503,19 @@ impl RdpTab {
                     )
                 } else {
                     tr(
-                        "Could not send clipboard text to the RDP server.",
-                        "Не удалось передать текст из буфера на RDP-сервер.",
+                        "RDP clipboard transfer failed. Check whether the server supports this format.",
+                        "Не удалось передать данные через буфер RDP. Проверьте, поддерживает ли сервер этот формат.",
                     )
                 };
                 crate::shell::show_toast(message, window, cx);
             }
             Event::Disconnected => return self.finish(Some(Failure::Closed), window, cx),
-            Event::Failed(error) => return self.finish(Some(error), window, cx),
+            Event::Failed(error) => {
+                if !self.schedule_retry(error, window, cx) {
+                    self.finish(Some(error), window, cx);
+                }
+                return;
+            }
         }
         cx.notify();
     }
@@ -414,6 +542,7 @@ impl RdpTab {
             && let Stage::Certificate { sha256, .. } = attempt.stage
         {
             if let Err(error) = attempt.connection.accept_certificate_if(|| {
+                self.form.recheck_login(attempt.reconnect.is_some(), cx)?;
                 attempt
                     .target
                     .confirm(self.form.route.state.read(cx), sha256, remember)
@@ -468,7 +597,7 @@ impl RdpTab {
                             && tab.form.route.state.read(cx).is_unlocked()
                         {
                             window.focus(&screen.focus_handle(cx), cx);
-                            if !screen.update(cx, |screen, cx| screen.share_clipboard(cx)) {
+                            if !screen.update(cx, |screen, cx| screen.share_clipboard(window, cx)) {
                                 crate::shell::show_toast(
                                     tr(
                                         "Could not send clipboard text.",
@@ -492,6 +621,11 @@ impl RdpTab {
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
         let generation = self.generation;
+        let fullscreen = self.is_fullscreen();
+        let surface = self.form.display.surface(screen.clone(), generation, cx);
+        if fullscreen {
+            return self.fullscreen_view(surface, cx).into_any_element();
+        }
         let toolbar = session_bar(cx)
             .id("rdp-toolbar")
             .test_support()
@@ -505,6 +639,38 @@ impl RdpTab {
                 cx,
             ))
             .children(self.clipboard_control(attempt.clipboard, cx))
+            .when(
+                attempt.files_ready && attempt.clipboard == Clipboard::Ready,
+                |bar| {
+                    bar.child(
+                        ControlButton::new("rdp-send-files", ControlKind::Ghost)
+                            .height(metrics::HEIGHT_TAB)
+                            .label(tr("Paste files…", "Вставить файлы…"))
+                            .tooltip(tr(
+                                "Choose local files to paste into the remote desktop.",
+                                "Выбрать локальные файлы для вставки на удалённом компьютере.",
+                            ))
+                            .on_click(cx.listener(move |tab, _: &ClickEvent, window, cx| {
+                                if let Some(attempt) = &tab.attempt
+                                    && tab.generation == generation
+                                    && attempt.files_ready
+                                    && attempt.clipboard == Clipboard::Ready
+                                    && let Stage::Online { screen, .. } = &attempt.stage
+                                    && window.is_window_active()
+                                    && !window.has_active_prompt()
+                                    && tab.focus.contains_focused(window, cx)
+                                    && tab.form.route.state.read(cx).is_unlocked()
+                                {
+                                    window.focus(&screen.focus_handle(cx), cx);
+                                    screen.update(cx, |screen, cx| screen.choose_files(window, cx));
+                                }
+                            })),
+                    )
+                },
+            )
+            .children(self.reconnect_control(attempt, cx))
+            .child(self.form.display.picker(Some(generation), cx))
+            .child(self.fullscreen_button(false, cx))
             .child(
                 ControlButton::new("rdp-secure-attention", ControlKind::Ghost)
                     .height(metrics::HEIGHT_TAB)
@@ -546,7 +712,8 @@ impl RdpTab {
         v_flex()
             .size_full()
             .child(toolbar)
-            .child(div().relative().flex_1().min_h_0().min_w_0().child(screen))
+            .child(surface)
+            .into_any_element()
     }
 }
 
@@ -618,6 +785,8 @@ impl Render for RdpTab {
             .id("rdp-tab")
             .test_support()
             .size_full()
+            .relative()
+            .on_prepaint(self.form.display.observe_tab())
             .track_focus(&self.focus)
             .bg(cx.theme().colors.list)
             .text_color(cx.theme().foreground);
@@ -663,7 +832,14 @@ impl Render for RdpTab {
             }
             #[cfg(any(test, feature = "screenshots"))]
             None if self.preview_certificate => Some(self.preview_panel(cx)),
-            None => None,
+            None => self.retry_wait.as_ref().map(|wait| {
+                self.pending(
+                    &Stage::Connecting,
+                    wait.endpoint.clone(),
+                    wait.gateway.clone(),
+                    cx,
+                )
+            }),
         };
         let root = root.bg(cx.theme().background);
         if let Some(pending) = pending {
@@ -679,15 +855,10 @@ impl Render for RdpTab {
                 }))
                 .child(pending);
         }
-        root.overflow_y_scroll().child(
-            div()
-                .min_h_full()
-                .w_full()
-                .flex()
-                .items_center()
-                .justify_center()
-                .p(metrics::SPACE_4)
-                .child(panel(cx).child(self.form.render(self.failure, window, cx))),
-        )
+        root.flex()
+            .items_center()
+            .justify_center()
+            .p(metrics::SPACE_4)
+            .child(self.form.render(self.failure, window, cx))
     }
 }

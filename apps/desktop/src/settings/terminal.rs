@@ -1490,12 +1490,7 @@ pub(crate) fn theme_card(
 
 impl Render for TerminalSection {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let theme = cx.theme();
-        let heading = div()
-            .text_size(metrics::FONT_SIZE_HEADING)
-            .font_weight(metrics::FONT_WEIGHT_SEMIBOLD)
-            .text_color(theme.popover_foreground)
-            .child(crate::language::label(strings::TERMINAL));
+        let heading = super::layout::heading(crate::language::label(strings::TERMINAL), cx);
         let error = self.error.clone().map(|error| {
             div()
                 .id("settings-error")

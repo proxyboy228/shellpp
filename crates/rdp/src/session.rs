@@ -9,6 +9,8 @@ use ironrdp::connector::{
     ConnectorErrorKind, Credentials, DesktopSize, Sequence,
 };
 use ironrdp::core::WriteBuf;
+use ironrdp::displaycontrol::client::DisplayControlClient;
+use ironrdp::dvc::DrdynvcClient;
 use ironrdp::graphics::image_processing::PixelFormat;
 use ironrdp::input::Database;
 use ironrdp::pdu::gcc::{ConnectionType, KeyboardType, RdpVersion};
@@ -19,10 +21,10 @@ use ironrdp::pdu::rdp::server_license::ServerLicenseError;
 use ironrdp::session::image::DecodedImage;
 use ironrdp::session::{ActiveStage, ActiveStageBuilder, ActiveStageOutput};
 use ironrdp_tokio::{
-    FramedWrite, TokioFramed, connect_begin, connect_finalize, mark_as_upgraded,
-    single_sequence_step,
+    TokioFramed, connect_begin, connect_finalize, mark_as_upgraded, single_sequence_step,
 };
 use secrecy::ExposeSecret;
+use tokio::io::{AsyncWrite, AsyncWriteExt as _};
 use tokio::net::TcpStream;
 use tokio::time::{MissedTickBehavior, interval, timeout};
 use tokio_rustls::client::TlsStream;
@@ -157,8 +159,15 @@ async fn connect(
     let (mut client, upgrade, transport) = timeout(DEADLINE, async {
         let mut client = ClientConnector::new(options(config.width, config.height, config.allow_tls_only), local);
         if config.clipboard {
-            client.attach_static_channel(clipboard::channel());
+            client.attach_static_channel(clipboard::channel(config.clipboard_images, config.clipboard_files));
         }
+        client.attach_static_channel(
+            DrdynvcClient::new()
+                // Bound transport reassembly before Display Control applies
+                // its own (smaller) per-channel limit.
+                .with_max_transport_message_size(64 * 1024)
+                .with_dynamic_channel(DisplayControlClient::new(|_| Ok(Vec::new()))),
+        );
         let mut framed = TokioFramed::new(socket);
         let upgrade = connect_begin(&mut framed, &mut client).await.map_err(classify)?;
         if !matches!(client.state, ClientConnectorState::EnhancedSecurityUpgrade { selected_protocol }
@@ -288,8 +297,32 @@ async fn reactivate(
     framebuffer(desktop_size)
 }
 
-async fn write(stream: &mut Stream, bytes: &[u8]) -> Result<(), Failure> {
-    timeout(DEADLINE, stream.write_all(bytes))
+async fn write<W: AsyncWrite + Unpin>(
+    stream: &mut TokioFramed<W>,
+    bytes: &[u8],
+) -> Result<(), Failure> {
+    // One clipboard range can span the whole file. TokioFramed's write_all
+    // hides partial writes, so time each advance on its underlying writer
+    // and preserve the final flush. Leave its read buffer untouched.
+    let (writer, _) = stream.get_inner_mut();
+    for (index, mut chunk) in bytes.chunks(64 * 1024).enumerate() {
+        if index != 0 {
+            // Let Connection's cancellation select drop the entire transport
+            // even if this writer stays ready. Never resume a partial PDU.
+            tokio::task::yield_now().await;
+        }
+        while !chunk.is_empty() {
+            let written = timeout(DEADLINE, writer.write(chunk))
+                .await
+                .map_err(|_| Failure::Timeout)?
+                .map_err(|_| Failure::Network)?;
+            if written == 0 {
+                return Err(Failure::Network);
+            }
+            chunk = &chunk[written..];
+        }
+    }
+    timeout(DEADLINE, writer.flush())
         .await
         .map_err(|_| Failure::Timeout)?
         .map_err(|_| Failure::Network)
@@ -323,6 +356,9 @@ pub(super) async fn run(
     worker.notify(Event::Connected)?;
 
     let mut focus_rx = worker.focus.clone();
+    let mut display = worker.display.clone();
+    let mut resize_at = None;
+    let mut resize_sent = false;
     loop {
         let current = *focus_rx.borrow_and_update();
         let turn = if sharing {
@@ -335,6 +371,28 @@ pub(super) async fn run(
             stage.process_fastpath_input(&mut image, &inputs)
         } else {
             tokio::select! {
+                changed = display.changed() => {
+                    changed.map_err(|_| Failure::Closed)?;
+                    // Coalesce resize and full-screen transitions. A request
+                    // before the server's caps stays pending until they arrive.
+                    resize_at = Some(tokio::time::Instant::now() + Duration::from_millis(220));
+                    continue;
+                }
+                _ = tokio::time::sleep_until(resize_at.unwrap_or_else(tokio::time::Instant::now)),
+                    if resize_at.is_some() && stage.display_control_ready() == Some(true) => {
+                    resize_at = None;
+                    let requested = *display.borrow();
+                    if let Some((width, height)) = requested
+                        && (resize_sent || (width, height) != (image.width(), image.height()))
+                        && let Some(Ok(bytes)) = stage.encode_resize(width.into(), height.into(), None, None)
+                    {
+                        write(&mut stream, &bytes).await?;
+                        resize_sent = true;
+                    }
+                    // An unavailable or incompatible Display Control channel
+                    // simply leaves the local fit-to-window renderer in use.
+                    continue;
+                }
                 pdu = stream.read_pdu() => {
                     let (action, bytes) = pdu.map_err(|_| Failure::Network)?;
                     stage.process(&mut image, action, &bytes, stream.last_read_at())
@@ -343,17 +401,17 @@ pub(super) async fn run(
                 _ = focus_rx.changed(), if turn.blocked => continue,
                 event = worker.input.recv(), if !turn.blocked => {
                     match event.map_err(|_| Failure::Closed)? {
-                        Command::ExpectCopy { gesture, focus } => {
+                        Command::ExpectCopy { gesture, focus, text_only } => {
                             if sharing && focus == *worker.focus.borrow() {
-                                clipboard::copy_window(&mut stage, focus, gesture);
+                                clipboard::copy_window(&mut stage, focus, gesture, text_only);
                             }
                             continue;
                         }
-                        Command::Share { text, key, focus, .. } => {
+                        Command::Share { data, key, focus, .. } => {
                             if !sharing || focus != *worker.focus.borrow() {
                                 continue;
                             }
-                            if let Some(bytes) = clipboard::offer(&mut stage, focus, text, key)? {
+                            if let Some(bytes) = clipboard::offer(&mut stage, focus, data, key)? {
                                 write(&mut stream, &bytes).await?;
                             } else {
                                 worker.notify(Event::ClipboardFailed { unavailable: false })?;
@@ -389,6 +447,7 @@ pub(super) async fn run(
                     )
                     .await
                     .map_err(|_| Failure::Timeout)??;
+                    resize_sent = false;
                     dirty = true;
                 }
                 _ => {}
@@ -409,5 +468,63 @@ fn opaque_snapshot_preserves_every_color_including_odd_width_tails() {
             *alpha = 255;
         }
         assert_eq!(result, bytes);
+    }
+}
+
+#[cfg(test)]
+mod writes {
+    use super::*;
+    use tokio::io::{AsyncReadExt as _, duplex};
+    use tokio::time::{Instant, sleep};
+
+    #[tokio::test(start_paused = true)]
+    async fn progress_extends_the_deadline_even_within_one_chunk() {
+        let (socket, mut reader) = duplex(1);
+        let mut stream = TokioFramed::new(socket);
+        let start = Instant::now();
+        let send = async {
+            write(&mut stream, b"abcd").await.unwrap();
+            assert!(start.elapsed() > DEADLINE);
+        };
+        let receive = async {
+            for byte in b"abcd" {
+                sleep(DEADLINE / 2).await;
+                assert_eq!(reader.read_u8().await.unwrap(), *byte);
+            }
+        };
+        tokio::join!(send, receive);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn stalled_reader_times_out() {
+        let (socket, _reader) = duplex(1);
+        let mut stream = TokioFramed::new(socket);
+        let start = Instant::now();
+        assert_eq!(write(&mut stream, b"ab").await, Err(Failure::Timeout));
+        assert!(start.elapsed() >= DEADLINE);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn cancellation_closes_a_partial_write_without_waiting_for_timeout() {
+        let (socket, mut reader) = duplex(1);
+        let (cancel, cancelled) = async_channel::bounded::<()>(1);
+        let start = Instant::now();
+        let send = async move {
+            let mut stream = TokioFramed::new(socket);
+            // Same cancellation boundary as Connection::spawn.
+            tokio::select! {
+                biased;
+                _ = cancelled.recv() => Err(Failure::Closed),
+                result = write(&mut stream, b"ab") => result,
+            }
+        };
+        let close = async {
+            assert_eq!(reader.read_u8().await.unwrap(), b'a');
+            cancel.close();
+            assert_eq!(reader.read(&mut [0]).await.unwrap(), 0);
+        };
+        let (result, ()) = tokio::join!(send, close);
+        assert_eq!(result, Err(Failure::Closed));
+        assert!(start.elapsed() < DEADLINE);
     }
 }

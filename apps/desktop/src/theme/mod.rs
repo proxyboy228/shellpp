@@ -32,9 +32,11 @@
 pub mod controls;
 pub mod focus;
 pub mod highlight;
+pub(crate) mod interface;
 pub mod metrics;
 pub mod motion;
 pub mod palette;
+pub(crate) mod scheme;
 pub mod terminal;
 pub mod zoom;
 
@@ -272,6 +274,7 @@ pub fn install(appearance: Appearance, cx: &mut App) {
     if let Some(light) = light {
         theme.light_theme = with_font(light, font.as_deref());
     }
+    cx.set_global(interface::Selection::default());
     motion::install(cx);
     set_appearance(appearance, None, cx);
 }
@@ -331,8 +334,11 @@ pub fn follow_system(window: &mut Window, cx: &mut App) {
 }
 
 /// The tokens of the active interface theme.
-pub fn tokens(cx: &App) -> &'static InterfaceTokens {
-    if Theme::global(cx).mode.is_dark() {
+pub fn tokens(cx: &App) -> &InterfaceTokens {
+    let dark = Theme::global(cx).mode.is_dark();
+    if let Some(selected) = cx.try_global::<interface::Selection>() {
+        selected.variant(dark)
+    } else if dark {
         &palette::DARK
     } else {
         &palette::LIGHT

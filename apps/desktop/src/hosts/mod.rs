@@ -152,8 +152,10 @@ pub enum HostsRequest {
     DismissRecordPanel,
     /// Open a session tab.
     OpenSession(SessionRequest),
-    /// Load this exact local profile, including its route, into a new RDP form.
+    /// Load this exact profile, including its route, into a new RDP form.
     OpenRdpProfile { id: Uuid, new_window: bool },
+    /// Edit a saved desktop without starting a connection.
+    EditRdpProfile(Uuid),
     /// Open the host panel with the focus in Address (E, Edit Host Details;
     /// lead decision 8).
     EditHost(Uuid),
@@ -609,7 +611,11 @@ impl HostsScreen {
     pub fn context_menu_for(&self, card: Uuid, cx: &App) -> Vec<MenuEntry> {
         let targets = self.menu_targets(card, cx);
         if self.includes_profile(&targets) {
-            return menu::profile_actions(targets.len(), self.only_profiles(&targets));
+            return menu::profile_actions(
+                targets.len(),
+                self.only_profiles(&targets),
+                self.profiles_are_favorites(&targets),
+            );
         }
         let move_targets = self.move_targets(&targets, cx);
         if self.is_group(card) {
@@ -625,6 +631,15 @@ impl HostsScreen {
     }
 
     // -- Changing the view ------------------------------------------------------
+
+    /// Apply a committed preferences import without writing the values again.
+    pub(crate) fn reload_preferences(&mut self, cx: &mut Context<Self>) {
+        let state = self.state.read(cx);
+        self.layout = state.hosts_layout();
+        self.sort = state.hosts_sort();
+        self.list_columns = state.hosts_list_columns();
+        self.refresh(cx);
+    }
 
     /// Tiles or list (remembered in the settings).
     pub fn set_layout(&mut self, layout: HostsLayout, cx: &mut Context<Self>) {
@@ -777,7 +792,12 @@ impl HostsScreen {
         self.profiles = state.rdp_profiles();
         self.groups = state.groups();
         let location = state.location();
-        self.tag_options = hosts_view::tag_counts(&self.hosts);
+        self.tag_options = hosts_view::count_tag_lists(
+            self.hosts
+                .iter()
+                .map(|host| host.tags.as_slice())
+                .chain(self.profiles.iter().map(|profile| profile.tags.as_slice())),
+        );
         self.tags = self
             .tag_options
             .iter()
@@ -977,7 +997,7 @@ impl HostsScreen {
             {
                 if self.profile(*id).is_some() {
                     if rename || details {
-                        self.connect_primary(&[*id], false, cx);
+                        cx.emit(HostsRequest::EditRdpProfile(*id));
                     }
                 } else if rename {
                     cx.emit(HostsRequest::Rename(*id));
@@ -1071,11 +1091,11 @@ impl HostsScreen {
                 }
             }
             "s" | "n" | "f" | "c" => {
-                let ids = self
-                    .selected_on_screen(cx)
-                    .into_iter()
-                    .filter(|id| !self.is_group(*id))
-                    .collect::<Vec<_>>();
+                let mut ids = self.selected_on_screen(cx);
+                // Keep mixed selections intact when checking a profile write.
+                if keystroke.key != "f" || !self.includes_profile(&ids) {
+                    ids.retain(|id| !self.is_group(*id));
+                }
                 let command = match keystroke.key.as_str() {
                     "s" => MenuCommand::ConnectSftp,
                     "n" => MenuCommand::ConnectNewWindow,
@@ -1373,7 +1393,7 @@ impl HostsScreen {
         }
     }
 
-    /// Local desktops have no SSH record, even if an address is shared.
+    /// Desktops have no SSH record, even if an address is shared.
     fn connect_primary(&mut self, ids: &[Uuid], new_window: bool, cx: &mut Context<Self>) {
         for &id in ids {
             if self.profile(id).is_some() {
@@ -1575,8 +1595,23 @@ impl HostsScreen {
             .filter(|id| !self.is_group(*id))
             .collect();
         let alt = window.modifiers().alt;
-        // Device profiles are not vault records. A shortcut or a mixed
+        // RDP profiles have their own write API. A shortcut or a mixed
         // selection must never send them to a vault action or SSH launcher.
+        if self.includes_profile(&records)
+            && matches!(
+                command,
+                MenuCommand::SetFavorite(_) | MenuCommand::Patch(menu::HostField::Favorite)
+            )
+        {
+            if self.only_profiles(&records) {
+                let enabled = match command {
+                    MenuCommand::SetFavorite(enabled) => enabled,
+                    _ => !self.profiles_are_favorites(&records),
+                };
+                self.set_profile_favorites(&records, enabled, cx);
+            }
+            return;
+        }
         if self.includes_profile(&records)
             && !matches!(
                 command,
@@ -1619,9 +1654,11 @@ impl HostsScreen {
             }
             MenuCommand::EditMultiple => batch::open(self.state.clone(), hosts, None, window, cx),
             MenuCommand::EditHost => {
-                if let [id] = hosts.as_slice() {
+                if let [id] = records.as_slice()
+                    && !self.is_group(*id)
+                {
                     if self.profile(*id).is_some() {
-                        self.connect_primary(&hosts, false, cx);
+                        cx.emit(HostsRequest::EditRdpProfile(*id));
                     } else {
                         cx.emit(HostsRequest::EditHost(*id));
                     }

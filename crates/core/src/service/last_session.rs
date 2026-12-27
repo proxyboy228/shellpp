@@ -2,7 +2,8 @@
 //! 16.3): the windows, tabs and pane trees open when the app last exited,
 //! with the custom tab titles of Rename (UI 4.4) and the session targets
 //! (saved host links, tmux names, quick-connect `user@host:port`, local shell ids).
-//! Never secrets or terminal content.
+//! Window snapshots never contain secrets or terminal content. The encrypted
+//! device record also owns private RDP credentials, outside the snapshots.
 //!
 //! It holds host data (quick-connect addresses and usernames), so it is not
 //! a `local_settings` value (plaintext, docs/storage-format.md, section 4.3)
@@ -11,15 +12,42 @@
 //! pulled copies). The core checks every value again before writing.
 //! Nothing here logs addresses, usernames or titles.
 
+use std::time::SystemTime;
+
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+use uuid::Uuid;
 
 use super::Core;
 use super::dto::RecordRef;
-use super::records::parts;
+use super::records::{Parts, parts};
+use super::session::PendingWrite;
 use crate::error::{CoreError, ValidationReason};
 use crate::model::time::format_timestamp;
 use crate::model::types::RecordKind;
+use crate::model::wipe::WipeOnDrop;
+use crate::store::RecordRow;
+
+mod rdp;
+
+/// One transaction can touch both syncable metadata and the device-only
+/// record. In particular a changed destination must lose its local password
+/// in the same commit, even if an intermediate write fails.
+#[derive(Default)]
+struct Changes {
+    writes: Vec<PendingWrite>,
+    deletions: Vec<(Uuid, u8)>,
+    tombstones: Vec<RecordRow>,
+}
+
+impl Changes {
+    fn commit(self, core: &Core, parts: &mut Parts<'_>) -> Result<(), CoreError> {
+        if self.writes.is_empty() && self.deletions.is_empty() && self.tombstones.is_empty() {
+            return Ok(());
+        }
+        core.commit_records(parts, self.writes, self.deletions, self.tombstones)
+    }
+}
 
 /// Windows kept at most.
 pub const MAX_WINDOWS: usize = 16;
@@ -382,6 +410,16 @@ pub fn check_windows(windows: &[SavedWindow]) -> Result<(), CoreError> {
     Ok(())
 }
 
+/// Snapshot and export callers must not even clone device-only secrets.
+pub(super) fn snapshot_data(
+    data: &serde_json::Map<String, Value>,
+) -> serde_json::Map<String, Value> {
+    data.iter()
+        .filter(|(key, _)| key.as_str() != "device_preferences")
+        .map(|(key, value)| (key.clone(), value.clone()))
+        .collect()
+}
+
 impl Core {
     /// The session saved at the last exit, if any (Restore, UI 6). A value
     /// that no longer passes the checks counts as none.
@@ -391,9 +429,7 @@ impl Core {
         let Some(record) = parts.session.index.of_kind(RecordKind::LastSession).next() else {
             return Ok(None);
         };
-        let mut data = record.data().clone();
-        data.remove("device_preferences");
-        let value = Value::Object(data);
+        let value = Value::Object(snapshot_data(record.data()));
         match serde_json::from_value::<LastSession>(value) {
             Ok(session) if check_windows(&session.windows).is_ok() => {
                 Ok(session.has_tabs().then_some(session))
@@ -437,8 +473,17 @@ impl Core {
     /// Encrypted per-device UI values live beside the last session. This
     /// record never travels in sync. Reading preferences requires unlock.
     pub fn device_preference(&self, key: &str) -> Result<Option<Value>, CoreError> {
+        if key == rdp::CREDENTIALS {
+            return Err(CoreError::field(
+                "device_preference",
+                ValidationReason::Invalid,
+            ));
+        }
         let mut guard = self.inner();
         let parts = parts(&mut guard)?;
+        if key == rdp::PROFILES {
+            return rdp::compatibility_read(&parts);
+        }
         let value = parts
             .session
             .index
@@ -451,6 +496,10 @@ impl Core {
     /// Null removes a preference. Restrict size and names so this cannot
     /// turn into an arbitrary record store or crowd out session layouts.
     pub fn save_device_preference(&self, key: &str, value: Value) -> Result<(), CoreError> {
+        if key == rdp::PROFILES {
+            Self::check_device_preference(key, &value)?;
+            return self.replace_rdp_profiles(value, None);
+        }
         self.update_device_record(None, Some((key, value)))
     }
 
@@ -492,6 +541,39 @@ impl Core {
         let now = self.now();
         let mut guard = self.inner();
         let mut parts = parts(&mut guard)?;
+        let mut changes = Changes::default();
+        let clear_positions = windows.is_some() && preference.is_none();
+        changes.stage_device(&mut parts, now, windows, |preferences| {
+            if clear_positions
+                && let Some(state) = preferences
+                    .get_mut("window_state")
+                    .and_then(Value::as_object_mut)
+            {
+                state.remove("rdp_windows");
+            }
+            if let Some((key, value)) = preference {
+                if value.is_null() {
+                    if preferences.remove(key).is_none() {
+                        return Ok(false);
+                    }
+                } else {
+                    preferences.insert(key.to_owned(), value);
+                }
+            }
+            Ok(true)
+        })?;
+        changes.commit(self, &mut parts)
+    }
+}
+
+impl Changes {
+    fn stage_device(
+        &mut self,
+        parts: &mut Parts<'_>,
+        now: SystemTime,
+        windows: Option<Vec<SavedWindow>>,
+        edit: impl FnOnce(&mut WipeOnDrop) -> Result<bool, CoreError>,
+    ) -> Result<(), CoreError> {
         let existing: Vec<uuid::Uuid> = parts
             .session
             .index
@@ -499,28 +581,21 @@ impl Core {
             .map(|record| record.record_id)
             .collect();
         let class = RecordKind::LastSession.class();
-        let previous = parts
+        let mut previous = parts
             .session
             .index
             .of_kind(RecordKind::LastSession)
             .next()
-            .map(|record| record.data().clone());
-        let mut preferences = previous
-            .as_ref()
-            .and_then(|data| data.get("device_preferences")?.as_object())
-            .cloned()
-            .unwrap_or_default();
-        if let Some((key, value)) = preference {
-            if value.is_null() {
-                if preferences.remove(key).is_none() {
-                    return Ok(());
-                }
-            } else {
-                if windows.is_none() && preferences.get(key) == Some(&value) {
-                    return Ok(());
-                }
-                preferences.insert(key.to_owned(), value);
-            }
+            .map(|record| WipeOnDrop::new(record.data().clone()));
+        let mut preferences = match previous
+            .as_mut()
+            .and_then(|data| data.remove("device_preferences"))
+        {
+            Some(Value::Object(map)) => WipeOnDrop::new(map),
+            _ => WipeOnDrop::default(),
+        };
+        if !edit(&mut preferences)? {
+            return Ok(());
         }
         let mut data = if let Some(windows) = windows {
             let session = LastSession {
@@ -532,16 +607,18 @@ impl Core {
                 _ => return Err(CoreError::Internal("last session did not serialize")),
             }
         } else if let Some(previous) = previous {
-            previous
+            previous.into_inner()
         } else {
             let mut data = serde_json::Map::new();
             data.insert("saved_at".into(), Value::String(format_timestamp(now)));
             data.insert("windows".into(), Value::Array(Vec::new()));
             data
         };
-        data.remove("device_preferences");
         if !preferences.is_empty() {
-            data.insert("device_preferences".into(), Value::Object(preferences));
+            data.insert(
+                "device_preferences".into(),
+                Value::Object(preferences.into_inner()),
+            );
         } else if data
             .get("windows")
             .and_then(Value::as_array)
@@ -551,9 +628,15 @@ impl Core {
                 return Ok(());
             }
             // Device-local and never synced: no tombstone is needed.
-            let deletions = existing.into_iter().map(|id| (id, class)).collect();
-            self.commit_records(&mut parts, Vec::new(), deletions, Vec::new())?;
-            tracing::info!("last session cleared");
+            self.deletions
+                .extend(existing.into_iter().map(|id| (id, class)));
+            return Ok(());
+        }
+        if existing.len() == 1
+            && let Some(current) = parts.session.index.get(&existing[0])
+            && current.data() == &data
+        {
+            crate::model::wipe::wipe_map(&mut data);
             return Ok(());
         }
         let record_id = existing
@@ -568,8 +651,9 @@ impl Core {
             now,
         )?;
         // Extra copies (none are expected) go.
-        let deletions = existing.into_iter().skip(1).map(|id| (id, class)).collect();
-        self.commit_records(&mut parts, vec![write], deletions, Vec::new())?;
+        self.deletions
+            .extend(existing.into_iter().skip(1).map(|id| (id, class)));
+        self.writes.push(write);
         Ok(())
     }
 }

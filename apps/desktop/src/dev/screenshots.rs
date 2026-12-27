@@ -337,9 +337,17 @@ pub enum ShotState {
     Logs,
     /// The Logs section of the Settings window (UI 12.6).
     SettingsLogs,
+    /// Settings as it opens over Hosts, on the Security section.
+    SettingsSecurity,
     /// The Shortcuts section of the Settings window (UI 12.5).
     SettingsShortcuts,
     SettingsAppearance,
+    /// Editing a copy of Nord, without saving a custom palette.
+    SettingsThemeEditor,
+    /// The Hosts screen with the Nord interface palette applied.
+    SettingsThemeNord,
+    /// Appearance after changing the interface zoom to 125%.
+    SettingsZoom,
     // Run 5, plan 9 (D87, D88): `stage9_shot`.
     /// The host panel scrolled to its Telnet block and the warning.
     HostPanelTelnet,
@@ -352,10 +360,15 @@ pub enum ShotState {
     RdpDetails,
     /// A specific saved desktop opened from Hosts.
     RdpSavedForm,
+    /// Editing the tags and local password policy without connecting.
+    RdpProfileEditor,
     /// The saved desktops picker with two routes to the same address.
     RdpProfiles,
     /// Offline preview of a self-signed certificate without a SAN.
     RdpCertificate,
+    /// Clipboard file confirmations with synthetic names and no live connection.
+    RdpFilesSend,
+    RdpFilesReceive,
     /// Direct Remote Desktop form without a connection.
     RdpForm,
     /// SSH route picker with more gateways than fit in the viewport.
@@ -582,7 +595,7 @@ impl ShotState {
     pub const BASE: [Self; 3] = [Self::Root, Self::Group, Self::HostPanel];
     /// Every state, in capture order (the terminal states last: they run
     /// against the SSH test server, the host key change last of all).
-    pub const ALL: [Self; 134] = [
+    pub const ALL: [Self; 141] = [
         Self::Root,
         Self::Group,
         Self::HostPanel,
@@ -631,8 +644,12 @@ impl ShotState {
         Self::ShellHistory,
         Self::Logs,
         Self::SettingsLogs,
+        Self::SettingsSecurity,
         Self::SettingsShortcuts,
         Self::SettingsAppearance,
+        Self::SettingsThemeEditor,
+        Self::SettingsThemeNord,
+        Self::SettingsZoom,
         Self::TagFilter,
         Self::TagChips,
         Self::ShowMore,
@@ -652,8 +669,11 @@ impl ShotState {
         Self::RdpHostsList,
         Self::RdpDetails,
         Self::RdpSavedForm,
+        Self::RdpProfileEditor,
         Self::RdpProfiles,
         Self::RdpCertificate,
+        Self::RdpFilesSend,
+        Self::RdpFilesReceive,
         Self::RdpForm,
         Self::RdpRoutes,
         Self::RdpSshForm,
@@ -789,7 +809,7 @@ impl ShotState {
     /// The states at the minimum window size: the Hosts screen without and
     /// with the details panel, the tallest lock screen, and (run 6, D96: at
     /// every interface zoom) the other main screens.
-    pub const MINIMUM: [Self; 16] = [
+    pub const MINIMUM: [Self; 22] = [
         Self::Root,
         Self::HostPanel,
         Self::FirstRun,
@@ -799,10 +819,16 @@ impl ShotState {
         Self::Snippets,
         Self::KnownHosts,
         Self::Logs,
+        Self::SettingsSecurity,
         Self::SettingsShortcuts,
         Self::SettingsAppearance,
+        Self::SettingsThemeEditor,
+        Self::SettingsThemeNord,
+        Self::SettingsZoom,
         Self::RdpForm,
         Self::RdpCertificate,
+        Self::RdpFilesSend,
+        Self::RdpFilesReceive,
         Self::NewTab,
         Self::TerminalTofu,
         Self::TerminalHostKeyChanged,
@@ -851,7 +877,11 @@ impl ShotState {
             Self::ShellHistory => "shell-history",
             Self::Logs => "logs",
             Self::SettingsLogs => "settings-logs",
+            Self::SettingsSecurity => "settings-security",
             Self::SettingsAppearance => "settings-appearance",
+            Self::SettingsThemeEditor => "settings-theme-editor",
+            Self::SettingsThemeNord => "settings-theme-nord",
+            Self::SettingsZoom => "settings-zoom",
             Self::SettingsShortcuts => "settings-shortcuts",
             Self::HostPanelTelnet => "host-panel-telnet",
             Self::SerialDialog => "serial-dialog",
@@ -859,8 +889,11 @@ impl ShotState {
             Self::RdpHostsList => "rdp-hosts-list",
             Self::RdpDetails => "rdp-details",
             Self::RdpSavedForm => "rdp-saved-form",
+            Self::RdpProfileEditor => "rdp-profile-editor",
             Self::RdpProfiles => "rdp-profiles",
             Self::RdpCertificate => "rdp-certificate",
+            Self::RdpFilesSend => "rdp-files-send",
+            Self::RdpFilesReceive => "rdp-files-receive",
             Self::RdpForm => "rdp-form",
             Self::RdpRoutes => "rdp-routes",
             Self::RdpSshForm => "rdp-ssh-form",
@@ -1523,16 +1556,18 @@ impl Run {
                     };
                 match outcome {
                     Err(error) if attempt == 1 => {
+                        logs_shot::restore_appearance(cx, &self.demo, state)
+                            .map_err(|error| vec![error])?;
                         complain(&format!("{file}: {error}; trying once more"));
                     }
                     outcome => break outcome,
                 }
             };
-            if let Err(error) = reached {
+            let captured = reached.and_then(|()| capture(cx, handle, size, &self.out_dir, &file));
+            if let Err(error) = logs_shot::restore_appearance(cx, &self.demo, state) {
                 errors.push(error);
-                continue;
             }
-            match capture(cx, handle, size, &self.out_dir, &file) {
+            match captured {
                 Ok(shot) => {
                     report(&shot);
                     shots.push(shot);
@@ -2055,18 +2090,23 @@ pub async fn reach_state(
         }
         ShotState::Logs
         | ShotState::SettingsLogs
+        | ShotState::SettingsSecurity
         | ShotState::SettingsShortcuts
-        | ShotState::SettingsAppearance => {
-            logs_shot::reach(cx, handle, root, state, shot_state).await
-        }
+        | ShotState::SettingsAppearance
+        | ShotState::SettingsThemeEditor
+        | ShotState::SettingsThemeNord
+        | ShotState::SettingsZoom => logs_shot::reach(cx, handle, root, state, shot_state).await,
         ShotState::HostPanelTelnet
         | ShotState::SerialDialog
         | ShotState::RdpHosts
         | ShotState::RdpHostsList
         | ShotState::RdpDetails
         | ShotState::RdpSavedForm
+        | ShotState::RdpProfileEditor
         | ShotState::RdpProfiles
         | ShotState::RdpCertificate
+        | ShotState::RdpFilesSend
+        | ShotState::RdpFilesReceive
         | ShotState::RdpForm
         | ShotState::RdpRoutes
         | ShotState::RdpSshForm => stage9_shot::reach(cx, handle, root, state, shot_state).await,
@@ -2372,16 +2412,23 @@ impl<V: Fn(&str) -> bool> Facts<V> {
             | ShotState::ShellHistory => Err("checked with the stage 5 screens"),
             ShotState::Logs
             | ShotState::SettingsLogs
+            | ShotState::SettingsSecurity
             | ShotState::SettingsShortcuts
-            | ShotState::SettingsAppearance => Err("checked with the stage 6 screens"),
+            | ShotState::SettingsAppearance
+            | ShotState::SettingsThemeEditor
+            | ShotState::SettingsThemeNord
+            | ShotState::SettingsZoom => Err("checked with the stage 6 screens"),
             ShotState::HostPanelTelnet
             | ShotState::SerialDialog
             | ShotState::RdpHosts
             | ShotState::RdpHostsList
             | ShotState::RdpDetails
             | ShotState::RdpSavedForm
+            | ShotState::RdpProfileEditor
             | ShotState::RdpProfiles
             | ShotState::RdpCertificate
+            | ShotState::RdpFilesSend
+            | ShotState::RdpFilesReceive
             | ShotState::RdpForm
             | ShotState::RdpRoutes
             | ShotState::RdpSshForm

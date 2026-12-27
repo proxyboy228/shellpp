@@ -1,7 +1,8 @@
-//! Device-only desktops share the Hosts viewport and selection. Keep the two
+//! Remote desktops share the Hosts viewport and selection. Keep the two
 //! kinds of index distinct so a desktop can never be used as an SSH record.
 use super::*;
 use crate::{language::tr, rdp::Profile};
+use std::collections::HashMap;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum HostCard {
@@ -13,9 +14,20 @@ pub(super) enum HostCard {
 pub(super) struct HostsListing {
     pub(super) groups: Vec<usize>,
     pub(super) hosts: Vec<HostCard>,
+    /// Direct and nested desktop counts, independent of the current filter.
+    pub(super) desktop_counts: HashMap<Uuid, usize>,
 }
 
-fn matches(profile: &Profile, query: &str) -> bool {
+fn has_tag(profile: &Profile, folded: &str) -> bool {
+    profile.tags.iter().any(|tag| tag.to_lowercase() == folded)
+}
+
+fn matches(
+    profile: &Profile,
+    group: Option<&GroupItem>,
+    groups: &HashMap<Uuid, &GroupItem>,
+    query: &str,
+) -> bool {
     let d = &profile.details;
     query.split_whitespace().all(|term| {
         let raw = term.strip_prefix('-').unwrap_or(term);
@@ -28,7 +40,21 @@ fn matches(profile: &Profile, query: &str) -> bool {
                     "port" => value.parse() == Ok(d.port),
                     "user" => d.username.to_lowercase().contains(value),
                     "address" => d.host.to_lowercase().contains(value),
-                    "is" => matches!(value, "all" | "ungrouped"),
+                    "tag" => has_tag(profile, value),
+                    "group" => group.is_some_and(|group| {
+                        group.name.to_lowercase().contains(value)
+                            || group.path.iter().any(|id| {
+                                groups.get(id).is_some_and(|parent| {
+                                    parent.name.to_lowercase().contains(value)
+                                })
+                            })
+                    }),
+                    "is" => match value {
+                        "all" => true,
+                        "ungrouped" => group.is_none(),
+                        "favorite" => profile.favorite(),
+                        _ => false,
+                    },
                     _ => false,
                 }),
             _ => raw == "rdp" || profile.matches(raw),
@@ -105,6 +131,37 @@ impl HostsScreen {
         !ids.is_empty() && ids.iter().all(|id| self.profile(*id).is_some())
     }
 
+    pub(super) fn profiles_are_favorites(&self, ids: &[Uuid]) -> bool {
+        !ids.is_empty()
+            && ids
+                .iter()
+                .all(|id| self.profile(*id).is_some_and(Profile::favorite))
+    }
+
+    pub(super) fn set_profile_favorites(
+        &self,
+        ids: &[Uuid],
+        enabled: bool,
+        cx: &mut Context<Self>,
+    ) {
+        let ids = ids.iter().copied().collect();
+        if self
+            .state
+            .update(cx, |state, cx| {
+                crate::rdp::favorite_profiles(state, &self.profiles, &ids, enabled, cx)
+            })
+            .is_err()
+        {
+            cx.emit(HostsEvent::Toast(
+                tr(
+                    "Couldn’t update the RDP favorites.",
+                    "Не удалось изменить избранные хосты RDP.",
+                )
+                .into(),
+            ));
+        }
+    }
+
     pub(super) fn build_listing(&self, location: Option<Uuid>) -> HostsListing {
         let vault = hosts_view::listing_with_activity(
             &self.hosts,
@@ -115,21 +172,35 @@ impl HostsScreen {
             &self.activity,
         );
         let mut hosts: Vec<_> = vault.hosts.into_iter().map(HostCard::Vault).collect();
-        if location.is_none() && self.filter.tags().is_empty() && !self.profiles.is_empty() {
+        let mut desktop_counts = HashMap::new();
+        if !self.profiles.is_empty() {
+            let groups: HashMap<_, _> = self.groups.iter().map(|g| (g.record_id, g)).collect();
             let query = self.filter.text().to_lowercase();
             let address = desktop_address(query.trim());
-            hosts.extend(
-                self.profiles
-                    .iter()
-                    .enumerate()
-                    .filter(|(_, profile)| {
-                        matches(profile, &query)
+            for (ix, profile) in self.profiles.iter().enumerate() {
+                // A profile survives a deleted or unavailable group.
+                // Resolve it at display time without changing the saved UUID.
+                let group = profile.group_id.and_then(|id| groups.get(&id).copied());
+                if let Some(group) = group {
+                    for &id in group.path.iter().chain([&group.record_id]) {
+                        *desktop_counts.entry(id).or_default() += 1;
+                    }
+                }
+                let visible = if self.filter.is_active() {
+                    location.is_none_or(|id| {
+                        group.is_some_and(|g| g.record_id == id || g.path.contains(&id))
+                    }) && self.filter.tags().iter().all(|tag| has_tag(profile, tag))
+                        && (matches(profile, group, &groups, &query)
                             || address
                                 .as_ref()
-                                .is_some_and(|target| matches_address(profile, target))
-                    })
-                    .map(|(ix, _)| HostCard::Rdp(ix)),
-            );
+                                .is_some_and(|target| matches_address(profile, target)))
+                } else {
+                    group.map(|g| g.record_id) == location
+                };
+                if visible {
+                    hosts.push(HostCard::Rdp(ix));
+                }
+            }
             // Profiles have no creation/modification timestamps. Preserve
             // their saved order after the vault records for those modes.
             if self.sort == HostsSort::Name {
@@ -145,6 +216,7 @@ impl HostsScreen {
         HostsListing {
             groups: vault.groups,
             hosts,
+            desktop_counts,
         }
     }
 
@@ -209,12 +281,12 @@ impl HostsScreen {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        // A vault write and a device preference cannot be removed atomically.
+        // RDP metadata and other record types use different deletion APIs.
         if !self.only_profiles(&records) {
             cx.emit(HostsEvent::Toast(
                 tr(
-                    "Remove RDP profiles separately from vault records.",
-                    "Удаляйте профили RDP отдельно от записей хранилища.",
+                    "Remove RDP profiles separately from other hosts and groups.",
+                    "Удаляйте профили RDP отдельно от остальных хостов и групп.",
                 )
                 .into(),
             ));
@@ -235,8 +307,8 @@ impl HostsScreen {
             )
         };
         let body = tr(
-            "This removes the saved connection details from this device. Trusted certificates are kept.",
-            "Данные подключения будут удалены с этого устройства. Доверенные сертификаты сохранятся.",
+            "Sync will also remove these connection details from your other devices. Trusted certificates are kept.",
+            "При синхронизации данные подключения удалятся и с других устройств. Доверенные сертификаты сохранятся.",
         );
         let snapshot = Rc::downgrade(&self.profiles);
         // A hover menu targets its own card, even outside the selection.

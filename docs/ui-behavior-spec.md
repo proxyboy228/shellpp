@@ -1587,22 +1587,20 @@ Connection log in the form of a table.
 
 - Opens with Ctrl+, or from the application menu. A modal window on top of the
   application, closed with the X button or Esc. [decision on Esc]
-- Navigation on the left, section content on the right. They scroll independently.
-- Changes apply immediately; there is no "Save" button. [decision]
-- Navigation sections from top to bottom:
-  1. Account & Sync;
-  2. Security (see 13.4); [decision]
-  3. SSH ID;
-  4. Team;
-  5. Terminal;
-  6. SFTP;
-  7. Logs;
-  8. Shortcuts;
-  9. Updates (see 12.7); [decision]
-  10. Theme: a dropdown right in the navigation (Auto / Light / Dark);
-  11. external links with an external-window icon: Documentation, Report a Bug,
-      Changelog (they lead to the project repository);
-  12. the application version at the bottom.
+- The centered dialog normally uses 68% of the window width and 76% of its
+  height, capped at 960 × 700 design pixels. At high zoom it may widen to 76%.
+- Navigation and the current section scroll independently. The navigation
+  rail shows labels and the app version when space permits, then icons with
+  tooltips. On narrow or short layouts the header menu opens the section list
+  in place of the form. Esc returns to the form.
+- The visible sections in order are Account & Sync, Security (13.4),
+  Appearance, Terminal, SFTP, Logs, Shortcuts, Updates (12.7) and Diagnostics.
+  Settings opens on Security.
+- Appearance shows Smaller, the current percentage, Larger and Reset to 100%
+  first. System, Light and Dark select the mode. Interface and terminal
+  palettes are independent.
+- Changes apply immediately except in the custom palette editor. It previews
+  the draft until Save and apply. Cancel or Esc discards it.
 
 ### 12.2 Account & Sync
 

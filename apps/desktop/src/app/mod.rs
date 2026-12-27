@@ -22,6 +22,7 @@ use gpui::{
 use gpui_kit::component::TitleBar;
 
 use crate::i18n;
+use crate::platform::startup;
 use crate::sessions::KeySources;
 use crate::state::{AppState, OpenedCore};
 use crate::theme::{self, Appearance};
@@ -53,7 +54,11 @@ pub struct Launch {
 }
 
 /// Runs the app until the last window closes. Never returns on macOS.
-pub fn run(launch: Launch) {
+pub fn run(launch: Launch) -> std::process::ExitCode {
+    startup::run(|startup| launch_gui(launch, startup))
+}
+
+fn launch_gui(launch: Launch, startup: startup::Startup) {
     let Launch { opened, appearance } = launch;
     #[cfg(feature = "dev-tools")]
     crate::dev::startup::milestone("profile");
@@ -104,14 +109,16 @@ pub fn run(launch: Launch) {
             // window: the lock screen opens at it too.
             if let Some(core) = state.read(cx).core().cloned() {
                 theme::zoom::apply_stored(&core, cx);
-                if appearance == theme::Appearance::Auto
-                    && let Ok(settings) = core.settings_get()
-                    && let Some(mode) = settings
-                        .get("appearance.ui_theme")
-                        .and_then(|v| v.as_str())
-                        .and_then(theme::Appearance::parse)
-                {
-                    theme::set_appearance(mode, None, cx);
+                if let Ok(settings) = core.settings_get() {
+                    theme::interface::apply_stored(&settings, cx);
+                    if appearance == theme::Appearance::Auto
+                        && let Some(mode) = settings
+                            .get("appearance.ui_theme")
+                            .and_then(|v| v.as_str())
+                            .and_then(theme::Appearance::parse)
+                    {
+                        theme::set_appearance(mode, None, cx);
+                    }
                 }
             }
             #[cfg(feature = "dev-tools")]
@@ -125,12 +132,17 @@ pub fn run(launch: Launch) {
 
             #[cfg(feature = "dev-tools")]
             crate::dev::startup::milestone("runtime-ready");
-            let Ok((_window, _)) = open_main_window(state.clone(), cx) else {
-                tracing::error!("main window did not open");
-                state.update(cx, |state, _| state.shutdown());
-                cx.quit();
-                return;
+            startup.opening_window();
+            let (_window, _) = match open_main_window(state.clone(), cx) {
+                Ok(window) => window,
+                Err(error) => {
+                    startup.window_failed(error.as_ref());
+                    state.update(cx, |state, _| state.shutdown());
+                    cx.quit();
+                    return;
+                }
             };
+            startup.ready();
             #[cfg(feature = "dev-tools")]
             crate::dev::startup::milestone("window-ready");
             // The cold start measurement (dev-tools, SHELLPP_BENCH_STARTUP=1).

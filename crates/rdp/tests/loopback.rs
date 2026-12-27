@@ -34,12 +34,30 @@ const RESIZED: DesktopSize = DesktopSize {
 };
 struct Display {
     resize: async_channel::Receiver<()>,
+    layouts: Option<Sender<(u32, u32)>>,
     first: bool,
     motion: Option<u16>,
 }
 
 #[async_trait::async_trait]
 impl RdpServerDisplay for Display {
+    async fn offers_display_control(&mut self) -> bool {
+        self.layouts.is_some()
+    }
+
+    fn request_layout(
+        &mut self,
+        layout: ironrdp::displaycontrol::pdu::DisplayControlMonitorLayout,
+    ) {
+        assert_eq!(layout.monitors().len(), 1);
+        assert!(layout.monitors()[0].is_primary());
+        self.layouts
+            .as_ref()
+            .unwrap()
+            .try_send(layout.desktop_size())
+            .unwrap();
+    }
+
     async fn size(&mut self) -> DesktopSize {
         if self.motion.is_some() {
             DesktopSize {
@@ -57,6 +75,7 @@ impl RdpServerDisplay for Display {
     ) -> ServerResult<Box<dyn RdpServerDisplayUpdates>> {
         Ok(Box::new(Self {
             resize: self.resize.clone(),
+            layouts: self.layouts.clone(),
             first: true,
             motion: self.motion,
         }))
@@ -138,6 +157,8 @@ fn config(port: u16) -> Config {
         certificate_sha256: None,
         allow_tls_only: false,
         clipboard: false,
+        clipboard_images: false,
+        clipboard_files: false,
         width: SIZE.width,
         height: SIZE.height,
     }
@@ -156,6 +177,7 @@ enum Scenario {
     PinWrongUsage,
     SshClipboard,
     TunnelClipboard,
+    TextOnlyClipboard,
     Connect,
     CancelPrompt,
     WrongName,
@@ -258,14 +280,20 @@ async fn exercise(scenario: Scenario) {
     let (tx, inputs) = async_channel::unbounded();
     let (observed, copied) = async_channel::bounded(4);
     let (trigger_resize, resize) = async_channel::bounded(1);
+    let (layout_tx, layouts) = async_channel::bounded(2);
+    let dynamic = matches!(scenario, Scenario::Connect | Scenario::TunnelClipboard);
     let mut server = secure
         .with_input_handler(Handler(tx))
         .with_display_handler(Display {
             resize,
+            layouts: dynamic.then_some(layout_tx),
             first: false,
             motion: (scenario == Scenario::Motion).then_some(0),
         })
-        .with_cliprdr_factory(Some(Box::new(clipboard::Peer::new(observed))))
+        .with_cliprdr_factory(Some(Box::new(clipboard::Peer::new(
+            observed,
+            scenario != Scenario::TextOnlyClipboard,
+        ))))
         .build();
     server.set_credentials(Some(Credentials {
         username: "test-rdp".into(),
@@ -285,8 +313,14 @@ async fn exercise(scenario: Scenario) {
         settings.password = "incorrect".into();
     }
     let clipboard_sender = server.event_sender().clone();
-    let sharing = ssh || scenario == Scenario::TunnelClipboard;
+    let request_files = matches!(
+        scenario,
+        Scenario::TunnelClipboard | Scenario::TextOnlyClipboard
+    );
+    let sharing = ssh || request_files;
     settings.clipboard = sharing;
+    settings.clipboard_images = scenario == Scenario::TunnelClipboard;
+    settings.clipboard_files = request_files;
     let mut gateway = None;
     let connection = if ssh {
         settings.host = name.into();
@@ -418,7 +452,10 @@ async fn exercise(scenario: Scenario) {
         while !frame_ready || !clip_ready {
             match events.recv().await.unwrap() {
                 Event::FrameReady => frame_ready = true,
-                Event::ClipboardReady if !clip_ready => clip_ready = true,
+                Event::ClipboardReady { files } if !clip_ready => {
+                    assert_eq!(files, scenario == Scenario::TunnelClipboard);
+                    clip_ready = true;
+                }
                 other => panic!("unexpected event {other:?}"),
             }
         }
@@ -471,6 +508,44 @@ async fn exercise(scenario: Scenario) {
                 panic!("missing clipboard text")
             };
             assert_eq!(text.expose_secret(), "Копия с сервера\nRemote 🖥");
+            if scenario == Scenario::TunnelClipboard {
+                let image =
+                    shellpp_rdp::ClipboardImage::from_rgba(1, 1, vec![10, 25, 50, 255]).unwrap();
+                assert!(input.share_image(image, None));
+                assert_eq!(copied.recv().await.unwrap(), "bitmap");
+                clipboard::announce_bitmap(&clipboard_sender);
+                assert!(
+                    timeout(Duration::from_millis(100), events.recv())
+                        .await
+                        .is_err()
+                );
+                assert!(input.expect_copy(43));
+                for down in [true, false] {
+                    input.send(Input::Key {
+                        code: 0x1e,
+                        extended: false,
+                        down,
+                    });
+                }
+                assert_eq!(inputs.recv().await.unwrap(), "down");
+                assert_eq!(inputs.recv().await.unwrap(), "up");
+                clipboard::announce_bitmap(&clipboard_sender);
+                let Event::ClipboardImage { gesture: 43, image } = events.recv().await.unwrap()
+                else {
+                    panic!("missing clipboard image")
+                };
+                assert_eq!(image.dimensions(), (1, 1));
+                assert_eq!(image.rgba(), &[10, 25, 50, 255]);
+                clipboard::exchange_files(&input, &inputs, &clipboard_sender, &copied, &events)
+                    .await;
+            } else {
+                assert!(input.share_files(clipboard::local_files(), Some(PasteKey::V)));
+                assert!(matches!(
+                    events.recv().await,
+                    Ok(Event::ClipboardFailed { unavailable: false })
+                ));
+                assert!(copied.is_empty());
+            }
         } else {
             assert!(copied.is_empty());
         }
@@ -488,6 +563,20 @@ async fn exercise(scenario: Scenario) {
         assert!(input.send(Input::ReleaseAll));
         for expected in ["down", "click", "up"] {
             assert_eq!(inputs.recv().await.unwrap(), expected);
+        }
+        if dynamic {
+            assert!(!connection.resize(1023, 768));
+            assert!(!connection.resize(4096, 4096));
+            assert!(!connection.resize(800, 100));
+            for width in (1024..=1600).rev().step_by(2) {
+                assert!(connection.resize(width, RESIZED.height));
+            }
+            assert_eq!(layouts.recv().await.unwrap(), (1024, 768));
+            assert!(layouts.is_empty());
+        } else {
+            // A peer without Display Control still handles input and its
+            // own resolution changes after an attempted client resize.
+            assert!(connection.resize(1280, 800));
         }
         // A server-side display reset, e.g. after login, must not require
         // another prompt or leave a stale framebuffer and coordinate map.
@@ -573,6 +662,12 @@ async fn rdp_nla_display_input_and_clipboard_over_ssh_direct_tcpip() {
 async fn supplied_stream_keeps_target_identity_and_exchanges_unicode_clipboard() {
     exercise(Scenario::TunnelClipboard).await;
 }
+
+#[tokio::test]
+async fn text_only_peer_reports_no_files_and_rejects_file_paste_without_sending_keys() {
+    exercise(Scenario::TextOnlyClipboard).await;
+}
+
 #[tokio::test]
 async fn nla_frame_input_and_close() {
     exercise(Scenario::Connect).await;

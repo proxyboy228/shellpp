@@ -214,6 +214,12 @@ debug = "line-tables-only"
 [profile.dev.package."*"]
 debug = false
 
+# GPUI's Windows backend uses debug_assertions to choose between loading
+# HLSL from the build machine's Cargo registry at startup and embedding
+# compiled shaders. Keep local Windows previews runnable on other PCs too.
+[profile.dev.package.gpui-pre-windows]
+debug-assertions = false
+
 # KDF parameters are never weakened in tests (docs/architecture.md, section 9.4).
 # Instead the crypto crates are optimized in the dev and test profiles.
 [profile.dev.package.argon2]

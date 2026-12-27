@@ -1087,7 +1087,11 @@ impl HostsScreen {
             .group_id
             .and_then(|group| self.group(group))
             .map(|group| group.name.as_str());
-        match layout::last_column(host, group) {
+        Self::last_cell(layout::last_column(host, group), cx)
+    }
+
+    fn last_cell(column: layout::LastColumn, cx: &App) -> AnyElement {
+        match column {
             layout::LastColumn::Tags(tags) => {
                 div().min_w_0().truncate().child(tags).into_any_element()
             }
@@ -1238,7 +1242,7 @@ impl HostsScreen {
         })
     }
 
-    fn vault_host_body(&self, ix: usize, cx: &Context<Self>) -> (Vec<AnyElement>, bool, bool) {
+    fn vault_host_body(&self, ix: usize, cx: &Context<Self>) -> (Vec<AnyElement>, bool) {
         let host = &self.hosts[ix];
         let id = host.record_id;
         // Inside a folder the group is known; filtered results come from
@@ -1277,7 +1281,7 @@ impl HostsScreen {
             self.tile_size(),
         )
         .into_any_element();
-        let mut body = match self.layout {
+        let body = match self.layout {
             HostsLayout::Tiles => vec![
                 host_tile,
                 self.render_texts(
@@ -1301,24 +1305,16 @@ impl HostsScreen {
                 cx,
             ),
         };
-        // Sync kept another version of the host (UI 13.6).
-        let conflict = self.state.read(cx).sync_conflicted().contains(&id);
-        if conflict {
-            body.push(
-                crate::sync_ui::compare::conflict_badge(
-                    super::host_conflict_badge_id(id),
-                    &self.state,
-                    id,
-                    cx,
-                )
-                .into_any_element(),
-            );
-        }
-        (body, favorite, conflict)
+        (body, favorite)
     }
 
     fn profile_body(&self, profile: &crate::rdp::Profile, cx: &Context<Self>) -> Vec<AnyElement> {
         let fields = self.card_fields;
+        let group = profile.group_id.and_then(|id| self.group(id));
+        let mut title = profile.name.clone();
+        if profile.favorite() && fields.has(searches::FAVORITE) {
+            title = format!("★ {title}");
+        }
         let color = if fields.has(searches::COLOR) {
             TagColor::Ocean
         } else {
@@ -1344,20 +1340,43 @@ impl HostsScreen {
                     parts.push(d.port.to_string());
                 }
                 parts.push("RDP".to_owned());
-                vec![
-                    icon,
-                    self.render_texts(profile.name.clone(), parts.join(" · "), cx),
-                ]
+                if self.filter.is_active()
+                    && let Some(group) = group
+                {
+                    parts.push(group.name.clone());
+                }
+                if fields.has(searches::TAGS) {
+                    parts.extend(
+                        profile
+                            .tags
+                            .iter()
+                            .filter(|t| {
+                                !fields.has(searches::FAVORITE)
+                                    || !t.eq_ignore_ascii_case("Favorite")
+                            })
+                            .cloned(),
+                    );
+                }
+                vec![icon, self.render_texts(title, parts.join(" · "), cx)]
             }
-            HostsLayout::List => self.render_cells(
-                profile.id,
-                icon,
-                profile.name.clone(),
-                crate::rdp::endpoint(&d.host, d.port),
-                account,
-                div().truncate().child("RDP").into_any_element(),
-                cx,
-            ),
+            HostsLayout::List => {
+                let column = if !profile.tags.is_empty() {
+                    layout::LastColumn::Tags(profile.tags.join(", "))
+                } else if let Some(group) = group {
+                    layout::LastColumn::Group(group.name.clone())
+                } else {
+                    layout::LastColumn::Empty
+                };
+                self.render_cells(
+                    profile.id,
+                    icon,
+                    format!("{title} · RDP"),
+                    crate::rdp::endpoint(&d.host, d.port),
+                    account,
+                    Self::last_cell(column, cx),
+                    cx,
+                )
+            }
         }
     }
 
@@ -1369,10 +1388,30 @@ impl HostsScreen {
     ) -> AnyElement {
         let id = self.card_id(card);
         let rdp = matches!(card, HostCard::Rdp(_));
-        let (body, favorite, conflict) = match card {
+        let (mut body, favorite) = match card {
             HostCard::Vault(ix) => self.vault_host_body(ix, cx),
-            HostCard::Rdp(ix) => (self.profile_body(&self.profiles[ix], cx), false, false),
+            HostCard::Rdp(ix) => (
+                self.profile_body(&self.profiles[ix], cx),
+                self.profiles[ix].favorite(),
+            ),
         };
+        let state = self.state.read(cx);
+        let conflict = if rdp {
+            state.rdp_conflict_record(id)
+        } else {
+            state.sync_conflicted().contains(&id).then_some(id)
+        };
+        if let Some(record) = conflict {
+            body.push(
+                crate::sync_ui::compare::conflict_badge(
+                    super::host_conflict_badge_id(id),
+                    &self.state,
+                    record,
+                    cx,
+                )
+                .into_any_element(),
+            );
+        }
         let screen = cx.entity().downgrade();
         let drop_bg = cx.theme().drop_target;
         let reorder_screen = cx.entity().downgrade();
@@ -1444,7 +1483,7 @@ impl HostsScreen {
                     menu::build_popup(
                         menu,
                         if rdp {
-                            menu::profile_actions(1, true)
+                            menu::profile_actions(1, true, favorite)
                         } else {
                             menu::quick_actions(favorite)
                         },
@@ -1490,7 +1529,7 @@ impl HostsScreen {
             .children(body)
             // Conflict badges take precedence over hover controls, even
             // when the localized label occupies most of a narrow card.
-            .when(!conflict, |card| card.child(actions))
+            .when(conflict.is_none(), |card| card.child(actions))
             .context_menu(move |menu, window, cx| {
                 let Some(screen) = screen.upgrade() else {
                     return menu;
@@ -1511,7 +1550,15 @@ impl HostsScreen {
         let group = &self.groups[ix];
         let id = group.record_id;
         let group_tile = tile(group.color, Lucide::Folder, self.tile_size()).into_any_element();
-        let count = strings::host_count(group.host_count as usize);
+        let count = strings::host_count(
+            group.host_count as usize
+                + self
+                    .listing
+                    .desktop_counts
+                    .get(&id)
+                    .copied()
+                    .unwrap_or_default(),
+        );
         let mut body = match self.layout {
             HostsLayout::Tiles => {
                 vec![group_tile, self.render_texts(group.name.clone(), count, cx)]

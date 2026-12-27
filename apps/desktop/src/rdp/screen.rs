@@ -19,7 +19,7 @@ use gpui::{
 use gpui_kit::TestSupportExt as _;
 use gpui_kit::component::ActiveTheme as _;
 use secrecy::SecretString;
-use shellpp_rdp::{Frame, Input, InputSender};
+use shellpp_rdp::{ClipboardImage, Frame, Input, InputSender};
 
 use super::clipboard::Sharing;
 use crate::shell::actions::LockApp;
@@ -108,6 +108,8 @@ impl Screen {
     pub(super) fn new(
         input: InputSender,
         clipboard: bool,
+        images: bool,
+        endpoint: gpui::SharedString,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
@@ -122,17 +124,71 @@ impl Screen {
             cx,
         );
         if clipboard {
-            screen.sharing = Sharing::new(input);
+            screen.sharing = Sharing::new(input, images, endpoint);
         }
         screen
     }
 
-    pub(super) fn clipboard_ready(&mut self, _: &mut Window, _: &mut Context<Self>) {
-        self.sharing.ready();
+    pub(super) fn clipboard_ready(&mut self, files: bool, cx: &mut Context<Self>) {
+        if self.sharing.files_ready && !files {
+            self.deactivate(cx);
+        }
+        self.sharing.ready(files);
     }
 
-    pub(super) fn clipboard_unavailable(&mut self) {
+    pub(super) fn clipboard_unavailable(&mut self, cx: &mut App) {
+        self.sharing.cancel_files(cx);
         self.sharing.unavailable();
+    }
+
+    pub(super) fn clipboard_files(
+        &mut self,
+        gesture: u64,
+        files: Vec<shellpp_rdp::ClipboardFile>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(sharing) = self.focused_sharing(window, cx) {
+            sharing.receive_files(gesture, files, window, cx);
+        }
+    }
+
+    pub(super) fn choose_files(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(sharing) = self.focused_sharing(window, cx)
+            && sharing.files_ready
+        {
+            sharing.deactivate();
+            if let Some(exchange) = &mut sharing.files {
+                exchange.choose(window, cx);
+            }
+        }
+    }
+
+    // The confirmation dialog owns keyboard focus while a transfer is pending.
+    pub(super) fn file_exchange(
+        &mut self,
+        window: &Window,
+        cx: &App,
+    ) -> Option<&mut super::clipboard::files::Exchange> {
+        if self.sharing.is_ready()
+            && self.viewport.get().is_some()
+            && window.is_window_active()
+            && !window.has_active_prompt()
+            && unlocked(window, cx)
+        {
+            self.sharing.files.as_mut()
+        } else {
+            None
+        }
+    }
+
+    pub(super) fn focused_sharing(&mut self, window: &Window, cx: &App) -> Option<&mut Sharing> {
+        if self.focused(window) && self.viewport.get().is_some() && unlocked(window, cx) {
+            Some(&mut self.sharing)
+        } else {
+            self.sharing.deactivate();
+            None
+        }
     }
 
     pub(super) fn clipboard_text(
@@ -142,15 +198,25 @@ impl Screen {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.focused(window) && self.viewport.get().is_some() && unlocked(window, cx) {
-            self.sharing.receive(gesture, text, cx);
-        } else {
-            self.sharing.deactivate();
+        if let Some(sharing) = self.focused_sharing(window, cx) {
+            sharing.receive(gesture, text, cx);
         }
     }
 
-    pub(super) fn share_clipboard(&mut self, cx: &mut Context<Self>) -> bool {
-        self.sharing.send(None, cx)
+    pub(super) fn clipboard_image(
+        &mut self,
+        gesture: u64,
+        image: ClipboardImage,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(sharing) = self.focused_sharing(window, cx) {
+            sharing.receive_image(gesture, image, window, cx);
+        }
+    }
+
+    pub(super) fn share_clipboard(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        self.sharing.send(None, window, cx)
     }
 
     fn with_input(
@@ -162,10 +228,12 @@ impl Screen {
         let screen = cx.weak_entity();
         let key_focus = focus.clone();
         let subscriptions = vec![
-            cx.on_blur(&focus, window, |this, _, cx| this.deactivate(cx)),
+            // Opening our own confirmation or native picker must release
+            // remote keys, while keeping the explicit file request alive.
+            cx.on_blur(&focus, window, |this, _, _| this.reset_input()),
             cx.observe_window_activation(window, |this, window, cx| {
                 if !window.is_window_active() {
-                    this.deactivate(cx);
+                    this.window_inactive(cx);
                 }
             }),
             cx.intercept_keystrokes(move |event, window, cx| {
@@ -179,6 +247,7 @@ impl Screen {
                 }
             }),
             cx.on_release(|this, cx| {
+                this.sharing.cancel_files(cx);
                 this.reset_input();
                 if let Some(image) = this.image.take() {
                     discard(image, cx);
@@ -208,7 +277,17 @@ impl Screen {
         cx.notify();
     }
 
-    pub(super) fn deactivate(&mut self, _: &mut Context<Self>) {
+    pub(super) fn deactivate(&mut self, cx: &mut Context<Self>) {
+        self.sharing.cancel_files(cx);
+        self.reset_input();
+    }
+
+    fn window_inactive(&mut self, cx: &mut Context<Self>) {
+        // A system picker temporarily deactivates the window. An already
+        // confirmed transfer, however, must never resume on Alt+Tab back.
+        if let Some(exchange) = &mut self.sharing.files {
+            exchange.window_inactive(cx);
+        }
         self.reset_input();
     }
 
@@ -274,6 +353,9 @@ impl Screen {
             self.deactivate(cx);
             cx.emit(ReleaseFocus);
         } else if self.viewport.get().is_some() {
+            // A later keystroke can change the target of an asynchronous
+            // paste. Modifier releases alone do not invalidate the gesture.
+            self.sharing.cancel_paste();
             let mut stroke = stroke.clone();
             if let Some(key) = self.sharing.shortcut(&mut stroke) {
                 self.keyboard.modifiers(stroke.modifiers, &self.send);
@@ -286,15 +368,8 @@ impl Screen {
                         window,
                         cx,
                     );
-                } else if !self.sharing.send(Some(key), cx) {
-                    crate::shell::show_toast(
-                        crate::language::tr(
-                            "Could not send clipboard text. Use plain text up to 256 KiB.",
-                            "Не удалось передать текст из буфера. Нужен обычный текст до 256 КиБ.",
-                        ),
-                        window,
-                        cx,
-                    );
+                } else if !self.sharing.paste(key, window, cx) {
+                    crate::shell::show_toast(self.sharing.paste_error(), window, cx);
                 }
             } else {
                 self.keyboard.press(&stroke, prefer_text, &self.send);
@@ -332,6 +407,7 @@ impl Screen {
     }
 
     fn mouse_down(&mut self, event: &MouseDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        self.sharing.cancel_paste();
         window.prevent_default();
         let Some(button) = button_index(event.button) else {
             return;
@@ -451,8 +527,17 @@ fn discard(image: Arc<RenderImage>, cx: &mut App) {
     cx.defer(move |cx| cx.drop_image(image, None));
 }
 
+/// A full-screen desktop should match the native monitor resolution.
+pub(super) fn border(window: &Window) -> Pixels {
+    if window.is_fullscreen() {
+        Pixels::ZERO
+    } else {
+        gpui::px(1.)
+    }
+}
+
 impl Render for Screen {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let image = self.image.clone();
         let viewport = self.viewport.clone();
         let screen = cx.weak_entity();
@@ -508,7 +593,7 @@ impl Render for Screen {
             .min_h_0()
             .overflow_hidden()
             .bg(cx.theme().background)
-            .border_1()
+            .border(border(window))
             .border_color(cx.theme().border)
             .focus(move |style| style.border_color(ring))
             .on_key_down(cx.listener(Self::key_down))

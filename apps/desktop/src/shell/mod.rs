@@ -1966,6 +1966,11 @@ impl Shell {
             HostsRequest::OpenRdpProfile { id, new_window } => {
                 self.open_desktop(*id, *new_window, window, cx);
             }
+            HostsRequest::EditRdpProfile(id) => {
+                if let Some(profile) = self.hosts.read(cx).profile(*id).cloned() {
+                    self.open_rdp_profile(profile, false, window, cx);
+                }
+            }
             // The Serial button asks for the port first (D88).
             HostsRequest::OpenSession(request) if request.kind == hosts::SessionKind::Serial => {
                 self.open_serial_dialog(window, cx);
@@ -2119,11 +2124,25 @@ impl Shell {
         }
     }
 
+    fn rdp_fullscreen(&self, cx: &App) -> bool {
+        if let TopTab::Session(id) = self.top_tab
+            && let Some(TabContent::Rdp {
+                view: Some((tab, _)),
+                ..
+            }) = self.content(id)
+        {
+            tab.read(cx).is_fullscreen()
+        } else {
+            false
+        }
+    }
+
     /// Keep the full width for the vault and file manager. Narrow session
     /// windows also fall back to the top strip without losing the preference.
     fn vertical_strip(&self, window: &Window, cx: &App) -> bool {
         self.vertical_tabs
             && matches!(self.top_tab, TopTab::Session(_))
+            && !self.rdp_fullscreen(cx)
             && metrics::unscaled(window.viewport_size().width, cx) >= px(1024.)
     }
 
@@ -2464,9 +2483,10 @@ impl Shell {
                         menu = menu.item(
                             PopupMenuItem::new(format!("↺ {title}"))
                                 .disabled(!enabled)
-                                .on_click(move |_, _, cx| {
-                                    let _ = handler
-                                        .update(cx, |v, cx| restore::restore_one(v, w, i, cx));
+                                .on_click(move |_, window, cx| {
+                                    let _ = handler.update(cx, |v, cx| {
+                                        restore::restore_one(v, w, i, window, cx)
+                                    });
                                 }),
                         );
                     }
@@ -3676,14 +3696,44 @@ impl Shell {
         review: Option<&std::rc::Rc<restore::Review>>,
         cx: &mut Context<Self>,
     ) {
+        self.restore_ordered(
+            tabs,
+            |shell, tab, cx| Some(shell.restore_terminal(tab, dormant, review, cx)),
+            cx,
+        );
+    }
+
+    fn restore_terminal(
+        &mut self,
+        (layout, title, style): restore::TabSnapshot,
+        dormant: bool,
+        review: Option<&std::rc::Rc<restore::Review>>,
+        cx: &mut Context<Self>,
+    ) -> (SessionId, restore::TabStyle) {
+        let id = self.open_snapshot(layout, title, cx);
+        if dormant || style.dormant {
+            self.sleeping.insert(id);
+        } else if let Some(group) = self.group(id) {
+            restore::enqueue(group, review, cx);
+        }
+        (id, style)
+    }
+
+    /// Named workspaces and local mixed windows share the same ordering
+    /// and selection rules, but only terminals enter the connection queue.
+    fn restore_ordered<T>(
+        &mut self,
+        tabs: Vec<T>,
+        mut open: impl FnMut(&mut Self, T, &mut Context<Self>) -> Option<(SessionId, restore::TabStyle)>,
+        cx: &mut Context<Self>,
+    ) -> usize {
         let mut selected = None;
-        for (layout, title, style) in tabs {
-            let id = self.open_snapshot(layout, title, cx);
-            if dormant || style.dormant {
-                self.sleeping.insert(id);
-            } else if let Some(group) = self.group(id) {
-                restore::enqueue(group, review, cx);
-            }
+        let mut count = 0;
+        for tab in tabs {
+            let Some((id, style)) = open(self, tab, cx) else {
+                continue;
+            };
+            count += 1;
             if style.pinned {
                 self.pinned.insert(id);
             }
@@ -3699,9 +3749,10 @@ impl Shell {
             self.set_top_tab(TopTab::Session(id), cx);
         }
         self.reveal_active_tab();
+        count
     }
-    /// Only restorable pane trees enter a workspace. Standalone forms,
-    /// including RDP, and their custom titles stay in this window.
+    /// Only restorable pane trees enter a named workspace. Local RDP
+    /// references are captured separately for last-session restore.
     pub fn snapshot(&self, cx: &App) -> restore::WindowSnapshot {
         self.sessions
             .tabs()
@@ -3971,6 +4022,7 @@ impl Render for Shell {
         // closes with Esc, unless something inside took the key first.
         let panel_over = self.panel.is_some()
             && details::overlays(metrics::unscaled(window.viewport_size().width, cx));
+        let rdp_fullscreen = self.rdp_fullscreen(cx);
         let body = match self.top_tab {
             TopTab::Vaults => h_flex()
                 .relative()
@@ -4217,7 +4269,9 @@ impl Render for Shell {
                     cx.propagate();
                 }
             }))
-            .child(self.render_title_bar(window, cx))
+            .when(!rdp_fullscreen, |root| {
+                root.child(self.render_title_bar(window, cx))
+            })
             .child(div().flex_1().min_h_0().child(body))
             .children(self.render_tab_switcher(window, cx))
             .children(self.search.as_ref().map(|(overlay, _)| overlay.clone()))

@@ -39,6 +39,7 @@ use crate::model::hlc::{Hlc, HlcClock};
 use crate::model::payload::Payload;
 use crate::model::time::{format_timestamp, format_unix_ms, unix_ms, uuid_v7_timestamp};
 use crate::model::types::RecordKind;
+use crate::model::wipe::WipeOnDrop;
 use crate::service::dto::{CoreEventKind, LockState};
 use crate::store::{
     DeletedOrigin, DuplicatePairRow, KeyWrapRow, LocalAuthRow, META_ACCOUNT_SERVER_URL,
@@ -884,13 +885,105 @@ fn remap(value: &mut Value, map: &HashMap<String, String>) {
     }
 }
 
-fn remap_data(data: &Map<String, Value>, map: &HashMap<String, String>) -> Map<String, Value> {
+fn remap_data(data: &Map<String, Value>, map: &HashMap<String, String>) -> WipeOnDrop {
+    // Device preferences contain opaque data. A password, desktop ID or
+    // endpoint that looks like a vault UUID must never be rewritten. Only
+    // the display group is a plain vault reference. A gateway needs a
+    // matching vault and record, checked separately during a vault merge.
     let mut value = Value::Object(data.clone());
+    let mut opaque = WipeOnDrop::default();
+    if let Some(prefs) = value
+        .get_mut("device_preferences")
+        .and_then(Value::as_object_mut)
+    {
+        for key in [
+            "rdp_profiles_v1",
+            "rdp_credentials_v1",
+            "rdp_certificates_v1",
+        ] {
+            if let Some(field) = prefs.remove(key) {
+                opaque.insert(key.into(), field);
+            }
+        }
+    }
     remap(&mut value, map);
-    match value {
+    let mut out = WipeOnDrop::new(match value {
         Value::Object(object) => object,
         _ => Map::new(),
+    });
+    if let Some(prefs) = out
+        .get_mut("device_preferences")
+        .and_then(Value::as_object_mut)
+    {
+        if let Some(profiles) = opaque
+            .get_mut("rdp_profiles_v1")
+            .and_then(Value::as_array_mut)
+        {
+            for profile in profiles {
+                if let Some(group) = profile.get_mut("group_id").filter(|id| id.is_string()) {
+                    remap(group, map);
+                }
+            }
+        }
+        prefs.extend(opaque.into_inner());
     }
+    out
+}
+
+/// Desktop IDs and arbitrary names, tags and target addresses do not name
+/// vault records. Move only the group and the precise SSH reference. A
+/// missing gateway stays missing, never a request for a direct connection.
+fn remap_record(
+    type_name: &str,
+    data: &Map<String, Value>,
+    map: &HashMap<String, String>,
+    vaults: Option<(Uuid, Uuid)>,
+) -> WipeOnDrop {
+    let gateway = |profile: &mut Map<String, Value>| {
+        if let Some((old, new)) = vaults
+            && let Some(link) = profile.get_mut("via").and_then(|v| v.get_mut(0))
+            && link["vault_id"] == serde_json::json!(old)
+            && let Some(id) = link["record_id"].as_str().and_then(|id| map.get(id))
+        {
+            link["record_id"] = Value::String(id.clone());
+            link["vault_id"] = serde_json::json!(new);
+        }
+    };
+    let profile = |out: &mut Map<String, Value>| {
+        if let Some(group) = out.get_mut("group_id").filter(|id| id.is_string()) {
+            remap(group, map);
+        }
+        gateway(out);
+    };
+    if type_name == RecordKind::RdpProfile.name() {
+        let mut out = WipeOnDrop::new(data.clone());
+        profile(&mut out);
+        return out;
+    }
+    if type_name == "conflict"
+        && data.get("original_type").and_then(Value::as_str) == Some(RecordKind::RdpProfile.name())
+    {
+        let mut out = WipeOnDrop::new(data.clone());
+        if let Some(original) = out.get_mut("original_record_id") {
+            remap(original, map);
+        }
+        if let Some(losing) = out.get_mut("losing_data").and_then(Value::as_object_mut) {
+            profile(losing);
+        }
+        return out;
+    }
+    let mut out = remap_data(data, map);
+    if type_name == RecordKind::LastSession.name()
+        && let Some(profiles) = out
+            .get_mut("device_preferences")
+            .and_then(|p| p.get_mut("rdp_profiles_v1"))
+            .and_then(Value::as_array_mut)
+    {
+        for profile in profiles.iter_mut().filter_map(Value::as_object_mut) {
+            gateway(profile);
+        }
+    }
+    out
 }
 
 /// `kek_wrap` of the account bundle opened with `kek` (section 4.4).
@@ -2359,6 +2452,7 @@ impl Core {
         let now_text = format_timestamp(now);
         let old_vault = old.ring.vault_id();
         let new_vault = new.ring.vault_id();
+        let vaults = Some((old_vault, new_vault));
         // Natural keys of the account's live records (data-model 18.6, in
         // the account vault).
         let mut account_keys: HashMap<(RecordKind, String), Vec<Uuid>> = HashMap::new();
@@ -2379,7 +2473,7 @@ impl Core {
             class: u8,
             type_name: String,
             v: u32,
-            data: Map<String, Value>,
+            data: WipeOnDrop,
             /// The account records with the same natural key.
             twins: Vec<Uuid>,
             /// The account record it is dropped for (equal data).
@@ -2420,7 +2514,7 @@ impl Core {
                     class: row.class,
                     type_name: payload.type_name.clone(),
                     v: payload.v,
-                    data,
+                    data: WipeOnDrop::new(data),
                     twins,
                     dropped: None,
                 });
@@ -2468,7 +2562,7 @@ impl Core {
                 let Some(current) = item.dropped else {
                     continue;
                 };
-                let data = remap_data(&item.data, &map);
+                let data = remap_record(&item.type_name, &item.data, &map, vaults);
                 if equal(&current, &data) {
                     continue;
                 }
@@ -2494,7 +2588,10 @@ impl Core {
             let mut changed = false;
             for item in items.iter_mut() {
                 if let Some(current) = item.dropped
-                    && !equal(&current, &remap_data(&item.data, &map))
+                    && !equal(
+                        &current,
+                        &remap_record(&item.type_name, &item.data, &map, vaults),
+                    )
                 {
                     item.dropped = None;
                     changed = true;
@@ -2520,9 +2617,15 @@ impl Core {
         items.retain(|item| item.dropped.is_none());
         let mut rows = Vec::with_capacity(items.len());
         for item in &items {
-            let data = remap_data(&item.data, &map);
+            let data = remap_record(&item.type_name, &item.data, &map, vaults);
             let hlc = new.hlc.tick(unix_ms(now));
-            let payload = Payload::live(&item.type_name, item.v, hlc, new.device_id, data);
+            let payload = Payload::live(
+                &item.type_name,
+                item.v,
+                hlc,
+                new.device_id,
+                data.into_inner(),
+            );
             rows.push(vault::seal_row(
                 &mut new.ring,
                 item.class,
@@ -2550,7 +2653,7 @@ impl Core {
                 payload.v,
                 payload.hlc,
                 payload.device_id,
-                remap_data(data, &map),
+                remap_record(&payload.type_name, data, &map, vaults).into_inner(),
             );
             let row = vault::seal_row(
                 &mut new.ring,
@@ -3714,6 +3817,7 @@ impl Core {
                                 prefs.contains_key("host_searches")
                                     || prefs.contains_key("sftp_bookmarks")
                                     || prefs.contains_key("rdp_profiles_v1")
+                                    || prefs.contains_key("rdp_credentials_v1")
                                     || prefs.contains_key("rdp_certificates_v1")
                             })
                     } else {
@@ -4372,7 +4476,7 @@ impl Core {
                 else {
                     continue;
                 };
-                let (Some(kind), Some(data)) = (
+                let (Some(kind), Some(mut data)) = (
                     RecordKind::from_name(&payload.type_name),
                     payload.data.clone(),
                 ) else {
@@ -4382,6 +4486,15 @@ impl Core {
                 if session.index.get(&entry.record_id).is_some() {
                     done.push(entry.record_id);
                     continue;
+                }
+                // Vault merges can bring older trash entries across even
+                // for types this version no longer puts in the trash.
+                // Restoring a desktop never restores password permission.
+                if kind == RecordKind::RdpProfile {
+                    data.insert(
+                        "target_id".into(),
+                        Value::String(inner.ids.next(now).to_string()),
+                    );
                 }
                 done.push(entry.record_id);
                 writes.push(session.prepare_write(
@@ -4746,6 +4859,20 @@ impl Core {
                     && let Some(current) = current_data
                 {
                     keep_revocation(current, &mut losing);
+                }
+                // Choosing the older destination is an account change, not
+                // a restoration of the right to reuse an old device secret.
+                if kind == RecordKind::RdpProfile
+                    && !current_data.is_some_and(|data| {
+                        ["id", "target_id", "details", "via"]
+                            .iter()
+                            .all(|key| data.get(*key) == losing.get(*key))
+                    })
+                {
+                    losing.insert(
+                        "target_id".into(),
+                        Value::String(inner.ids.next(now).to_string()),
+                    );
                 }
                 writes.push(session.prepare_write(&inner.store, kind, original, losing, now)?);
             }
@@ -5188,6 +5315,14 @@ pub(super) fn recently_deleted_export_list(
         let Some(payload) = open_envelope_payload(&mut session.ring, &entry.envelope) else {
             continue;
         };
+        // A carried-over trash entry must not bypass ordinary export rules
+        // through a conflict copy or a device-only session snapshot.
+        if matches!(
+            payload.type_name.as_str(),
+            "rdp_profile" | "last_session" | "conflict"
+        ) {
+            continue;
+        }
         let Some(data) = payload.data.clone() else {
             continue;
         };
@@ -5667,6 +5802,22 @@ fn remap_host_links(
                 update(id);
             }
         }
+        RecordKind::RdpProfile => {
+            if let Some(gateway) = data.get_mut("via").and_then(|v| v.get_mut(0))
+                && gateway.get("record_id").and_then(Value::as_str) == Some(old.as_str())
+                && gateway
+                    .get("vault_id")
+                    .and_then(Value::as_str)
+                    .and_then(|s| s.parse().ok())
+                    == Some(vault)
+            {
+                link(gateway);
+                data.insert(
+                    "target_id".into(),
+                    Value::String(Uuid::now_v7().to_string()),
+                );
+            }
+        }
         RecordKind::Snippet => {
             if let Some(targets) = data
                 .get_mut("target_host_ids")
@@ -5789,7 +5940,7 @@ fn link_writes(
         .filter(|record| !gone.contains(&record.record_id))
     {
         let data = if let Some(remove) = host_pair {
-            let mut data = record.data().clone();
+            let mut data = WipeOnDrop::new(record.data().clone());
             remap_host_links(
                 record.kind,
                 &mut data,
@@ -5799,15 +5950,15 @@ fn link_writes(
             )?;
             data
         } else {
-            remap_data(record.data(), &map)
+            remap_record(record.kind.name(), record.data(), &map, None)
         };
-        if data != *record.data() {
+        if *data != *record.data() {
             targets.push((record.record_id, record.kind, data));
         }
     }
     let mut writes = Vec::with_capacity(targets.len());
     for (id, kind, data) in targets {
-        writes.push(session.prepare_write(store, kind, id, data, now)?);
+        writes.push(session.prepare_write(store, kind, id, data.into_inner(), now)?);
     }
     Ok(writes)
 }
@@ -5903,8 +6054,66 @@ mod tests {
             json!({"group_id": a, "ssh": {"key_id": a}, "list": [a, "x"], "by": {a.clone(): 1}});
         let out = remap_data(data.as_object().unwrap(), &map);
         assert_eq!(
-            Value::Object(out),
+            Value::Object(out.into_inner()),
             json!({"group_id": b, "ssh": {"key_id": b}, "list": [b, "x"], "by": {b.clone(): 1}})
+        );
+    }
+
+    #[test]
+    fn remap_leaves_rdp_credentials_and_targets_opaque() {
+        let old = Uuid::now_v7().to_string();
+        let new = Uuid::now_v7().to_string();
+        let map = HashMap::from([(old.clone(), new.clone())]);
+        let data = json!({"device_preferences":{
+            "workspace_layouts":[{"id":old,"styles":[{"dormant":true}]}],
+            "rdp_profiles_v1":[{"id":old,"group_id":old,"details":{"host":old}}],
+            "rdp_credentials_v1":{old.clone():{"secret":old,"revision":old}}
+        }});
+        let out = remap_data(data.as_object().unwrap(), &map);
+        let prefs = &out["device_preferences"];
+        assert_eq!(prefs["workspace_layouts"][0]["id"], new);
+        assert_eq!(prefs["rdp_profiles_v1"][0]["group_id"], new);
+        assert_eq!(prefs["rdp_profiles_v1"][0]["id"], old);
+        assert_eq!(prefs["rdp_profiles_v1"][0]["details"]["host"], old);
+        assert!(prefs["rdp_credentials_v1"] == data["device_preferences"]["rdp_credentials_v1"]);
+    }
+
+    #[test]
+    fn rdp_remap_only_moves_references_to_the_matching_vault() {
+        let old = Uuid::now_v7();
+        let new = Uuid::now_v7();
+        let from = Uuid::now_v7();
+        let to = Uuid::now_v7();
+        let map = HashMap::from([(old.to_string(), new.to_string())]);
+        let data = json!({
+            "id":old,"name":old,"target_id":old,"group_id":old,
+            "details":{"host":old,"username":old}, "tags":[old],
+            "via":[{"vault_id":from,"record_id":old},old,22]
+        });
+        let profile = data.as_object().unwrap();
+        let out = remap_record("rdp_profile", profile, &map, Some((from, to)));
+        let mut expected = data.clone();
+        expected["group_id"] = json!(new);
+        expected["via"][0] = json!({"vault_id":to, "record_id":new});
+        assert_eq!(&*out, expected.as_object().unwrap());
+        let other = remap_record("rdp_profile", profile, &map, Some((to, from)));
+        assert_eq!(other["via"], data["via"]);
+        let legacy = json!({"device_preferences":{
+            "rdp_profiles_v1":[data],"rdp_credentials_v1":{old.to_string():{"secret":old}}
+        }});
+        let migrated = remap_record(
+            "last_session",
+            legacy.as_object().unwrap(),
+            &map,
+            Some((from, to)),
+        );
+        assert_eq!(
+            migrated["device_preferences"]["rdp_profiles_v1"][0],
+            expected
+        );
+        assert_eq!(
+            migrated["device_preferences"]["rdp_credentials_v1"],
+            legacy["device_preferences"]["rdp_credentials_v1"]
         );
     }
 
@@ -6095,6 +6304,118 @@ mod tests {
         let guard = core.inner();
         let session = guard.session.as_ref().unwrap();
         session.index.get(&id).unwrap().data().clone()
+    }
+
+    #[test]
+    fn choosing_an_old_desktop_in_a_conflict_never_revives_a_password() {
+        let (_dir, core) = unlocked_core();
+        let id = Uuid::now_v7();
+        let desktop = json!({
+            "id":id, "name":"Work", "via":null,
+            "details":{"host":"work.example","port":3389,"domain":"","username":"operator"}
+        });
+        core.save_rdp_profiles_with_password(json!([desktop]), id, Some(random_text().into()))
+            .unwrap();
+        let version = core.rdp_password_revisions().unwrap()[&id];
+        let record = core
+            .inner()
+            .session
+            .as_ref()
+            .unwrap()
+            .index
+            .of_kind(RecordKind::RdpProfile)
+            .next()
+            .unwrap()
+            .record_id;
+        let before = stored_data(&core, record);
+        let mut after = before.clone();
+        after["details"]["host"] = json!("other.example");
+        after["target_id"] = json!(Uuid::now_v7());
+        // No intervening profile refresh or credential cleanup.
+        for data in [after, before.clone()] {
+            let conflict = core
+                .sync_conflict_insert_for_test(record, Some(data), Uuid::now_v7(), core.now())
+                .unwrap();
+            core.sync_conflict_resolve(conflict, ConflictChoice::Copy)
+                .unwrap();
+        }
+        assert_ne!(stored_data(&core, record)["target_id"], before["target_id"]);
+        assert_eq!(core.rdp_profiles().unwrap().0, json!([desktop]));
+        assert!(core.rdp_password(&desktop, version).is_err());
+    }
+
+    #[test]
+    fn carried_desktop_trash_entries_do_not_export_or_restore_a_password() {
+        use crate::service::dto::DataExportInput;
+
+        assert!(!trash::kept(RecordKind::RdpProfile));
+        let (_dir, core) = unlocked_core();
+        let id = Uuid::now_v7();
+        let desktop = json!({
+            "id":id, "name":"Work", "via":null,
+            "details":{"host":"work.example","port":3389,"domain":"","username":"operator"}
+        });
+        core.save_rdp_profiles_with_password(json!([desktop]), id, Some(random_text().into()))
+            .unwrap();
+        let version = core.rdp_password_revisions().unwrap()[&id];
+        let record = core
+            .inner()
+            .session
+            .as_ref()
+            .unwrap()
+            .index
+            .of_kind(RecordKind::RdpProfile)
+            .next()
+            .unwrap()
+            .record_id;
+        let before = stored_data(&core, record);
+        let conflict = core
+            .sync_conflict_insert_for_test(record, Some(before.clone()), Uuid::now_v7(), core.now())
+            .unwrap();
+        let export = core.data_export(DataExportInput::default()).unwrap();
+        assert!(!export.text.expose_secret().contains("work.example"));
+
+        // Simulate encrypted rows brought across from another version. No
+        // profile refresh between deleting and restoring the destination.
+        let rows = [
+            row_of(&core, record).unwrap(),
+            row_of(&core, conflict).unwrap(),
+        ];
+        core.with_session(|inner| {
+            inner.store.write(|tx| {
+                for row in &rows {
+                    tx.recently_deleted_put(&RecentlyDeletedRow {
+                        vault_id: row.vault_id,
+                        record_id: row.record_id,
+                        class: row.class,
+                        deleted_at: format_timestamp(core.now()),
+                        origin: DeletedOrigin::Sync,
+                        envelope: row.envelope.clone(),
+                    })?;
+                    tx.record_delete(&row.vault_id, &row.record_id)?;
+                }
+                Ok(())
+            })?;
+            inner.session.as_mut().unwrap().index.remove(&record);
+            Ok(())
+        })
+        .unwrap();
+        assert_eq!(core.recently_deleted_list().unwrap().len(), 2);
+        let export = core
+            .data_export(DataExportInput {
+                recently_deleted: vec![record, conflict],
+                ..Default::default()
+            })
+            .unwrap();
+        assert!(export.counts.is_empty());
+        assert!(!export.text.expose_secret().contains("work.example"));
+        assert_eq!(
+            core.recently_deleted_restore(&[record]).unwrap(),
+            vec![record]
+        );
+        assert_ne!(stored_data(&core, record)["target_id"], before["target_id"]);
+        assert_eq!(core.rdp_profiles().unwrap().0, json!([desktop]));
+        assert!(core.rdp_password(&desktop, version).is_err());
     }
 
     /// The comparison (UI 13.6) gets both versions: their data with secrets

@@ -33,6 +33,14 @@ struct Ui {
 
 impl Ui {
     fn open(cx: &mut TestAppContext, hosts: &[Value]) -> Self {
+        Self::open_with_conflict_policy(cx, hosts, None)
+    }
+
+    fn open_with_conflict_policy(
+        cx: &mut TestAppContext,
+        hosts: &[Value],
+        policy: Option<&str>,
+    ) -> Self {
         cx.update(crate::testing::init_ui);
         // Local listings and copies run on real threads.
         cx.executor().allow_parking();
@@ -40,6 +48,18 @@ impl Ui {
         let password = profile.password().clone();
         let state = cx.new(|cx| AppState::new(profile.into_unlocked(), cx));
         state.update(cx, |state, cx| {
+            if let Some(policy) = policy {
+                state
+                    .core()
+                    .unwrap()
+                    .settings_set(shellpp_core::service::dto::SettingsSetInput {
+                        values: [("sftp.name_conflict".to_owned(), json!(policy))]
+                            .into_iter()
+                            .collect(),
+                        reset: Vec::new(),
+                    })
+                    .unwrap();
+            }
             for host in hosts {
                 let data: Map<String, Value> = host.as_object().cloned().unwrap();
                 state.save_host(None, data, cx).unwrap();
@@ -313,6 +333,137 @@ fn duplicate_uses_a_free_sibling_and_keeps_source_and_prior_copy(cx: &mut TestAp
         b"keep"
     );
     assert!(!ui.visible(cx, "sftp-conflict"));
+}
+
+#[gpui_kit::test]
+fn comparing_panels_only_selects_entries_and_invalidates_on_refresh(cx: &mut TestAppContext) {
+    let ui = Ui::open(cx, &[]);
+    let left = tempfile::tempdir().unwrap();
+    let right = tempfile::tempdir().unwrap();
+    std::fs::write(left.path().join("left"), b"mine").unwrap();
+    std::fs::write(right.path().join("right"), b"yours").unwrap();
+    std::fs::write(left.path().join("both"), b"x").unwrap();
+    std::fs::write(right.path().join("both"), b"xx").unwrap();
+    ui.open_local(cx, Side::Left, left.path());
+    ui.open_local(cx, Side::Right, right.path());
+    let compare = |cx: &mut TestAppContext| {
+        ui.click(cx, "sftp-left-row-both");
+        cx.update_window(ui.handle, |_, w, cx| w.press("shift-f3", cx))
+            .unwrap();
+        ui.settle(cx);
+        assert!(ui.visible(cx, "sftp-compare-left"));
+    };
+    compare(cx);
+    ui.click(cx, "sftp-compare-left");
+    ui.panel(cx, Side::Left).read_with(cx, |p, _| {
+        assert!(p.is_selected("left"));
+        assert!(!p.is_selected("both"));
+    });
+    assert!(!right.path().join("left").exists());
+    compare(cx);
+    ui.click(cx, "sftp-compare-different");
+    for side in [Side::Left, Side::Right] {
+        ui.panel(cx, side).read_with(cx, |p, _| {
+            assert!(p.is_selected("both"));
+            assert_eq!(p.selection().len(), 1);
+        });
+    }
+    assert_eq!(std::fs::read(right.path().join("both")).unwrap(), b"xx");
+    compare(cx);
+    ui.click(cx, "sftp-compare-copy");
+    assert!(ui.visible(cx, "sftp-compare-enqueue"));
+    ui.update_panel(cx, Side::Right, |p, _, cx| p.refresh(cx));
+    ui.until(cx, "comparison invalidated", |cx| {
+        !ui.visible(cx, "sftp-compare-enqueue")
+    });
+    assert!(ui.transfers(cx).read_with(cx, |q, _| q.is_empty()));
+}
+
+#[gpui_kit::test]
+fn comparison_copy_needs_confirmation_and_never_replaces_files(cx: &mut TestAppContext) {
+    use shellpp_ssh::transfer_queue::State;
+    let ui = Ui::open_with_conflict_policy(cx, &[], Some("replace"));
+    let left = tempfile::tempdir().unwrap();
+    let right = tempfile::tempdir().unwrap();
+    std::fs::write(left.path().join("upload"), b"upload").unwrap();
+    std::fs::write(right.path().join("download"), b"download").unwrap();
+    std::fs::write(left.path().join("both"), b"left").unwrap();
+    std::fs::write(right.path().join("both"), b"right").unwrap();
+    std::fs::create_dir(right.path().join("folder")).unwrap();
+    ui.open_local(cx, Side::Left, left.path());
+    ui.open_local(cx, Side::Right, right.path());
+    let queue = ui.transfers(cx);
+    let compare = |cx: &mut TestAppContext| {
+        ui.click(cx, "sftp-left-row-both");
+        cx.update_window(ui.handle, |_, w, cx| w.press("shift-f3", cx))
+            .unwrap();
+        ui.settle(cx);
+        ui.click(cx, "sftp-compare-copy");
+        assert!(ui.visible(cx, "sftp-compare-confirm"));
+    };
+    compare(cx);
+    ui.click(cx, "sftp-compare-back");
+    ui.click(cx, "sftp-compare-copy");
+    ui.click(cx, "sftp-compare-to-left");
+    assert!(queue.read_with(cx, |q, _| q.is_empty()));
+    ui.click(cx, "sftp-compare-enqueue");
+    ui.until(cx, "one file copied right to left", |cx| {
+        ui.names(cx, Side::Left).contains(&"download".to_owned())
+    });
+    assert_eq!(
+        std::fs::read(left.path().join("download")).unwrap(),
+        b"download"
+    );
+    assert_eq!(std::fs::read(left.path().join("both")).unwrap(), b"left");
+    assert!(!left.path().join("folder").exists());
+    assert!(!right.path().join("upload").exists());
+    assert_eq!(queue.read_with(cx, |q, _| q.transfers().len()), 1);
+
+    compare(cx);
+    // A third party creates the destination between comparison and copy.
+    let late = right.path().join("upload");
+    std::fs::write(&late, b"keep").unwrap();
+    ui.click(cx, "sftp-compare-enqueue");
+    let failed = |cx: &mut TestAppContext| {
+        queue.read_with(cx, |q, _| {
+            q.transfers().len() == 2 && matches!(q.transfers()[1].state, State::Failed(_))
+        })
+    };
+    ui.until(cx, "late conflict", failed);
+    assert_eq!(std::fs::read(&late).unwrap(), b"keep");
+    cx.update_window(ui.handle, |_, w, cx| {
+        queue.update(cx, |q, cx| q.resume(q.transfers()[1].id, w, cx))
+    })
+    .unwrap();
+    ui.until(cx, "retry still refuses to replace", failed);
+    assert_eq!(std::fs::read(&late).unwrap(), b"keep");
+    assert_eq!(std::fs::read(right.path().join("both")).unwrap(), b"right");
+    assert!(!ui.visible(cx, "sftp-conflict"));
+}
+
+#[gpui_kit::test]
+fn preview_image_uses_an_internal_dialog_and_rejects_bad_data(cx: &mut TestAppContext) {
+    let ui = Ui::open(cx, &[]);
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(
+        dir.path().join("logo.PNG"),
+        include_bytes!("../../assets/icons/32x32.png"),
+    )
+    .unwrap();
+    std::fs::write(dir.path().join("broken.jpg"), b"not an image").unwrap();
+    ui.open_local(cx, Side::Left, dir.path());
+    for (name, id) in [
+        ("logo.PNG", "sftp-preview-picture"),
+        ("broken.jpg", "sftp-preview-error"),
+    ] {
+        ui.click(cx, &format!("sftp-left-row-{name}"));
+        cx.update_window(ui.handle, |_, w, cx| w.press("f3", cx))
+            .unwrap();
+        ui.until(cx, "preview result", |cx| ui.visible(cx, id));
+        cx.update_window(ui.handle, |_, w, cx| w.press("escape", cx))
+            .unwrap();
+        ui.until(cx, "preview closed", |cx| !ui.visible(cx, "sftp-preview"));
+    }
 }
 
 #[gpui_kit::test]

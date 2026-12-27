@@ -119,7 +119,7 @@ pub struct AppState {
     /// The personal vault (`None` while locked).
     vault_id: Option<Uuid>,
     hosts: Rc<Vec<HostItem>>,
-    // Kept separate from host records so SSH, export and sync never see these.
+    // RDP metadata syncs with Hosts, but SSH must never use it as an SSH host.
     // None means locked or unreadable, distinct from a known-empty list.
     rdp_profiles: Option<Rc<Vec<crate::rdp::Profile>>>,
     groups: Rc<Vec<GroupItem>>,
@@ -151,6 +151,8 @@ pub struct AppState {
     /// The records with a sync conflict (UI 13.6): their cards show a
     /// badge. Read with the status.
     sync_conflicted: Rc<std::collections::HashSet<Uuid>>,
+    // A desktop's stable profile ID predates, and can differ from, its sync record ID.
+    rdp_conflicts: std::collections::HashMap<Uuid, Uuid>,
     sync_task: Option<Task<()>>,
     sync_kick: Option<Task<()>>,
 }
@@ -235,6 +237,7 @@ impl AppState {
             retention_runs: 0,
             sync_status: None,
             sync_conflicted: Rc::default(),
+            rdp_conflicts: Default::default(),
             sync_task: None,
             sync_kick: None,
             temp_profile,
@@ -271,6 +274,7 @@ impl AppState {
             retention_runs: 0,
             sync_status: None,
             sync_conflicted: Rc::default(),
+            rdp_conflicts: Default::default(),
             sync_task: None,
             sync_kick: None,
             temp_profile: None,
@@ -388,15 +392,21 @@ impl AppState {
         if let Some(core) = &self.core
             && let Ok(status) = core.sync_status()
         {
-            self.sync_conflicted = Rc::new(if status.conflicts > 0 {
-                core.sync_conflicts()
-                    .unwrap_or_default()
-                    .iter()
-                    .map(|item| item.original_record_id)
-                    .collect()
-            } else {
-                Default::default()
-            });
+            let mut conflicted = std::collections::HashSet::new();
+            self.rdp_conflicts.clear();
+            if status.conflicts > 0 {
+                for item in core.sync_conflicts().unwrap_or_default() {
+                    conflicted.insert(item.original_record_id);
+                    if item.original_type == "rdp_profile"
+                        && let Some(data) = item.current_data.as_ref()
+                        && let Some(id) = data.get("id").and_then(Value::as_str)
+                        && let Ok(id) = Uuid::parse_str(id)
+                    {
+                        self.rdp_conflicts.insert(id, item.original_record_id);
+                    }
+                }
+            }
+            self.sync_conflicted = Rc::new(conflicted);
             self.sync_status = Some(status);
             cx.notify();
         }
@@ -407,6 +417,10 @@ impl AppState {
         &self.sync_conflicted
     }
 
+    pub(crate) fn rdp_conflict_record(&self, profile: Uuid) -> Option<Uuid> {
+        self.rdp_conflicts.get(&profile).copied()
+    }
+
     /// The automatic cycle: after unlock, then every 60 s while unlocked
     /// (a no-op without a bound account; the core keeps the retry pause).
     fn restart_sync(&mut self, cx: &mut Context<Self>) {
@@ -415,6 +429,7 @@ impl AppState {
         if self.lock != LockState::Unlocked {
             self.sync_status = None;
             self.sync_conflicted = Rc::default();
+            self.rdp_conflicts.clear();
             return;
         }
         self.refresh_sync_status(cx);
@@ -580,13 +595,22 @@ impl AppState {
         self.rdp_profiles.is_some()
     }
 
-    fn load_rdp_profiles(&mut self) {
-        self.rdp_profiles = crate::rdp::read_profiles(self).ok().map(Rc::new);
+    fn load_rdp_profiles(&mut self) -> bool {
+        let next = crate::rdp::read_profiles(self).ok();
+        // Keep the snapshot identity for open confirmations when an unrelated
+        // SSH record changed in the same sync class.
+        if self.rdp_profiles.as_deref() == next.as_ref() {
+            return false;
+        }
+        self.rdp_profiles = next.map(Rc::new);
+        true
     }
 
     pub(crate) fn reload_rdp_profiles(&mut self, cx: &mut Context<Self>) {
         let previous = self.rdp_profiles();
-        self.load_rdp_profiles();
+        if !self.load_rdp_profiles() {
+            return;
+        }
         let current = self.rdp_profiles();
         self.update_selection(cx, |selection| {
             selection.retain(|id| {
@@ -815,7 +839,7 @@ impl AppState {
     /// Tells the screens to read the records again (a setting that changes
     /// what they list, such as `logs.retention_days`).
     pub fn reload_records(&mut self, cx: &mut Context<Self>) {
-        if self.is_unlocked() && !self.rdp_profiles_available() {
+        if self.is_unlocked() {
             self.reload_rdp_profiles(cx);
         }
         self.records_written(cx);
@@ -968,18 +992,44 @@ impl AppState {
                     self.records_generation += 1;
                 }
                 if self.lock == LockState::Unlocked {
+                    if classes.contains(&RecordKind::Host.class()) {
+                        self.reload_rdp_profiles(cx);
+                    }
                     self.reload_and_notify(cx);
                 }
             }
             CoreEventKind::VaultsChanged { .. } => {
                 self.records_generation += 1;
                 if self.lock == LockState::Unlocked {
+                    self.load_vault_id();
+                    self.reload_rdp_profiles(cx);
                     self.reload_and_notify(cx);
                 }
             }
             // The interface zoom changed elsewhere (an import, a reset): every
             // window takes it (D96).
             CoreEventKind::SettingsChanged { keys } => {
+                use crate::theme::{self, interface};
+                if keys.iter().any(|key| {
+                    matches!(
+                        key.as_str(),
+                        interface::PALETTE | interface::CUSTOM_COLORS | "appearance.ui_theme"
+                    )
+                }) && let Some(values) =
+                    self.core.as_ref().and_then(|core| core.settings_get().ok())
+                {
+                    interface::apply_stored(&values, cx);
+                    if keys.iter().any(|key| key == "appearance.ui_theme")
+                        && let Some(mode) = values
+                            .get("appearance.ui_theme")
+                            .and_then(|value| value.as_str())
+                            .and_then(theme::Appearance::parse)
+                        && mode != theme::appearance(cx)
+                    {
+                        theme::set_appearance(mode, None, cx);
+                    }
+                    cx.notify();
+                }
                 if keys.iter().any(|key| key == crate::theme::zoom::SETTING)
                     && let Some(core) = self.core.clone()
                 {
@@ -1031,7 +1081,12 @@ impl AppState {
     }
 
     fn load_unlocked(&mut self) {
+        self.load_vault_id();
         self.load_rdp_profiles();
+        self.reload();
+    }
+
+    fn load_vault_id(&mut self) {
         self.vault_id = self.core.as_ref().and_then(|core| {
             core.vaults().ok().and_then(|vaults| {
                 vaults
@@ -1040,7 +1095,6 @@ impl AppState {
                     .map(|vault| vault.vault_id)
             })
         });
-        self.reload();
     }
 
     /// Reloads every host and group of the personal vault.

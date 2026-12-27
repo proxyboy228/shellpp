@@ -40,7 +40,9 @@ use shellpp_ssh::Sftp;
 use super::listing::{self, Column, Entry, History, Kind, PathStyle, Sort};
 use super::local;
 mod area;
+mod compare;
 mod operations;
+mod preview;
 mod search;
 mod tabs;
 use super::places::Places;
@@ -118,6 +120,7 @@ pub enum PanelEvent {
     /// Ask the queue before dropping this panel's connection.
     ChangeSource(SourceChange),
     Link(bool),
+    Compare,
     /// A successful step into a real child folder, or up one level.
     Step(Option<String>),
     /// "Copy to target directory": these entries of the current folder.
@@ -1243,6 +1246,23 @@ impl FilePanel {
             "f5" if !modifiers.modified() => {
                 cx.stop_propagation();
                 self.refresh(cx);
+            }
+            "f3" if modifiers == gpui::Modifiers::shift() => {
+                cx.stop_propagation();
+                cx.emit(PanelEvent::Compare);
+            }
+            "f3" if !modifiers.modified() => {
+                if let [entry] = self.selection().as_slice()
+                    && Self::is_previewable(entry)
+                {
+                    cx.stop_propagation();
+                    let panel = cx.entity();
+                    let entry = entry.clone();
+                    let generation = self.generation;
+                    window.defer(cx, move |window, cx| {
+                        Self::preview(&panel, generation, &entry, window, cx)
+                    });
+                }
             }
             "f4" if !modifiers.modified() && !self.is_local() => {
                 if let [entry] = self.selection().as_slice()

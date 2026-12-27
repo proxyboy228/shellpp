@@ -249,7 +249,7 @@ impl SettingsView {
 
     pub(super) fn render_shortcuts(&self, window: &Window, cx: &mut Context<Self>) -> AnyElement {
         let foreground = cx.theme().popover_foreground;
-        let tokens = theme::tokens(cx);
+        let tokens = *theme::tokens(cx);
         let overrides = self.overrides(cx);
         let preset = self.preset(cx);
         let groups = shortcuts::conflict_groups(&overrides, preset);
@@ -535,13 +535,10 @@ impl SettingsView {
                 h_flex()
                     .justify_between()
                     .items_center()
-                    .child(
-                        div()
-                            .text_size(metrics::FONT_SIZE_HEADING)
-                            .font_weight(metrics::FONT_WEIGHT_SEMIBOLD)
-                            .text_color(foreground)
-                            .child(crate::language::label(strings::SHORTCUTS)),
-                    )
+                    .child(super::layout::heading(
+                        crate::language::label(strings::SHORTCUTS),
+                        cx,
+                    ))
                     .when(!overrides.is_empty(), |this| {
                         this.child(
                             ControlButton::new("shortcuts-reset-all", ControlKind::Neutral)

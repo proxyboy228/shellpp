@@ -87,6 +87,10 @@ async fn transfers_keep_every_byte(sftp: &Sftp, dir: &str, local: &Path) {
     assert!(seen.windows(2).all(|pair| pair[0] <= pair[1]));
     let entry = sftp.stat(&remote).await.unwrap();
     assert_eq!(entry.size, LARGE as u64);
+    assert!(matches!(
+        sftp.read_binary_preview(&remote).await,
+        Err(shellpp_ssh::sftp::editor::EditError::PreviewTooLarge)
+    ));
     assert_eq!(entry.kind, EntryKind::File);
     let back = local.join("large.back");
     let got = sftp
@@ -523,6 +527,7 @@ async fn queued_publication(sftp: &Sftp, dir: &str, local: &Path) {
     assert_eq!(resumed, Some(payload.len() as u64));
     let preview = sftp.read_document(&remote).await.unwrap();
     assert!(preview.truncated() && !preview.writable());
+    assert_eq!(sftp.read_binary_preview(&remote).await.unwrap(), payload);
     assert_eq!(preview.bytes().len(), 64 * 1024);
     let last = preview.page_count() - 1;
     for page in [1, last] {
@@ -659,6 +664,10 @@ async fn recover_tree(sftp: &Sftp, dir: &str, local: &Path) {
 
 async fn in_memory_edits(sftp: &Sftp, dir: &str) {
     use shellpp_ssh::sftp::editor::{EDIT_LIMIT, EditError};
+    assert!(matches!(
+        sftp.read_binary_preview(dir).await,
+        Err(EditError::Transport(SftpError::NotAFile))
+    ));
     let path = shellpp_ssh::sftp::join(dir, "inline editor.ini");
     sftp.create_empty(&path).await.unwrap();
     let original = sftp.read_document(&path).await.unwrap();

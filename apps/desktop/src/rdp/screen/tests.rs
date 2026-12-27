@@ -209,6 +209,49 @@ impl Ui {
 }
 
 #[gpui_kit::test]
+fn input_follows_the_frame_after_a_remote_resolution_change(cx: &mut TestAppContext) {
+    let Ui {
+        mut cx,
+        screen,
+        events,
+    } = Ui::open(cx);
+    let center = cx.update(|window, cx| {
+        let center = screen.read(cx).viewport.get().unwrap().bounds.center();
+        screen.update(cx, |this, cx| {
+            this.frame(
+                Frame {
+                    width: 8,
+                    height: 6,
+                    bgra: [12, 35, 91, 255].repeat(48),
+                },
+                cx,
+            );
+        });
+        window.render_frame(cx);
+        center
+    });
+    cx.simulate_mouse_down(center, MouseButton::Left, Modifiers::default());
+    cx.simulate_mouse_up(center, MouseButton::Left, Modifiers::default());
+    assert!(
+        events.take()
+            == [
+                Input::MouseButton {
+                    button: 1,
+                    down: true,
+                    x: 4,
+                    y: 3
+                },
+                Input::MouseButton {
+                    button: 1,
+                    down: false,
+                    x: 4,
+                    y: 3
+                },
+            ]
+    );
+}
+
+#[gpui_kit::test]
 fn replacing_a_frame_evicts_the_previous_atlas_entry(cx: &mut TestAppContext) {
     let Ui { mut cx, screen, .. } = Ui::open(cx);
     for _ in 0..4 {
@@ -273,7 +316,7 @@ fn clipboard_requires_a_fresh_gesture_on_the_focused_screen(cx: &mut TestAppCont
     cx.update(|window, cx| {
         cx.write_to_clipboard(gpui::ClipboardItem::new_string("Было".into()));
         screen.update(cx, |this, cx| {
-            assert!(!this.share_clipboard(cx));
+            assert!(!this.share_clipboard(window, cx));
             this.sharing = Sharing::with_callbacks(
                 move |text, key| {
                     sends
@@ -281,13 +324,14 @@ fn clipboard_requires_a_fresh_gesture_on_the_focused_screen(cx: &mut TestAppCont
                         .push((text.expose_secret().to_owned(), key));
                     true
                 },
-                move |id| {
+                move |id, full| {
+                    assert_eq!(full, id != 2);
                     copy.set(id);
                     true
                 },
             );
-            assert!(!this.share_clipboard(cx));
-            this.clipboard_ready(window, cx);
+            assert!(!this.share_clipboard(window, cx));
+            this.clipboard_ready(true, cx);
             this.clipboard_text(0, "unsolicited".into(), window, cx);
         });
     });
@@ -298,12 +342,15 @@ fn clipboard_requires_a_fresh_gesture_on_the_focused_screen(cx: &mut TestAppCont
     assert!(events.take() == [key(0x1d, false, true)]);
     cx.simulate_keystrokes(crate::testing::app_key("ctrl-c ctrl-x", "cmd-c cmd-x"));
     assert_eq!(arm.get(), 2);
+    // The target may change before a Cut response arrives. Losing that
+    // response would leave the user without the text they just removed.
+    cx.simulate_keystrokes("right");
     cx.update(|window, cx| {
         screen.update(cx, |this, cx| {
             this.clipboard_text(1, "late".into(), window, cx);
             this.clipboard_text(2, "Получено 🖥".into(), window, cx);
             this.clipboard_text(2, "duplicate".into(), window, cx);
-            assert!(this.share_clipboard(cx));
+            assert!(this.share_clipboard(window, cx));
         });
     });
     assert_eq!(sent.take(), [("Получено 🖥".to_owned(), None)]);
@@ -319,10 +366,10 @@ fn clipboard_requires_a_fresh_gesture_on_the_focused_screen(cx: &mut TestAppCont
             cx.write_to_clipboard(gpui::ClipboardItem::new_string(
                 "a".repeat(MAX_TEXT_BYTES + 1),
             ));
-            assert!(!this.share_clipboard(cx));
-            this.clipboard_unavailable();
+            assert!(!this.share_clipboard(window, cx));
+            this.clipboard_unavailable(cx);
             cx.write_to_clipboard(gpui::ClipboardItem::new_string("disabled".into()));
-            assert!(!this.share_clipboard(cx));
+            assert!(!this.share_clipboard(window, cx));
         });
     });
     assert!(sent.borrow().is_empty());
@@ -334,14 +381,117 @@ fn paste_is_native_only_when_sharing_is_off() {
     for (stroke, key) in [("ctrl-v", PasteKey::V), ("shift-insert", PasteKey::Insert)] {
         let mut stroke = Keystroke::parse(stroke).unwrap();
         assert_eq!(Sharing::default().shortcut(&mut stroke), None);
-        let mut sharing = Sharing::with_callbacks(|_, _| unreachable!(), |_| unreachable!());
+        let mut sharing = Sharing::with_callbacks(|_, _| unreachable!(), |_, _| unreachable!());
         assert_eq!(sharing.shortcut(&mut stroke), Some(key));
         assert!(!sharing.is_ready());
-        sharing.ready();
+        sharing.ready(false);
         sharing.unavailable();
         assert_eq!(sharing.shortcut(&mut stroke), Some(key));
         assert!(!sharing.is_ready());
     }
+}
+
+#[gpui_kit::test]
+fn clipboard_images_require_permission_focus_and_one_explicit_gesture(cx: &mut TestAppContext) {
+    use gpui::{ClipboardEntry, ClipboardItem, ExternalPaths};
+    use shellpp_rdp::PasteKey;
+
+    let Ui { mut cx, screen, .. } = Ui::open(cx);
+    let sent = Rc::new(Cell::new(0));
+    let images = sent.clone();
+    let pixels = [12, 31, 72, 255, 44, 35, 198, 255];
+    let bitmap = || ClipboardImage::from_rgba(2, 1, pixels.to_vec()).unwrap();
+    let text = Rc::new(Cell::new(0));
+    let texts = text.clone();
+    cx.update(|window, cx| {
+        cx.write_to_clipboard(ClipboardItem::new_string("original".into()));
+        screen.update(cx, |this, cx| {
+            this.sharing = Sharing::with_callbacks(
+                move |_, _| {
+                    texts.set(texts.get() + 1);
+                    true
+                },
+                |_, _| true,
+            )
+            .with_images(move |image, key| {
+                assert_eq!(key, Some(PasteKey::V));
+                assert_eq!(image.rgba(), pixels);
+                images.set(images.get() + 1);
+                true
+            });
+            this.clipboard_ready(true, cx);
+            this.clipboard_image(0, bitmap(), window, cx);
+        });
+    });
+    cx.run_until_parked();
+    cx.update(|_, cx| {
+        assert_eq!(
+            cx.read_from_clipboard().unwrap().text().as_deref(),
+            Some("original")
+        )
+    });
+    cx.simulate_keystrokes(crate::testing::app_key("ctrl-c", "cmd-c"));
+    cx.update(|window, cx| {
+        screen.update(cx, |this, cx| {
+            this.clipboard_image(1, bitmap(), window, cx);
+            this.clipboard_text(1, "duplicate".into(), window, cx);
+        });
+    });
+    cx.run_until_parked();
+    let item = cx.update(|_, cx| cx.read_from_clipboard().unwrap());
+    assert!(matches!(item.entries(), [ClipboardEntry::Image(_)]));
+    cx.simulate_keystrokes(crate::testing::app_key("ctrl-v", "cmd-v"));
+    cx.run_until_parked();
+    assert_eq!(sent.get(), 1);
+    cx.update(|window, cx| {
+        screen.update(cx, |this, cx| {
+            assert!(
+                this.sharing
+                    .unverified(Some(item.clone()), Some(PasteKey::V), window, cx)
+            );
+        });
+    });
+    cx.run_until_parked();
+    assert_eq!(sent.get(), 2);
+    cx.update(|window, cx| {
+        screen.update(cx, |this, cx| {
+            assert!(!this.share_clipboard(window, cx));
+            let mut mixed = item.clone();
+            mixed.entries.push("text first".to_owned().into());
+            cx.write_to_clipboard(mixed);
+            assert!(this.sharing.paste(PasteKey::V, window, cx));
+            cx.write_to_clipboard(ClipboardItem {
+                entries: vec![ClipboardEntry::ExternalPaths(ExternalPaths(
+                    [std::path::PathBuf::from("private.txt")]
+                        .into_iter()
+                        .collect(),
+                ))],
+            });
+            assert!(!this.share_clipboard(window, cx));
+            cx.write_to_clipboard(item.clone());
+            assert!(this.sharing.paste(PasteKey::V, window, cx));
+            this.sharing.cancel_paste();
+            this.sharing =
+                Sharing::with_callbacks(|_, _| panic!("text-only clipboard"), |_, _| true);
+            this.clipboard_ready(true, cx);
+            assert!(!this.sharing.paste(PasteKey::V, window, cx));
+        });
+    });
+    cx.run_until_parked();
+    assert_eq!(sent.get(), 2);
+    assert_eq!(text.get(), 1);
+    cx.simulate_keystrokes("ctrl-c");
+    cx.update(|window, cx| {
+        cx.write_to_clipboard(ClipboardItem::new_string("keep".into()));
+        screen.update(cx, |this, cx| this.clipboard_image(1, bitmap(), window, cx));
+    });
+    cx.run_until_parked();
+    cx.update(|_, cx| {
+        assert_eq!(
+            cx.read_from_clipboard().unwrap().text().as_deref(),
+            Some("keep")
+        )
+    });
 }
 
 #[test]
@@ -433,4 +583,235 @@ fn drag_outside_the_window_scroll_and_focus_loss(cx: &mut TestAppContext) {
     cx.simulate_mouse_up(center, MouseButton::Left, Modifiers::default());
     cx.simulate_keystrokes("a");
     assert!(events.take().is_empty());
+}
+
+#[gpui_kit::test]
+fn pasting_files_requires_permission_and_confirmation_before_reading(cx: &mut TestAppContext) {
+    use crate::rdp::clipboard::files::Exchange;
+    use gpui::{ClipboardEntry, ClipboardItem, ExternalPaths};
+    use shellpp_rdp::PasteKey;
+
+    let Ui { mut cx, screen, .. } = Ui::open(cx);
+    let temp = tempfile::tempdir().unwrap();
+    let path = temp.path().canonicalize().unwrap().join("notes.txt");
+    let sent = Rc::new(RefCell::new(Vec::new()));
+    let uploads = sent.clone();
+    cx.update(|window, cx| {
+        cx.write_to_clipboard(ClipboardItem {
+            entries: vec![ClipboardEntry::ExternalPaths(ExternalPaths(
+                [path.clone()].into_iter().collect(),
+            ))],
+        });
+        screen.update(cx, |this, cx| {
+            this.sharing = Sharing::with_callbacks(|_, _| panic!("path as text"), |_, _| true);
+            this.clipboard_ready(true, cx);
+            assert!(!this.sharing.paste(PasteKey::V, window, cx));
+            this.sharing.files = Some(Exchange::new("office.example".into(), move |files, key| {
+                assert_eq!(key, Some(PasteKey::V));
+                *uploads.borrow_mut() = files;
+                true
+            }));
+            this.clipboard_ready(false, cx);
+            assert!(!this.sharing.paste(PasteKey::V, window, cx));
+            this.clipboard_ready(true, cx);
+            assert!(!this.sharing.paste(PasteKey::Insert, window, cx));
+            assert!(!this.share_clipboard(window, cx));
+        });
+    });
+    cx.simulate_keystrokes(crate::testing::app_key("ctrl-v", "cmd-v"));
+    cx.run_until_parked();
+    assert!(sent.borrow().is_empty());
+    // The source only exists once the local user has had a chance to confirm.
+    std::fs::write(&path, b"confirmed").unwrap();
+    cx.update(|window, cx| {
+        window.render_frame(cx);
+        window.click("rdp-files-submit", cx);
+    });
+    cx.run_until_parked();
+    let files = sent.take();
+    assert_eq!(files.len(), 1);
+    assert_eq!(files[0].name(), "notes.txt");
+    assert_eq!(files[0].bytes(), b"confirmed");
+}
+
+#[gpui_kit::test]
+fn clipboard_files_save_only_after_copy_folder_choice_and_confirmation(app: &mut TestAppContext) {
+    use crate::rdp::clipboard::files::Exchange;
+    use shellpp_rdp::ClipboardFile;
+
+    let Ui { mut cx, screen, .. } = Ui::open(app);
+    let temp = tempfile::tempdir().unwrap();
+    let folder = temp.path().canonicalize().unwrap();
+    let output = folder.join("received.txt");
+    let files = || vec![ClipboardFile::new("received.txt".into(), b"remote".to_vec()).unwrap()];
+    cx.update(|window, cx| {
+        cx.write_to_clipboard(gpui::ClipboardItem::new_string("keep".into()));
+        screen.update(cx, |this, cx| {
+            this.sharing = Sharing::with_callbacks(|_, _| panic!("unexpected send"), |_, _| true);
+            this.sharing.files = Some(Exchange::new("office.example".into(), |_, _| false));
+            this.clipboard_ready(true, cx);
+            this.clipboard_files(0, files(), window, cx);
+        });
+    });
+    cx.simulate_keystrokes(crate::testing::app_key("ctrl-x", "cmd-x"));
+    cx.update(|window, cx| {
+        screen.update(cx, |this, cx| this.clipboard_files(1, files(), window, cx));
+        window.render_frame(cx);
+        assert!(window.try_find("rdp-files-dialog").is_none());
+    });
+    cx.simulate_keystrokes(crate::testing::app_key("ctrl-c", "cmd-c"));
+    cx.update(|window, cx| {
+        screen.update(cx, |this, cx| {
+            this.clipboard_files(1, files(), window, cx);
+            this.clipboard_files(2, files(), window, cx);
+        });
+        window.render_frame(cx);
+        assert!(window.try_find("rdp-files-submit").is_none());
+        window.click("rdp-files-folder", cx);
+    });
+    app.simulate_path_prompt_response(|options| {
+        assert!(options.directories && !options.files && !options.multiple);
+        Some(vec![folder.clone()])
+    });
+    cx.run_until_parked();
+    assert!(!output.exists());
+    cx.update(|window, cx| {
+        window.render_frame(cx);
+        window.click("rdp-files-submit", cx);
+    });
+    cx.run_until_parked();
+    assert_eq!(std::fs::read(output).unwrap(), b"remote");
+    cx.update(|_, cx| {
+        assert_eq!(
+            cx.read_from_clipboard().unwrap().text().as_deref(),
+            Some("keep")
+        );
+    });
+}
+
+#[gpui_kit::test]
+fn leaving_rdp_revokes_a_pending_file_picker(app: &mut TestAppContext) {
+    use crate::rdp::clipboard::files::Exchange;
+    let Ui { mut cx, screen, .. } = Ui::open(app);
+    let temp = tempfile::tempdir().unwrap();
+    let path = temp.path().canonicalize().unwrap().join("report.txt");
+    cx.update(|window, cx| {
+        screen.update(cx, |this, cx| {
+            this.sharing = Sharing::with_callbacks(|_, _| panic!("unexpected send"), |_, _| true);
+            this.sharing.files = Some(Exchange::new("office.example".into(), |_, _| {
+                panic!("inactive")
+            }));
+            this.clipboard_ready(true, cx);
+            this.choose_files(window, cx);
+            this.deactivate(cx);
+        });
+    });
+    app.simulate_path_prompt_response(|options| {
+        assert!(options.files && options.multiple && !options.directories);
+        Some(vec![path.clone()])
+    });
+    cx.run_until_parked();
+    cx.update(|window, cx| {
+        window.render_frame(cx);
+        assert!(window.try_find("rdp-files-submit").is_none());
+    });
+}
+
+#[gpui_kit::test]
+fn unavailable_format_probe_never_sends_paths_or_stale_text(cx: &mut TestAppContext) {
+    use crate::rdp::clipboard::files::Exchange;
+    use gpui::ClipboardItem;
+    for change in ["keep", "replace", "blur"] {
+        let Ui { mut cx, screen, .. } = Ui::open(cx);
+        let sent = Rc::new(Cell::new(false));
+        let out = sent.clone();
+        let item = |value: &str| Some(ClipboardItem::new_string(value.to_string()));
+        cx.update(|window, cx| {
+            cx.write_to_clipboard(item("current").unwrap());
+            screen.update(cx, |this, cx| {
+                this.sharing = Sharing::with_callbacks(
+                    move |_, _| {
+                        out.set(true);
+                        true
+                    },
+                    |_, _| true,
+                );
+                this.sharing.files = Some(Exchange::new("office.example".into(), |_, _| {
+                    panic!("file")
+                }));
+                this.clipboard_ready(false, cx);
+                for path in [
+                    "copy\nfile:///home/test",
+                    "FILE:///private",
+                    "/tmp/file",
+                    r"C:\report.txt",
+                    r"\\server\file",
+                ] {
+                    assert!(!this.sharing.unverified(item(path), None, window, cx));
+                }
+                assert!(this.sharing.unverified(item("current"), None, window, cx));
+            });
+        });
+        cx.run_until_parked();
+        assert!(!sent.get());
+        cx.update(|window, cx| {
+            match change {
+                "replace" => cx.write_to_clipboard(item("new").unwrap()),
+                "blur" => screen.update(cx, |this, cx| this.window_inactive(cx)),
+                _ => {}
+            }
+            window.render_frame(cx);
+            if change == "blur" {
+                assert!(window.try_find("rdp-files-submit").is_none());
+            } else {
+                window.click("rdp-files-submit", cx);
+            }
+        });
+        cx.run_until_parked();
+        assert_eq!(sent.get(), change == "keep");
+    }
+}
+
+#[gpui_kit::test]
+fn file_picker_survives_native_blur_but_a_submitted_paste_does_not(app: &mut TestAppContext) {
+    use crate::rdp::clipboard::files::Exchange;
+    use shellpp_rdp::PasteKey;
+
+    let temp = tempfile::tempdir().unwrap();
+    let path = temp.path().canonicalize().unwrap().join("report.txt");
+    std::fs::write(&path, b"report").unwrap();
+    for change in ["keep", "blur", "revoke"] {
+        let Ui { mut cx, screen, .. } = Ui::open(app);
+        let sent = Rc::new(Cell::new(false));
+        let out = sent.clone();
+        cx.update(|window, cx| {
+            screen.update(cx, |this, cx| {
+                this.sharing = Sharing::with_callbacks(|_, _| panic!("text"), |_, _| true);
+                this.sharing.files =
+                    Some(Exchange::new("office.example".into(), move |files, key| {
+                        assert_eq!(key, Some(PasteKey::V));
+                        assert_eq!(files[0].bytes(), b"report");
+                        out.set(true);
+                        true
+                    }));
+                this.clipboard_ready(true, cx);
+                this.choose_files(window, cx);
+                this.window_inactive(cx);
+            });
+        });
+        app.simulate_path_prompt_response(|_| Some(vec![path.clone()]));
+        cx.run_until_parked();
+        assert!(!sent.get());
+        cx.update(|window, cx| {
+            window.render_frame(cx);
+            window.click("rdp-files-submit", cx);
+            screen.update(cx, |this, cx| match change {
+                "blur" => this.window_inactive(cx),
+                "revoke" => this.clipboard_ready(false, cx),
+                _ => {}
+            });
+        });
+        cx.run_until_parked();
+        assert_eq!(sent.get(), change == "keep");
+    }
 }

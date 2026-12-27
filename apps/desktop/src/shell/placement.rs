@@ -131,6 +131,8 @@ pub(super) struct WindowState {
 pub(super) struct SavedPlacement {
     pub(super) main: Navigation,
     pub(super) windows: Vec<WindowState>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(super) rdp_windows: Vec<super::restore::RdpWindow>,
 }
 
 fn navigation(

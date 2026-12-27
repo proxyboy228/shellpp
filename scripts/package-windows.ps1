@@ -64,6 +64,12 @@ try {
     $exe = Join-Path $targetDir 'dist\shellpp.exe'
     $pdb = Join-Path $targetDir 'dist\shellpp.pdb'
     if (-not (Test-Path -LiteralPath $exe)) { Fail "no $exe" }
+    # GPUI's development renderer imports D3DCompileFromFile and reads HLSL
+    # from the builder's Cargo registry. --print-data-dir exits before this
+    # path runs, so it cannot detect an old, non-portable -NoBuild payload.
+    if (Select-String -LiteralPath $exe -Encoding Ascii -SimpleMatch -CaseSensitive -Quiet -Pattern 'D3DCompileFromFile') {
+        Fail 'This EXE loads shaders from the build machine. Rebuild with the dist profile before packaging.'
+    }
 
     $name = "shellpp-$version-windows-x64"
     $staging = Join-Path $OutDir $name

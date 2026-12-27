@@ -36,15 +36,18 @@ use crate::state::AppState;
 use crate::state::hosts_view::{HostsLayout, HostsSort};
 
 /// The states of this module.
-pub const STATES: [ShotState; 13] = [
+pub const STATES: [ShotState; 16] = [
     ShotState::HostPanelTelnet,
     ShotState::SerialDialog,
     ShotState::RdpHosts,
     ShotState::RdpHostsList,
     ShotState::RdpDetails,
     ShotState::RdpSavedForm,
+    ShotState::RdpProfileEditor,
     ShotState::RdpProfiles,
     ShotState::RdpCertificate,
+    ShotState::RdpFilesSend,
+    ShotState::RdpFilesReceive,
     ShotState::RdpForm,
     ShotState::RdpRoutes,
     ShotState::RdpSshForm,
@@ -236,6 +239,7 @@ fn save_rdp_profiles(
     let profile = |id: Uuid, name: &str, user: &str, via: serde_json::Value| {
         json!({
             "id": id, "name": name, "via": via,
+            "tags": if id == VIA_SSH { vec!["Office", "Support", "Favorite"] } else { vec!["Office"] },
             "details": {
                 "host": "workstation.lan", "port": 3389, "username": user, "domain": "OFFICE"
             },
@@ -367,11 +371,38 @@ pub async fn reach(
             }
             settle(cx, handle).await
         }
+        ShotState::RdpProfileEditor => {
+            save_rdp_profiles(state, cx, shot)?;
+            click(cx, handle, "rdp")?;
+            settle(cx, handle).await?;
+            click(cx, handle, "rdp-profiles")?;
+            settle(cx, handle).await?;
+            click(cx, handle, "rdp-profile-1")?;
+            settle(cx, handle).await?;
+            super::scroll_to_bottom(cx, handle, "rdp-form-scroll")?;
+            super::scroll_until_visible(cx, handle, "rdp-form-scroll", "rdp-password")?;
+            super::type_into(cx, handle, "rdp-password", "demo")?;
+            click(cx, handle, "rdp-save-profile")?;
+            settle(cx, handle).await?;
+            super::scroll_to_bottom(cx, handle, "rdp-profile-scroll")?;
+            click(cx, handle, "rdp-profile-remember")?;
+            super::scroll_until_visible(cx, handle, "rdp-profile-scroll", "rdp-profile-tags")?;
+            settle(cx, handle).await
+        }
         ShotState::RdpProfiles => {
             save_rdp_profiles(state, cx, shot)?;
             click(cx, handle, "rdp")?;
             settle(cx, handle).await?;
             click(cx, handle, "rdp-profiles")?;
+            settle(cx, handle).await
+        }
+        ShotState::RdpFilesSend | ShotState::RdpFilesReceive => {
+            click(cx, handle, "rdp")?;
+            settle(cx, handle).await?;
+            cx.update_window(handle, |_, window, cx| {
+                crate::rdp::preview_files(shot == ShotState::RdpFilesReceive, window, cx);
+            })
+            .map_err(|_| ScreenshotError::WindowClosed)?;
             settle(cx, handle).await
         }
         ShotState::RdpCertificate => {
@@ -475,6 +506,11 @@ pub fn check(
                     .then_some("SSH hosts and both desktops must be visible together")
                 }
                 ShotState::RdpDetails => (!shown("rdp-details")).then_some("no desktop details"),
+                ShotState::RdpProfileEditor => (!shown("rdp-profile-page")
+                    || !shown("rdp-profile-tags")
+                    || !shown("rdp-profile-group")
+                    || !super::fully_visible(window, "rdp-profile-confirm"))
+                .then_some("missing desktop editor controls"),
                 ShotState::RdpSavedForm => (!shown("rdp-form")
                     || !shown("rdp-ssh-hint")
                     || window
@@ -483,6 +519,14 @@ pub fn check(
                 .then_some("the selected desktop lost its account or SSH route"),
                 ShotState::RdpProfiles => (!shown("rdp-profile-0") || !shown("rdp-profile-1"))
                     .then_some("missing saved desktops"),
+                ShotState::RdpFilesSend | ShotState::RdpFilesReceive => {
+                    (!shown("rdp-files-dialog")
+                        || (shot == ShotState::RdpFilesReceive
+                            && !super::fully_visible(window, "rdp-files-folder"))
+                        || !super::fully_visible(window, "rdp-files-cancel")
+                        || !super::fully_visible(window, "rdp-files-submit"))
+                    .then_some("incomplete clipboard file confirmation")
+                }
                 ShotState::RdpCertificate => (!shown("rdp-pending")
                     || !shown("rdp-fingerprint")
                     || ["rdp-cancel", "rdp-accept", "rdp-remember"]

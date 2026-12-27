@@ -4,12 +4,59 @@ use ironrdp::pdu::input::fast_path::FastPathInputEvent;
 use crate::{Input, PasteKey};
 
 pub(super) fn paste(db: &mut Database, key: PasteKey) -> Vec<FastPathInputEvent> {
-    let scan = match key {
-        PasteKey::V => Scancode::from_u8(false, 0x2f),
-        PasteKey::Insert => Scancode::from_u8(true, 0x52),
+    use Operation::{KeyPressed, KeyReleased};
+    let (scan, left, right) = match key {
+        PasteKey::V => (
+            Scancode::from_u8(false, 0x2f),
+            Scancode::from_u8(false, 0x1d),
+            Scancode::from_u8(true, 0x1d),
+        ),
+        PasteKey::Insert => (
+            Scancode::from_u8(true, 0x52),
+            Scancode::from_u8(false, 0x2a),
+            Scancode::from_u8(false, 0x36),
+        ),
     };
-    db.apply([Operation::KeyPressed(scan), Operation::KeyReleased(scan)])
+    // Image decoding is asynchronous. A key release may have reached the
+    // remote machine before this paste was queued. Never release a modifier
+    // that the user is still holding.
+    if db.is_key_pressed(left) || db.is_key_pressed(right) {
+        db.apply([KeyPressed(scan), KeyReleased(scan)]).into_vec()
+    } else {
+        db.apply([
+            KeyPressed(left),
+            KeyPressed(scan),
+            KeyReleased(scan),
+            KeyReleased(left),
+        ])
         .into_vec()
+    }
+}
+
+#[test]
+fn delayed_paste_recreates_only_missing_modifiers() {
+    for (key, left, right) in [
+        (
+            PasteKey::V,
+            Scancode::from_u8(false, 0x1d),
+            Scancode::from_u8(true, 0x1d),
+        ),
+        (
+            PasteKey::Insert,
+            Scancode::from_u8(false, 0x2a),
+            Scancode::from_u8(false, 0x36),
+        ),
+    ] {
+        let mut db = Database::new();
+        assert_eq!(paste(&mut db, key).len(), 4);
+        assert!(db.release_all().is_empty());
+        for held in [left, right] {
+            db.apply([Operation::KeyPressed(held)]);
+            assert_eq!(paste(&mut db, key).len(), 2);
+            assert!(db.is_key_pressed(held));
+            assert_eq!(db.release_all().len(), 1);
+        }
+    }
 }
 
 pub(super) fn translate(db: &mut Database, event: Input) -> Vec<FastPathInputEvent> {

@@ -138,8 +138,18 @@ mod tests {
             let path = icon.path();
             assert!(AppAssets.load(&path).unwrap().is_some(), "{path}");
         }
-        // A default component icon still comes from gpui-kit's source.
-        assert!(AppAssets.load("icons/search.svg").unwrap().is_some());
+        // RustEmbed returns owned bytes when it reads from the builder's
+        // Cargo registry. Such icons disappear on a different computer.
+        for path in [
+            "icons/search.svg",
+            "icons/circle-user.svg",
+            "icons/palette.svg",
+        ] {
+            assert!(
+                matches!(AppAssets.load(path).unwrap(), Some(Cow::Borrowed(_))),
+                "{path} must be embedded even in dev builds"
+            );
+        }
     }
 
     /// Every icon the crate names loads from [`AppAssets`]: an icon missing

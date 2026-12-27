@@ -274,6 +274,7 @@ pub struct ControlButton {
     tooltip: Option<SharedString>,
     /// The tooltip is a file path, shown in the monospaced font.
     tooltip_is_path: bool,
+    select_field: bool,
     disabled: bool,
     selected: bool,
     height: Rems,
@@ -308,6 +309,7 @@ impl ControlButton {
             trailing_icon: None,
             tooltip: None,
             tooltip_is_path: false,
+            select_field: false,
             disabled: false,
             selected: false,
             height: metrics::HEIGHT_CONTROL,
@@ -330,6 +332,13 @@ impl ControlButton {
     /// An icon after the label (a dropdown caret).
     pub fn trailing_icon(mut self, icon: impl Into<Icon>) -> Self {
         self.trailing_icon = Some(icon.into());
+        self
+    }
+
+    /// Keep a keyboard-accessible dropdown button aligned with the other
+    /// fields of a form, including long, nested group names.
+    pub(crate) fn select_field(mut self) -> Self {
+        self.select_field = true;
         self
     }
 
@@ -456,6 +465,21 @@ impl RenderOnce for ControlButton {
             .font_weight(FontWeight::MEDIUM)
             .whitespace_nowrap()
             .cursor_default()
+            .when(self.select_field, |field| {
+                field
+                    .w_full()
+                    .min_w_0()
+                    .bg(theme::tokens(cx).bg_input.hsla())
+                    .border_1()
+                    .border_color(if self.selected {
+                        cx.theme().ring
+                    } else {
+                        cx.theme().input
+                    })
+                    .text_color(cx.theme().foreground)
+                    .font_weight(FontWeight::NORMAL)
+                    .cursor_pointer()
+            })
             .when(disabled, |this| this.opacity(metrics::OPACITY_DISABLED))
             .when(!disabled, |this| {
                 this.track_focus(&focus_handle)
@@ -491,9 +515,19 @@ impl RenderOnce for ControlButton {
             .when_some(self.icon, |this, icon| {
                 this.child(icon.size(ICON_SIZE).text_color(fg))
             })
-            .when_some(self.label, |this, label| this.child(label))
+            .when_some(self.label, |this, label| {
+                if self.select_field {
+                    this.child(div().flex_1().min_w_0().truncate().child(label))
+                } else {
+                    this.child(label)
+                }
+            })
             .when_some(self.trailing_icon, |this, icon| {
-                this.child(icon.size(ICON_SIZE).text_color(fg))
+                this.child(icon.size(ICON_SIZE).text_color(if self.select_field {
+                    cx.theme().muted_foreground
+                } else {
+                    fg
+                }))
             })
             .when(focused, |this| {
                 this.child(focus_ring(radius, Rems::ZERO, cx))

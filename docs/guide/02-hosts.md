@@ -114,7 +114,7 @@ menu to save the filter.
 - **Save in personal vault…** saves the name, query and selected tags in
   your personal vault. Confirm the preview before saving. Use **Vault
   filters** to apply it and **Delete vault filter…** to remove it. Vault
-  exports include these filters, and they sync when **Hosts and groups**
+  exports include these filters, and they sync when **Hosts and groups, including RDP**
   is enabled.
 
 The last eight structured searches and card settings are encrypted on this

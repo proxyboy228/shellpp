@@ -1,9 +1,34 @@
 use super::*;
 
-fn offered() -> TextBackend {
-    let mut backend = TextBackend::default();
-    backend.share("local".into(), Some(PasteKey::V));
+mod transfers;
+
+fn offered() -> ClipboardBackend {
+    let mut backend = ClipboardBackend::default();
+    backend.share(Content::Text("local".into()), Some(PasteKey::V));
     backend
+}
+
+#[test]
+fn bitmaps_require_image_permission_and_a_current_gesture() {
+    let mut backend = ClipboardBackend::default();
+    let image = ClipboardImage::from_rgba(1, 1, vec![4, 5, 6, 255]).unwrap();
+    backend.share(Content::Bitmap(image), None);
+    assert!(backend.response(DIB).is_error());
+    backend.images = true;
+    assert!(!backend.response(DIB).is_error());
+    assert!(backend.response(TEXT).is_error());
+    backend.on_remote_copy(&[ClipboardFormat::new(DIB)]);
+    assert!(backend.fetch.is_none());
+    backend.copy_started = Some((9, Instant::now()));
+    backend.images = false;
+    backend.on_remote_copy(&[ClipboardFormat::new(DIB)]);
+    assert!(backend.fetch.is_none());
+    backend.images = true;
+    backend.on_remote_copy(&[ClipboardFormat::new(DIB)]);
+    assert_eq!(backend.fetch, Some(DIB));
+    backend.sync_focus(1);
+    assert!(backend.fetch.is_none());
+    assert!(backend.copy_started.is_none());
 }
 
 #[test]
@@ -45,7 +70,7 @@ fn rejected_or_superseded_offer_never_pastes_previous_text() {
         assert!(turn.paste.is_none() && !turn.blocked);
         assert!(backend.response(TEXT).is_error());
         assert_eq!(backend.failure, Some(false));
-        backend.share("retry".into(), Some(PasteKey::Insert));
+        backend.share(Content::Text("retry".into()), Some(PasteKey::Insert));
         backend.on_format_list_response(true);
         assert_eq!(backend.poll(0).paste, Some(PasteKey::Insert));
         assert!(backend.poll(0).paste.is_none());
@@ -98,28 +123,31 @@ fn focus_change_revokes_pending_and_already_confirmed_text() {
 
 #[test]
 fn obsolete_remote_responses_do_not_consume_a_new_copy() {
-    let mut backend = TextBackend {
+    let mut backend = ClipboardBackend {
         waiting: Some(Instant::now() + Duration::from_secs(5)),
-        ..TextBackend::default()
+        ..ClipboardBackend::default()
     };
     backend.invalidate_remote();
     backend.copy_started = Some((2, Instant::now()));
     backend.on_remote_copy(&[ClipboardFormat::new(TEXT)]);
     backend.on_format_data_response(FormatDataResponse::new_unicode_string("first"));
-    assert!(backend.fetch && backend.waiting.is_none() && backend.incoming.is_none());
+    assert!(backend.fetch == Some(TEXT) && backend.waiting.is_none() && backend.incoming.is_none());
+    backend.requested = backend.fetch.take();
     backend.waiting = Some(Instant::now() + Duration::from_secs(5));
     backend.on_format_data_response(FormatDataResponse::new_unicode_string("second"));
-    let (gesture, text) = backend.incoming.take().unwrap();
+    let Event::ClipboardText { gesture, text } = backend.incoming.take().unwrap() else {
+        panic!("expected text");
+    };
     assert_eq!(gesture, 2);
     assert_eq!(text.expose_secret(), "second");
 }
 
 #[tokio::test(start_paused = true)]
 async fn missing_data_response_disables_sharing_and_rejects_late_text() {
-    let mut backend = TextBackend {
+    let mut backend = ClipboardBackend {
         waiting: Some(Instant::now() + Duration::from_secs(5)),
         copy_started: Some((1, Instant::now())),
-        ..TextBackend::default()
+        ..ClipboardBackend::default()
     };
     tokio::time::sleep_until(backend.poll(0).deadline.unwrap()).await;
     assert!(!backend.poll(0).blocked);

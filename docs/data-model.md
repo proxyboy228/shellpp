@@ -95,6 +95,7 @@ Type code = u16 `class << 8 | kind`, inside the ciphertext. Kind `0x00` and `0xF
 | `0x0202` | `group` | 1 | personal, team | 7.1 |
 | `0x0203` | `credential_binding` | 1 | personal | 7.7 |
 | `0x0204` | `host_filter` | 1 | personal | 7.8 |
+| `0x0205` | `rdp_profile` | 1 | personal | 7.9 |
 | `0x0301` | `key` | 1 | personal, team | 9.1 |
 | `0x0302` | `identity` | 1 | personal, team | 9.4 |
 | `0x0401` | `snippet` | 1 | personal, team | 10.1 |
@@ -177,6 +178,7 @@ These are computed when needed and never stored (stage 0 decision):
 | Host | `host` | `hosts` | both | on | 2.1–2.4, 3.1–3.3, 4.1, 6 |
 | Credential binding | `credential_binding` | `hosts` | personal | on | 2.6, 3.1, 12.3 |
 | Saved host filter | `host_filter` | `hosts` | personal | on | Hosts |
+| Remote desktop | `rdp_profile` | `hosts` | personal | on | Hosts |
 | Key | `key` | `keys` | both | on | 3.1, 7.1–7.3 |
 | Certificate | inside `key` | `keys` | both | on | 7.1, 7.3 |
 | FIDO2 key | `key` with an `sk-` algorithm | `keys` | both | on | 7.1 |
@@ -582,6 +584,28 @@ transaction. A stale operation requires reopening the filter. The query
 language is interpreted on the device. Android reports unsupported activity
 and date predicates before applying them. The filter remains editable.
 
+### 7.9 Remote desktop (`rdp_profile`)
+
+Each saved desktop has a separate encrypted record in the Hosts class.
+The envelope uses a UUIDv7. The payload retains the profile's stable `id`
+so that local tabs can refer to an existing UUIDv4 profile after migration.
+
+| Field | Contents |
+|---|---|
+| `id`, `name` | Profile UUID and display name |
+| `details` | `host`, `port`, `username` and `domain` |
+| `via` | Null for direct connections, or an SSH record reference, gateway address and port in a three-element array |
+| `group_id`, `tags` | Optional group UUID and list of tags. The Favorite tag marks a favorite. |
+| `target_id` | Binding identifier renewed on changes to the account, destination or gateway |
+
+When the unlocked desktop first reads legacy `rdp_profiles_v1`, it writes the
+individual profiles and removes the old list in one transaction. If two
+independently migrated copies have the same legacy profile ID, each uses its
+own envelope ID and drops the ambiguous local password association. Records
+participate in normal host sync, conflict resolution and deletion. The
+password, certificate trust and session permissions are excluded. Vault
+exports still omit these profiles. Older clients preserve the unknown type.
+
 ## 8. Inheritance and effective values
 
 ### 8.1 Inherited fields
@@ -980,6 +1004,8 @@ App settings are per device and never synced (D15). Each is one `local_settings`
 | Key | Type | Default | UI | Source |
 |---|---|---|---|---|
 | `appearance.ui_theme` | enum `auto`, `light`, `dark` | `auto` | 12.1 | |
+| `appearance.ui_palette` | enum `graphite`, `nord`, `catppuccin`, `gruvbox`, `solarized`, `custom` | `graphite` | 12.1 | Independent of `appearance.ui_theme`, `appearance.ui_zoom` and `terminal.default_theme` |
+| `appearance.custom_colors` | null or an object with exactly two arrays, `light` and `dark`. Each holds five opaque RGB integers (0–16777215) in order of window background, sidebar, surface, text and accent | null | 12.1 | Selecting a preset preserves both variants |
 | `appearance.ui_zoom` | number 0.8–2.0: the steps 0.8, 0.9, 1.0, 1.1, 1.25, 1.5, 1.75, 2.0 (another value snaps to the nearest) | 1.0 | 1.4 View | D96 |
 | `appearance.compact_hosts` | bool | `false` | Appearance | Compact density |
 | `appearance.comfortable` | bool | `false` | Appearance | Comfortable density takes precedence; Standard has both density flags off |
@@ -1036,6 +1062,7 @@ App settings are per device and never synced (D15). Each is one `local_settings`
 | `hints.dismissed` | list of hint ids | `[]` | 9.3 | |
 
 - `<screen>` is `hosts`, `keychain`, `forwarding`, `snippets` or `known_hosts`.
+- If `custom` is selected but either variant is missing or fails the desktop contrast checks, the desktop uses Graphite. It may adjust accent brightness for display while preserving the original RGB value.
 - "Remember on this device" (UI 13.4) is not a setting: its state is the `device` key wrap plus the keychain item ([storage-format.md](storage-format.md), section 6.3).
 - A future LLM provider key (UI 9.5) is a secret and will never be a setting.
 
@@ -1056,7 +1083,7 @@ Record type `last_session` (`0x0A02`, class `workspaces`, personal vault): the w
 |---|---|---|---|
 | `saved_at` | timestamp | yes | set by the core |
 | `windows` | list<window>[16] | yes | the first window first; windows without tabs are not kept |
-| `device_preferences` | object | no | encrypted UI state that may be kept even if there are no saved windows |
+| `device_preferences` | object | no | encrypted local preferences and RDP data, retained independently of the open windows |
 
 | Object | Shape | Rules |
 |---|---|---|
@@ -1073,6 +1100,12 @@ Record type `last_session` (`0x0A02`, class `workspaces`, personal vault): the w
   field visibility) and `host_view` (last folder path per vault). `command_history` holds
   up to eight recent command palette action IDs. Vault export skips these
   preferences.
+- The private map `rdp_credentials_v1` holds opt-in passwords bound to
+  profile ID, target ID, account, endpoint and SSH route, with a fresh revision
+  on replacement. Changing that binding or deleting the destination invalidates
+  its password. A read after a pull discards stale credentials.
+  Profile lists expose only the local revision.
+  Neither the layout API nor vault export includes any device preferences.
 
 ### 16.4 Notification
 
@@ -1146,7 +1179,7 @@ Local list of the pairs of section 18.3: raised when a pull inserts a record who
 
 | Toggle (`sync.toggles` key) | UI 12.2 label | Types | Default |
 |---|---|---|---|
-| `hosts` | Hosts and groups | `host`, `group`, `credential_binding`, `host_filter`, their conflicts | on |
+| `hosts` | Hosts and groups, including RDP | `host`, `group`, `credential_binding`, `host_filter`, `rdp_profile`, their conflicts | on |
 | `keys` | Keys and identities | `key`, `identity`, their conflicts | on |
 | `snippets` | Snippets | `snippet`, `snippet_package`, their conflicts | on |
 | `forwarding` | Forwarding rules | `forwarding_rule`, its conflicts | on |

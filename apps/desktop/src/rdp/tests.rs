@@ -68,6 +68,8 @@ fn direct_form_takes_a_secret_once_and_preserves_a_passwords_spaces(cx: &mut Tes
             assert_eq!(config.port, 3389);
             assert!(!config.allow_tls_only);
             assert!(!config.clipboard);
+            assert!(!config.clipboard_images);
+            assert!(!config.clipboard_files);
             assert!(tab.form.route.resolve(cx).unwrap().is_none());
             assert_eq!(config.username, "alex");
             assert_eq!(config.domain.as_deref(), Some("EXAMPLE"));
@@ -112,6 +114,40 @@ fn locking_discards_an_unsubmitted_password_and_its_undo_history(cx: &mut TestAp
 }
 
 #[gpui_kit::test]
+fn images_and_files_require_separate_opt_in_and_switch_off_with_text_sharing(
+    cx: &mut TestAppContext,
+) {
+    let (handle, tab) = open_at_height("desktop.example", 800., cx);
+    cx.update_window(handle, |_, window, cx| {
+        window.input("alex", cx);
+        assert!(window.try_find("rdp-clipboard-images").is_none());
+        assert!(window.try_find("rdp-clipboard-files").is_none());
+        window.click("rdp-clipboard", cx);
+        window.click("rdp-clipboard-images", cx);
+        window.click("rdp-clipboard-files", cx);
+        window.click("rdp-password", cx);
+        window.input("temporary", cx);
+        tab.update(cx, |tab, cx| {
+            let config = tab.form.take_config(window, cx).unwrap();
+            assert!(config.clipboard && config.clipboard_images && config.clipboard_files);
+        });
+        window.click("rdp-clipboard", cx);
+        window.render_frame(cx);
+        assert!(window.try_find("rdp-clipboard-images").is_none());
+        assert!(window.try_find("rdp-clipboard-files").is_none());
+        window.click("rdp-clipboard", cx);
+        window.click("rdp-password", cx);
+        window.input("temporary", cx);
+        tab.update(cx, |tab, cx| {
+            let config = tab.form.take_config(window, cx).unwrap();
+            assert!(config.clipboard && !config.clipboard_images && !config.clipboard_files);
+        });
+        close(&tab, window, cx);
+    })
+    .unwrap();
+}
+
+#[gpui_kit::test]
 fn tls_without_nla_and_clipboard_are_opt_in_for_one_endpoint(cx: &mut TestAppContext) {
     let (handle, tab) = open("desktop.example", cx);
     cx.update_window(handle, |_, window, cx| {
@@ -121,12 +157,27 @@ fn tls_without_nla_and_clipboard_are_opt_in_for_one_endpoint(cx: &mut TestAppCon
         window.click("rdp-password", cx);
         window.input("temporary", cx);
         window.click("rdp-clipboard", cx);
+        window.scroll(
+            "rdp-form-scroll",
+            ScrollDelta::Pixels(point(px(0.), px(-1000.))),
+            cx,
+        );
+        window.render_frame(cx);
+        assert!(window.find("rdp-connect").visible());
+        window.click("rdp-clipboard-files", cx);
         window.click("rdp-allow-tls-only", cx);
         tab.update(cx, |tab, cx| {
             let config = tab.form.take_config(window, cx).unwrap();
             assert!(config.allow_tls_only);
             assert!(config.clipboard);
+            assert!(config.clipboard_files);
         });
+        window.scroll(
+            "rdp-form-scroll",
+            ScrollDelta::Pixels(point(px(0.), px(1000.))),
+            cx,
+        );
+        window.render_frame(cx);
         window.click("rdp-host", cx);
         window.input("x", cx);
     })
@@ -138,6 +189,7 @@ fn tls_without_nla_and_clipboard_are_opt_in_for_one_endpoint(cx: &mut TestAppCon
             let config = tab.form.take_config(window, cx).unwrap();
             assert!(!config.allow_tls_only);
             assert!(!config.clipboard);
+            assert!(!config.clipboard_files);
         });
         close(&tab, window, cx);
     })

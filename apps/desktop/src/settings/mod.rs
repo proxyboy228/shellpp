@@ -2,20 +2,16 @@
 //! `--bg-overlay`, radius 12, `--shadow-modal`), opened with Ctrl+, or the
 //! Settings item of the app menu, closed with X or Esc. Navigation on the
 //! left, the section on the right; both scroll on their own. Changes apply
-//! at once; there is no Save button.
-//!
-//! Built: Terminal (UI 12.4, stage 2a lead decision 12; [`terminal`]) and
-//! Security (UI 13.4, decision D29): the auto-lock interval (Never,
-//! 5, 15, 30 or 60 minutes; Never by default) and "Remember on this device"
-//! (hidden without an OS keychain). Every other section shows the "In
-//! development" placeholder (audit decision 1). Change master password and
-//! the recovery key of 13.4 are not part of this stage.
+//! at once. A custom interface palette has an explicit draft and preview.
 
 mod appearance;
 mod data;
 mod diagnostics;
 pub mod generation;
 pub mod highlight_rules;
+mod interface;
+mod layout;
+mod preferences;
 mod rdp;
 mod shortcuts;
 pub mod strings;
@@ -39,14 +35,6 @@ use crate::shell::placeholder;
 use crate::state::AppState;
 use crate::state::security::AUTO_LOCK_CHOICES;
 use crate::theme::{self, metrics};
-
-/// Width of the Settings window; the kit dialog narrows it in a small
-/// window (the minimum window is 960 x 600).
-pub const WINDOW_WIDTH: gpui::Rems = metrics::rpx(720.);
-/// Height of the navigation and section area.
-pub const BODY_HEIGHT: gpui::Rems = metrics::rpx(420.);
-/// Width of the navigation column.
-pub const NAV_WIDTH: gpui::Rems = metrics::rpx(200.);
 
 /// Sections of UI 12.1, top to bottom.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -172,6 +160,12 @@ pub(crate) const TARGETS: &[(&str, Section, &str, &str)] = &[
     ),
     ("pref-language", Section::Appearance, "Language", "Язык"),
     (
+        "pref-transfer",
+        Section::Appearance,
+        "Transfer preferences · Export and import",
+        "Перенос настроек · Экспорт и импорт",
+    ),
+    (
         "pref-animation",
         Section::Appearance,
         "Animations",
@@ -235,29 +229,14 @@ pub(crate) fn open_target(
             });
         });
     }
-    window.open_dialog(cx, move |dialog, _, cx| {
-        let theme = cx.theme();
-        dialog
-            .w(metrics::to_px(WINDOW_WIDTH, cx))
-            .title(
-                div()
-                    .id("settings-title")
-                    .text_size(metrics::FONT_SIZE_TITLE)
-                    .font_weight(metrics::FONT_WEIGHT_SEMIBOLD)
-                    .child(crate::language::label(strings::TITLE)),
-            )
-            .close_button(true)
-            .keyboard(true)
-            .bg(theme.popover)
-            .rounded(metrics::RADIUS_OVERLAY)
-            .shadow(theme::shadow_modal(cx))
-            .child(view.clone())
-    });
+    layout::open(view, window, cx);
 }
 
 /// The content of the Settings window.
 pub struct SettingsView {
     target: Option<&'static str>,
+    nav_open: bool,
+    pane_focus: gpui::FocusHandle,
     nav_scroll: ScrollHandle,
     section_scroll: ScrollHandle,
     diagnosis: Option<diagnostics::Snapshot>,
@@ -265,6 +244,9 @@ pub struct SettingsView {
     state: Entity<AppState>,
     section: Section,
     auto_lock_open: bool,
+    palette_editor: Option<interface::Editor>,
+    transfer_notice: Option<preferences::Notice>,
+    customize_focus: gpui::FocusHandle,
     forgetting_rdp: Option<crate::rdp::trust::Pin>,
     /// A keychain call of "Remember on this device" is running.
     remember_busy: bool,
@@ -369,6 +351,11 @@ impl SettingsView {
         Self {
             state,
             section: Section::Security,
+            palette_editor: None,
+            transfer_notice: None,
+            customize_focus: cx.focus_handle().tab_stop(true),
+            nav_open: false,
+            pane_focus: cx.focus_handle(),
             target: None,
             nav_scroll: ScrollHandle::new(),
             section_scroll: ScrollHandle::new(),
@@ -405,6 +392,7 @@ impl SettingsView {
     }
 
     pub fn set_section(&mut self, section: Section, cx: &mut Context<Self>) {
+        self.nav_open = false;
         if self.target.take().is_some() {
             self.terminal.update(cx, |term, cx| {
                 term.target = None;
@@ -413,6 +401,8 @@ impl SettingsView {
         }
         if self.section != section {
             self.section_scroll.set_offset(Default::default());
+            self.palette_editor = None;
+            self.transfer_notice = None;
         }
         self.section = section;
         self.forgetting_rdp = None;
@@ -491,50 +481,80 @@ impl SettingsView {
         cx.notify();
     }
 
-    fn render_nav(&self, cx: &mut Context<Self>) -> impl IntoElement {
+    fn toggle_navigation(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.nav_open = !self.nav_open;
+        if self.nav_open {
+            self.nav_scroll.set_offset(Default::default());
+        }
+        self.pane_focus.focus(window, cx);
+        cx.notify();
+    }
+
+    fn render_nav(&self, compact: bool, single: bool, cx: &mut Context<Self>) -> impl IntoElement {
+        use gpui_kit::component::{Icon, tooltip::Tooltip};
+
         let theme = cx.theme();
         let tokens = theme::tokens(cx);
         let active_bg = tokens.accent_subtle.hsla();
         let hover = theme.accent;
-        let items: Vec<AnyElement> =
-            Section::ALL
-                .iter()
-                .filter(|section| section.is_shown())
-                .map(|&section| {
-                    let active = section == self.section;
-                    widgets::pressable(section.nav_id(), true, theme.background, cx)
-                        .h(metrics::HEIGHT_CONTROL)
-                        .px(metrics::SPACE_3)
-                        .flex()
-                        .items_center()
-                        .rounded(metrics::RADIUS_CONTROL)
-                        .text_size(metrics::FONT_SIZE_BODY)
-                        .cursor_pointer()
-                        .map(|this| {
-                            if active {
-                                this.bg(active_bg).text_color(theme.foreground)
-                            } else {
-                                this.text_color(theme.muted_foreground)
-                                    .hover(move |style| style.bg(hover))
-                            }
+        let items: Vec<AnyElement> = Section::ALL
+            .iter()
+            .filter(|section| section.is_shown())
+            .map(|&section| {
+                let active = section == self.section;
+                widgets::pressable(section.nav_id(), true, theme.popover, cx)
+                    .role(gpui::Role::Button)
+                    .aria_label(section.label())
+                    .aria_selected(active)
+                    .flex_none()
+                    .h(metrics::HEIGHT_CONTROL)
+                    .flex()
+                    .items_center()
+                    .gap(metrics::GAP_NAV_ICON)
+                    .rounded(metrics::RADIUS_CONTROL)
+                    .text_size(metrics::FONT_SIZE_BODY)
+                    .cursor_pointer()
+                    .map(|this| {
+                        if active {
+                            this.bg(active_bg)
+                                .font_weight(metrics::FONT_WEIGHT_MEDIUM)
+                                .text_color(theme.popover_foreground)
+                        } else {
+                            this.text_color(theme.muted_foreground)
+                                .hover(move |style| style.bg(hover))
+                        }
+                    })
+                    .child(Icon::new(section.icon()).size(metrics::rpx(16.)))
+                    .when(compact, |this| {
+                        this.justify_center().tooltip(move |window, cx| {
+                            Tooltip::new(section.label()).build(window, cx)
                         })
-                        .child(section.label())
-                        .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
-                            this.set_section(section, cx)
-                        }))
-                        .into_any_element()
-                })
-                .collect();
+                    })
+                    .when(!compact, |this| {
+                        this.px(metrics::SPACE_3)
+                            .child(div().flex_1().min_w_0().truncate().child(section.label()))
+                    })
+                    .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
+                        if this.nav_open {
+                            this.pane_focus.focus(window, cx);
+                        }
+                        this.set_section(section, cx)
+                    }))
+                    .into_any_element()
+            })
+            .collect();
         v_flex()
             .id("settings-nav")
             .test_support()
             .flex_none()
-            .w(NAV_WIDTH)
+            .when(!single, |v| {
+                v.w(layout::nav_width(compact))
+                    .border_r_1()
+                    .border_color(theme.border)
+            })
+            .when(single, |v| v.w_full())
             .h_full()
             .gap(metrics::SPACE_1)
-            .pr(metrics::SPACE_3)
-            .border_r_1()
-            .border_color(theme.border)
             .child(
                 div()
                     .relative()
@@ -548,21 +568,18 @@ impl SettingsView {
                             .size_full()
                             .overflow_y_scroll()
                             .track_scroll(&self.nav_scroll)
+                            .pr(metrics::SPACE_3)
                             .gap(metrics::SPACE_1)
                             .children(items),
                     )
                     .child(Scrollbar::vertical(&self.nav_scroll).mode(ScrollbarMode::Always)),
             )
-            .child(
-                div()
-                    .px(metrics::SPACE_3)
-                    .text_size(metrics::FONT_SIZE_CAPTION)
-                    .text_color(theme.muted_foreground)
-                    .child(strings::version()),
-            )
+            .when(!compact && !single, |this| {
+                this.child(layout::version(cx).px(metrics::SPACE_3))
+            })
     }
 
-    fn render_security(&self, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render_security(&self, single: bool, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = cx.theme();
         let state = self.state.read(cx);
         let minutes = state.auto_lock_minutes();
@@ -601,17 +618,28 @@ impl SettingsView {
                 }),
             )
         });
+        let lock_width = metrics::rpx(if single { 150. } else { 240. });
         let auto_lock = v_flex()
             .id("settings-auto-lock-row")
             .test_support()
             .gap(metrics::SPACE_2)
-            .child(label(strings::AUTO_LOCK, cx))
+            .child(
+                h_flex()
+                    .flex_wrap()
+                    .gap(metrics::SPACE_2)
+                    .justify_between()
+                    .child(label(strings::AUTO_LOCK, cx))
+                    .child(div().w(lock_width).child(trigger)),
+            )
+            .children(list.map(|list| {
+                h_flex()
+                    .justify_end()
+                    .child(div().w(lock_width).child(list))
+            }))
             .child(widgets::caption(
                 crate::language::label(strings::AUTO_LOCK_HINT),
                 cx,
-            ))
-            .child(div().w(metrics::rpx(240.)).child(trigger))
-            .children(list.map(|list| div().w(metrics::rpx(240.)).child(list)));
+            ));
         // D194: off by default; forwarded agents sign nothing while locked.
         let system_agent = v_flex()
             .id("settings-system-agent-row")
@@ -619,6 +647,7 @@ impl SettingsView {
             .gap(metrics::SPACE_2)
             .child(
                 h_flex()
+                    .items_center()
                     .justify_between()
                     .gap(metrics::SPACE_3)
                     .child(label(strings::SYSTEM_AGENT_WHILE_LOCKED, cx))
@@ -653,6 +682,7 @@ impl SettingsView {
                 .gap(metrics::SPACE_2)
                 .child(
                     h_flex()
+                        .items_center()
                         .justify_between()
                         .gap(metrics::SPACE_3)
                         .child(label(strings::REMEMBER_DEVICE, cx))
@@ -728,13 +758,7 @@ impl SettingsView {
             .id("settings-security")
             .test_support()
             .gap(metrics::SPACE_4)
-            .child(
-                div()
-                    .text_size(metrics::FONT_SIZE_HEADING)
-                    .font_weight(metrics::FONT_WEIGHT_SEMIBOLD)
-                    .text_color(theme.popover_foreground)
-                    .child(crate::language::label(strings::SECURITY)),
-            )
+            .child(layout::heading(Section::Security.label(), cx))
             .child(auto_lock)
             .child(widgets::divider(cx))
             .child(system_agent)
@@ -789,10 +813,34 @@ fn label(text: &'static str, cx: &App) -> impl IntoElement {
 
 impl Render for SettingsView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let single = layout::single_pane(window, cx);
+        let compact = !single && layout::compact(window, cx);
+        if !single {
+            self.nav_open = false;
+        }
+        let body = h_flex()
+            .id("settings")
+            .test_support()
+            .track_focus(&self.pane_focus)
+            .size_full()
+            .min_h_0()
+            .items_start();
+        if self.nav_open {
+            return body
+                .on_action(
+                    cx.listener(|view, _: &gpui_kit::base::actions::Cancel, window, cx| {
+                        view.toggle_navigation(window, cx);
+                    }),
+                )
+                .child(self.render_nav(false, true, cx));
+        }
         let section = match self.section {
-            Section::Appearance => self.render_appearance(cx),
+            Section::Appearance => match &self.palette_editor {
+                Some(editor) => editor.render(window, cx),
+                None => self.render_appearance(single, cx),
+            },
             Section::Terminal => self.terminal.clone().into_any_element(),
-            Section::Security => self.render_security(cx).into_any_element(),
+            Section::Security => self.render_security(single, cx).into_any_element(),
             Section::AccountSync => self.render_account(cx),
             Section::Sftp => self.render_sftp(window, cx),
             Section::Logs => self.render_logs(cx),
@@ -802,39 +850,52 @@ impl Render for SettingsView {
             _ => placeholder::placeholder("settings-placeholder", self.section.label(), cx)
                 .into_any_element(),
         };
-        h_flex()
-            .id("settings")
-            .test_support()
-            .w_full()
-            .h(metrics::to_px(BODY_HEIGHT, cx).min(
-                (window.viewport_size().height - metrics::to_px(metrics::rpx(144.), cx))
-                    .max(gpui::px(100.)),
-            ))
-            .items_start()
-            .gap(metrics::SPACE_4)
-            .child(self.render_nav(cx))
-            .child(
-                div()
-                    .relative()
-                    .flex_1()
-                    .min_w_0()
-                    .h_full()
-                    .child(
-                        div()
-                            .id("settings-section")
-                            .test_support()
-                            .size_full()
-                            .overflow_y_scroll()
-                            .track_scroll(&self.section_scroll)
-                            .pr(metrics::SPACE_3)
-                            .when(self.target.is_some(), |this| {
-                                this.border_l_2()
-                                    .border_color(cx.theme().primary)
-                                    .pl(metrics::SPACE_2)
-                            })
-                            .child(section),
-                    )
-                    .child(Scrollbar::vertical(&self.section_scroll).mode(ScrollbarMode::Always)),
+        body.when(self.palette_editor.is_some(), |this| {
+            this.on_action(
+                cx.listener(|view, _: &gpui_kit::base::actions::Cancel, window, cx| {
+                    if let Some(editor) = &mut view.palette_editor
+                        && editor.choosing_role
+                    {
+                        editor.choosing_role = false;
+                        cx.notify();
+                    } else {
+                        view.close_palette_editor(window, cx);
+                    }
+                }),
             )
+        })
+        .gap(if compact {
+            metrics::SPACE_3
+        } else {
+            metrics::SPACE_5
+        })
+        .when(!single, |v| v.child(self.render_nav(compact, false, cx)))
+        .child(
+            div()
+                .relative()
+                .flex_1()
+                .min_w_0()
+                .h_full()
+                .child(
+                    div()
+                        .id("settings-section")
+                        .test_support()
+                        .size_full()
+                        .overflow_y_scroll()
+                        .track_scroll(&self.section_scroll)
+                        .pr(if single {
+                            metrics::SPACE_3
+                        } else {
+                            metrics::SPACE_4
+                        })
+                        .when(self.target.is_some(), |this| {
+                            this.border_l_2()
+                                .border_color(cx.theme().primary)
+                                .pl(metrics::SPACE_2)
+                        })
+                        .child(section),
+                )
+                .child(Scrollbar::vertical(&self.section_scroll).mode(ScrollbarMode::Always)),
+        )
     }
 }

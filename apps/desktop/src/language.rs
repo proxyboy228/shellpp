@@ -58,8 +58,8 @@ fn russian(en: &str) -> &str {
         "Standard" => "Обычный",
         "Compact" => "Компактный",
         "Comfortable" => "Просторный",
-        "Smaller" => "Уменьшить",
-        "Larger" => "Увеличить",
+        "Smaller" => "Меньше",
+        "Larger" => "Больше",
         "Reset appearance and restore preferences" => "Сбросить вид и настройки восстановления",
         "Vaults" => "Хранилища",
         "Vault" => "Хранилище",
@@ -97,6 +97,7 @@ fn russian(en: &str) -> &str {
         "Search hosts and tabs" => "Поиск по хостам и вкладкам",
         "Zoom in" => "Увеличить масштаб",
         "Zoom out" => "Уменьшить масштаб",
+        "Reset to 100%" => "Сбросить до 100%",
         "Actual size" => "Исходный масштаб",
         "Open the Hosts screen" => "Открыть список хостов",
         "Split to the right" => "Разделить вправо",
@@ -220,8 +221,8 @@ fn russian(en: &str) -> &str {
         "Whole word" => "Целое слово",
         "Regular expression" => "Регулярное выражение",
         "Search in selection" => "Искать в выделенном",
-        "Automatic restore starts saved sessions after the first unlock. Do not save clears the previous session." => {
-            "Автовосстановление запускает сеансы при первой разблокировке. Режим «Не сохранять» удаляет предыдущую раскладку."
+        "Automatic restore starts terminals after the first unlock. RDP tabs wait for you to connect. Do not save clears the previous session." => {
+            "После первой разблокировки терминалы запустятся автоматически. Во вкладках RDP подключение запускаете вы. Режим «Не сохранять» удаляет предыдущую раскладку."
         }
         // Additional desktop translations
         "Your data is stored on this device, encrypted." => {
@@ -902,6 +903,13 @@ fn russian(en: &str) -> &str {
             "записей с сервера отклонено из-за повреждения или подделки"
         }
         "What syncs" => "Что синхронизировать",
+        "Hosts and groups, including RDP" => "Хосты и группы, включая RDP",
+        "Keys and identities" => "Ключи и учётные записи",
+        "Forwarding rules" => "Правила проброса портов",
+        "Custom terminal themes" => "Свои темы терминала",
+        "Keyword highlighting rules" => "Правила подсветки ключевых слов",
+        "Command history" => "История команд",
+        "Connection log" => "Журнал подключений",
         "Per device. Turning a type off stops syncing it and deletes nothing." => {
             "Для каждого устройства отдельно. Отключение типа останавливает синхронизацию без удаления данных."
         }

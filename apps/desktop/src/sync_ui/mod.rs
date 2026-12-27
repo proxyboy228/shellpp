@@ -984,7 +984,7 @@ pub fn open_connect(
 
 /// The toggles of data-model 17 with their labels and defaults.
 pub const TOGGLES: [(&str, &str, bool); 10] = [
-    ("hosts", "Hosts and groups", true),
+    ("hosts", "Hosts and groups, including RDP", true),
     ("keys", "Keys and identities", true),
     ("snippets", "Snippets", true),
     ("forwarding", "Forwarding rules", true),
@@ -1357,7 +1357,7 @@ pub fn account_block(state: &Entity<AppState>, cx: &App) -> AnyElement {
                     div()
                         .text_size(metrics::FONT_SIZE_BODY)
                         .text_color(cx.theme().popover_foreground)
-                        .child(text),
+                        .child(crate::language::label(text)),
                 )
                 .child(
                     Switch::new(gpui::SharedString::from(format!("sync-toggle-{key}")))

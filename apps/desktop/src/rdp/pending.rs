@@ -72,6 +72,11 @@ impl RdpTab {
     ) -> AnyElement {
         let generation = self.generation;
         let (title, icon, color) = match stage {
+            Stage::Connecting if self.retry_wait.is_some() => (
+                tr("Connection lost", "Соединение прервано"),
+                IconName::RefreshCw,
+                cx.theme().warning,
+            ),
             Stage::Certificate { .. } => (
                 tr("Verify the RDP certificate", "Проверка сертификата RDP"),
                 IconName::TriangleAlert,
@@ -100,6 +105,9 @@ impl RdpTab {
         let mut body = v_flex()
             .gap(metrics::SPACE_3)
             .child(header)
+            .when_some(self.retry_wait.as_ref(), |body, wait| {
+                body.child(dialog::body(wait.message(), cx))
+            })
             .child(dialog::key_row(
                 "rdp-endpoint",
                 tr("Server", "Сервер"),

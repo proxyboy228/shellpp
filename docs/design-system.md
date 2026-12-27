@@ -415,6 +415,10 @@ theme file. Colors are `#RRGGBB`; `selection` is `#RRGGBBAA` and is drawn over
   to `ThemeColor` fields is in 7.4.
 - Auto follows the system appearance; Light and Dark set the mode explicitly.
   A mode change applies to all windows at once.
+- Graphite is the default palette. `apps/desktop/src/theme/scheme.rs` derives
+  the other palettes from five colors per mode. `theme/interface.rs` updates
+  both kit configurations and the active interface tokens together. Zoom,
+  fonts, host tag colors and terminal palettes keep their own settings.
 - Colors that have no `ThemeColor` field are constants in
   `apps/desktop/src/theme/palette.rs`:
   - the tile colors `--tag-*` and `--text-on-tag` (3.1) and the port forwarding

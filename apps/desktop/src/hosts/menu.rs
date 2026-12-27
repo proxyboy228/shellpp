@@ -489,7 +489,7 @@ pub fn host_menu(
 
 /// Only commands that work for every selected destination. A local
 /// desktop cannot be moved into a vault or opened as an SSH session.
-pub(crate) fn profile_actions(count: usize, only_profiles: bool) -> Vec<MenuEntry> {
+pub(crate) fn profile_actions(count: usize, only_profiles: bool, favorite: bool) -> Vec<MenuEntry> {
     use crate::language::tr;
     let mut entries = vec![
         MenuEntry::command(
@@ -521,6 +521,28 @@ pub(crate) fn profile_actions(count: usize, only_profiles: bool) -> Vec<MenuEntr
     ];
     if only_profiles {
         entries.push(MenuEntry::Separator);
+        if count == 1 {
+            entries.push(
+                MenuEntry::command(
+                    "menu-edit-host",
+                    tr("Edit RDP host…", "Изменить хост RDP…"),
+                    MenuCommand::EditHost,
+                )
+                .hint(crate::language::label(strings::KEY_E)),
+            );
+        }
+        entries.push(
+            MenuEntry::command(
+                "menu-favorite",
+                if favorite {
+                    tr("Remove from favorites", "Убрать из избранного")
+                } else {
+                    tr("Add to favorites", "Добавить в избранное")
+                },
+                MenuCommand::SetFavorite(!favorite),
+            )
+            .hint("F"),
+        );
         entries.push(
             MenuEntry::command(
                 "menu-remove",

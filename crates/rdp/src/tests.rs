@@ -12,6 +12,8 @@ fn config() -> Config {
         certificate_sha256: None,
         allow_tls_only: false,
         clipboard: false,
+        clipboard_images: false,
+        clipboard_files: false,
         width: 1280,
         height: 720,
     }
@@ -65,6 +67,7 @@ fn coalesces_frames_until_the_ui_takes_the_latest() {
         events,
         input: async_channel::bounded(1).1,
         focus: watch::channel(0).1,
+        display: watch::channel(None).1,
     };
     for n in 0..=255 {
         worker

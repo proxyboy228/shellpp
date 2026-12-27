@@ -22,7 +22,7 @@ use gpui_kit::component::{ActiveTheme as _, Disableable as _, WindowExt as _, h_
 use serde_json::{Map, Value, json};
 use shellpp_core::service::dto::SettingsSetInput;
 
-use super::{SettingsView, strings};
+use super::{SettingsView, layout::heading, strings};
 use crate::hosts::controls::{ControlButton, ControlKind};
 use crate::panels::widgets;
 use crate::theme::focus::FocusRingExt as _;
@@ -48,14 +48,6 @@ pub enum UpdateStatus {
 
 /// Retention periods offered, in days.
 pub const RETENTION: [u64; 5] = [7, 30, 90, 180, 365];
-
-fn heading(text: &'static str, cx: &App) -> impl IntoElement {
-    div()
-        .text_size(metrics::FONT_SIZE_HEADING)
-        .font_weight(metrics::FONT_WEIGHT_SEMIBOLD)
-        .text_color(cx.theme().popover_foreground)
-        .child(text)
-}
 
 fn label(text: &'static str, cx: &App) -> impl IntoElement {
     div()

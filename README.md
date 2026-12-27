@@ -21,7 +21,9 @@ If you're using an earlier release candidate, download RC5 manually. By default,
 
 In **Hosts**, choose **RDP** to connect directly or through a saved SSH host. Choose **Save to Hosts…** to keep the account and route. Search for `protocol:rdp` to see only remote desktops, then double-click a profile to open it.
 
-Enter the RDP password each time you connect. Shell++ encrypts saved profiles and trusted certificate fingerprints on this device and excludes them from sync and export. [Learn how to verify an RDP certificate](docs/guide/04-terminal.md#verify-the-rdp-certificate).
+The published RC5 prompts for the password on every connection. Builds from this branch offer **Remember password on this device** for double-click sign-in. Press F2 to edit without connecting. RDP profiles sync with hosts and groups. Passwords, trusted certificate fingerprints and clipboard permissions stay on each device. [Learn how to verify an RDP certificate](docs/guide/04-terminal.md#verify-the-rdp-certificate).
+
+Builds from this branch also include [full-screen RDP and resolution controls](docs/guide/04-terminal.md), [folder comparison and image previews in SFTP](docs/guide/05-sftp-forwarding-snippets.md) and [theme and settings transfer](docs/guide/01-first-run.md).
 
 | Dark theme | Light theme |
 |---|---|
@@ -46,7 +48,7 @@ The [RC5 release](https://github.com/proxyboy228/shellpp/releases/tag/v1.0.0-rc.
 - a keychain: SSH keys (generated or imported), identities, FIDO2 security keys on Windows, a built-in SSH agent, agent forwarding and Known Hosts;
 - an SSH terminal with tabs, split panes, workspaces and broadcast input, a local terminal, Telnet and serial connections, highlighting rules, autocomplete from the host's history (off by default), connection logs and session recordings;
 - SFTP with a local and a remote panel and a transfer queue;
-- [RDP in a desktop tab](docs/guide/04-terminal.md#remote-desktop-rdp) with saved profiles, per-route certificate verification and optional text clipboard sharing.
+- [RDP in a desktop tab](docs/guide/04-terminal.md#remote-desktop-rdp) with saved profiles, per-route certificate verification and optional clipboard sharing for text, images and files.
 - port forwarding (local, remote and dynamic), jump hosts and proxies;
 - snippets and scripts on many hosts, and optional script generation through an OpenAI-compatible API or a local model you set up yourself (off by default; a description goes only to the address you set);
 - import from `~/.ssh/config`, `known_hosts`, PuTTY sessions, Termix JSON, CSV and Shell++ JSON. Export to JSON (plain or encrypted), `~/.ssh/config`, OpenSSH keys and `known_hosts`.
@@ -132,7 +134,7 @@ The server is optional: the app works without it. A release has it as a Docker i
 
 ## Building from source
 
-Prerequisite: the Rust toolchain pinned in `rust-toolchain.toml` (Rust 1.99.1). Install it once with `rustup toolchain install 1.99.1`; inside the repository, `cargo` then uses it automatically. On Linux, also the development packages GPUI links (the list is in `tests/linux/Dockerfile`).
+Install the Rust toolchain pinned in `rust-toolchain.toml` with `rustup toolchain install 1.99.1`. Inside the repository, `cargo` uses it automatically. On Windows, install the Windows SDK with `fxc.exe` to embed the DirectX shaders in the app. On Linux, install the development packages GPUI links (listed in `tests/linux/Dockerfile`).
 
 Normal development build, with your permanent profile:
 

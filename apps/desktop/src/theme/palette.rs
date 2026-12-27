@@ -3,7 +3,7 @@
 //! `ThemeColor`: tile colors (`--tag-*`), port forwarding badges, status
 //! dots, the `*-subtle` tints, `--text-muted`, `--text-disabled`, shadows.
 //!
-//! This file and `themes/graphite.json` are the only places with raw color
+//! This file, `scheme.rs` and `themes/graphite.json` hold raw color
 //! values (design-system 7.1). Views take colors from `cx.theme()` (for the
 //! tokens mapped into gpui-kit, see [`super::THEME_COLOR_MAPPING`]) or from
 //! [`super::tokens`] / the functions below; never from a hex literal.
@@ -31,6 +31,25 @@ pub const fn translucent(rgb: u32, alpha: u8) -> Token {
 }
 
 impl Token {
+    /// Opaque RGB input for the theme editor, with an optional leading '#'.
+    pub(crate) fn parse_hex(text: &str) -> Option<Self> {
+        let text = text.trim();
+        let digits = text.strip_prefix('#').unwrap_or(text);
+        if digits.len() != 6 || !digits.bytes().all(|c| c.is_ascii_hexdigit()) {
+            return None;
+        }
+        u32::from_str_radix(digits, 16).ok().map(opaque)
+    }
+
+    pub(crate) fn channels(self) -> [u8; 3] {
+        let [_, r, g, b] = self.rgb.to_be_bytes();
+        [r, g, b]
+    }
+
+    pub(crate) fn from_channels([r, g, b]: [u8; 3]) -> Self {
+        opaque(u32::from_be_bytes([0, r, g, b]))
+    }
+
     /// The GPUI color.
     pub fn hsla(self) -> Hsla {
         Rgba {

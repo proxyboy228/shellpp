@@ -70,6 +70,41 @@ Open a folder on each side and choose **Link folder navigation**. Enter a
 real subfolder or go up one level to make the other panel follow. Links,
 manual jumps, missing folders and connection changes stop linked browsing.
 
+### Comparing folders
+
+Open a folder in each panel, clear both filters and press **Shift+F3**
+in either file list. You can also choose **… > Compare folders…**. If
+files have changed elsewhere, refresh both lists with **F5** first.
+
+Shell++ compares the listed names (case-sensitive), file and folder types
+and exact file sizes. A dash means that the name is absent from that panel.
+The comparison skips links, hidden entries excluded by either panel,
+special files and ambiguous names. Each panel can have up to 50,000 entries.
+The comparison does not examine file contents or descend into subfolders.
+
+Click a row to select the corresponding items in the panels. The buttons
+**Only on left**, **Only on right** and **Different** select a whole group.
+Selection replaces the previous selection in both panels. Copying or
+deleting files requires a separate action.
+
+For a one-way copy, choose **Copy missing files…**, select **Left → right**
+or **Right → left**, check the folders, file count and total size, then
+choose **Add to queue**. Only regular files missing from the destination
+are included. Subfolders, existing names and names that Windows would have
+to change are excluded. Refreshing either panel invalidates the comparison.
+
+This action never deletes or replaces files, even with the **Replace**
+conflict setting. If a target appears later, its transfer stops with an error and
+the other files continue. Retrying preserves the same protection.
+
+### Previewing images
+
+Select a PNG, JPEG or WebP file in either panel and press **F3** or choose
+**Preview image…** in the context menu. Shell++ reads the file into memory
+and displays a still image in the app. It does not launch a viewer or save a
+temporary copy. The limits are 8 MiB per file, 12 megapixels, 8192 pixels
+per side and 64 MiB of decoded pixel data. Press **Esc** to close.
+
 ### Copying files
 
 To make a copy beside a regular file, choose **Duplicate file**. Shell++
