@@ -2782,7 +2782,7 @@ Only the explicit tmux dialog can create a session. Restore and reconnect attach
 
 The existing restore mode, dormant tabs, host checks, workspace preview and connection queue still apply. The Android workspace preview marks these panes as desktop-only. See [the data model](data-model.md) and [the desktop guide](guide/04-terminal.md).
 
-### 228. Temporary Linux D-Bus advisory exception for RC7
+### 228. Hold RC7 until both Linux D-Bus dependencies have a fix
 
 On 2026-12-27 the refreshed RustSec database flagged
 [RUSTSEC-2026-0724](https://rustsec.org/advisories/RUSTSEC-2026-0724.html)
@@ -2795,8 +2795,7 @@ locked versions. keyring 3.6.3 requires zbus 4 and GPUI's ashpd 0.13.13
 requires zbus 5. Updating notify-rust alone would leave both affected branches
 in the graph.
 
-Under D210, the client policy temporarily exempts only this advisory. The
-server policy is unchanged. RC7 documents the remaining risk in its release
-notes and both desktop READMEs. Recheck both dependency paths by 2027-01-10
-or before the next release, whichever comes first. Remove the exception as
-soon as both paths have compatible fixes.
+The owner chose to hold RC7 pending compatible fixes. The advisory remains
+a release blocker under D210. Keep the candidate local until both dependency
+paths are fixed. Recheck the Linux client and rerun the release checks before
+moving main or creating the release tag.
