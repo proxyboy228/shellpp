@@ -56,8 +56,8 @@ fn reason(no_san: bool) -> &'static str {
         )
     } else {
         tr(
-            "The certificate issuer is unknown.",
-            "Издатель сертификата неизвестен.",
+            "This device could not verify the certificate chain back to a trusted root.",
+            "Система не смогла проверить цепочку до доверенного корневого сертификата.",
         )
     }
 }

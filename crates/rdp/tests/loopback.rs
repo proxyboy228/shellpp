@@ -10,7 +10,8 @@ use ironrdp_server::{
     RdpServerInputHandler, ServerResult,
 };
 use rcgen::{
-    BasicConstraints, CertificateParams, DnType, ExtendedKeyUsagePurpose, IsCa, Issuer, KeyPair,
+    BasicConstraints, CertificateParams, CertifiedIssuer, DnType, ExtendedKeyUsagePurpose, IsCa,
+    KeyPair,
 };
 use rustls::{ServerConfig, pki_types::PrivatePkcs8KeyDer};
 use sha2::{Digest, Sha256};
@@ -32,6 +33,8 @@ const RESIZED: DesktopSize = DesktopSize {
     width: 1024,
     height: 768,
 };
+const PRIVATE_HOST: &str = "desktop.private.invalid";
+
 struct Display {
     resize: async_channel::Receiver<()>,
     layouts: Option<Sender<(u32, u32)>>,
@@ -168,6 +171,10 @@ fn config(port: u16) -> Config {
 enum Scenario {
     Motion,
     MissingSan,
+    PrivateChain,
+    PinPrivateChain,
+    PinPrivateRoot,
+    PinPrivateChainWrongName,
     Pin,
     PinSsh,
     PinMatchingName,
@@ -191,6 +198,13 @@ enum Scenario {
 async fn exercise(scenario: Scenario) {
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let addr = listener.local_addr().unwrap();
+    let private_chain = matches!(
+        scenario,
+        Scenario::PrivateChain
+            | Scenario::PinPrivateChain
+            | Scenario::PinPrivateRoot
+            | Scenario::PinPrivateChainWrongName
+    );
     let standalone = matches!(
         scenario,
         Scenario::MissingSan
@@ -201,22 +215,25 @@ async fn exercise(scenario: Scenario) {
             | Scenario::PinWrongUsage
     );
     let ssh = matches!(scenario, Scenario::SshClipboard | Scenario::PinSsh);
-    let name = if matches!(scenario, Scenario::WrongName | Scenario::PinWrongName) {
+    let name = if matches!(
+        scenario,
+        Scenario::WrongName | Scenario::PinWrongName | Scenario::PinPrivateChainWrongName
+    ) {
         "other.invalid"
-    } else if scenario == Scenario::TunnelClipboard {
-        "desktop.private.invalid"
+    } else if private_chain || scenario == Scenario::TunnelClipboard {
+        PRIVATE_HOST
     } else if ssh {
         "localhost"
     } else {
         "127.0.0.1"
     };
-    // Send only the leaf. An unknown issuer is distinct from a self-signed
-    // certificate rejected by the platform's other policies (notably macOS).
+    // macOS distinguishes an incomplete chain from a complete chain
+    // ending in a private root that is absent from the system store.
     let mut ca = CertificateParams::default();
     ca.is_ca = IsCa::Ca(BasicConstraints::Unconstrained);
     ca.distinguished_name
         .push(DnType::CommonName, "Shell++ loopback CA");
-    let issuer = Issuer::new(ca, KeyPair::generate().unwrap());
+    let issuer = CertifiedIssuer::self_signed(ca, KeyPair::generate().unwrap()).unwrap();
     let key = KeyPair::generate().unwrap();
     let mut leaf = CertificateParams::new(if standalone {
         vec![]
@@ -255,20 +272,26 @@ async fn exercise(scenario: Scenario) {
     .unwrap()
     .der()
     .clone();
-    let mut pin: [u8; 32] = Sha256::digest(der.as_ref()).into();
+    let digest: [u8; 32] = Sha256::digest(der.as_ref()).into();
+    let mut pin = digest;
     if scenario == Scenario::PinMismatch {
         pin[31] ^= 1;
+    } else if scenario == Scenario::PinPrivateRoot {
+        pin = Sha256::digest(issuer.der().as_ref()).into();
     }
-    let digest: [u8; 32] = Sha256::digest(der.as_ref()).into();
     let public = key.public_key_raw().to_vec();
     let private = PrivatePkcs8KeyDer::from(key.serialize_der());
+    let mut chain = vec![der];
+    if private_chain {
+        chain.push(issuer.der().clone());
+    }
     #[allow(deprecated, reason = "use the same ring provider as the client")]
     let provider = rustls::crypto::ring::default_provider();
     let tls = ServerConfig::builder_with_provider(Arc::new(provider))
         .with_safe_default_protocol_versions()
         .unwrap()
         .with_no_client_auth()
-        .with_single_cert(vec![der], private.into())
+        .with_single_cert(chain, private.into())
         .unwrap();
     let acceptor = TlsAcceptor::from(Arc::new(tls));
     let builder = RdpServer::builder().with_addr(addr);
@@ -305,7 +328,9 @@ async fn exercise(scenario: Scenario) {
         settings.width = 1280;
         settings.height = 720;
     }
-    if self_issued && scenario != Scenario::MissingSan {
+    if (self_issued && scenario != Scenario::MissingSan)
+        || (private_chain && scenario != Scenario::PrivateChain)
+    {
         settings.certificate_sha256 = Some(pin);
     }
     settings.allow_tls_only = scenario == Scenario::TlsOnly;
@@ -335,10 +360,10 @@ async fn exercise(scenario: Scenario) {
         );
         gateway = Some((sshd, login));
         Connection::start_over(settings, async move { Ok(stream) })
-    } else if scenario == Scenario::TunnelClipboard {
-        // The private name only exists on the other side. The TLS leaf is
-        // issued to that name, not the socket address of either endpoint.
-        settings.host = name.into();
+    } else if private_chain || scenario == Scenario::TunnelClipboard {
+        // Connect locally while checking the private DNS name, even when
+        // the test certificate was deliberately issued for another host.
+        settings.host = PRIVATE_HOST.into();
         Connection::start_over(settings, async move {
             tokio::net::TcpStream::connect(addr)
                 .await
@@ -367,10 +392,14 @@ async fn exercise(scenario: Scenario) {
             return;
         }
         let rejection = match scenario {
-            Scenario::WrongName | Scenario::PinWrongName => Some(Failure::CertificateName),
+            Scenario::WrongName | Scenario::PinWrongName | Scenario::PinPrivateChainWrongName => {
+                Some(Failure::CertificateName)
+            }
             Scenario::WrongUsage | Scenario::PinWrongUsage => Some(Failure::CertificatePurpose),
             Scenario::Expired | Scenario::PinExpired => Some(Failure::CertificateTime),
-            Scenario::PinMismatch => Some(Failure::CertificatePinMismatch),
+            Scenario::PinMismatch | Scenario::PinPrivateRoot => {
+                Some(Failure::CertificatePinMismatch)
+            }
             _ => None,
         };
         if let Some(expected) = rejection {
@@ -385,7 +414,10 @@ async fn exercise(scenario: Scenario) {
         }
         if matches!(
             scenario,
-            Scenario::Pin | Scenario::PinSsh | Scenario::PinMatchingName
+            Scenario::Pin
+                | Scenario::PinSsh
+                | Scenario::PinMatchingName
+                | Scenario::PinPrivateChain
         ) {
             assert!(
                 matches!(first, Event::RecheckTrust { expected: Some(pin) } if pin == digest),
@@ -639,6 +671,14 @@ async fn standalone_listener_requires_confirmation_or_an_exact_pin() {
     exercise(Scenario::PinMismatch).await;
     exercise(Scenario::Pin).await;
     exercise(Scenario::PinMatchingName).await;
+}
+
+#[tokio::test]
+async fn private_root_chain_needs_confirmation_or_a_matching_leaf_pin_and_name() {
+    exercise(Scenario::PrivateChain).await;
+    exercise(Scenario::PinPrivateChain).await;
+    exercise(Scenario::PinPrivateRoot).await;
+    exercise(Scenario::PinPrivateChainWrongName).await;
 }
 
 #[tokio::test]

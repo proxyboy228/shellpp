@@ -1,5 +1,5 @@
-//! For a listener rejected by system trust, a standalone certificate
-//! without a SAN requires explicit fingerprint confirmation or a saved pin.
+//! An unknown issuer or a standalone listener without a SAN requires
+//! explicit fingerprint confirmation or a saved pin.
 //! TLS still verifies possession of the private key before any RDP login.
 
 use std::sync::{Arc, OnceLock};
@@ -57,27 +57,31 @@ fn check_leaf(leaf: &Certificate, now: UnixTime) -> Result<(), Error> {
     Ok(())
 }
 
-// On Apple platforms rustls-platform-verifier wraps errSecNotTrusted in
-// Other. Recover the exact OSStatus from Security.framework, never from a
-// localized error string. Only consider an isolated standalone listener.
-// The second evaluation verifies SSL policy against this one candidate
-// anchor, without changing the system store. The full leaf fingerprint
-// still needs explicit confirmation or an exact previously saved match.
+// On macOS rustls-platform-verifier reports a missing issuer as UnknownIssuer
+// but a complete chain to an untrusted root as Other. Recover the exact
+// OSStatus from Security.framework, never from a localized error string.
 #[cfg(target_os = "macos")]
-fn apple_standalone(
+fn apple_untrusted_root(
     der: &CertificateDer<'_>,
+    intermediates: &[CertificateDer<'_>],
     name: &ServerName<'_>,
     ocsp: &[u8],
     no_san: bool,
 ) -> Option<()> {
     use security_framework::{
-        certificate::SecCertificate, policy::SecPolicy, secure_transport::SslProtocolSide,
-        trust::SecTrust,
+        certificate::SecCertificate,
+        policy::SecPolicy,
+        secure_transport::SslProtocolSide,
+        trust::{SecTrust, TrustOptions},
     };
     use security_framework_sys::base::errSecNotTrusted;
 
-    let certificates = [SecCertificate::from_der(der.as_ref()).ok()?];
-    let evaluate = |hostname: Option<&str>| {
+    let certificates = std::iter::once(der)
+        .chain(intermediates)
+        .map(|cert| SecCertificate::from_der(cert.as_ref()))
+        .collect::<Result<Vec<_>, _>>()
+        .ok()?;
+    let make_trust = |hostname: Option<&str>| {
         let policy = SecPolicy::create_ssl(SslProtocolSide::SERVER, hostname);
         let mut trust = SecTrust::create_with_certificates(&certificates, &[policy]).ok()?;
         trust.set_network_fetch_allowed(false).ok()?;
@@ -87,15 +91,29 @@ fn apple_standalone(
         Some(trust)
     };
     let host = name.to_str();
-    let policy = evaluate(Some(host.as_ref()))?;
-    let error = policy.evaluate_with_error().err()?;
+    let mut trust = make_trust(Some(host.as_ref()))?;
+    let error = trust.evaluate_with_error().err()?;
     if i32::try_from(error.code()).ok()? != errSecNotTrusted {
         return None;
     }
-    let mut scoped = evaluate((!no_san).then_some(host.as_ref()))?;
-    scoped.set_anchor_certificates(&certificates).ok()?;
-    scoped.set_trust_anchor_certificates_only(true).ok()?;
-    scoped.evaluate_with_error().ok()
+    // errSecNotTrusted alone is ambiguous. Require SSL policy to pass
+    // again on this trust object. The RDP decision covers only the leaf.
+    if no_san {
+        // Only the isolated, self-issued listener qualifies for this case.
+        let [listener] = certificates.as_slice() else {
+            return None;
+        };
+        trust = make_trust(None)?;
+        trust
+            .set_anchor_certificates(std::slice::from_ref(listener))
+            .ok()?;
+        trust.set_trust_anchor_certificates_only(true).ok()?;
+    } else {
+        // Keep hostname and chain checks. macOS can now use a properly
+        // self-signed root without making arbitrary intermediates anchors.
+        trust.set_options(TrustOptions::IMPLICIT_ANCHORS).ok()?;
+    }
+    trust.evaluate_with_error().ok()
 }
 
 impl ServerCertVerifier for Verifier {
@@ -130,7 +148,7 @@ impl ServerCertVerifier for Verifier {
             | CertificateError::NotValidForName
             | CertificateError::NotValidForNameContext { .. } => {}
             #[cfg(target_os = "macos")]
-            CertificateError::Other(_) if intermediates.is_empty() => {}
+            CertificateError::Other(_) => {}
             _ => return result,
         }
         let parsed = rustls::server::ParsedCertificate::try_from(end_entity)?;
@@ -149,8 +167,14 @@ impl ServerCertVerifier for Verifier {
         }
         #[cfg(target_os = "macos")]
         if matches!(reason, CertificateError::Other(_))
-            && (!standalone
-                || apple_standalone(end_entity, server_name, ocsp_response, no_san).is_none())
+            && apple_untrusted_root(
+                end_entity,
+                intermediates,
+                server_name,
+                ocsp_response,
+                no_san,
+            )
+            .is_none()
         {
             return result;
         }

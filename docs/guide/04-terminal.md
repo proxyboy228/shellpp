@@ -132,11 +132,15 @@ it again. Shell++ stops the connection until you choose a valid route.
 
 #### Verify the RDP certificate
 
-Shell++ may ask you to verify an unknown issuer's certificate or a standalone
-Windows server's self-issued certificate without a Subject Alternative Name
-(SAN). As with an SSH host key, compare the **entire SHA-256 fingerprint**
-with the one shown in a trusted server console or provided by the
-administrator over an independent, trusted channel.
+Shell++ may ask you to verify the server certificate if the issuer is unknown
+or the chain ends at a private root your device doesn't trust. You may also
+see this prompt for a standalone Windows server's self-issued certificate
+without a Subject Alternative Name (SAN).
+
+Compare the **entire SHA-256 fingerprint of the server certificate** with
+the one shown in a trusted server console or provided by the administrator
+over an independent, trusted channel. Approving the server certificate
+leaves the system's trusted roots unchanged.
 
 - **Cancel** if the fingerprints differ or you cannot verify the certificate.
 - **Connect once** accepts a verified certificate for this connection only.
