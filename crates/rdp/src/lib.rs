@@ -184,6 +184,13 @@ pub enum Failure {
     Unavailable,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CertificateReason {
+    UnknownIssuer,
+    MissingSan,
+    LongValidity,
+}
+
 #[derive(Debug)]
 pub enum Event {
     /// TLS passed. Recheck that the route's saved pin has not changed
@@ -193,7 +200,7 @@ pub enum Event {
     },
     CheckingCertificate {
         sha256: [u8; 32],
-        no_san: bool,
+        reason: CertificateReason,
     },
     Authenticating,
     Connected,

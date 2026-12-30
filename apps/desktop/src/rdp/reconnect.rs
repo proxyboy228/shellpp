@@ -176,7 +176,7 @@ mod tests {
             Stage::Authenticating,
             Stage::Certificate {
                 sha256: [0; 32],
-                no_san: true,
+                reason: shellpp_rdp::CertificateReason::MissingSan,
             },
         ] {
             assert!(policy.next(Failure::Timeout, &stage, false).is_none());

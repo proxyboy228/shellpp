@@ -15,7 +15,7 @@ use rcgen::{
 };
 use rustls::{ServerConfig, pki_types::PrivatePkcs8KeyDer};
 use sha2::{Digest, Sha256};
-use shellpp_rdp::{Config, Connection, Event, Failure, Input, PasteKey};
+use shellpp_rdp::{CertificateReason, Config, Connection, Event, Failure, Input, PasteKey};
 use tokio::{net::TcpListener, time::timeout};
 use tokio_rustls::TlsAcceptor;
 
@@ -171,6 +171,10 @@ fn config(port: u16) -> Config {
 enum Scenario {
     Motion,
     MissingSan,
+    LongListener,
+    PinLongListener,
+    LongWrongName,
+    LongExpired,
     PrivateChain,
     PinPrivateChain,
     PinPrivateRoot,
@@ -198,6 +202,13 @@ enum Scenario {
 async fn exercise(scenario: Scenario) {
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let addr = listener.local_addr().unwrap();
+    let long_listener = matches!(
+        scenario,
+        Scenario::LongListener
+            | Scenario::PinLongListener
+            | Scenario::LongWrongName
+            | Scenario::LongExpired
+    );
     let private_chain = matches!(
         scenario,
         Scenario::PrivateChain
@@ -217,10 +228,13 @@ async fn exercise(scenario: Scenario) {
     let ssh = matches!(scenario, Scenario::SshClipboard | Scenario::PinSsh);
     let name = if matches!(
         scenario,
-        Scenario::WrongName | Scenario::PinWrongName | Scenario::PinPrivateChainWrongName
+        Scenario::WrongName
+            | Scenario::PinWrongName
+            | Scenario::PinPrivateChainWrongName
+            | Scenario::LongWrongName
     ) {
         "other.invalid"
-    } else if private_chain || scenario == Scenario::TunnelClipboard {
+    } else if private_chain || long_listener || scenario == Scenario::TunnelClipboard {
         PRIVATE_HOST
     } else if ssh {
         "localhost"
@@ -253,17 +267,28 @@ async fn exercise(scenario: Scenario) {
         },
     );
     let now = time::OffsetDateTime::now_utc();
-    leaf.not_before = now - time::Duration::days(2);
+    leaf.not_before = now
+        - time::Duration::days(if scenario == Scenario::LongExpired {
+            1200
+        } else {
+            2
+        });
     leaf.not_after = now
         + time::Duration::days(
-            if matches!(scenario, Scenario::Expired | Scenario::PinExpired) {
+            if matches!(
+                scenario,
+                Scenario::Expired | Scenario::PinExpired | Scenario::LongExpired
+            ) {
                 -1
+            } else if long_listener {
+                3650
             } else {
                 1
             },
         );
-    let self_issued =
-        standalone || matches!(scenario, Scenario::PinWrongName | Scenario::PinMatchingName);
+    let self_issued = standalone
+        || long_listener
+        || matches!(scenario, Scenario::PinWrongName | Scenario::PinMatchingName);
     let der = if self_issued {
         leaf.self_signed(&key)
     } else {
@@ -328,7 +353,7 @@ async fn exercise(scenario: Scenario) {
         settings.width = 1280;
         settings.height = 720;
     }
-    if (self_issued && scenario != Scenario::MissingSan)
+    if (self_issued && !matches!(scenario, Scenario::MissingSan | Scenario::LongListener))
         || (private_chain && scenario != Scenario::PrivateChain)
     {
         settings.certificate_sha256 = Some(pin);
@@ -360,7 +385,7 @@ async fn exercise(scenario: Scenario) {
         );
         gateway = Some((sshd, login));
         Connection::start_over(settings, async move { Ok(stream) })
-    } else if private_chain || scenario == Scenario::TunnelClipboard {
+    } else if private_chain || long_listener || scenario == Scenario::TunnelClipboard {
         // Connect locally while checking the private DNS name, even when
         // the test certificate was deliberately issued for another host.
         settings.host = PRIVATE_HOST.into();
@@ -392,11 +417,14 @@ async fn exercise(scenario: Scenario) {
             return;
         }
         let rejection = match scenario {
-            Scenario::WrongName | Scenario::PinWrongName | Scenario::PinPrivateChainWrongName => {
-                Some(Failure::CertificateName)
-            }
+            Scenario::WrongName
+            | Scenario::PinWrongName
+            | Scenario::PinPrivateChainWrongName
+            | Scenario::LongWrongName => Some(Failure::CertificateName),
             Scenario::WrongUsage | Scenario::PinWrongUsage => Some(Failure::CertificatePurpose),
-            Scenario::Expired | Scenario::PinExpired => Some(Failure::CertificateTime),
+            Scenario::Expired | Scenario::PinExpired | Scenario::LongExpired => {
+                Some(Failure::CertificateTime)
+            }
             Scenario::PinMismatch | Scenario::PinPrivateRoot => {
                 Some(Failure::CertificatePinMismatch)
             }
@@ -415,6 +443,7 @@ async fn exercise(scenario: Scenario) {
         if matches!(
             scenario,
             Scenario::Pin
+                | Scenario::PinLongListener
                 | Scenario::PinSsh
                 | Scenario::PinMatchingName
                 | Scenario::PinPrivateChain
@@ -432,11 +461,19 @@ async fn exercise(scenario: Scenario) {
             assert!(!connection.accept_certificate());
             assert!(matches!(events.recv().await, Ok(Event::Authenticating)));
         } else {
-            let Event::CheckingCertificate { sha256, no_san } = first else {
+            let Event::CheckingCertificate { sha256, reason } = first else {
                 panic!("expected prompt, got {first:?}")
             };
             assert_eq!(sha256, digest);
-            assert_eq!(no_san, scenario == Scenario::MissingSan);
+            assert_eq!(
+                reason,
+                match scenario {
+                    Scenario::MissingSan => CertificateReason::MissingSan,
+                    Scenario::LongListener if cfg!(target_os = "macos") =>
+                        CertificateReason::LongValidity,
+                    _ => CertificateReason::UnknownIssuer,
+                }
+            );
             assert!(
                 timeout(Duration::from_millis(100), events.recv())
                     .await
@@ -671,6 +708,14 @@ async fn standalone_listener_requires_confirmation_or_an_exact_pin() {
     exercise(Scenario::PinMismatch).await;
     exercise(Scenario::Pin).await;
     exercise(Scenario::PinMatchingName).await;
+}
+
+#[tokio::test]
+async fn long_lived_listener_needs_confirmation_or_a_matching_pin_and_name() {
+    exercise(Scenario::LongListener).await;
+    exercise(Scenario::PinLongListener).await;
+    exercise(Scenario::LongWrongName).await;
+    exercise(Scenario::LongExpired).await;
 }
 
 #[tokio::test]

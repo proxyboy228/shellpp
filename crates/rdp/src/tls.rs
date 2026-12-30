@@ -14,14 +14,17 @@ use x509_cert::der::Decode;
 use x509_cert::der::oid::db::rfc5280::ID_KP_SERVER_AUTH;
 use x509_cert::ext::pkix::{BasicConstraints, ExtendedKeyUsage, SubjectAltName};
 
-use crate::{Failure, Socket};
+use crate::{CertificateReason, Failure, Socket};
+
+#[cfg(target_os = "macos")]
+mod apple;
 
 #[derive(Debug)]
 struct Verifier {
     system: rustls_platform_verifier::Verifier,
     expected: Option<[u8; 32]>,
-    // Set on this handshake only. True for the standalone listener notice.
-    prompt: OnceLock<bool>,
+    // Set on this handshake only, before any RDP credentials are supplied.
+    prompt: OnceLock<CertificateReason>,
 }
 
 // A standalone Windows RDP listener can generate a self-issued server
@@ -57,6 +60,47 @@ fn check_leaf(leaf: &Certificate, now: UnixTime) -> Result<(), Error> {
     Ok(())
 }
 
+// A self-issued name is not proof of a self-signature. Check the original
+// certificate as a TLS server against its own public key, with no other
+// possible path. The caller has already checked the address and dates.
+#[cfg(any(test, target_os = "macos"))]
+fn verify_signed_listener(
+    der: &CertificateDer<'_>,
+    parsed: &rustls::server::ParsedCertificate<'_>,
+    leaf: &Certificate,
+    now: UnixTime,
+) -> Result<(), Error> {
+    use x509_cert::ext::pkix::KeyUsage;
+
+    let cert = &leaf.tbs_certificate;
+    let can_sign = match cert.get::<KeyUsage>() {
+        Ok(None) => true,
+        Ok(Some((_, usage))) => usage.digital_signature() && !usage.key_cert_sign(),
+        Err(_) => false,
+    };
+    if !can_sign
+        || cert.issuer != cert.subject
+        || !matches!(cert.get::<SubjectAltName>(), Ok(Some(_)))
+        || !matches!(
+            cert.get::<BasicConstraints>(),
+            Ok(None) | Ok(Some((_, BasicConstraints { ca: false, .. })))
+        )
+    {
+        return Err(Error::InvalidCertificate(CertificateError::InvalidPurpose));
+    }
+    let mut roots = rustls::RootCertStore::empty();
+    roots.add(der.clone())?;
+    #[allow(deprecated, reason = "use the same ring provider as the handshake")]
+    let provider = rustls::crypto::ring::default_provider();
+    rustls::client::verify_server_cert_signed_by_trust_anchor(
+        parsed,
+        &roots,
+        &[],
+        now,
+        provider.signature_verification_algorithms.all,
+    )
+}
+
 // On macOS rustls-platform-verifier reports a missing issuer as UnknownIssuer
 // but a complete chain to an untrusted root as Other. Recover the exact
 // OSStatus from Security.framework, never from a localized error string.
@@ -66,8 +110,8 @@ fn apple_untrusted_root(
     intermediates: &[CertificateDer<'_>],
     name: &ServerName<'_>,
     ocsp: &[u8],
-    no_san: bool,
-) -> Option<()> {
+    reason: CertificateReason,
+) -> Option<CertificateReason> {
     use security_framework::{
         certificate::SecCertificate,
         policy::SecPolicy,
@@ -93,12 +137,27 @@ fn apple_untrusted_root(
     let host = name.to_str();
     let mut trust = make_trust(Some(host.as_ref()))?;
     let error = trust.evaluate_with_error().err()?;
-    if i32::try_from(error.code()).ok()? != errSecNotTrusted {
+    let status = i32::try_from(error.code()).ok()?;
+    // Security.framework's errSecCertificateValidityPeriodTooLong (SecBase.h).
+    const VALIDITY_PERIOD_TOO_LONG: i32 = -67901;
+    if status != errSecNotTrusted && status != VALIDITY_PERIOD_TOO_LONG {
+        return None;
+    }
+    // The highest-priority OSStatus can hide a second reason. Limit the
+    // extra pin path to exactly the two recoverable leaf failures.
+    if reason == CertificateReason::UnknownIssuer
+        && intermediates.is_empty()
+        && ocsp.is_empty()
+        && apple::only_untrusted_long_leaf(&trust)
+    {
+        return Some(CertificateReason::LongValidity);
+    }
+    if status != errSecNotTrusted {
         return None;
     }
     // errSecNotTrusted alone is ambiguous. Require SSL policy to pass
     // again on this trust object. The RDP decision covers only the leaf.
-    if no_san {
+    if reason == CertificateReason::MissingSan {
         // Only the isolated, self-issued listener qualifies for this case.
         let [listener] = certificates.as_slice() else {
             return None;
@@ -113,7 +172,8 @@ fn apple_untrusted_root(
         // self-signed root without making arbitrary intermediates anchors.
         trust.set_options(TrustOptions::IMPLICIT_ANCHORS).ok()?;
     }
-    trust.evaluate_with_error().ok()
+    trust.evaluate_with_error().ok()?;
+    Some(reason)
 }
 
 impl ServerCertVerifier for Verifier {
@@ -165,22 +225,32 @@ impl ServerCertVerifier for Verifier {
             }
             rustls::client::verify_server_name(&parsed, server_name)?;
         }
+        let prompt = if no_san {
+            CertificateReason::MissingSan
+        } else {
+            CertificateReason::UnknownIssuer
+        };
         #[cfg(target_os = "macos")]
-        if matches!(reason, CertificateError::Other(_))
-            && apple_untrusted_root(
+        let prompt = if matches!(reason, CertificateError::Other(_)) {
+            let Some(prompt) = apple_untrusted_root(
                 end_entity,
                 intermediates,
                 server_name,
                 ocsp_response,
-                no_san,
-            )
-            .is_none()
-        {
-            return result;
-        }
+                prompt,
+            ) else {
+                return result;
+            };
+            if prompt == CertificateReason::LongValidity {
+                verify_signed_listener(end_entity, &parsed, &leaf, now)?;
+            }
+            prompt
+        } else {
+            prompt
+        };
         if self.expected.is_none() {
             self.prompt
-                .set(no_san)
+                .set(prompt)
                 .map_err(|_| Error::InvalidCertificate(CertificateError::BadEncoding))?;
         }
         Ok(ServerCertVerified::assertion())
@@ -217,7 +287,7 @@ fn decode(der: &CertificateDer<'_>) -> Result<Certificate, Error> {
 pub(super) struct Transport {
     pub stream: TlsStream<Socket>,
     pub public_key: Vec<u8>,
-    pub prompt: Option<([u8; 32], bool)>,
+    pub prompt: Option<([u8; 32], CertificateReason)>,
 }
 
 // tokio-rustls wraps rustls errors in io::Error. Only expose categories:
@@ -293,7 +363,7 @@ pub(super) async fn upgrade(
     let prompt = verifier
         .prompt
         .get()
-        .map(|&no_san| (Sha256::digest(cert.as_ref()).into(), no_san));
+        .map(|&reason| (Sha256::digest(cert.as_ref()).into(), reason));
     Ok(Transport {
         stream,
         public_key,
@@ -305,6 +375,33 @@ pub(super) async fn upgrade(
 mod tests {
     use super::*;
     use std::io::{Error as IoError, ErrorKind};
+
+    #[test]
+    fn long_listener_must_be_a_server_signed_with_its_own_key() {
+        use rcgen::{CertificateParams, ExtendedKeyUsagePurpose, KeyPair, KeyUsagePurpose};
+
+        let key = KeyPair::generate().unwrap();
+        let mut params = CertificateParams::new(vec!["listener.invalid".into()]).unwrap();
+        params.insert_extended_key_usage(ExtendedKeyUsagePurpose::ServerAuth);
+        let now = time::OffsetDateTime::now_utc();
+        params.not_before = now - time::Duration::days(1);
+        params.not_after = now + time::Duration::days(3650);
+        let check = |der: &CertificateDer<'_>| {
+            let parsed = rustls::server::ParsedCertificate::try_from(der).unwrap();
+            verify_signed_listener(der, &parsed, &decode(der).unwrap(), UnixTime::now())
+        };
+        let valid = params.clone().self_signed(&key).unwrap();
+        check(valid.der()).unwrap();
+
+        let mut invalid = valid.der().to_vec();
+        *invalid.last_mut().unwrap() ^= 1;
+        assert!(check(&CertificateDer::from(invalid)).is_err());
+        let mut ca = params.clone();
+        ca.is_ca = rcgen::IsCa::Ca(rcgen::BasicConstraints::Unconstrained);
+        assert!(check(ca.self_signed(&key).unwrap().der()).is_err());
+        params.key_usages = vec![KeyUsagePurpose::KeyEncipherment];
+        assert!(check(params.self_signed(&key).unwrap().der()).is_err());
+    }
 
     #[test]
     fn handshake_errors_keep_network_tls_and_certificate_rejections_distinct() {

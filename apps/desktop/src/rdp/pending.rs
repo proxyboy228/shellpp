@@ -8,7 +8,7 @@ use gpui_kit::TestSupportExt as _;
 use gpui_kit::assets::IconName;
 use gpui_kit::component::{ActiveTheme as _, Icon, h_flex, v_flex};
 
-use super::{RdpTab, Stage, fingerprint_lines, footer, neutral_button, panel};
+use super::{CertificateReason, RdpTab, Stage, fingerprint_lines, footer, neutral_button, panel};
 use crate::language::tr;
 use crate::panels::widgets;
 use crate::session_ui::dialog::{self, Kind};
@@ -48,17 +48,20 @@ fn fingerprint(sha256: &[u8; 32], cx: &App) -> Div {
         .child(bytes)
 }
 
-fn reason(no_san: bool) -> &'static str {
-    if no_san {
-        tr(
+fn certificate_message(reason: CertificateReason) -> &'static str {
+    match reason {
+        CertificateReason::MissingSan => tr(
             "The server issued its own certificate without a DNS name or IP address in the SAN.",
             "Сервер выдал себе сертификат без DNS-имени или IP-адреса в поле SAN.",
-        )
-    } else {
-        tr(
+        ),
+        CertificateReason::UnknownIssuer => tr(
             "This device could not verify the certificate chain back to a trusted root.",
             "Система не смогла проверить цепочку до доверенного корневого сертификата.",
-        )
+        ),
+        CertificateReason::LongValidity => tr(
+            "This self-signed certificate exceeds the validity period allowed by macOS. Without checking its fingerprint, you could sign in to an impostor server.",
+            "Срок действия этого самоподписанного сертификата превышает лимит macOS. Если не сверить отпечаток, можно подключиться к поддельному серверу.",
+        ),
     }
 }
 
@@ -133,9 +136,9 @@ impl RdpTab {
                 }))
                 .into_any_element(),
         ];
-        if let Stage::Certificate { sha256, no_san } = stage {
+        if let Stage::Certificate { sha256, reason } = stage {
             body = body
-                .child(dialog::body(reason(*no_san), cx))
+                .child(dialog::body(certificate_message(*reason), cx))
                 .child(fingerprint(sha256, cx))
                 .child(dialog::body(
                     tr(
@@ -257,7 +260,7 @@ impl RdpTab {
                     0x78, 0x16, 0x90, 0x20, 0x36, 0x49, 0xBF, 0x21, 0xD4, 0x0B, 0x5C, 0xBC, 0x9F,
                     0x85, 0x16, 0x76, 0xAD, 0xD8, 0x11,
                 ],
-                no_san: true,
+                reason: CertificateReason::MissingSan,
             },
             Self::PREVIEW_ENDPOINT.into(),
             None,

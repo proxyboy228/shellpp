@@ -24,6 +24,7 @@ tracing.workspace = true
 zeroize.workspace = true
 
 [target.'cfg(target_os = "macos")'.dependencies]
+core-foundation = "0.10"
 security-framework = "3.7"
 security-framework-sys = "2.17"
 

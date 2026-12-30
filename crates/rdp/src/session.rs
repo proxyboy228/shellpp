@@ -184,7 +184,7 @@ async fn connect(
     }).await.map_err(|_| Failure::Timeout)??;
 
     let check = match transport.prompt {
-        Some((sha256, no_san)) => Event::CheckingCertificate { sha256, no_san },
+        Some((sha256, reason)) => Event::CheckingCertificate { sha256, reason },
         None => Event::RecheckTrust {
             expected: config.certificate_sha256,
         },

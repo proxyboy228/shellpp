@@ -20,7 +20,7 @@ use gpui::{
 use gpui_kit::TestSupportExt as _;
 use gpui_kit::base::ElementExt as _;
 use gpui_kit::component::{ActiveTheme as _, h_flex, v_flex};
-use shellpp_rdp::{Connection, Event, Failure, Input};
+use shellpp_rdp::{CertificateReason, Connection, Event, Failure, Input};
 
 use crate::hosts::controls::{ControlButton, ControlKind};
 use crate::language::tr;
@@ -168,7 +168,7 @@ enum Stage {
     Connecting,
     Certificate {
         sha256: [u8; 32],
-        no_san: bool,
+        reason: CertificateReason,
     },
     Authenticating,
     Online {
@@ -392,9 +392,9 @@ impl RdpTab {
                     return self.finish(Some(error), window, cx);
                 }
             }
-            Event::CheckingCertificate { sha256, no_san } => {
+            Event::CheckingCertificate { sha256, reason } => {
                 self.pending_scroll.set_offset(Default::default());
-                attempt.stage = Stage::Certificate { sha256, no_san };
+                attempt.stage = Stage::Certificate { sha256, reason };
             }
             Event::Authenticating => attempt.stage = Stage::Authenticating,
             Event::Connected => {
