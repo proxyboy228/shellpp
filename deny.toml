@@ -106,9 +106,14 @@ deny = [
 ]
 
 [[bans.features]]
-crate = "keyring"
+crate = "keyring@3"
 deny = ["sync-secret-service", "vendored"]
-reason = "both use libdbus; the Linux keychain uses async-secret-service with crypto-rust (docs/architecture.md, section 5.2)"
+reason = "both use libdbus (docs/architecture.md, section 5.2)"
+
+[[bans.features]]
+crate = "keyring@4"
+deny = ["cli", "dbus-secret-service-keyring-store"]
+reason = "the Linux keychain uses the zbus Secret Service store with Rust crypto (D228)"
 
 [[bans.features]]
 crate = "aws-lc-rs"

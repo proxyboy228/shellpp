@@ -349,6 +349,8 @@ means the crate is available under either license.
 | keccak | 0.2.2 | Apache-2.0 OR MIT | <https://github.com/RustCrypto/sponges> |
 | kem | 0.3.0 | Apache-2.0 OR MIT | <https://github.com/RustCrypto/traits> |
 | keyring | 3.6.3 | MIT OR Apache-2.0 | <https://github.com/hwchen/keyring-rs.git> |
+| keyring | 4.2.0 | MIT OR Apache-2.0 | <https://github.com/open-source-cooperative/keyring-rs> |
+| keyring-core | 1.1.1 | MIT OR Apache-2.0 | <https://github.com/open-source-cooperative/keyring-core.git> |
 | khronos-egl | 6.0.0 | MIT OR Apache-2.0 | <https://github.com/timothee-haudebourg/khronos-egl> |
 | kurbo | 0.11.3 | Apache-2.0 OR MIT | <https://github.com/linebender/kurbo> |
 | kurbo | 0.13.1 | Apache-2.0 OR MIT | <https://github.com/linebender/kurbo> |
@@ -385,7 +387,6 @@ means the crate is available under either license.
 | md5 | 0.8.1 | Apache-2.0 OR MIT | <https://github.com/stainless-steel/md5> |
 | memchr | 2.8.3 | Unlicense OR MIT | <https://github.com/BurntSushi/memchr> |
 | memmap2 | 0.9.11 | MIT OR Apache-2.0 | <https://github.com/RazrFalcon/memmap2-rs> |
-| memoffset | 0.9.1 | MIT | <https://github.com/Gilnaa/memoffset> |
 | metal | 0.33.0 | MIT OR Apache-2.0 | <https://github.com/gfx-rs/metal-rs> |
 | minimal-lexical | 0.2.1 | MIT OR Apache-2.0 | <https://github.com/Alexhuszagh/minimal-lexical> |
 | miniz_oxide | 0.8.9 | MIT OR Zlib OR Apache-2.0 | <https://github.com/Frommi/miniz_oxide/tree/master/miniz_oxide> |
@@ -399,7 +400,6 @@ means the crate is available under either license.
 | new_debug_unreachable | 1.0.6 | MIT | <https://github.com/mbrubeck/rust-debug-unreachable> |
 | nix | 0.26.4 | MIT | <https://github.com/nix-rust/nix> |
 | nix | 0.28.0 | MIT | <https://github.com/nix-rust/nix> |
-| nix | 0.29.0 | MIT | <https://github.com/nix-rust/nix> |
 | nix | 0.31.3 | MIT | <https://github.com/nix-rust/nix> |
 | nom | 7.1.3 | MIT | <https://github.com/Geal/nom> |
 | nom | 8.0.0 | MIT | <https://github.com/rust-bakery/nom> |
@@ -503,12 +503,9 @@ means the crate is available under either license.
 | quick-error | 2.0.1 | MIT OR Apache-2.0 | <http://github.com/tailhook/quick-error> |
 | quote | 1.0.47 | MIT OR Apache-2.0 | <https://github.com/dtolnay/quote> |
 | radium | 0.7.0 | MIT | <https://github.com/bitvecto-rs/radium> |
-| rand | 0.8.8 | MIT OR Apache-2.0 | <https://github.com/rust-random/rand> |
 | rand | 0.9.5 | MIT OR Apache-2.0 | <https://github.com/rust-random/rand> |
 | rand | 0.10.3 | MIT OR Apache-2.0 | <https://github.com/rust-random/rand> |
-| rand_chacha | 0.3.1 | MIT OR Apache-2.0 | <https://github.com/rust-random/rand> |
 | rand_chacha | 0.9.0 | MIT OR Apache-2.0 | <https://github.com/rust-random/rand> |
-| rand_core | 0.6.4 | MIT OR Apache-2.0 | <https://github.com/rust-random/rand> |
 | rand_core | 0.9.5 | MIT OR Apache-2.0 | <https://github.com/rust-random/rand> |
 | rand_core | 0.10.1 | MIT OR Apache-2.0 | <https://github.com/rust-random/rand_core> |
 | rangemap | 1.8.0 | MIT OR Apache-2.0 | <https://github.com/jeffparsons/rangemap> |
@@ -569,7 +566,7 @@ means the crate is available under either license.
 | seahash | 4.1.0 | MIT | <https://gitlab.redox-os.org/redox-os/seahash> |
 | sec1 | 0.8.1 | Apache-2.0 OR MIT | <https://github.com/RustCrypto/formats> |
 | secrecy | 0.10.3 | Apache-2.0 OR MIT | <https://github.com/iqlusioninc/crates/tree/main/secrecy> |
-| secret-service | 4.0.0 | MIT OR Apache-2.0 | <https://github.com/hwchen/secret-service-rs.git> |
+| secret-service | 5.2.0 | MIT OR Apache-2.0 | <https://github.com/hwchen/secret-service-rs.git> |
 | security-framework | 3.7.0 | MIT OR Apache-2.0 | <https://github.com/kornelski/rust-security-framework> |
 | security-framework-sys | 2.17.0 | MIT OR Apache-2.0 | <https://github.com/kornelski/rust-security-framework> |
 | self_cell | 1.3.0 | Apache-2.0 OR GPL-2.0-only | <https://github.com/Voultapher/self_cell> |
@@ -581,7 +578,6 @@ means the crate is available under either license.
 | serde_urlencoded | 0.7.1 | MIT OR Apache-2.0 | <https://github.com/nox/serde_urlencoded> |
 | serial2 | 0.2.38 | BSD-2-Clause OR Apache-2.0 | <https://github.com/de-vri-es/serial2-rs> |
 | serialport | 4.10.1 | MPL-2.0 | <https://github.com/serialport/serialport-rs> |
-| sha1 | 0.10.7 | MIT OR Apache-2.0 | <https://github.com/RustCrypto/hashes> |
 | sha1 | 0.11.0 | MIT OR Apache-2.0 | <https://github.com/RustCrypto/hashes> |
 | sha1_smol | 1.0.1 | BSD-3-Clause | <https://github.com/mitsuhiko/sha1-smol> |
 | sha2 | 0.10.9 | MIT OR Apache-2.0 | <https://github.com/RustCrypto/hashes> |
@@ -746,7 +742,6 @@ means the crate is available under either license.
 | x509-cert | 0.2.5 | Apache-2.0 OR MIT | <https://github.com/RustCrypto/formats/tree/master/x509-cert> |
 | x509-cert | 0.3.2 | Apache-2.0 OR MIT | <https://github.com/RustCrypto/formats> |
 | xcursor | 0.3.11 | MIT | <https://github.com/esposm03/xcursor-rs> |
-| xdg-home | 1.3.0 | MIT | <https://github.com/zeenix/xdg-home> |
 | xim-ctext | 0.3.0 | MIT | <https://github.com/Riey/xim-rs> |
 | xim-parser | 0.2.2 | MIT | <https://github.com/Riey/xim-rs> |
 | xkbcommon | 0.8.0 | MIT | <https://github.com/rust-x-bindings/xkbcommon-rs> |
@@ -757,12 +752,11 @@ means the crate is available under either license.
 | yeslogic-fontconfig-sys | 6.0.1 | MIT | <https://github.com/yeslogic/fontconfig-rs> |
 | yoke | 0.8.3 | Unicode-3.0 | <https://github.com/unicode-org/icu4x> |
 | yuv | 0.8.23 | BSD-3-Clause OR Apache-2.0 | <https://github.com/awxkee/yuvutils-rs> |
-| zbus | 4.4.0 | MIT | <https://github.com/dbus2/zbus/> |
-| zbus | 5.19.0 | MIT | <https://github.com/z-galaxy/zbus/> |
-| zbus_names | 3.0.0 | MIT | <https://github.com/dbus2/zbus/> |
+| zbus | 5.19.2 | MIT | <https://github.com/z-galaxy/zbus/> |
 | zbus_names | 4.3.5 | MIT | <https://github.com/z-galaxy/zbus/> |
 | zbus_xml | 5.2.1 | MIT | <https://github.com/z-galaxy/zbus/> |
 | zbus-lockstep | 0.5.2 | MIT | <https://github.com/luukvanderduim/zbus-lockstep> |
+| zbus-secret-service-keyring-store | 1.0.1 | MIT OR Apache-2.0 | <https://github.com/open-source-cooperative/zbus-secret-service-keyring-store.git> |
 | zcheapstr | 1.1.0 | MIT | <https://github.com/z-galaxy/zcheapstr/> |
 | zed-font-kit | 0.14.1-zed | MIT OR Apache-2.0 | <https://github.com/servo/font-kit> |
 | zed-xim | 0.4.0-zed | MIT | <https://github.com/Riey/xim-rs> |
@@ -778,9 +772,8 @@ means the crate is available under either license.
 | zune-inflate | 0.2.54 | MIT OR Apache-2.0 OR Zlib | <https://crates.io/crates/zune-inflate/0.2.54> |
 | zune-jpeg | 0.4.21 | MIT OR Apache-2.0 OR Zlib | <https://github.com/etemesi254/zune-image/tree/dev/crates/zune-jpeg> |
 | zune-jpeg | 0.5.15 | MIT OR Apache-2.0 OR Zlib | <https://github.com/etemesi254/zune-image/tree/dev/crates/zune-jpeg> |
-| zvariant | 4.2.0 | MIT | <https://github.com/dbus2/zbus/> |
-| zvariant | 5.15.1 | MIT | <https://github.com/z-galaxy/zbus/> |
-| zvariant_utils | 4.2.0 | MIT | <https://github.com/z-galaxy/zbus/> |
+| zvariant | 5.15.2 | MIT | <https://github.com/z-galaxy/zbus/> |
+| zvariant_utils | 4.2.1 | MIT | <https://github.com/z-galaxy/zbus/> |
 | zxcvbn | 3.1.1 | MIT | <https://github.com/shssoichiro/zxcvbn-rs> |
 
 <!-- rust-crates:end -->

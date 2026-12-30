@@ -131,13 +131,13 @@ windows-registry.workspace = true
 [target.'cfg(target_os = "macos")'.dependencies]
 keyring = { workspace = true, features = ["apple-native"] }
 
-# Linux: the Secret Service through zbus on its own async-io executor (GPUI
-# has no Tokio runtime, so not the "tokio" flavour).
+# Linux: keyring 4's v1 API uses Secret Service with async-io and Rust
+# crypto. It shares the patched zbus 5 with GPUI (D228).
 [target.'cfg(target_os = "linux")'.dependencies]
 # Ask Wayland for text/uri-list directly when the compositor supports
 # data-control. Arboard retains its X11 backend for other Linux sessions.
 arboard = { workspace = true, features = ["wayland-data-control"] }
-keyring = { workspace = true, features = ["async-secret-service", "crypto-rust", "async-io"] }
+keyring = { version = "4.2.0", default-features = false, features = ["v1"] }
 
 [target.'cfg(unix)'.dependencies]
 libc.workspace = true

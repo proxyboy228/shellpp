@@ -2799,3 +2799,12 @@ The owner chose to hold RC7 pending compatible fixes. The advisory remains
 a release blocker under D210. Keep the candidate local until both dependency
 paths are fixed. Recheck the Linux client and rerun the release checks before
 moving main or creating the release tag.
+
+**Resolution, 2026-12-30.** The zbus 5 branch now has the backported
+fix. Linux uses keyring 4.2.0 with its v1 API and the zbus Secret Service
+store. It keeps the service and username used to find existing credentials.
+Windows and macOS keep their native keyring 3 backends. Both Linux paths
+now resolve to zbus 5.19.2 and zvariant 5.15.2, also covering
+[RUSTSEC-2026-0740](https://rustsec.org/advisories/RUSTSEC-2026-0740.html)
+and [RUSTSEC-2026-0741](https://rustsec.org/advisories/RUSTSEC-2026-0741.html).
+The client passes the advisory check without exceptions.

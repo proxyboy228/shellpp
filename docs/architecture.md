@@ -492,7 +492,7 @@ pub trait SecretStore: Send + Sync {
 - The API is blocking and is called from `spawn_blocking` (stage 0 decision).
 - Service `shellpp`, account `device-key:<db_id>` (section 7). It is the only item the app stores, and only while "remember on this device" is on (D8). Turning the option off deletes the item (stage 0 decision). The stored encoding is in [storage-format.md](storage-format.md).
 - `Unavailable` covers Linux without Secret Service, macOS builds without a Developer ID signature (D7; a compile-time constant set by the release workflow, stage 0 decision) and Android until an implementation exists. The option is then hidden (UI 13.4); there is no fallback to a file (D5).
-- `keyring` features: `apple-native`, `windows-native`, `async-secret-service`, `crypto-rust` and `tokio`; never `sync-secret-service` or `vendored`, which use libdbus (D4).
+- Windows and macOS use `keyring` 3 with `windows-native` and `apple-native` respectively. Linux uses `keyring` 4 with `v1`, which selects the zbus Secret Service store with Rust crypto and async-io. No platform links libdbus (D4, D228).
 
 ### 5.3 Directories
 
