@@ -6,6 +6,25 @@ the release workflow takes the section whose heading names the tag's
 version (`docs/release.md`). The Android app has versions of its own
 ([docs/mobile/](docs/mobile/README.md)).
 
+## [1.0.0-rc.8]
+
+### Remote Desktop
+
+- After a successful RDP sign-in with a manually entered password, Shell++
+  offers to **Save** it on this device or **Update** the saved password.
+  Saving a new desktop also adds its profile to **Hosts**. Only the profile
+  can sync. Choose **Not now** or press Esc to continue without saving.
+  This prompt is disabled when **Allow TLS without NLA** is selected.
+- On macOS, Shell++ can now show the fingerprint of a self-signed RDP
+  certificate whose lifetime exceeds the macOS limit. The certificate must
+  still be within its validity dates. Verify the entire SHA-256 fingerprint
+  with your administrator before accepting it. **Trust and remember** saves
+  the fingerprint separately from the password.
+
+On RC7, open **Settings → Updates → Check Now**. On RC6 or earlier, download
+the app manually. The [Apple Silicon ZIP](https://github.com/proxyboy228/shellpp/releases/download/v1.0.0-rc.8/shellpp-1.0.0-rc.8-macos-arm64.zip)
+is signed ad hoc and has no Apple notarization.
+
 ## [1.0.0-rc.7]
 
 **Upgrading from RC6 or earlier?** Download and install RC7 manually once.

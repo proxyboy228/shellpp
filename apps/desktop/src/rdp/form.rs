@@ -9,6 +9,7 @@ use gpui_kit::component::{Icon, IconName, Sizable as _};
 use shellpp_rdp::Config;
 mod profiles;
 use profiles::Page;
+pub(super) use profiles::PasswordOffer;
 pub(super) use profiles::write as write_profiles;
 pub(crate) use profiles::{Profile, read as read_profiles};
 

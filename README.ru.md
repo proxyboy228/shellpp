@@ -4,27 +4,26 @@
 
 Shell++ — клиент SSH и RDP для Windows, Linux и Mac на Apple Silicon. Управляйте хостами, открывайте терминалы и удалённые рабочие столы во вкладках, передавайте файлы по SFTP. Хранилище работает локально без учётной записи. Для синхронизации со сквозным шифрованием можно развернуть [свой сервер](server/README.ru.md).
 
-## Скачать Shell++ 1.0.0-rc.7
+## Скачать Shell++ 1.0.0-rc.8
 
 | Платформа | Скачать | Что важно знать |
 |---|---|---|
-| Windows x64 | [Установщик (.exe)](https://github.com/proxyboy228/shellpp/releases/download/v1.0.0-rc.7/shellpp-1.0.0-rc.7-windows-x64-setup.exe) | Устанавливает приложение для текущего пользователя и добавляет ярлык в меню «Пуск». |
-| Windows x64 | [Переносимая версия (.zip)](https://github.com/proxyboy228/shellpp/releases/download/v1.0.0-rc.7/shellpp-1.0.0-rc.7-windows-x64.zip) | Распакуйте архив и запустите `shellpp.exe`. По умолчанию обе версии используют одно хранилище. |
-| Linux x64 | [Приложение (.tar.gz)](https://github.com/proxyboy228/shellpp/releases/download/v1.0.0-rc.7/shellpp-1.0.0-rc.7-linux-x64.tar.gz) | glibc 2.35 или новее, X11 или Wayland |
-| macOS | [Тестовая версия (.zip)](https://github.com/proxyboy228/shellpp/releases/download/v1.0.0-rc.7/shellpp-1.0.0-rc.7-macos-arm64.zip) | Только Apple Silicon. Сборка без нотарификации Apple. |
-| Сервер синхронизации | [Docker-образ](https://github.com/proxyboy228/shellpp/releases/download/v1.0.0-rc.7/shellpp-server-1.0.0-rc.7-docker-image.tar.gz) · [Бинарный файл для Linux x64](https://github.com/proxyboy228/shellpp/releases/download/v1.0.0-rc.7/shellpp-server-1.0.0-rc.7-linux-x64.tar.gz) | Для локальной работы сервер не нужен. |
+| Windows x64 | [Установщик (.exe)](https://github.com/proxyboy228/shellpp/releases/download/v1.0.0-rc.8/shellpp-1.0.0-rc.8-windows-x64-setup.exe) | Устанавливает приложение для текущего пользователя и добавляет ярлык в меню «Пуск». |
+| Windows x64 | [Переносимая версия (.zip)](https://github.com/proxyboy228/shellpp/releases/download/v1.0.0-rc.8/shellpp-1.0.0-rc.8-windows-x64.zip) | Распакуйте архив и запустите `shellpp.exe`. По умолчанию обе версии используют одно хранилище. |
+| Linux x64 | [Приложение (.tar.gz)](https://github.com/proxyboy228/shellpp/releases/download/v1.0.0-rc.8/shellpp-1.0.0-rc.8-linux-x64.tar.gz) | glibc 2.35 или новее, X11 или Wayland |
+| macOS | [Тестовая версия (.zip)](https://github.com/proxyboy228/shellpp/releases/download/v1.0.0-rc.8/shellpp-1.0.0-rc.8-macos-arm64.zip) | Только Apple Silicon. Сборка без нотарификации Apple. |
+| Сервер синхронизации | [Docker-образ](https://github.com/proxyboy228/shellpp/releases/download/v1.0.0-rc.8/shellpp-server-1.0.0-rc.8-docker-image.tar.gz) · [Бинарный файл для Linux x64](https://github.com/proxyboy228/shellpp/releases/download/v1.0.0-rc.8/shellpp-server-1.0.0-rc.8-linux-x64.tar.gz) | Для локальной работы сервер не нужен. |
 
-[Описание релиза и подписи](https://github.com/proxyboy228/shellpp/releases/tag/v1.0.0-rc.7) · [SHA256SUMS](https://github.com/proxyboy228/shellpp/releases/download/v1.0.0-rc.7/SHA256SUMS) · [Проверка загрузки](docs/release.md#checking-a-download) · [Установка](#установка)
+[Описание релиза и подписи](https://github.com/proxyboy228/shellpp/releases/tag/v1.0.0-rc.8) · [SHA256SUMS](https://github.com/proxyboy228/shellpp/releases/download/v1.0.0-rc.8/SHA256SUMS) · [Проверка загрузки](docs/release.md#checking-a-download) · [Установка](#установка)
 
-**Переходите с RC6 или более ранней версии?** Скачайте RC7 по ссылке выше и установите вручную. Начиная с RC7 следующие версии можно устанавливать прямо из Shell++ в разделе [Настройки → Обновления](#обновления).
+**Переходите с RC7?** Откройте [Настройки → Обновления](#обновления) и нажмите **Проверить**. Если у вас RC6 или более ранняя версия, скачайте RC8 по ссылке выше и установите вручную.
 
-## Что нового в RC7
+## Что нового в RC8
 
-- **Обновление из приложения** работает в установленной и переносимой версиях для Windows, на Linux x64 и macOS с Apple Silicon. Перед загрузкой можно открыть описание релиза.
-- **Проверка загрузки.** Shell++ проверяет подписи манифеста и пакета, размер файла и SHA-256. Загрузку можно отменить. Приложение заменит файлы только после нажатия «Установить и перезапустить».
-- **RC-сборки** находят и следующие предрелизы, и стабильные версии. По желанию можно включить ежедневную проверку при запуске. Она только уведомляет о новой версии.
+- **Сохранение пароля RDP после входа.** Выберите **Сохранить**, **Обновить** или **Не сейчас**. Зашифрованный пароль останется на этом устройстве. При первом сохранении профиль появится в «Хостах».
+- **Сертификаты RDP на macOS.** Если срок действия самоподписанного сертификата превышает лимит системы, Shell++ теперь может показать отпечаток SHA-256. Сверьте его с администратором перед подключением.
 
-[В предыдущем выпуске RC6](https://github.com/proxyboy228/shellpp/releases/tag/v1.0.0-rc.6) появились синхронизация профилей RDP, передача файлов через буфер обмена, сравнение папок в SFTP и редактор тем.
+В [RC7](https://github.com/proxyboy228/shellpp/releases/tag/v1.0.0-rc.7) появилась установка подписанных обновлений из приложения на Windows, Linux и Mac с Apple Silicon.
 
 ## SSH и RDP в одном списке хостов
 
@@ -49,7 +48,7 @@ Shell++ — клиент SSH и RDP для Windows, Linux и Mac на Apple Sili
 
 ## Статус
 
-В [RC7](https://github.com/proxyboy228/shellpp/releases/tag/v1.0.0-rc.7) входят настольные приложения и сервер синхронизации. В настольном приложении есть
+В [RC8](https://github.com/proxyboy228/shellpp/releases/tag/v1.0.0-rc.8) входят настольные приложения и сервер синхронизации. В настольном приложении есть
 
 - хосты и группы с тегами, поиском и быстрым подключением (`ssh user@host`), «Недавно удалённые»;
 - связка ключей: SSH-ключи (созданные или импортированные), учётные данные, ключи безопасности FIDO2 на Windows, встроенный SSH-агент, проброс агента и Known Hosts;
@@ -122,7 +121,7 @@ Shell++ — клиент SSH и RDP для Windows, Linux и Mac на Apple Sili
 Установка для своего пользователя:
 
 ```sh
-version=1.0.0-rc.7
+version=1.0.0-rc.8
 tar -xzf "shellpp-$version-linux-x64.tar.gz"
 cd "shellpp-$version-linux-x64"
 install -Dm755 shellpp ~/.local/bin/shellpp

@@ -73,8 +73,13 @@ Fill in the host, port, username, optional domain and connection route.
 Choose **Save to Hosts…** and give the desktop a name. You can choose a
 group, add comma-separated tags and mark it as a favorite.
 
-- Password storage is off by default. To enable it, enter the password
-  before saving the profile and select **Remember password on this device**.
+- After you sign in with a password you typed, choose **Save** to remember
+  it on this device or **Update** to replace a different saved password.
+  Saving a new desktop also adds its profile to **Hosts**. Choose **Not now**
+  or press Esc to keep working without saving. The prompt closes after two
+  minutes. It stays off when **Allow TLS without NLA** is selected.
+- You can also enter the password before saving the profile and select
+  **Remember password on this device**.
   Double-click or press Enter in **Hosts** to start a connection with the
   saved account. Without a saved password, the same action opens the form.
   The certificate check applies in both cases.
@@ -135,7 +140,9 @@ it again. Shell++ stops the connection until you choose a valid route.
 Shell++ may ask you to verify the server certificate if the issuer is unknown
 or the chain ends at a private root your device doesn't trust. You may also
 see this prompt for a standalone Windows server's self-issued certificate
-without a Subject Alternative Name (SAN).
+without a Subject Alternative Name (SAN). On macOS the prompt can also
+appear for a self-signed certificate with a lifetime longer than macOS
+allows. Its validity dates must still include today.
 
 Compare the **entire SHA-256 fingerprint of the server certificate** with
 the one shown in a trusted server console or provided by the administrator

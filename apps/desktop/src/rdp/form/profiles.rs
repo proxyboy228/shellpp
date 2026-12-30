@@ -10,6 +10,9 @@ use serde::{Deserialize, Serialize};
 use shellpp_core::service::dto::RecordRef;
 use uuid::Uuid;
 
+mod offer;
+pub(in crate::rdp) use offer::PasswordOffer;
+
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct Details {

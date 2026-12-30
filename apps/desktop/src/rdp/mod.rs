@@ -110,6 +110,7 @@ struct Attempt {
     files_ready: bool,
     connection: Connection,
     reconnect: Option<reconnect::Policy>,
+    password_offer: Option<form::PasswordOffer>,
     _events: Task<()>,
     stage: Stage,
 }
@@ -184,8 +185,14 @@ impl Focusable for RdpTab {
         if let Some(view) = self.attempt.as_ref().and_then(|a| a.ssh_view(cx)) {
             return view.focus_handle(cx);
         }
-        match self.attempt.as_ref().map(|a| &a.stage) {
-            Some(Stage::Online { screen, .. }) => screen.focus_handle(cx),
+        match &self.attempt {
+            Some(Attempt {
+                stage: Stage::Online { screen, .. },
+                password_offer,
+                ..
+            }) => password_offer
+                .as_ref()
+                .map_or_else(|| screen.focus_handle(cx), |offer| offer.focus.clone()),
             Some(_) => self.focus.clone(),
             None if self.retry_wait.is_some() => self.focus.clone(),
             None => self.form.focus_handle(cx),
@@ -309,6 +316,7 @@ impl RdpTab {
             Clipboard::Off
         };
         let route = self.form.route.resolve(cx);
+        let password_offer = self.form.password_offer(&config, reconnect.is_some(), cx);
         let start = route.and_then(|route| {
             // Validate before a gateway opens or a saved pin is selected.
             config.validate()?;
@@ -368,6 +376,7 @@ impl RdpTab {
             files_ready: false,
             connection,
             reconnect,
+            password_offer,
             _events: task,
             stage: Stage::Connecting,
         });
@@ -422,14 +431,17 @@ impl RdpTab {
                         }
                     },
                 );
-                // A background connection must not take focus from another tab.
-                if self.focus.contains_focused(window, cx) {
-                    window.focus(&screen.focus_handle(cx), cx);
-                }
                 attempt.stage = Stage::Online {
                     screen,
                     _release: release,
                 };
+                if attempt.password_offer.is_some() {
+                    self.expire_password_offer(window, cx);
+                }
+                // A background connection must not take focus from another tab.
+                if self.focus.contains_focused(window, cx) {
+                    window.focus(&self.focus_handle(cx), cx);
+                }
             }
             Event::FrameReady => {
                 if let Some(frame) = attempt.connection.take_frame()
@@ -621,6 +633,14 @@ impl RdpTab {
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
         let generation = self.generation;
+        if let Some(offer) = &attempt.password_offer {
+            return div()
+                .relative()
+                .size_full()
+                .child(screen)
+                .child(offer.dialog(generation, cx))
+                .into_any_element();
+        }
         let fullscreen = self.is_fullscreen();
         let surface = self.form.display.surface(screen.clone(), generation, cx);
         if fullscreen {
