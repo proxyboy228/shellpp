@@ -770,7 +770,7 @@ Rules (stage 0 decision):
 ### 13.4 Updates
 
 - The GPUI app verifies the manifest and package with the built-in minisign public key. It checks the package name, size, SHA-256 and signed comment before staging the files. See the [desktop update flow](release.md#how-the-app-checks-for-updates).
-- The startup check is opt-in. The user starts the package download and confirms installation separately. The app declines elevated installs.
+- Desktop builds check for releases daily by default after unlock. Users can disable the check in Settings → Updates. The user starts the package download and confirms installation separately. The app declines elevated installs.
 - A custom update source (Settings → Updates) must be `https` and does not change the signature key. (stage 0 decision)
 - A stable build is never offered a pre-release, whatever source it reads; a pre-release build is offered a newer pre-release or the release. A manifest address that answers 404 is reported as "no published release yet", never as an update. (D225, D226)
 - The updater private key is never in the repository; it is held by the owner or as a CI secret. (stage 0 decision)

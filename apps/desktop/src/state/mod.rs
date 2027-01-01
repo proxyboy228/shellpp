@@ -291,8 +291,12 @@ impl AppState {
             return;
         };
         self.start_retention(cx);
+        // One scheduler for the whole application. Demo, benchmark and test
+        // profiles must never contact the release service automatically.
+        let check_updates = self.temp_profile.is_none() && !crate::dirs::is_test_run();
         self.tick_task = Some(cx.spawn(async move |this, cx| {
             let mut last_tick = std::time::SystemTime::now();
+            let mut last_update_poll = None;
             loop {
                 cx.background_executor().timer(Duration::from_secs(1)).await;
                 // Checked here, on the app's thread, before the core's tick:
@@ -305,12 +309,23 @@ impl AppState {
                             .duration_since(last_tick)
                             .is_ok_and(|gap| gap >= Duration::from_secs(10));
                         last_tick = now;
-                        if !state.check_auto_lock(cx)
-                            && resumed
-                            && state.is_unlocked()
-                            && let Some(manager) = crate::sessions::ui::manager(cx)
-                        {
+                        if state.check_auto_lock(cx) || !state.is_unlocked() {
+                            last_update_poll = None;
+                            return;
+                        }
+                        if resumed && let Some(manager) = crate::sessions::ui::manager(cx) {
                             manager.network_resumed();
+                        }
+                        // Re-read local preferences at most once a minute while
+                        // unlocked. Only a due check actually uses the network.
+                        if check_updates
+                            && last_update_poll.is_none_or(|last| {
+                                now.duration_since(last).unwrap_or(Duration::MAX)
+                                    >= Duration::from_secs(60)
+                            })
+                        {
+                            last_update_poll = Some(now);
+                            crate::shell::check_updates_if_due(&core, cx);
                         }
                     })
                     .is_err()

@@ -1,9 +1,8 @@
 //! Signed desktop updates. Checking, downloading and installing are
 //! separate operations. Only the first can run automatically.
 //!
-//! Manual "Check now" works always; the check at launch only when
-//! `updates.auto_check` is on (off by default, principle 2), at most once a
-//! day (`updates.last_check`).
+//! Manual "Check now" is always available. Desktop profiles check after
+//! unlock and daily while open unless the user disabled automatic checks.
 //!
 //! A manifest counts only with its minisign signature (`<manifest>.minisig`)
 //! made with the release key built into the app (D170, [`signature`]); a
@@ -32,7 +31,7 @@ pub const AUTO_CHECK: &str = "updates.auto_check";
 pub const MANIFEST_URL: &str = "updates.manifest_url";
 pub const LAST_CHECK: &str = "updates.last_check";
 
-/// The check at launch waits this long after the last one.
+/// Time between automatic checks, including across launches.
 pub const CHECK_INTERVAL: Duration = Duration::from_secs(24 * 60 * 60);
 
 /// A request gives up after this long (redirects included).
@@ -94,7 +93,7 @@ pub fn found(cx: &App) -> Option<(String, String)> {
 
 /// Keeps what a check found for the Help menu (an answer replaces it; a
 /// failure leaves it), and when the source was last asked
-/// (`updates.last_check`: the check at launch is daily, failed or not).
+/// (`updates.last_check`: automatic checks are daily, failed or not).
 pub fn remember(
     result: &Result<Outcome, CheckError>,
     core: Option<&shellpp_core::Core>,
@@ -140,17 +139,19 @@ pub fn manifest_url(values: &serde_json::Map<String, Value>) -> String {
         .to_owned()
 }
 
-/// Whether the check at launch is due: on, and the last one at least
-/// [`CHECK_INTERVAL`] before `now` (seconds since the epoch).
+/// Same default as the desktop settings registry for a missing preference.
+pub(crate) fn auto_check_enabled(values: &serde_json::Map<String, Value>) -> bool {
+    values.get(AUTO_CHECK).is_none_or(|value| value == true)
+}
+
+/// Used at first unlock and while the application stays open. Manual checks
+/// count towards the same interval across all windows and restarts.
 pub fn due_at_launch(values: &serde_json::Map<String, Value>, now: u64) -> bool {
-    let on = values
-        .get(AUTO_CHECK)
-        .and_then(Value::as_bool)
-        .unwrap_or(false);
     let last = values.get(LAST_CHECK).and_then(Value::as_u64).unwrap_or(0);
     // A last check in the future (the clock was ahead, or went back) does
     // not stop the check.
-    on && (last > now || now - last >= CHECK_INTERVAL.as_secs())
+    auto_check_enabled(values)
+        && (last == 0 || last > now || now - last >= CHECK_INTERVAL.as_secs())
 }
 
 /// The check at launch (blocking): asks the source of `values` only when

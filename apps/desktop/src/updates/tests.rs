@@ -662,11 +662,13 @@ fn only_https_or_this_machine_is_asked() {
 }
 
 #[test]
-fn the_check_at_launch_is_off_by_default_and_daily() {
+fn automatic_checks_default_on_and_respect_the_daily_interval() {
     let day = CHECK_INTERVAL.as_secs();
     let now = 100 * day;
     let values = |pairs: Value| -> Map<String, Value> { pairs.as_object().cloned().unwrap() };
-    assert!(!due_at_launch(&values(json!({})), now), "off by default");
+    assert!(due_at_launch(&values(json!({})), now));
+    assert!(due_at_launch(&values(json!({LAST_CHECK: 0})), 100));
+    assert!(!due_at_launch(&values(json!({LAST_CHECK: now - 1})), now));
     assert!(!due_at_launch(
         &values(json!({AUTO_CHECK: false, LAST_CHECK: 0})),
         now
@@ -697,7 +699,7 @@ fn the_check_at_launch_is_off_by_default_and_daily() {
         values(json!({AUTO_CHECK: true, MANIFEST_URL: server.url.clone(), LAST_CHECK: now - 60}));
     assert_eq!(at_launch_with(&recent, now, Some(&key)), None);
     assert_eq!(server.requests.load(Ordering::SeqCst), 0);
-    let due = values(json!({AUTO_CHECK: true, MANIFEST_URL: server.url.clone()}));
+    let due = values(json!({MANIFEST_URL: server.url.clone()}));
     assert_eq!(
         at_launch_with(&due, now, Some(&key)),
         Some(Ok(Outcome::UpToDate))
@@ -707,6 +709,32 @@ fn the_check_at_launch_is_off_by_default_and_daily() {
         manifest_url(&values(json!({MANIFEST_URL: "https://example.com/m.json"}))),
         "https://example.com/m.json"
     );
+}
+
+#[test]
+fn automatic_checks_offer_only_a_signed_version_above_the_running_build() {
+    let signer = Signer::new();
+    let key = signer.public();
+    let mut next = semver::Version::parse(current_version()).unwrap();
+    next.patch += 1;
+    next.pre = semver::Prerelease::EMPTY;
+    for (version, newer) in [
+        ("0.0.0", false),
+        (current_version(), false),
+        (&next.to_string(), true),
+    ] {
+        let body = json!({"version": version}).to_string();
+        let server = serve_manifest(&signer, &body);
+        let settings = json!({MANIFEST_URL: server.url});
+        let result = at_launch_with(settings.as_object().unwrap(), now(), Some(&key));
+        if newer {
+            assert!(matches!(result, Some(Ok(Outcome::Newer { version: v, .. })) if v == version));
+        } else {
+            assert_eq!(result, Some(Ok(Outcome::UpToDate)));
+        }
+        // The check stops after the manifest and its signature.
+        assert_eq!(server.requests.load(Ordering::SeqCst), 2);
+    }
 }
 
 /// xorshift64*: varied inputs, the same for every run (as

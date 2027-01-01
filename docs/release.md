@@ -176,8 +176,10 @@ A custom HTTPS source must point to a manifest file. Place the archives and
 their signatures alongside it. Use a public address without credentials
 because preferences can be exported.
 
-1. Choose **Settings → Updates → Check Now**. The optional daily check
-   can show an offer but never downloads or installs a package on its own.
+1. Choose **View update** in the notification or **Settings → Updates →
+   Check Now**. Starting with RC9, desktop builds check by default after unlock
+   and daily while open. A saved opt-out stays in effect. Checking only
+   retrieves release information and verifies the signed manifest.
 2. Select **Download update**. Shell++ checks the signed manifest again for
    the chosen version, fetches the matching archive and its minisign
    signature, and verifies its size, SHA-256, signature and trusted comment.
@@ -202,16 +204,16 @@ Download the package and its matching `<file>.minisig` into the same
 folder. Put the repository's [`release/minisign.pub`](../release/minisign.pub)
 there as well. Run the minisign command for the file you chose.
 
-For the Windows installer in 1.0.0-rc.8, run
+For the Windows installer in 1.0.0-rc.9, run
 
 ```
-minisign -V -p minisign.pub -m shellpp-1.0.0-rc.8-windows-x64-setup.exe
+minisign -V -p minisign.pub -m shellpp-1.0.0-rc.9-windows-x64-setup.exe
 ```
 
 For the portable Windows ZIP, run
 
 ```
-minisign -V -p minisign.pub -m shellpp-1.0.0-rc.8-windows-x64.zip
+minisign -V -p minisign.pub -m shellpp-1.0.0-rc.9-windows-x64.zip
 ```
 
 Look for `Signature and comment signature verified` and check that the

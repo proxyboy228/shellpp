@@ -717,12 +717,8 @@ impl SettingsView {
 
     pub(super) fn render_updates(&self, window: &Window, cx: &mut Context<Self>) -> AnyElement {
         let values = self.values(cx);
-        let on = values
-            .get(crate::updates::AUTO_CHECK)
-            .and_then(Value::as_bool)
-            .unwrap_or(false);
         let auto = Switch::new("settings-updates-auto")
-            .checked(on)
+            .checked(crate::updates::auto_check_enabled(&values))
             .on_click(cx.listener(|this, checked: &bool, _, cx| {
                 this.set_value(crate::updates::AUTO_CHECK, json!(*checked), cx)
             }));

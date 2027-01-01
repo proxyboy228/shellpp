@@ -417,17 +417,12 @@ fn lock_from_anywhere(_: &LockApp, cx: &mut App) {
     }
 }
 
-/// The update check at launch (12.7, D97), once per run: only when
-/// `updates.auto_check` is on and the last check is a day old. An update
-/// found is a toast in every window; nothing else is shown.
-fn check_updates_at_launch(core: std::sync::Arc<shellpp_core::Core>, cx: &mut App) {
-    #[derive(Default)]
-    struct Checked;
-    impl gpui::Global for Checked {}
-    if cx.has_global::<Checked>() {
+/// Automatic checks share the manual check's signed result and the same
+/// operation across windows. Never interrupt a download or a staged update.
+pub(crate) fn check_updates_if_due(core: &std::sync::Arc<shellpp_core::Core>, cx: &mut App) {
+    if crate::updates::flow::status(cx).busy() {
         return;
     }
-    cx.set_global(Checked);
     let Ok(values) = core.settings_get() else {
         return;
     };
@@ -435,13 +430,21 @@ fn check_updates_at_launch(core: std::sync::Arc<shellpp_core::Core>, cx: &mut Ap
     if !crate::updates::due_at_launch(&values, crate::updates::now()) {
         return;
     }
-    crate::updates::flow::check_now(Some(core), cx, |result, cx| {
+    let previous = crate::updates::found(cx).map(|(version, _)| version);
+    crate::updates::flow::check_now(Some(core.clone()), cx, move |result, cx| {
         if let Ok(crate::updates::Outcome::Newer { version, .. }) = result {
-            for shell in all_shells(cx) {
-                shell.update(cx, |shell, cx| shell.push_toast(update_toast(&version), cx));
-            }
+            announce_update(&version, previous.as_deref(), cx);
         }
     });
+}
+
+fn announce_update(version: &str, previous: Option<&str>, cx: &mut App) {
+    if previous == Some(version) {
+        return;
+    }
+    for shell in all_shells(cx) {
+        shell.update(cx, |shell, cx| shell.push_toast(update_toast(version), cx));
+    }
 }
 
 fn update_toast(version: &str) -> Toast {
@@ -678,8 +681,6 @@ impl Shell {
             crate::settings::terminal::TerminalPrefs::refresh(&core, cx);
             // The user's shortcuts (UI 12.5) on top of the defaults.
             shortcuts::apply_stored(&core, cx);
-            // The update check at launch: only when it is on, daily (D97).
-            check_updates_at_launch(core.clone(), cx);
         }
         // The user's keyword highlighting rules (UI 12.4, D77).
         crate::terminal::highlight::load(&state, cx);

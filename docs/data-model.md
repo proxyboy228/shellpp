@@ -1044,9 +1044,9 @@ App settings are per device and never synced (D15). Each is one `local_settings`
 | `logs.record_output` | bool | `false` | 12.6 | D16 |
 | `shortcuts.preset` | enum `pc`, `mac` | `mac` on macOS, else `pc` | 12.5 | D17 |
 | `shortcuts.overrides` | object: action id → shortcut string or null (unassigned) | `{}` | 12.5 | |
-| `updates.auto_check` | bool | `false` | 12.7 | D7 |
+| `updates.auto_check` | bool | `true` on desktop, `false` on mobile | 12.7 | D229 |
 | `updates.manifest_url` | string or null | null (the default URL, [architecture.md](architecture.md)) | 12.7 | D7 |
-| `updates.last_check` | int, seconds since the epoch | 0 | 12.7 | D97; the time of the last update check, failed or not: the check at launch waits a day. Of this device: never exported or imported |
+| `updates.last_check` | int, seconds since the epoch | 0 | 12.7 | D97, D229. Automatic checks wait a day after the last attempt, including manual or failed checks. Local to this device and excluded from export and import. |
 | `serial.port` | string(256 bytes) or null | null (no Connect yet) | 2.2 Serial | D95; a port name of this device: the `serial.*` settings are never exported or imported |
 | `serial.baud` | int 50–4000000 | 9600 | 2.2 Serial | D95 |
 | `serial.data_bits` | enum `5`, `6`, `7`, `8` | `8` | 2.2 Serial | D95 |

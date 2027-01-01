@@ -737,7 +737,7 @@ The GPUI client supports updates from the app in builds after RC6 (UI 12.7).
 | Linux x64 | User-owned executable | Executable from the release archive |
 
 - The [release workflow](release.md#how-the-app-checks-for-updates) signs each package and the update manifest with minisign. The updater verifies both with the public key built into the app before staging a new version. Only a user action starts the download or installs the new version.
-- The automatic check is off by default; when the user turns it on, it runs at launch. Help ▸ Check for updates and "Check now" always work (UI 1.4, 12.7).
+- Desktop profiles check daily by default. One timer shared by all windows checks when due after unlock and while the application stays open. Locked, demo and test profiles skip automatic requests. Help ▸ Check for updates and "Check now" remain available when automatic checks are disabled (UI 1.4, 12.7).
 - Requests carry a Shell++ version User-Agent without device identifiers. Stable builds check the default manifest in section 7. Release candidates use GitHub's public list of releases to locate the signed manifest for a versioned tag.
 - The update source is a local setting (Settings → Updates, UI 12.7).
 - Installers register the URL scheme; development and e2e builds do not.

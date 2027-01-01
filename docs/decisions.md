@@ -2808,3 +2808,15 @@ now resolve to zbus 5.19.2 and zvariant 5.15.2, also covering
 [RUSTSEC-2026-0740](https://rustsec.org/advisories/RUSTSEC-2026-0740.html)
 and [RUSTSEC-2026-0741](https://rustsec.org/advisories/RUSTSEC-2026-0741.html).
 The client passes the advisory check without exceptions.
+
+### 229. Desktop release notifications after RC8
+
+This amends D7 and D97 for Windows, Linux and macOS. A missing preference
+enables daily checks. A saved `updates.auto_check` value still wins. The
+application checks after unlock and while running, sharing the daily interval
+with manual checks across windows and restarts. Demo and test runs stay offline
+for automatic checks.
+
+The signed manifest must describe a version newer than the running build.
+RC builds also follow newer RCs. A notification opens Settings → Updates.
+Downloading the archive and installing it each require a separate user action.

@@ -1379,6 +1379,33 @@ fn tabs_and_sidebar_items_take_keyboard_focus(cx: &mut TestAppContext) {
     ui.finish(cx);
 }
 
+#[gpui_kit::test]
+fn automatic_update_notification_opens_settings_without_downloading(cx: &mut TestAppContext) {
+    use crate::updates::{self, Outcome, flow};
+
+    let ui = Ui::open(cx);
+    let outcome = updates::compare(br#"{"version":"1.0.0-rc.8"}"#, "1.0.0-rc.7").unwrap();
+    let Outcome::Newer { ref version, .. } = outcome else {
+        panic!("expected an upgrade");
+    };
+    cx.update(|cx| {
+        updates::remember(&Ok(outcome.clone()), None, cx);
+        announce_update(version, None, cx);
+    });
+    ui.frame(cx);
+    assert!(ui.visible("toast-update-open", cx));
+    assert!(ui.visible("top-bar-update", cx));
+    ui.click("toast-update-open", cx);
+    assert!(ui.visible("settings-updates-download", cx));
+    assert!(!ui.visible("settings-updates-install", cx));
+    assert_eq!(cx.update(|cx| flow::status(cx)), flow::Status::Idle);
+    ui.press("escape", cx);
+    cx.update(|cx| announce_update(version, Some(version), cx));
+    ui.frame(cx);
+    assert!(!ui.visible("toast-update-open", cx));
+    ui.finish(cx);
+}
+
 /// UI 1.1, D100: the update button shows only while a check of this run
 /// found an update, and opens Settings without launching a browser.
 #[gpui_kit::test]

@@ -6,6 +6,26 @@ the release workflow takes the section whose heading names the tag's
 version (`docs/release.md`). The Android app has versions of its own
 ([docs/mobile/](docs/mobile/README.md)).
 
+## [1.0.0-rc.9]
+
+### Automatic update notifications
+
+- Shell++ on Windows, Linux and Apple Silicon Macs now checks for updates
+  by default. It checks after unlock when due and once a day while the app
+  stays open. If you previously turned off automatic checks, they stay off.
+- By default, Shell++ checks GitHub and verifies the signed release
+  manifest. Only a version newer than the running app triggers a notification.
+  RC builds also find newer release candidates.
+- Choose **View update** in the notification or use the update button in
+  the title bar. The package downloads only when you choose **Download
+  update**. Save your work before choosing **Install and restart**.
+- You can turn off automatic checks in **Settings → Updates** and still
+  check manually.
+
+On RC7 or RC8, choose **Settings → Updates → Check Now**. On RC6 or earlier,
+download and install RC9 manually. The [Apple Silicon ZIP](https://github.com/proxyboy228/shellpp/releases/download/v1.0.0-rc.9/shellpp-1.0.0-rc.9-macos-arm64.zip)
+is signed ad hoc and has no Apple notarization.
+
 ## [1.0.0-rc.8]
 
 ### Remote Desktop

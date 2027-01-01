@@ -51,11 +51,13 @@ download).
   Service provider for
   "Remember on this device") and the three commands that install it for your
   user. Linux is checked in containers, not yet on a real desktop.
-- **Updates.** Upgrade RC6 and earlier builds manually once. In newer builds,
-  choose **Settings → Updates → Check Now** and **Download update**.
-  After verification, save your work, finish SFTP transfers and choose
-  **Install and restart**. This closes all windows and sessions. The optional
-  daily check only notifies you. RC builds also find newer release candidates.
+- **Updates.** Upgrade RC6 and earlier builds manually once. From RC7, choose
+  **Settings → Updates → Check Now** to check manually. RC builds also find
+  newer release candidates. After RC8, automatic daily checks are on by
+  default. You can turn them off in **Updates**. Choose **View update** in
+  the notification and **Download update** to get the package. After
+  verification, save your work, finish SFTP transfers and choose **Install
+  and restart**. This closes all windows and sessions.
 
 You can also build it from source, as the
 [README](../../README.md#building-from-source) describes.

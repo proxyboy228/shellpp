@@ -252,7 +252,15 @@ fn definitions(os: OsKind) -> BTreeMap<String, Def> {
         json!(if os == OsKind::Macos { "mac" } else { "pc" }),
     );
     add("shortcuts.overrides", Kind::ShortcutOverrides, json!({}));
-    add("updates.auto_check", Kind::Bool, json!(false));
+    // Missing preference only. Keep an explicit opt-out from an older build.
+    add(
+        "updates.auto_check",
+        Kind::Bool,
+        json!(matches!(
+            os,
+            OsKind::Windows | OsKind::Macos | OsKind::Linux
+        )),
+    );
     // The last Connect of New Serial Connection (UI 2.2, D95): a port name
     // belongs to this device, so these are never imported.
     add("serial.port", Kind::NullableText(256), Value::Null);
@@ -274,8 +282,7 @@ fn definitions(os: OsKind) -> BTreeMap<String, Def> {
         json!("none"),
     );
     add("updates.manifest_url", Kind::NullableHttpsUrl, Value::Null);
-    // When the update source last answered, seconds since the epoch (D97):
-    // the check at launch waits a day after it.
+    // The automatic check waits a day after the last attempt (D97).
     add("updates.last_check", Kind::Int(0, 32_503_680_000), json!(0));
     for screen in VIEW_SCREENS {
         add(
@@ -621,7 +628,7 @@ mod tests {
         );
         assert_eq!(values["terminal.local_shell"], Value::Null);
         assert_eq!(values["serial.port"], Value::Null);
-        assert_eq!(values["updates.auto_check"], json!(false));
+        assert_eq!(values["updates.auto_check"], json!(true));
         assert_eq!(values["updates.last_check"], json!(0));
         assert_eq!(values["serial.baud"], json!(9600));
         assert_eq!(values["serial.data_bits"], json!("8"));
@@ -631,6 +638,19 @@ mod tests {
             Some(json!("mac"))
         );
         assert_eq!(settings.auto_lock_interval(), None);
+    }
+
+    #[test]
+    fn desktop_update_checks_default_on_and_keep_a_saved_opt_out() {
+        let key = "updates.auto_check";
+        for os in [OsKind::Windows, OsKind::Macos, OsKind::Linux] {
+            assert_eq!(Settings::new(os, &[]).get(key), Some(json!(true)));
+            let rows = [(key.to_owned(), "false".to_owned())];
+            assert_eq!(Settings::new(os, &rows).get(key), Some(json!(false)));
+        }
+        for os in [OsKind::Android, OsKind::Ios] {
+            assert_eq!(Settings::new(os, &[]).get(key), Some(json!(false)));
+        }
     }
 
     #[test]

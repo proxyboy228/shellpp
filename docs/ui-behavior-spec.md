@@ -1980,9 +1980,10 @@ changed like the app's. Keys the user set stay when the set changes.
 In builds after RC6, the Help menu, title bar and update notification
 lead to the same **Updates** section. All windows share one operation.
 
-- **Check for updates at launch** starts off. When enabled it checks at most
-  once a day. A newer release shows a notification. Checking never installs
-  a release or downloads the application archive.
+- **Check for updates automatically** starts on. A saved opt-out stays in
+  effect. Shell++ checks when due after unlock and once a day while open.
+  Only a newer signed release triggers a notification. **View update** opens
+  this section. Download and installation each require a user action.
 - **Check Now** reports progress, the available version, the current version
   or a reason for failure. **Release notes** opens the release page.
 - **Download update** shows progress and supports cancellation. The download

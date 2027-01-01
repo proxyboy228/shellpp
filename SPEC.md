@@ -338,9 +338,9 @@ Stages 0–2 were first built on Tauri + React; their UI is rebuilt on GPUI Kit
 7. Sync server and sync client, multiple devices.
 8. Shared vaults, roles, invitations, sharing of hosts and snippets.
 9. Polish: workspaces, broadcast, Telnet and serial connections, auto-update
-   that can be turned off, from my own source (the automatic check is off by
-   default, a manual check is always available, and the source can be
-   overridden in Settings → Updates). [decision]
+   from my own source. Desktop builds check daily by default. Settings →
+   Updates lets users disable checks, check manually or change the source.
+   Download and installation each require a user action. [decision]
 10. Later stages: mobile apps, shared session (multiplayer),
     import from cloud providers, autocomplete, snippet generation via
     a pluggable LLM, Mosh (a separate stage; until then its toggle in the

@@ -266,7 +266,7 @@ fn russian(en: &str) -> &str {
             "Текущий файл данных сохранится под другим именем рядом с новым. Чтобы открыть его, понадобится забытый пароль. Shell++ запустится с пустым хранилищем."
         }
         "Team" => "Команда",
-        "Check for updates at launch" => "Проверять обновления при запуске",
+        "Check for updates automatically" => "Проверять обновления автоматически",
         "Check once a day without sending identifiers. You choose when to download and install updates." => {
             "Проверка раз в сутки без отправки идентификаторов. Вы сами выбираете, когда скачать и установить обновление."
         }
