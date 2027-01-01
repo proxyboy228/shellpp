@@ -21,6 +21,7 @@ name: Server deployment
 on:
   push:
     paths:
+      - ".dockerignore"
       - "server/**"
       - "crates/sync-api/**"
       - "crates/core/**"
@@ -30,6 +31,7 @@ on:
       - ".github/workflows/server-deploy.yml"
   pull_request:
     paths:
+      - ".dockerignore"
       - "server/**"
       - "crates/sync-api/**"
       - "crates/core/**"

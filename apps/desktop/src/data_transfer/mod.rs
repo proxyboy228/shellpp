@@ -609,13 +609,10 @@ impl Render for ExportDialog {
             );
         }
         if self.secret_asked() && !self.backup {
-            let (label, hint) = if openssh {
-                (crate::language::label(strings::OPENSSH_PROTECT), None)
+            let label = if openssh {
+                crate::language::label(strings::OPENSSH_PROTECT)
             } else {
-                (
-                    crate::language::label(strings::EXPORT_ENCRYPT),
-                    Some(crate::language::label(strings::EXPORT_ENCRYPT_HINT)),
-                )
+                crate::language::label(strings::EXPORT_ENCRYPT)
             };
             body = body.child(
                 v_flex()
@@ -629,7 +626,16 @@ impl Render for ExportDialog {
                                 this.set_encrypt(*checked, cx);
                             })),
                     )
-                    .when_some(hint, |this, hint| this.child(widgets::caption(hint, cx))),
+                    .when(!openssh && self.encrypt, |this| {
+                        this.child(
+                            widgets::caption(
+                                crate::language::label(strings::EXPORT_ENCRYPT_HINT),
+                                cx,
+                            )
+                            .id("data-export-encrypt-hint")
+                            .test_support(),
+                        )
+                    }),
             );
         }
         let (password_label, repeat_label, plain_warning) = if openssh {
@@ -731,12 +737,22 @@ fn export_footer(dialog: &Entity<ExportDialog>, cx: &App) -> impl IntoElement {
                     }),
             );
     }
+    // The warning can scroll out of view. Keep the file's protection visible
+    // in the fixed footer right up to the save dialog.
+    let plain = dialog.read(cx).format == ExportFormat::Data && !dialog.read(cx).encrypt;
+    let kind = if plain {
+        ControlKind::Danger
+    } else {
+        ControlKind::Accent
+    };
     row.child(
-        ControlButton::new("data-export-run", ControlKind::Accent)
+        ControlButton::new("data-export-run", kind)
             .label(if running {
                 crate::language::label(strings::EXPORT_RUNNING)
             } else if dialog.read(cx).backup {
                 tr("Save backup…", "Сохранить копию…")
+            } else if plain {
+                crate::language::label(strings::EXPORT_PLAIN_RUN)
             } else {
                 crate::language::label(strings::EXPORT_RUN)
             })

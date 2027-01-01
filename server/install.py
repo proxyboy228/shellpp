@@ -97,7 +97,8 @@ def add_caddy(args, address):
     config = config.replace(site + " {", args.host + " {").replace("127.0.0.1:8080", "server:8080")
     (args.dir / "Caddyfile").write_text(config, encoding="utf-8")
     proxy = {
-        "image": "caddy:2.10-alpine", "restart": "unless-stopped",
+        "image": "caddy:2.10-alpine@sha256:4c6e91c6ed0e2fa03efd5b44747b625fec79bc9cd06ac5235a779726618e530d",
+        "restart": "unless-stopped",
         "depends_on": ["server"],
         "volumes": ["./Caddyfile:/etc/caddy/Caddyfile:ro", "caddy_data:/data", "caddy_config:/config"],
         "ports": ["80:80", "443:443"] if public else [f"{args.listen}:{args.https}:443"],

@@ -4,24 +4,26 @@
 
 Shell++ — клиент SSH и RDP для Windows, Linux и Mac на Apple Silicon. Управляйте хостами, открывайте терминалы и удалённые рабочие столы во вкладках, передавайте файлы по SFTP. Хранилище работает локально без учётной записи. Для синхронизации со сквозным шифрованием можно развернуть [свой сервер](server/README.ru.md).
 
-## Скачать Shell++ 1.0.0-rc.9
+## Скачать Shell++ 1.0.0-rc.10
 
 | Платформа | Скачать | Что важно знать |
 |---|---|---|
-| Windows x64 | [Установщик (.exe)](https://github.com/proxyboy228/shellpp/releases/download/v1.0.0-rc.9/shellpp-1.0.0-rc.9-windows-x64-setup.exe) | Устанавливает приложение для текущего пользователя и добавляет ярлык в меню «Пуск». |
-| Windows x64 | [Переносимая версия (.zip)](https://github.com/proxyboy228/shellpp/releases/download/v1.0.0-rc.9/shellpp-1.0.0-rc.9-windows-x64.zip) | Распакуйте архив и запустите `shellpp.exe`. По умолчанию обе версии используют одно хранилище. |
-| Linux x64 | [Приложение (.tar.gz)](https://github.com/proxyboy228/shellpp/releases/download/v1.0.0-rc.9/shellpp-1.0.0-rc.9-linux-x64.tar.gz) | glibc 2.35 или новее, X11 или Wayland |
-| macOS | [Тестовая версия (.zip)](https://github.com/proxyboy228/shellpp/releases/download/v1.0.0-rc.9/shellpp-1.0.0-rc.9-macos-arm64.zip) | Только Apple Silicon. Сборка без нотарификации Apple. |
-| Сервер синхронизации | [Docker-образ](https://github.com/proxyboy228/shellpp/releases/download/v1.0.0-rc.9/shellpp-server-1.0.0-rc.9-docker-image.tar.gz) · [Бинарный файл для Linux x64](https://github.com/proxyboy228/shellpp/releases/download/v1.0.0-rc.9/shellpp-server-1.0.0-rc.9-linux-x64.tar.gz) | Для локальной работы сервер не нужен. |
+| Windows x64 | [Установщик (.exe)](https://github.com/proxyboy228/shellpp/releases/download/v1.0.0-rc.10/shellpp-1.0.0-rc.10-windows-x64-setup.exe) | Устанавливает приложение для текущего пользователя и добавляет ярлык в меню «Пуск». |
+| Windows x64 | [Переносимая версия (.zip)](https://github.com/proxyboy228/shellpp/releases/download/v1.0.0-rc.10/shellpp-1.0.0-rc.10-windows-x64.zip) | Распакуйте архив и запустите `shellpp.exe`. По умолчанию обе версии используют одно хранилище. |
+| Linux x64 | [Приложение (.tar.gz)](https://github.com/proxyboy228/shellpp/releases/download/v1.0.0-rc.10/shellpp-1.0.0-rc.10-linux-x64.tar.gz) | glibc 2.35 или новее, X11 или Wayland |
+| macOS | [Тестовая версия (.zip)](https://github.com/proxyboy228/shellpp/releases/download/v1.0.0-rc.10/shellpp-1.0.0-rc.10-macos-arm64.zip) | Только Apple Silicon. Сборка без нотарификации Apple. |
+| Сервер синхронизации | [Docker-образ](https://github.com/proxyboy228/shellpp/releases/download/v1.0.0-rc.10/shellpp-server-1.0.0-rc.10-docker-image.tar.gz) · [Бинарный файл для Linux x64](https://github.com/proxyboy228/shellpp/releases/download/v1.0.0-rc.10/shellpp-server-1.0.0-rc.10-linux-x64.tar.gz) | Для локальной работы сервер не нужен. |
 
-[Описание релиза и подписи](https://github.com/proxyboy228/shellpp/releases/tag/v1.0.0-rc.9) · [SHA256SUMS](https://github.com/proxyboy228/shellpp/releases/download/v1.0.0-rc.9/SHA256SUMS) · [Проверка загрузки](docs/release.md#checking-a-download) · [Установка](#установка)
+[Описание релиза и подписи](https://github.com/proxyboy228/shellpp/releases/tag/v1.0.0-rc.10) · [SHA256SUMS](https://github.com/proxyboy228/shellpp/releases/download/v1.0.0-rc.10/SHA256SUMS) · [Проверка загрузки](docs/release.md#checking-a-download) · [Установка](#установка)
 
-**Переходите с RC7 или RC8?** Откройте [Настройки → Обновления](#обновления) и нажмите **Проверить**. Если у вас RC6 или более ранняя версия, скачайте RC9 по ссылке выше и установите вручную.
+**Переходите с RC7, RC8 или RC9?** Откройте [Настройки → Обновления](#обновления) и нажмите **Проверить**. Если у вас RC6 или более ранняя версия, скачайте RC10 по ссылке выше и установите вручную.
 
-## Что нового в RC9
+## Что нового в RC10
 
-- **Автоматические уведомления об обновлениях.** Теперь Shell++ по умолчанию раз в сутки ищет новые подписанные версии, даже если приложение остаётся открытым. Если вы отключали проверку, она останется выключенной.
-- **Вы выбираете момент обновления.** Нажмите **К обновлению**, чтобы посмотреть доступную версию. Скачивание и перезапуск требуют отдельных подтверждений.
+- **Проверка сервера при крупном масштабе.** Даже в небольшом окне виден весь отпечаток ключа SSH или сертификата RDP. В узкой вкладке SFTP запрос доверия временно занимает всю ширину.
+- **Предупреждение при экспорте.** Когда вы отключаете защиту JSON паролем, на кнопке появляется надпись «Экспорт без шифрования…».
+- **Прокрутка в небольших окнах.** При прокрутке вложенного списка диалог остаётся на месте. При сравнении конфликтующих записей кнопки выбора видны, пока вы прокручиваете поля.
+- **Обновление зависимостей.** Обновлены библиотеки SSH и RDP. Сервер собирается с зафиксированными версиями зависимостей и базовых образов.
 
 В [RC7](https://github.com/proxyboy228/shellpp/releases/tag/v1.0.0-rc.7) появилась установка подписанных обновлений из приложения на Windows, Linux и Mac с Apple Silicon.
 
@@ -48,7 +50,7 @@ Shell++ — клиент SSH и RDP для Windows, Linux и Mac на Apple Sili
 
 ## Статус
 
-В [RC9](https://github.com/proxyboy228/shellpp/releases/tag/v1.0.0-rc.9) входят настольные приложения и сервер синхронизации. В настольном приложении есть
+В [RC10](https://github.com/proxyboy228/shellpp/releases/tag/v1.0.0-rc.10) входят настольные приложения и сервер синхронизации. В настольном приложении есть
 
 - хосты и группы с тегами, поиском и быстрым подключением (`ssh user@host`), «Недавно удалённые»;
 - связка ключей: SSH-ключи (созданные или импортированные), учётные данные, ключи безопасности FIDO2 на Windows, встроенный SSH-агент, проброс агента и Known Hosts;
@@ -121,7 +123,7 @@ Shell++ — клиент SSH и RDP для Windows, Linux и Mac на Apple Sili
 Установка для своего пользователя:
 
 ```sh
-version=1.0.0-rc.9
+version=1.0.0-rc.10
 tar -xzf "shellpp-$version-linux-x64.tar.gz"
 cd "shellpp-$version-linux-x64"
 install -Dm755 shellpp ~/.local/bin/shellpp

@@ -48,12 +48,13 @@ class VaultFirstRunTest {
         E2e.type("group_port", E2e.sshPort.toString())
         E2e.click("editor_save")
         E2e.click("group_$GROUP")
+        E2e.find("group_title")
 
-        // A host in it: address, label, password; the username comes from the group.
+        // The empty group also has a New host button before the sheet opens.
         E2e.click("add")
-        E2e.clickText("New host")
-        E2e.type("host_address", E2e.sshHost)
+        E2e.clickInSheet("New host", "New group")
         E2e.type("host_label", HOST)
+        E2e.type("host_address", E2e.sshHost)
         E2e.type("host_password", E2e.sshPassword)
         Thread.sleep(1_500)
         assertTrue("the group's username shown as inherited", E2e.hasText("from group $GROUP", 10_000))

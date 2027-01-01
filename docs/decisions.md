@@ -2820,3 +2820,35 @@ for automatic checks.
 The signed manifest must describe a version newer than the running build.
 RC builds also follow newer RCs. A notification opens Settings → Updates.
 Downloading the archive and installing it each require a separate user action.
+
+### 230. RC10 dependency checks and server builds (2027-01-01)
+
+Check transitive dependencies for unsoundness and maintenance notices in
+both workspaces. Include both musl server targets. There are no exceptions
+for vulnerabilities or unsoundness. Neither workspace allows unused
+exceptions. The server has no advisory exceptions.
+
+Review the nine client maintenance advisories by **2027-03-31** and on
+updates to their parent crates. No maintained drop-in is available in
+these dependency lines. Remove an entry as soon as its parent migrates.
+The entries in `deny.toml` identify individual notices.
+
+- GPUI and its text and SVG stack still use instant (2024-0384), paste
+  (2024-0436), ttf-parser (2026-0192) and rustybuzz (2026-0206).
+- The Linux Secret Service and desktop stack use zbus with zvariant,
+  zbus_names and zvariant_derive (2026-0370 through 2026-0372).
+- The macOS async-dnssd dependency still uses pin-utils (2026-0441).
+- GPUI and russh-sftp still require chrono (2026-0543).
+
+Upgrade russh to 0.67.1 and ssh-key to 0.7.1. Retain the D100 fix only
+for channels no longer in the encrypted channel table. The new queue
+handles D191. Both regression suites stay. The RDP smart-card dependency
+winscard still requires iso7816 0.1. Use a local 0.1.4 with heapless 0.9.4
+until the upstream dependency graph can use the fixed version directly.
+Both source archive hashes and removal criteria are in the respective
+`third_party/*/PATCHES.md` files.
+
+Pin the base and service images used by the server deployment and build
+the server with its checked-in lockfile. Refresh digests with upstream
+security updates and repeat the deployment tests. Distribution packages
+installed by apk still follow the configured Alpine repositories.

@@ -29,6 +29,7 @@ use uuid::Uuid;
 use super::{ScreenshotError, ShotState, click, press, settle, shell_of};
 use crate::app::RootView;
 use crate::hosts::host_card_id;
+use crate::session_ui::dialog::fully_within;
 use crate::session_ui::{Phase, SessionPane};
 use crate::sessions::SerialBackend;
 use crate::shell::{Panel, SessionKind, SessionRequest, Shell, TopTab};
@@ -517,8 +518,12 @@ pub fn check(
                         .try_find("rdp-username")
                         .is_none_or(|input| input.value() != Some("support")))
                 .then_some("the selected desktop lost its account or SSH route"),
-                ShotState::RdpProfiles => (!shown("rdp-profile-0") || !shown("rdp-profile-1"))
-                    .then_some("missing saved desktops"),
+                ShotState::RdpProfiles => {
+                    (!fully_within(window, "rdp-picker-scroll", "rdp-profile-0")
+                        || !fully_within(window, "rdp-picker-scroll", "rdp-profile-1")
+                        || !super::fully_visible(window, "rdp-profile-new"))
+                    .then_some("incomplete saved desktop list")
+                }
                 ShotState::RdpFilesSend | ShotState::RdpFilesReceive => {
                     (!shown("rdp-files-dialog")
                         || (shot == ShotState::RdpFilesReceive
@@ -528,7 +533,7 @@ pub fn check(
                     .then_some("incomplete clipboard file confirmation")
                 }
                 ShotState::RdpCertificate => (!shown("rdp-pending")
-                    || !shown("rdp-fingerprint")
+                    || !fully_within(window, "rdp-pending-scroll", "rdp-fingerprint")
                     || ["rdp-cancel", "rdp-accept", "rdp-remember"]
                         .into_iter()
                         .any(|id| !super::fully_visible(window, id)))
@@ -539,6 +544,8 @@ pub fn check(
                 }
                 ShotState::RdpForm | ShotState::RdpSshForm => (!shown("rdp-form")
                     || !shown("rdp-host")
+                    || (shot == ShotState::RdpForm
+                        && !fully_within(window, "rdp-form-scroll", "rdp-host"))
                     || window.try_find("rdp-connect").is_none()
                     || (window.viewport_size().height >= super::MAIN_SIZE.logical().height
                         && !shown("rdp-connect"))

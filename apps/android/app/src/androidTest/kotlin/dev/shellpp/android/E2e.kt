@@ -60,6 +60,15 @@ object E2e {
     /** Popups and dialogs are windows of their own, without the screen's tags as ids: by their text. */
     fun clickText(text: String, timeoutMs: Long = 20_000) = retrying({ text(text, timeoutMs) }) { it.click() }
 
+    /** Match both actions in one window when the page behind the sheet has the same button. */
+    fun clickInSheet(label: String, otherAction: String, timeoutMs: Long = 20_000) = retrying({
+        val sheet = By.depth(0).hasDescendant(By.text(otherAction)).hasDescendant(By.text(label))
+        val found = device.wait(Until.findObject(sheet), timeoutMs)?.findObject(By.text(label))
+        if (found == null) shot("no-sheet-$label")
+        assertNotNull("no button \"$label\" in the sheet with \"$otherAction\"", found)
+        found!!
+    }) { it.click() }
+
     /** A button whose whole text is [text] (a dialog's title may contain the same word). */
     fun clickExact(text: String, timeoutMs: Long = 20_000) {
         val found = device.wait(Until.findObject(By.text(text)), timeoutMs)

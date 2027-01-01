@@ -221,6 +221,62 @@ fn badge_opens_the_comparison_and_keep_other_replaces(cx: &mut TestAppContext) {
     ui.finish(cx);
 }
 
+/// The wheel over a long list must reach the last difference at high zoom.
+/// The three actions stay clickable both before and after the scroll.
+#[gpui::test]
+fn short_windows_scroll_the_comparison_but_keep_the_choices(cx: &mut TestAppContext) {
+    let ui = Ui::open(cx);
+    let host = ui.host(&secret(), cx);
+    let fields = (0..20)
+        .map(|n| (format!("field_{n:02}"), json!(n)))
+        .collect::<Map<_, _>>();
+    let id = ui.conflict(
+        host,
+        Some(json!({
+            "address": "192.0.2.10",
+            "label": "web-2",
+            "details": fields,
+            "ssh": {"port": 2222}
+        })),
+        cx,
+    );
+    cx.simulate_window_resize(ui.handle, size(px(960.), px(600.)));
+    let actions = ["sync-keep-this", "sync-keep-other", "sync-compare-close"];
+    for (zoom, locale) in [(1.5, "en"), (2., "ru")] {
+        cx.update(|cx| {
+            crate::language::apply(locale, cx);
+            crate::theme::zoom::set(zoom, cx);
+        });
+        ui.open_compare(id, cx);
+        cx.update_window(ui.handle, |_, window, cx| {
+            let before = actions.map(|id| window.find(id).bounds());
+            for bounds in before {
+                assert!(bounds.top() >= px(0.) && bounds.bottom() <= px(600.));
+                assert!(bounds.left() >= px(0.) && bounds.right() <= px(960.));
+            }
+            assert!(before[0].right() <= before[1].left() && before[1].right() <= before[2].left());
+            window.scroll(
+                "sync-compare-same-current-address",
+                gpui::ScrollDelta::Pixels(gpui::point(px(0.), px(-3000.))),
+                cx,
+            );
+            assert_eq!(before, actions.map(|id| window.find(id).bounds()));
+        })
+        .unwrap();
+        assert!(ui.visible("sync-compare-diff-other-ssh.port", cx));
+        ui.click("sync-compare-close", cx);
+        assert_eq!(ui.core(cx).sync_conflicts().unwrap().len(), 1);
+    }
+    ui.open_compare(id, cx);
+    ui.click("sync-keep-this", cx);
+    assert!(ui.core(cx).sync_conflicts().unwrap().is_empty());
+    cx.update(|cx| {
+        crate::theme::zoom::set(1., cx);
+        crate::language::apply("en", cx);
+    });
+    ui.finish(cx);
+}
+
 /// "Conflicts: N" in Account & Sync opens the list, named by object and
 /// type; a row opens the comparison. The other version deleted the host:
 /// its side says "Deleted". Closing leaves the conflict; "Keep this" keeps

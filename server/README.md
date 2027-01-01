@@ -35,7 +35,7 @@ these commands there with the Docker image archive in the parent directory.
 Replace the example version, URL and public recipient.
 
 ```bash
-version=1.0.0-rc.9
+version=1.0.0-rc.10
 docker load -i "../shellpp-server-${version}-docker-image.tar.gz"
 python3 install.py https://sync.example.com --recipient age1... --image "shellpp-server:$version" --caddy public
 ```
@@ -395,6 +395,13 @@ The `migrate` service applies schema changes before `server` starts; the
 server refuses to run on a schema older than itself. `docker compose build
 --pull --no-cache backup` rebuilds the backup image with its script and the
 current PostgreSQL client and `age`.
+
+The Dockerfiles pin Rust and Alpine by digest. Compose pins PostgreSQL
+and the installer pins Caddy the same way. A pull fetches only the pinned
+image. For security updates, review the new digests in each release and
+apply them to your local files before rebuilding. If you used the
+installer, copy the new Caddy image reference from `server/install.py`
+into `docker-compose.override.yml`, keeping your ports and network settings.
 
 From a version before the fixed network (an `.env` with
 `SHELLPP_TRUSTED_PROXIES=127.0.0.1/32` or `172.16.0.0/12`): set it to

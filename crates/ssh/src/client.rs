@@ -577,18 +577,15 @@ async fn open_transport(
 }
 
 fn client_config(spec: &ConnectSpec) -> russh::client::Config {
-    russh::client::Config {
-        client_id: russh::SshId::Standard(std::borrow::Cow::Borrowed(CLIENT_ID)),
-        preferred: crate::algorithms::preferred(
-            &spec.preferred_host_key_types,
-            spec.allow_legacy_algorithms,
-        ),
-        // Own keepalive task after authentication (module documentation).
-        keepalive_interval: None,
-        inactivity_timeout: None,
-        nodelay: true,
-        ..Default::default()
-    }
+    let mut config = russh::client::Config::default();
+    config.client_id = russh::SshId::Standard(std::borrow::Cow::Borrowed(CLIENT_ID));
+    config.preferred =
+        crate::algorithms::preferred(&spec.preferred_host_key_types, spec.allow_legacy_algorithms);
+    // Own keepalive task after authentication (module documentation).
+    config.keepalive_interval = None;
+    config.inactivity_timeout = None;
+    config.nodelay = true;
+    config
 }
 
 fn request_timeout(spec: &ConnectSpec) -> Duration {

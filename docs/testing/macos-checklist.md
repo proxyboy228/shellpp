@@ -2,8 +2,8 @@
 
 CI runs the Rust workspace tests, including headless GPUI tests, on
 macOS. Use this checklist for checks that need an actual desktop, system
-services and keyboard input. The original stage 2 checklist below covers
-only part of the current application.
+services and keyboard input. This checklist covers a subset of the desktop
+app. Record a skipped check and its reason separately from a pass.
 
 ## How to run it
 
@@ -27,17 +27,19 @@ only part of the current application.
    bundle, use `cargo build --locked --release -p shellpp-desktop` and run
    `./target/release/shellpp` in the next step.
 
-2. Start the app from Terminal with a fresh, empty data directory, so that the
-   first-run screen appears and nothing touches an existing installation.
-   Started this way, the app inherits the `SSH_AUTH_SOCK` of the login session
-   (the system ssh-agent, section 13):
+2. Start a dedicated shell with an empty SSH agent for this run. In
+   Terminal run `ssh-agent /bin/zsh -f`, then run these commands in the
+   new shell.
 
    ```sh
    export SHELLPP_DATA_DIR="$(mktemp -d)"
-   ./Shell++.app/Contents/MacOS/shellpp
+   ./Shell++.app/Contents/MacOS/shellpp &
    ```
 
-   Section 16 is the only part that runs without `SHELLPP_DATA_DIR`.
+   Keep that shell open. Use it for every restart and for section 13 so
+   Shell++ and `ssh-add` use the same test agent. Use a fresh data directory
+   for each build. Section 16 tests default paths in a separate disposable
+   macOS user account.
 3. Start the test SSH servers (below) in other Terminal windows.
 4. Use only fictional test data (`CONTRIBUTING.md`, "Secrets and test data"):
    addresses from `example.com`, `example.org`, `192.0.2.0/24`,
@@ -45,11 +47,9 @@ only part of the current application.
    servers on `127.0.0.1`, and a master password generated for the run (16 or
    more characters). Never enter real hosts or credentials.
 5. Work through the sections in order. Mark each item `[x]` (pass) or write
-   `FAIL:` and a short note after it. A failed item blocks the stage until it
-   is fixed or the owner accepts it. Items that say "record" ask for the
-   observed behavior; write it after the item.
-6. Paste the filled-in list into the stage report or the pull request with
-   this header:
+   `FAIL` and a short note after it. Record the observed behavior when
+   requested. Exclude credentials, recovery keys and tokens from reports.
+6. Include the following details in the test report.
 
    | Field | Value |
    |---|---|
@@ -94,12 +94,15 @@ cat > "$TEST_DIR/otp.json" <<EOF
               {"prompt": "First code: ", "echo": false, "answer": "$TEST_CODE_1"},
               {"prompt": "Second code: ", "echo": true, "answer": "$TEST_CODE_2"}]}]}
 EOF
-env | grep '^TEST_'   # the generated values to type into the app
+printf 'Test directory: %s\n' "$TEST_DIR"
+# Keep the generated test values available in this terminal for the prompts.
+printf '%s\n' "$TEST_PASSWORD" "$TEST_KEY_PASSPHRASE" "$TEST_CODE_1" "$TEST_CODE_2"
 ```
 
 Start the main server in this window, and the keyboard-interactive server in
 a second Terminal window (there, `cd` to the checkout and
-`export TEST_DIR=<the value printed above>` first):
+set `TEST_DIR` to the directory printed above first). Run one command in
+each window.
 
 ```sh
 ./target/debug/shellpp-test-sshd serve --config "$TEST_DIR/sshd.json"   # main server
@@ -111,58 +114,58 @@ reads commands from its terminal: `rotate-host-key`, `drop`, `accept off`,
 `accept on`, `events` and `quit`. It stops when its terminal closes. Below,
 `<port>` is the main server's port.
 
-If the system ssh-agent holds keys, the app offers them to the test server
-before the password (only public keys leave the agent, and only to
-`127.0.0.1`); the server refuses them.
+Use the generated values from the main server shell for the app prompts.
+In the app shell, set `TEST_DIR` to the same test directory. Keep its SSH
+agent empty until section 13.
 
 ## 1. Launch and first run (UI 13.1)
 
 - [ ] The app starts without a crash dialog; the window opens centered at
-      about 1280 x 800 and cannot be made smaller than about 900 x 560.
+      about 1280 × 800 with a minimum size of 960 × 600 logical pixels.
 - [ ] The menu bar shows the app name "Shell++"; the Dock shows the app icon.
 - [ ] The first-run screen is shown. Only the title bar drag area and the
       traffic lights are available; no tabs, sidebar or app content.
 - [ ] Password and confirmation fields are masked; the show/hide control
       reveals and hides each value.
-- [ ] Continue stays disabled until both fields are filled and equal.
-- [ ] A password shorter than 10 characters shows an error under the field.
-- [ ] The warning that lost passwords cannot be recovered is always visible
-      and cannot be dismissed.
-- [ ] The recovery key step shows the key in a monospace font, starting with
-      `RK1-`.
-- [ ] Copy puts the key on the clipboard (paste into TextEdit); about 30 s
-      later the clipboard no longer holds it.
-- [ ] Finish stays disabled until "I saved the recovery key" is checked;
-      Finish opens the Vaults tab with the empty Hosts screen.
-- [ ] Write the recovery key down for section 14 (fictional run only).
+- [ ] Enter seven ASCII characters and move focus away. The field shows
+      "At least 8 characters". The core requires at least eight Unicode
+      scalar values after NFC normalization. A mismatch in Repeat password
+      keeps Create vault disabled.
+- [ ] The warning about losing access if the password is forgotten stays
+      visible. The first-run screen also offers Restore from sync.
+- [ ] The ad-hoc preview hides "Remember on this device". If the build
+      offers it, check that it starts on and turn it off for the restart
+      tests below.
+- [ ] Enter the generated master password twice and choose Create vault.
+      The local vault opens on Hosts without displaying a recovery key.
+      Section 15.2 covers recovery with a test sync account.
 
 ## 2. Title bar and window (UI 1.1)
 
 - [ ] The system traffic lights (close, minimize, zoom) are on the left of the
       custom title bar; the window has no system title text.
-- [ ] No in-app window buttons are drawn on the right, and there is no in-app
-      app menu button (the native menu bar replaces it).
+- [ ] The app menu button opens the Shell++ menu. No second set of window
+      buttons appears on the right.
 - [ ] App content starts to the right of the traffic lights; nothing is drawn
       under or over them, in both the light and the dark macOS appearance.
 - [ ] Close, minimize and zoom work. Zoom toggles between the zoomed and the
       previous size.
 - [ ] Dragging the empty title bar area moves the window; double-clicking it
       toggles zoom.
-- [ ] The Vaults tab is present and active; the "+" new tab button follows
-      it. Session tabs and the terminal sidebar toggle are checked in
-      sections 8 and 9.
-- [ ] The notification center button is present (section 3.4).
-- [ ] Not rendered (later stages): vault switcher arrow next to Vaults, SFTP
-      tab, update button.
+- [ ] Vaults is active. Its switcher shows Personal. SFTP and the "+" new
+      tab button are available. Sections 8 and 9 cover session tabs.
+- [ ] The notification center button is present (section 3.4). If an update
+      is offered, the update button opens Settings ▸ Updates. Close it
+      without downloading or installing anything.
 
 ## 3. Main window
 
 ### 3.1 Sidebar (UI 1.2)
 
-- [ ] The sidebar shows the Hosts and Known Hosts sections; the current one
-      is highlighted.
-- [ ] Not rendered: Keychain, Port Forwarding, Snippets, Logs.
-- [ ] View ▸ Show/Hide Sidebar in the menu bar hides and shows the sidebar.
+- [ ] Above the separator the sidebar lists Hosts, Keychain, Port Forwarding,
+      Snippets, Known Hosts and Logs. Recently deleted appears below the
+      separator. Each selection highlights the current section.
+- [ ] View ▸ Show/Hide Sidebar in the app menu hides and shows the sidebar.
 
 ### 3.2 Details panel (UI 1.3)
 
@@ -179,15 +182,12 @@ before the password (only public keys leave the agent, and only to
       reason under the field and is not saved; after reopening the panel the
       last valid value is shown.
 
-### 3.3 Native menu bar (UI 1.4)
+### 3.3 App menu (UI 1.4)
 
-- [ ] The menu bar holds every app menu item of UI 1.4 that is visible in
-      this stage: Vaults (Cmd+1), Settings (Cmd+,), New Local Terminal,
-      Edit ▸, View ▸, Window ▸ (new window, next tab, previous tab, close
-      tab), Help ▸, Lock and Exit (Quit, Cmd+Q). Items that macOS places in
-      standard menus (Settings and Quit in the app menu, Edit, View, Window,
-      Help) may move there; within each submenu the order of UI 1.4 is kept.
-      Shortcut hints use the macOS symbols.
+- [ ] Open the menu in the title bar. Check that it offers Vaults, SFTP,
+      Settings, new local terminal, serial and RDP connections, import and
+      export, Edit, View, Window, Help, Lock and Exit. Check shortcut hints
+      against the Mac preset.
 - [ ] Edit ▸ Undo, Redo, Cut, Copy, Paste and Select All work in a text field
       of the host panel, both from the menu and with Cmd+Z, Shift+Cmd+Z,
       Cmd+X, Cmd+C, Cmd+V and Cmd+A.
@@ -216,11 +216,9 @@ before the password (only public keys leave the agent, and only to
 
 ### 3.4 Notification center (UI 1.5)
 
-Stage 2 has no notification source outside the e2e mocks; the list itself is
-covered by the Linux and Windows e2e suite.
-
-- [ ] The button opens an empty list with its empty-state text; no unread
-      counter is shown.
+- [ ] The button opens the notification list. When empty, the list shows
+      its empty-state text and the button has no unread counter. If an
+      update notification is present, record the version it offers.
 
 ## 4. Hosts screen (UI 2)
 
@@ -260,8 +258,8 @@ port, username `tester` and the generated password (`TEST_PASSWORD`).
       can be removed.
 - [ ] Sort: Manual (default), Name, Created, Modified; the choice is kept
       after a restart.
-- [ ] Not rendered: Import, cloud integrations, Serial button, vault member
-      avatars.
+- [ ] The New host menu offers Import. The Serial and RDP actions open
+      their respective dialogs. Cancel both without connecting.
 
 ### 4.3 Content (UI 2.3)
 
@@ -296,20 +294,19 @@ port, username `tester` and the generated password (`TEST_PASSWORD`).
       (and Connect in the context menu) opens one tab per host.
 - [ ] E opens the selected host with focus in Address; the arrow keys move the
       selection.
-- [ ] The context menu (right click or two-finger click) lists, in order:
-      Quick Connect (with the Return hint), Connect ▸, Edit Host Details (E),
-      Move to ▸, Duplicate, Copy Link with an (i) info icon, Remove.
-- [ ] Connect ▸ holds "via SSH", a separator and a hint about holding Option
-      (Alt) to open a new window; holding Option while choosing "via SSH"
-      opens a new window. Record the hint text.
+- [ ] Right-click a single host. Check that Quick Connect, Connect,
+      Add to Workspace, Edit Host Details, Move to, Copy to, Duplicate,
+      Copy Link and Remove are reachable.
+- [ ] Connect includes SSH, SFTP and RDP. Open the test SSH host in a
+      new window and record the shortcut hint.
 - [ ] Move to ▸ moves the host into a group and back to the top level.
 - [ ] Duplicate creates "<label> Copy" right after the original.
 - [ ] Copy Link puts `shellpp://host/<id>` on the clipboard (paste into
       TextEdit).
-- [ ] Remove asks for confirmation, removes the card and shows an undo toast
-      for about 8 s; Undo restores the host with its password.
-- [ ] Not rendered: Connect via SFTP, Add to Workspace, Collaborate, Move to
-      another vault, Copy to ▸.
+- [ ] Remove a test host and click Undo within five seconds. The host
+      returns with its saved password.
+- [ ] Remove it again and let the toast expire. The host is listed in
+      Recently deleted and can be restored from there.
 
 ## 5. Host panel (UI 3.1-3.3)
 
@@ -325,13 +322,11 @@ port, username `tester` and the generated password (`TEST_PASSWORD`).
       username; password masked, and show reveals the saved value.
 - [ ] Port and username inherited from a group show as placeholders
       "<value> (from group <name>)".
-- [ ] Credentials "+" opens a menu with Key only. The key dialog lists the
-      existing keys, accepts pasted key text (Cmd+V) and "choose a file"
-      opens the macOS file picker; the encrypted test key
-      (`$TEST_DIR/id_ed25519`; in the file picker Cmd+Shift+G opens a path)
-      asks for its passphrase with "Save passphrase" (off by default). After
-      adding, the linked key field shows the key label and type, and the "+"
-      is hidden; Unlink removes the key and brings the "+" back.
+- [ ] For a host with no linked credentials, "+" offers Identity, Key and
+      Certificate. Select Key and open the file picker. Use Cmd+Shift+G
+      to navigate to the test key in `$TEST_DIR/id_ed25519` and enter its
+      passphrase. Leave "Save passphrase" off. Check that the host shows
+      the linked key and that unlinking makes Key available again.
 - [ ] The Connect button is pinned to the bottom: disabled for a draft,
       connects for a saved host.
 - [ ] Show more: Agent Forwarding, Environment Variables (a duplicate name is
@@ -340,9 +335,8 @@ port, username `tester` and the generated password (`TEST_PASSWORD`).
       (preview, name, picker with default, Graphite and Paper); all are kept
       after a restart.
 - [ ] The "..." menu lists Connect, Duplicate and Remove.
-- [ ] Not rendered: vault field, Share this host, identity, certificate and
-      FIDO2 in the "+" menu, identity merge hint, startup snippet, Host
-      Chaining, Proxy, Mosh, Add Telnet.
+- [ ] Startup snippet, Host Chaining and Proxy controls are reachable.
+      Leave them unset for the SSH checks.
 
 ## 6. Group panel (UI 3.4)
 
@@ -356,7 +350,8 @@ port, username `tester` and the generated password (`TEST_PASSWORD`).
       lists Open, Edit, Move to ▸, Remove.
 - [ ] Removing an empty group asks for confirmation; removing a non-empty
       group says that its subgroups and hosts move one level up, and they do.
-- [ ] Not rendered: vault field, credentials (identity or key), Host Chaining.
+- [ ] The group's SSH block offers a key or identity and Host Chaining.
+      Leave the test server's group without credentials for section 7.
 
 ## 7. SSH sessions (UI 4.1, 4.8, 10.2)
 
@@ -386,12 +381,14 @@ remove its Known Hosts entry first if section 4 already connected.
 - [ ] `term` prints `xterm-256color`. `size` prints the terminal size and
       changes after resizing the window, entering full screen or changing the
       interface zoom.
-- [ ] Changed key: type `rotate-host-key` in the server terminal and connect
-      again. The connection is blocked with a warning in the danger color,
-      the old and new fingerprints and an explanation of a possible attack;
-      there is no "don't ask again" checkbox. Cancel ends in the failure
-      state; "Replace saved key" connects, and Known Hosts shows the new
-      fingerprint.
+- [ ] Run `rotate-host-key` in the test server terminal and reconnect.
+      The warning blocks the connection. At 960 × 600 and 150% and 200%
+      zoom, check that both SHA256 fingerprints are readable in full,
+      including their final characters. Scroll the dialog if needed.
+- [ ] Return on the default Cancel button ends the attempt without
+      replacing the saved key. Reconnect, verify the new fingerprint
+      against the test server, then choose Replace saved key explicitly.
+      Known Hosts shows the new fingerprint.
 
 ### 7.2 Prompts
 
@@ -415,7 +412,7 @@ remove its Known Hosts entry first if section 4 already connected.
 
 ## 8. Terminal (UI 4.2, 4.3, 12.5)
 
-### 8.1 Rendering in WKWebView
+### 8.1 Terminal rendering in GPUI
 
 - [ ] Text is sharp on Retina and non-Retina displays (if available), in the
       Graphite and Paper themes; moving the window between displays keeps it
@@ -462,7 +459,7 @@ remove its Known Hosts entry first if section 4 already connected.
 - [ ] The sidebar toggle at the right of the title bar is shown only while a
       session tab is active. The sidebar opens on the right and the terminal
       narrows (`size` reports fewer columns) instead of being covered.
-- [ ] Tabs: Tools, History, Appearance. Not rendered: Snippets tab.
+- [ ] Tools, Snippets, History and Appearance are reachable.
 - [ ] Tools: after `lines 200`, searching `line 150` highlights the matches
       and shows their count; next and previous move between them. Under the
       search, Autocomplete (beta): Off by default; with "This host's
@@ -473,7 +470,7 @@ remove its Known Hosts entry first if section 4 already connected.
 - [ ] Not recorded: the secret typed after `read-secret`, a line typed while
       `alt-screen` is active, `export TOKEN=abc123`.
 - [ ] An entry can be deleted; Clear removes the host's history after a
-      confirmation. Not rendered: the "save as snippets" hint card.
+      confirmation.
 - [ ] Appearance: the Font row leads to family, size and line spacing; the
       size buttons change the terminal at once and the size is kept after a
       restart. The themes Graphite and Paper have previews; the current one
@@ -486,16 +483,17 @@ remove its Known Hosts entry first if section 4 already connected.
 
 - [ ] Session tabs appear to the right of the Vaults tab, never under the
       traffic lights, also in full screen and with ten or more tabs.
-- [ ] A tab shows the OS icon and the host name; on the active tab and on
-      hover the close button replaces the icon; a terminal icon is on the
-      right of the tab.
+- [ ] At 960 × 600 and 200% zoom, check that the active session tab
+      still shows a recognizable host name. Check that its close button
+      works and that the tab strip scrolls when the tabs no longer fit.
 - [ ] The active tab is marked with the accent bar, the same with the Paper
       theme (never a terminal theme color).
 - [ ] The title bar between and after the tabs still moves the window and
       double-click still zooms; clicks on tabs do not move the window.
-- [ ] The tab context menu (right click) lists, in order: Duplicate,
-      Duplicate in a new window, Rename, Split horizontally, Split vertically,
-      Close. Not rendered: Start multiplayer, Broadcast input.
+- [ ] The tab context menu offers Duplicate, Duplicate in a new window,
+      Rename, Split horizontally, Split vertically and Close. With multiple
+      session tabs or panes it offers Broadcast input. Keep it off for the
+      independent input check below.
 - [ ] Duplicate opens a second session to the same host; Duplicate in a new
       window opens it in a new window; Rename changes only the tab title (the
       host label stays).
@@ -537,7 +535,8 @@ remove its Known Hosts entry first if section 4 already connected.
 - [ ] Restore is disabled at the first launch; after quitting with session
       tabs open and starting again, Restore reopens them.
 - [ ] The search palette (Cmd+K) offers the same results; Esc closes it.
-- [ ] Not rendered: Create a workspace, the workspaces block.
+- [ ] With an open session to a saved host, use Create a workspace. The
+      saved name appears in Workspaces and reopens the session layout.
 
 ## 11. Known Hosts (UI 10.1)
 
@@ -551,7 +550,8 @@ remove its Known Hosts entry first if section 4 already connected.
       fingerprint and Remove; Remove asks for confirmation, and the next
       connection asks for the host key again.
 - [ ] Search, the view toggle and the sort are kept after a restart.
-- [ ] Not rendered: Import, Export.
+- [ ] Import and Export are available. Use a file in `$TEST_DIR` to
+      export only the test entries. Keep the system known_hosts untouched.
 
 ## 12. Local terminal (UI 2.2, 12.4)
 
@@ -568,39 +568,37 @@ remove its Known Hosts entry first if section 4 already connected.
       "Session ended with code 3".
 - [ ] Commands typed in the local terminal appear in the History tab.
 
-## 13. System agent and agent forwarding
+## 13. SSH agent and agent forwarding
 
-- [ ] In Terminal, add the test key to the system agent:
-      `ssh-add "$TEST_DIR/id_ed25519"` (passphrase: `TEST_KEY_PASSPHRASE`);
-      `ssh-add -l` lists it.
+- [ ] In the dedicated app shell, `ssh-add -l` reports no identities. Add
+      only the test key with `ssh-add "$TEST_DIR/id_ed25519"` and its test
+      passphrase. Verify that `ssh-add -l` now lists just that key.
 - [ ] A host for `tester` without a saved password and without a linked key
       connects with no prompt (the key comes from the agent through
       `SSH_AUTH_SOCK`).
 - [ ] With Agent Forwarding on (host panel, Show more), `agent-keys` in the
       session prints `agent keys: 1`; with it off, `agent: not forwarded`.
-- [ ] After `ssh-add -D` the same host asks for the password.
-- [ ] Afterwards remove the test key from the agent (`ssh-add -D`, or
-      `ssh-add -d "$TEST_DIR/id_ed25519"`).
+- [ ] Remove the test key with `ssh-add -d "$TEST_DIR/id_ed25519.pub"`.
+      A new connection to the same host asks for the password.
 
 ## 14. Unlock, lock and auto-lock (UI 13.2, 13.3)
 
-- [ ] After quitting and starting again (same `SHELLPP_DATA_DIR`), the unlock
-      screen covers the window: app name, the "Master password" field with
-      focus, Unlock and "Use recovery key". Only the title bar and traffic
-      lights remain.
-- [ ] A wrong password shows an error under the field, clears it and keeps the
-      focus; Enter with the right password unlocks.
-- [ ] "Use recovery key": the key from section 1 plus a new password and its
-      confirmation unlock; after a restart the old password fails and the new
-      one works.
-- [ ] Lock in the menu bar locks every open window at once (open a second
-      window first).
-- [ ] After unlocking, each window returns to its previous state: folder,
-      selection, open panel and Settings if it was open; search text and
-      revealed passwords are gone.
-- [ ] Auto-lock: with 1 minute set in Settings ▸ Security, the app locks after
-      a minute without keyboard or mouse input in any app window; input in any
-      window restarts the timer; "Never" turns auto-lock off.
+- [ ] Quit and relaunch with the same `SHELLPP_DATA_DIR` and Remember
+      turned off. The unlock screen covers the window and focuses Master
+      password. Unlock and Forgot password? are visible.
+- [ ] A wrong password shows an error, clears the field and retains focus.
+      Return with the right password unlocks.
+- [ ] Lock again and choose Forgot password? With a local vault, Restore
+      from sync is disabled and the dialog explains why. Start with a new
+      vault opens a second confirmation. Cancel and verify that the
+      original password still opens the test vault with its hosts.
+- [ ] Open a second window. Lock in the app menu locks both windows.
+- [ ] After unlocking, check the selected folder and host in each window.
+      Previously revealed passwords must be hidden. Record which panels
+      and dialogs reopen.
+- [ ] Security ▸ Auto-lock defaults to Never. Select 5 minutes. Input in
+      either window resets the timer. Five minutes of inactivity locks
+      both windows. Restore Never after this check.
 
 ### 14.1 Lock with an open session
 
@@ -617,57 +615,75 @@ remove its Known Hosts entry first if section 4 already connected.
 
 ## 15. Settings (UI 12.1, 13.4)
 
-- [ ] Settings opens with Cmd+, and from the menu bar as a modal over the
-      window; X and Esc close it.
-- [ ] The navigation on the left shows only Security; navigation and content
-      scroll independently.
-- [ ] Below the navigation: Documentation, Report a Bug and Changelog open
-      https pages in the default browser; the app version is shown at the
-      bottom.
-- [ ] Not rendered: Account & Sync, SSH ID, Team, Terminal, SFTP, Logs,
-      Shortcuts, Updates, the theme dropdown.
-- [ ] Auto-lock offers 1, 5, 15 (default), 30 and 60 minutes and Never; a
-      change applies immediately and is kept after reopening Settings.
+- [ ] Open Settings with `Cmd+,` and again from the app menu. Check that
+      both the close button and Esc dismiss the dialog.
+- [ ] Check that Account & Sync, Security, Appearance, Terminal, SFTP, Logs,
+      Shortcuts, Updates and Diagnostics are reachable. On a wide window
+      the navigation and content scroll independently.
+- [ ] In Updates, automatic checks are on by default for a fresh profile.
+      Turn them off and verify the preference survives a restart. No
+      download or installation is required.
+- [ ] Security ▸ Auto-lock offers Never, 5, 15, 30 and 60 minutes. A change
+      applies immediately and persists after reopening Settings.
 - [ ] Change master password: a wrong current password, a mismatched
       confirmation and a too short password each show an error; a valid
       change works immediately and after a restart.
-- [ ] Recovery key ▸ Show asks for the master password and shows the current
-      key; Reissue asks for it, shows a new key with the required "I saved
-      it" checkbox, and the old key no longer works in "Use recovery key".
-- [ ] **Unsigned build: "Remember on this device" is not shown**
-      (`docs/decisions.md`, decision 7; UI 13.4).
-- [ ] Biometric unlock is not shown.
-- [ ] Not rendered: the warning about signing out other devices.
+- [ ] Security hides the Recovery key controls in local mode.
+- [ ] The ad-hoc preview and builds without `SHELLPP_MACOS_SIGNED` hide
+      "Remember on this device". Biometric unlock is absent.
 
-### 15.1 Signed build only
+### 15.1 Keychain with a signed build
 
-Run these only with a build signed with a Developer ID certificate and built
-with the `SHELLPP_MACOS_SIGNED` compile-time constant (stage 9 release
-workflow). Skip and write "no signed build" otherwise.
+Use a Developer ID build compiled with `SHELLPP_MACOS_SIGNED` and a working
+macOS Keychain. Otherwise record this section as skipped.
 
-- [ ] "Remember on this device" is shown, off by default; turning it on shows
-      the warning that any program of this macOS user can unlock the data.
+- [ ] Turn "Remember on this device" back on after the manual unlock
+      checks. The hint explains that programs running as this macOS user
+      may be able to open the data.
 - [ ] Keychain Access shows one item with service `shellpp` and an account
       starting with `device-key:`.
 - [ ] After a restart the app unlocks without the password; Lock and
       auto-lock still ask for it.
 - [ ] Turning the option off removes the Keychain item.
 
+### 15.2 Recovery with a test sync account
+
+Use a separate temporary profile, a disposable test account and a dedicated
+test sync server. Skip this section if these are unavailable. Keep automatic
+unlock off and use only generated test credentials.
+
+- [ ] Create a local vault. In Settings ▸ Account & Sync, connect the test
+      server and register an account. The registration wizard shows a key
+      beginning with `RK1-`. Finish stays disabled until "I saved the
+      recovery key" is checked.
+- [ ] Copy the test key. If the clipboard remains unchanged, Shell++ clears
+      it after about 30 seconds. Keep the key privately for the next check.
+- [ ] In Settings ▸ Security, Recovery key ▸ Show asks for the master
+      password and shows the same key. Reissue asks for the password and
+      requires saving the replacement before confirmation.
+- [ ] After a successful reissue, lock and choose Forgot password? ▸
+      Restore from sync. The old key is rejected. Restore using the new key
+      and a fresh password. Restart and check that only the new password
+      unlocks the vault.
+
 ## 16. Files and logs
 
-Quit the app, unset `SHELLPP_DATA_DIR`, start the app once, complete the
-first run with a fictional password, create one host, connect to the test
-server once (run `echo shellpp-marker`), and quit.
+Use a disposable macOS user account with no Shell++ profile for the default
+path checks. If unavailable, keep `SHELLPP_DATA_DIR` and check the isolated
+profile and its `logs/` subdirectory. Mark the default paths as untested.
+Use a dedicated test agent as in step 2. In the disposable account, launch
+without `SHELLPP_DATA_DIR` and create a local vault with a generated password
+and Remember off. In either profile, connect to the test server, run
+`echo shellpp-marker` and quit.
 
 - [ ] The data directory is `~/Library/Application Support/shellpp/` with mode
       `drwx------`; its files are `-rw-------` (`ls -la`).
 - [ ] Diagnostic logs are in `~/Library/Logs/shellpp/`.
-- [ ] `grep` of the log files for the test host address, the usernames
-      (`tester`, `otp`), the host password, the key passphrase, the
-      keyboard-interactive codes, the master password and `shellpp-marker`
-      finds nothing.
-- [ ] `grep -r shellpp-marker` in the data directory finds nothing (history
-      is stored encrypted).
-- [ ] Stop the test servers (`quit` in their terminals) and remove `$TEST_DIR`,
-      `~/Library/Application Support/shellpp/` and `~/Library/Logs/shellpp/`
-      afterwards (test data only).
+- [ ] Check the logs for the test host address, usernames, passwords,
+      passphrase, keyboard-interactive codes and `shellpp-marker`. None
+      should appear. Keep test credentials out of shell history and reports.
+- [ ] Searching the data directory for `shellpp-marker` finds nothing.
+      Command history is encrypted.
+- [ ] Stop both test servers with `quit`. Quit Shell++ and exit the dedicated
+      agent shell. Clean up only the temporary test directories created for
+      this run. Leave any existing profiles and Keychain entries intact.

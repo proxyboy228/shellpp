@@ -235,7 +235,6 @@ means the crate is available under either license.
 | futures-task | 0.3.34 | MIT OR Apache-2.0 | <https://github.com/rust-lang/futures-rs> |
 | futures-util | 0.3.34 | MIT OR Apache-2.0 | <https://github.com/rust-lang/futures-rs> |
 | generic-array | 0.14.7 | MIT | <https://github.com/fizyk20/generic-array.git> |
-| generic-array | 1.4.5 | MIT | <https://github.com/fizyk20/generic-array.git> |
 | gethostname | 1.1.0 | Apache-2.0 | <https://codeberg.org/swsnr/gethostname.rs.git> |
 | getrandom | 0.2.17 | MIT OR Apache-2.0 | <https://github.com/rust-random/getrandom> |
 | getrandom | 0.3.4 | MIT OR Apache-2.0 | <https://github.com/rust-random/getrandom> |
@@ -271,15 +270,13 @@ means the crate is available under either license.
 | group | 0.14.0 | MIT OR Apache-2.0 | <https://github.com/zkcrypto/group> |
 | half | 2.7.1 | MIT OR Apache-2.0 | <https://github.com/VoidStarKat/half-rs> |
 | harfrust | 0.5.2 | MIT | <https://github.com/harfbuzz/harfrust> |
-| hash32 | 0.2.1 | MIT OR Apache-2.0 | <https://github.com/japaric/hash32> |
 | hash32 | 0.3.1 | MIT OR Apache-2.0 | <https://github.com/japaric/hash32> |
 | hashbrown | 0.14.5 | MIT OR Apache-2.0 | <https://github.com/rust-lang/hashbrown> |
 | hashbrown | 0.15.5 | MIT OR Apache-2.0 | <https://github.com/rust-lang/hashbrown> |
 | hashbrown | 0.16.1 | MIT OR Apache-2.0 | <https://github.com/rust-lang/hashbrown> |
 | hashbrown | 0.17.1 | MIT OR Apache-2.0 | <https://github.com/rust-lang/hashbrown> |
 | hashlink | 0.12.2 | MIT OR Apache-2.0 | <https://github.com/djc/hashlink> |
-| heapless | 0.7.17 | MIT OR Apache-2.0 | <https://github.com/japaric/heapless> |
-| heapless | 0.9.3 | MIT OR Apache-2.0 | <https://github.com/rust-embedded/heapless> |
+| heapless | 0.9.4 | MIT OR Apache-2.0 | <https://github.com/rust-embedded/heapless> |
 | hex | 0.4.3 | MIT OR Apache-2.0 | <https://github.com/KokaKiwi/rust-hex> |
 | hex-literal | 1.1.0 | MIT OR Apache-2.0 | <https://github.com/RustCrypto/utils> |
 | hexf-parse | 0.2.1 | CC0-1.0 | <https://github.com/lifthrasiir/hexf> |
@@ -393,7 +390,7 @@ means the crate is available under either license.
 | miniz_oxide | 0.9.1 | MIT OR Zlib OR Apache-2.0 | <https://github.com/Frommi/miniz_oxide/tree/master/miniz_oxide> |
 | mio | 1.2.4 | MIT | <https://github.com/tokio-rs/mio> |
 | miow | 0.6.1 | MIT OR Apache-2.0 | <https://github.com/yoshuawuyts/miow> |
-| ml-kem | 0.3.3 | Apache-2.0 OR MIT | <https://github.com/RustCrypto/KEMs> |
+| ml-kem | 0.3.7 | Apache-2.0 OR MIT | <https://github.com/RustCrypto/KEMs> |
 | module-lattice | 0.2.7 | Apache-2.0 OR MIT | <https://github.com/RustCrypto/KEMs> |
 | moxcms | 0.8.1 | BSD-3-Clause OR Apache-2.0 | <https://github.com/awxkee/moxcms.git> |
 | naga | 29.0.4 | MIT OR Apache-2.0 | <https://github.com/gfx-rs/wgpu> |
@@ -534,10 +531,10 @@ means the crate is available under either license.
 | roxmltree | 0.21.1 | MIT OR Apache-2.0 | <https://github.com/RazrFalcon/roxmltree> |
 | rsa | 0.10.0 | MIT OR Apache-2.0 | <https://github.com/RustCrypto/RSA> |
 | rusqlite | 0.41.1 | MIT | <https://github.com/rusqlite/rusqlite> |
-| russh | 0.64.1 | Apache-2.0 | <https://github.com/warp-tech/russh> |
-| russh-cryptovec | 0.62.0 | Apache-2.0 | <https://github.com/warp-tech/russh> |
+| russh | 0.67.1 | Apache-2.0 | <https://github.com/warp-tech/russh> |
+| russh-cryptovec | 0.66.2 | Apache-2.0 | <https://github.com/warp-tech/russh> |
 | russh-sftp | 3.0.1 | Apache-2.0 | <https://github.com/AspectUnk/russh-sftp> |
-| russh-util | 0.52.0 | Apache-2.0 | <https://github.com/warp-tech/russh> |
+| russh-util | 0.66.0 | Apache-2.0 | <https://github.com/warp-tech/russh> |
 | rust-embed | 8.13.0 | MIT | <https://pyrossh.dev/repos/rust-embed> |
 | rust-embed-utils | 8.13.0 | MIT | <https://pyrossh.dev/repos/rust-embed> |
 | rust-i18n | 4.2.4 | MIT | <https://github.com/longbridge/rust-i18n> |
@@ -609,9 +606,9 @@ means the crate is available under either license.
 | spki | 0.7.3 | Apache-2.0 OR MIT | <https://github.com/RustCrypto/formats/tree/master/spki> |
 | spki | 0.8.1 | Apache-2.0 OR MIT | <https://github.com/RustCrypto/formats> |
 | sponge-cursor | 0.1.0 | MIT OR Apache-2.0 | <https://github.com/RustCrypto/utils> |
-| ssh-cipher | 0.3.0 | Apache-2.0 OR MIT | <https://github.com/RustCrypto/SSH> |
-| ssh-encoding | 0.3.0 | Apache-2.0 OR MIT | <https://github.com/RustCrypto/SSH> |
-| ssh-key | 0.7.0-rc.12 | Apache-2.0 OR MIT | <https://github.com/RustCrypto/SSH> |
+| ssh-cipher | 0.4.0 | Apache-2.0 OR MIT | <https://github.com/RustCrypto/SSH> |
+| ssh-encoding | 0.4.4 | Apache-2.0 OR MIT | <https://github.com/RustCrypto/SSH> |
+| ssh-key | 0.7.1 | Apache-2.0 OR MIT | <https://github.com/RustCrypto/SSH> |
 | sspi | 0.24.0 | MIT OR Apache-2.0 | <https://github.com/devolutions/sspi-rs> |
 | stable_deref_trait | 1.2.1 | MIT OR Apache-2.0 | <https://github.com/storyyeller/stable_deref_trait> |
 | static_assertions | 1.1.0 | MIT OR Apache-2.0 | <https://github.com/nvzqz/static-assertions-rs> |
@@ -778,11 +775,14 @@ means the crate is available under either license.
 
 <!-- rust-crates:end -->
 
-Patched crates: `russh` 0.64.1 is built from `third_party/russh`, a copy of
-the published crate with two channel fixes (D100 and D191) and updates
-for compatibility with stable `rsa` (D4), listed in
-`third_party/russh/PATCHES.md`. It keeps its Apache-2.0 license
-(`third_party/russh/LICENSE`).
+Patched crates:
+
+- `russh` 0.67.1 carries the channel-close fix (D100), described in
+  `third_party/russh/PATCHES.md`. Its Apache-2.0 license is in
+  `third_party/russh/LICENSE`.
+- `iso7816` 0.1.4 uses heapless 0.9.4 for the RDP dependency chain.
+  See `third_party/iso7816/PATCHES.md`, `third_party/iso7816/LICENSE-MIT`
+  and `third_party/iso7816/LICENSE-APACHE`.
 
 ## npm packages
 
@@ -950,8 +950,6 @@ which never ship in the app.
 | futures-sink | 0.3.34 | MIT OR Apache-2.0 | <https://github.com/rust-lang/futures-rs> |
 | futures-task | 0.3.34 | MIT OR Apache-2.0 | <https://github.com/rust-lang/futures-rs> |
 | futures-util | 0.3.34 | MIT OR Apache-2.0 | <https://github.com/rust-lang/futures-rs> |
-| generic-array | 0.14.7 | MIT | <https://github.com/fizyk20/generic-array.git> |
-| generic-array | 1.4.5 | MIT | <https://github.com/fizyk20/generic-array.git> |
 | getrandom | 0.2.17 | MIT OR Apache-2.0 | <https://github.com/rust-random/getrandom> |
 | getrandom | 0.4.3 | MIT OR Apache-2.0 | <https://github.com/rust-random/getrandom> |
 | ghash | 0.6.0 | Apache-2.0 OR MIT | <https://github.com/RustCrypto/universal-hashes> |
@@ -1001,7 +999,7 @@ which never ship in the app.
 | memchr | 2.8.3 | Unlicense OR MIT | <https://github.com/BurntSushi/memchr> |
 | miniz_oxide | 0.9.1 | MIT OR Zlib OR Apache-2.0 | <https://github.com/Frommi/miniz_oxide/tree/master/miniz_oxide> |
 | mio | 1.2.4 | MIT | <https://github.com/tokio-rs/mio> |
-| ml-kem | 0.3.3 | Apache-2.0 OR MIT | <https://github.com/RustCrypto/KEMs> |
+| ml-kem | 0.3.7 | Apache-2.0 OR MIT | <https://github.com/RustCrypto/KEMs> |
 | module-lattice | 0.2.7 | Apache-2.0 OR MIT | <https://github.com/RustCrypto/KEMs> |
 | nix | 0.26.4 | MIT | <https://github.com/nix-rust/nix> |
 | nix | 0.28.0 | MIT | <https://github.com/nix-rust/nix> |
@@ -1044,10 +1042,10 @@ which never ship in the app.
 | ring | 0.17.14 | Apache-2.0 AND ISC | <https://github.com/briansmith/ring> |
 | rsa | 0.10.0 | MIT OR Apache-2.0 | <https://github.com/RustCrypto/RSA> |
 | rusqlite | 0.41.1 | MIT | <https://github.com/rusqlite/rusqlite> |
-| russh | 0.64.1 | Apache-2.0 | <https://github.com/warp-tech/russh> |
-| russh-cryptovec | 0.62.0 | Apache-2.0 | <https://github.com/warp-tech/russh> |
+| russh | 0.67.1 | Apache-2.0 | <https://github.com/warp-tech/russh> |
+| russh-cryptovec | 0.66.2 | Apache-2.0 | <https://github.com/warp-tech/russh> |
 | russh-sftp | 3.0.1 | Apache-2.0 | <https://github.com/AspectUnk/russh-sftp> |
-| russh-util | 0.52.0 | Apache-2.0 | <https://github.com/warp-tech/russh> |
+| russh-util | 0.66.0 | Apache-2.0 | <https://github.com/warp-tech/russh> |
 | rustix | 1.1.6 | Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT | <https://github.com/bytecodealliance/rustix> |
 | rustix-openpty | 0.2.0 | Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT | <https://github.com/sunfishcode/rustix-openpty> |
 | rustls | 0.23.49 | Apache-2.0 OR ISC OR MIT | <https://github.com/rustls/rustls> |
@@ -1084,9 +1082,9 @@ which never ship in the app.
 | spki | 0.7.3 | Apache-2.0 OR MIT | <https://github.com/RustCrypto/formats/tree/master/spki> |
 | spki | 0.8.1 | Apache-2.0 OR MIT | <https://github.com/RustCrypto/formats> |
 | sponge-cursor | 0.1.0 | MIT OR Apache-2.0 | <https://github.com/RustCrypto/utils> |
-| ssh-cipher | 0.3.0 | Apache-2.0 OR MIT | <https://github.com/RustCrypto/SSH> |
-| ssh-encoding | 0.3.0 | Apache-2.0 OR MIT | <https://github.com/RustCrypto/SSH> |
-| ssh-key | 0.7.0-rc.12 | Apache-2.0 OR MIT | <https://github.com/RustCrypto/SSH> |
+| ssh-cipher | 0.4.0 | Apache-2.0 OR MIT | <https://github.com/RustCrypto/SSH> |
+| ssh-encoding | 0.4.4 | Apache-2.0 OR MIT | <https://github.com/RustCrypto/SSH> |
+| ssh-key | 0.7.1 | Apache-2.0 OR MIT | <https://github.com/RustCrypto/SSH> |
 | stable_deref_trait | 1.2.1 | MIT OR Apache-2.0 | <https://github.com/storyyeller/stable_deref_trait> |
 | subtle | 2.6.1 | BSD-3-Clause | <https://github.com/dalek-cryptography/subtle> |
 | sync_wrapper | 1.0.2 | Apache-2.0 | <https://github.com/Actyx/sync_wrapper> |

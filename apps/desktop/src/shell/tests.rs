@@ -748,6 +748,44 @@ fn the_serial_dialog_takes_a_typed_port_and_keeps_it_after_a_restart(cx: &mut Te
     drop(profile);
 }
 
+#[gpui_kit::test]
+fn the_active_session_name_fits_at_double_zoom_in_both_languages(cx: &mut TestAppContext) {
+    let ui = Ui::open(cx);
+    let shell = ui.shell(cx);
+    cx.simulate_window_resize(ui.handle, size(px(960.), px(600.)));
+    for locale in ["ru", "en"] {
+        cx.update(|cx| {
+            crate::language::apply(locale, cx);
+            crate::theme::zoom::set(1., cx);
+        });
+        shell.update(cx, |shell, cx| {
+            for _ in 0..6 {
+                shell.open_session(
+                    SessionRequest::new(SessionKind::Serial).title("db-prod"),
+                    cx,
+                );
+            }
+        });
+        ui.next_frame(cx);
+        cx.update(|cx| crate::theme::zoom::set(2., cx));
+        ui.frame(cx);
+        ui.next_frame(cx);
+        let id = shell.read_with(cx, |shell, _| {
+            shell.sessions().tabs().last().unwrap().element_id()
+        });
+        let strip = ui.bounds("session-tabs", cx).expect("tab strip");
+        let tab = ui.bounds(&id, cx).expect("active session tab");
+        let title = ui.bounds(&format!("{id}-title"), cx).expect("session name");
+        assert!(tab.left() >= strip.left() - px(0.5) && tab.right() <= strip.right() + px(0.5));
+        assert!(title.size.width >= px(48.), "{locale}: {title:?}");
+        assert!(ui.visible("vault-switcher", cx));
+        assert!(ui.visible("tab-sftp", cx));
+        assert!(ui.visible("tab-new", cx));
+    }
+    cx.update(|cx| crate::theme::zoom::set(1., cx));
+    ui.finish(cx);
+}
+
 /// UI 1.1 [decision]: more session tabs than fit (ten sessions and more)
 /// are not clipped away: the strip scrolls sideways, the active tab always
 /// scrolls into view (opened, Ctrl+N, Alt+Left/Right, closed to a

@@ -10,11 +10,12 @@
 
 use gpui::prelude::*;
 use gpui::{
-    AnyElement, App, Div, ElementId, FocusHandle, IntoElement, KeyBinding, SharedString, Stateful,
-    div,
+    AnyElement, App, Context, Div, ElementId, FocusHandle, IntoElement, KeyBinding, KeyDownEvent,
+    ScrollHandle, SharedString, Stateful, Window, div, px,
 };
 use gpui_kit::TestSupportExt as _;
 use gpui_kit::component::button::Button;
+use gpui_kit::component::scroll::{Scrollbar, ScrollbarMode};
 use gpui_kit::component::{ActiveTheme as _, FocusableExt as _, h_flex, v_flex};
 
 use crate::theme::controls::{ButtonColors as _, Filled};
@@ -135,21 +136,25 @@ pub fn body(text: impl Into<SharedString>, cx: &App) -> Div {
 /// for fingerprints, so similar characters stay distinct).
 pub fn key_row(
     id: impl Into<ElementId>,
-    label: &'static str,
+    label: impl Into<SharedString>,
     value: impl Into<SharedString>,
     mono: bool,
     cx: &App,
 ) -> impl IntoElement {
     let theme = cx.theme();
+    let value = value.into();
     v_flex()
         .id(id)
         .test_support()
+        .when(mono, |row| {
+            row.role(gpui::Role::Label).aria_label(value.clone())
+        })
         .gap(metrics::rpx(2.))
         .child(
             div()
                 .text_size(metrics::FONT_SIZE_CAPTION)
                 .text_color(theme.muted_foreground)
-                .child(label),
+                .child(label.into()),
         )
         .child(
             div()
@@ -162,8 +167,90 @@ pub fn key_row(
                     this.font_family(crate::terminal::fonts::JETBRAINS_MONO)
                 })
                 .text_color(theme.popover_foreground)
-                .child(value.into()),
+                .child(value),
         )
+}
+
+/// Keep the scrollbar outside the text so it cannot cover a fingerprint.
+pub fn scrollable_body(id: &'static str, scroll: &ScrollHandle, content: impl IntoElement) -> Div {
+    v_flex()
+        .relative()
+        .min_h_0()
+        .child(
+            div()
+                .id(id)
+                .test_support()
+                .min_h_0()
+                .pr(metrics::SPACE_3)
+                .track_scroll(scroll)
+                .overflow_y_scroll()
+                .child(content),
+        )
+        .child(Scrollbar::vertical(scroll).mode(ScrollbarMode::Always))
+}
+
+/// A trust dialog's body can be scrolled even while a footer button has
+/// focus. Leave modified keys alone and keep a line of context per page.
+pub fn scroll_body<T: 'static>(
+    scroll: &ScrollHandle,
+    event: &KeyDownEvent,
+    window: &Window,
+    cx: &mut Context<T>,
+) {
+    if event.keystroke.modifiers.modified() || scroll.max_offset().y <= px(0.) {
+        return;
+    }
+    let mut offset = scroll.offset();
+    let bottom = -scroll.max_offset().y;
+    let height = scroll.bounds().size.height;
+    let page = (height - window.line_height()).max(height / 2.);
+    offset.y = match event.keystroke.key.as_str() {
+        "pagedown" => (offset.y - page).max(bottom),
+        "pageup" => (offset.y + page).min(px(0.)),
+        "home" => px(0.),
+        "end" => bottom,
+        _ => return,
+    };
+    cx.stop_propagation();
+    if offset != scroll.offset() {
+        scroll.set_offset(offset);
+        cx.notify();
+    }
+}
+
+/// A partially clipped row can still be marked visible. Check its whole
+/// rectangle against both the scroll viewport and the physical window.
+#[cfg(any(test, feature = "screenshots"))]
+pub(crate) fn fully_within(window: &Window, viewport: &'static str, id: &'static str) -> bool {
+    use gpui_kit::test::TestWindowExt as _;
+    let (Some(clip), Some(row)) = (window.try_find(viewport), window.try_find(id)) else {
+        #[cfg(feature = "screenshots")]
+        eprintln!(
+            "missing geometry for {id} in {viewport}: viewport={}, row={}",
+            window.try_find(viewport).is_some(),
+            window.try_find(id).is_some(),
+        );
+        return false;
+    };
+    let bounds = row.bounds();
+    let clip = clip.bounds();
+    let size = window.viewport_size();
+    // At fractional display scales, rebuilding a size from (x + width) - x
+    // can lose precision even when the row is fully inside both clips.
+    // Compare the actual edges directly, with no clipping tolerance.
+    let complete = row.visible()
+        && bounds.left() >= clip.left().max(px(0.))
+        && bounds.top() >= clip.top().max(px(0.))
+        && bounds.right() <= clip.right().min(size.width)
+        && bounds.bottom() <= clip.bottom().min(size.height);
+    #[cfg(feature = "screenshots")]
+    if !complete {
+        eprintln!(
+            "incomplete {id}: visible={}, row={bounds:?}, {viewport}={clip:?}, window={size:?}",
+            row.visible()
+        );
+    }
+    complete
 }
 
 /// The button row at the bottom, right-aligned.

@@ -662,7 +662,7 @@ Two configurations: `deny.toml` for the client workspace and `server/deny.toml` 
 | bans | deny the crates `libdbus-sys` and `dbus`, and the `keyring` features `sync-secret-service` and `vendored` | D4 |
 | bans | deny `openssl-sys` and `openssl`: TLS is rustls and cryptography comes only from the crates in section 8.2 | stage 0 decision |
 | bans | client only: deny `shellpp-server` | stage 0 decision |
-| advisories | deny known vulnerabilities and unused advisory exceptions in both workspaces | D4 |
+| advisories | check the full graph for vulnerabilities, unsoundness and maintenance notices. Deny unused exceptions. D230 records the time-limited maintenance exceptions in the client. | D4, D210, D230 |
 | sources | crates.io only; a git dependency needs an entry with a reason | stage 0 decision |
 
 npm: `pnpm licenses:check` (root `package.json`) checks production dependencies against the shipped list and development dependencies against the development list; D4 names license-checker for this job.

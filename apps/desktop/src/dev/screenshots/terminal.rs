@@ -50,6 +50,7 @@ use crate::app::RootView;
 use crate::dev::test_server::{DevServer, ServerKind};
 use crate::hosts::QuickTarget;
 use crate::panes::PaneStatus;
+use crate::session_ui::dialog::fully_within;
 use crate::session_ui::{HostKeyAsk, Phase, Prompt, SessionPane};
 use crate::settings::terminal::{KEY_AUTORECONNECT, KEY_DEFAULT_THEME, TerminalPrefs};
 use crate::shell::{SessionId, SessionKind, SessionRequest, Shell, TopTab};
@@ -938,6 +939,10 @@ pub fn check(
                     )?;
                     need(visible(window, "host-key-unknown"), "no host key dialog")?;
                     need(
+                        fully_within(window, "host-key-scroll", "host-key-fingerprint"),
+                        "incomplete host key fingerprint",
+                    )?;
+                    need(
                         super::fully_visible(window, "host-key-accept")
                             && super::fully_visible(window, "host-key-cancel"),
                         "no \"Accept and save\"",
@@ -1004,6 +1009,11 @@ pub fn check(
                     need(
                         visible(window, "host-key-changed"),
                         "no changed key warning",
+                    )?;
+                    need(
+                        fully_within(window, "host-key-scroll", "host-key-old")
+                            && fully_within(window, "host-key-scroll", "host-key-new"),
+                        "incomplete host key comparison",
                     )?;
                     need(
                         super::fully_visible(window, "host-key-replace")

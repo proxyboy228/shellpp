@@ -6,7 +6,8 @@
 
 mod support;
 
-use std::sync::{Arc, Barrier, Mutex};
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, Barrier, mpsc};
 use std::time::{Duration, Instant};
 
 use serde_json::json;
@@ -73,12 +74,14 @@ fn a_burst_of_sign_ins_does_not_hold_the_database() {
     let (_, _, token) = register(&server);
     let bearer = format!("Bearer {token}");
     // Unknown emails, each its own: no failure limit stops a check early.
-    let answered = Arc::new(Mutex::new(0usize));
+    let answered = Arc::new(AtomicUsize::new(0));
+    let (first_answer, first) = mpsc::channel();
     let start = Arc::new(Barrier::new(BURST + 1));
     let threads: Vec<_> = (0..BURST)
         .map(|_| {
             let server = server.clone();
             let answered = answered.clone();
+            let first_answer = first_answer.clone();
             let start = start.clone();
             std::thread::spawn(move || {
                 let body = login_body(&email(), &shellpp_server::secrets::random_bytes::<32>());
@@ -90,20 +93,26 @@ fn a_burst_of_sign_ins_does_not_hold_the_database() {
                     &[("content-type", "application/json")],
                     &body,
                 );
-                *answered.lock().unwrap() += 1;
+                if answered.fetch_add(1, Ordering::SeqCst) == 0 {
+                    first_answer.send(Instant::now()).expect("first answer");
+                }
                 (answer.status, answer.code().map(str::to_owned))
             })
         })
         .collect();
+    drop(first_answer);
+    let started = Instant::now();
     start.wait();
-    // The burst is being verified once its first answer is out.
-    let deadline = Instant::now() + Duration::from_secs(120);
-    while *answered.lock().unwrap() == 0 {
-        assert!(Instant::now() < deadline, "no sign-in was answered");
-        std::thread::sleep(Duration::from_millis(1));
-    }
+    // Wake on the first answer. A polling sleep can outlast the remaining
+    // checks when the machine running the test is under load.
+    let first_at = first
+        .recv_timeout(Duration::from_secs(120))
+        .expect("no sign-in was answered");
+    let progress = || (answered.load(Ordering::SeqCst), started.elapsed());
+    let before = progress();
     // Three requests that each need the database, one after the other.
-    for _ in 0..3 {
+    let mut probes = [(0, Duration::ZERO); 3];
+    for probe in &mut probes {
         let answer = raw_http(
             &server,
             "GET",
@@ -111,9 +120,10 @@ fn a_burst_of_sign_ins_does_not_hold_the_database() {
             &[("authorization", &bearer)],
             b"",
         );
-        assert_eq!(answer.status, 200, "{}", answer.body);
+        *probe = progress();
+        assert_eq!(answer.status, 200, "account request: {:?}", answer.code());
     }
-    let done = *answered.lock().unwrap();
+    let done = probes[2].0;
     for thread in threads {
         let (status, code) = thread.join().expect("a sign-in");
         assert_eq!(
@@ -125,7 +135,14 @@ fn a_burst_of_sign_ins_does_not_hold_the_database() {
     // before the three requests were (before the change, nearly all of it).
     assert!(
         done <= BURST * 3 / 4,
-        "the requests waited for {done} of {BURST} sign-ins"
+        "the requests waited for {done} of {BURST} sign-ins on {}. First answer at {:?}, \
+         (answered, elapsed) before requests {before:?}, after each {probes:?}",
+        if on_postgres() {
+            "PostgreSQL"
+        } else {
+            "SQLite"
+        },
+        first_at.duration_since(started)
     );
 }
 

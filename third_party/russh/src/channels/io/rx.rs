@@ -36,17 +36,14 @@ where
     ) -> Poll<io::Result<()>> {
         let (msg, mut idx) = match self.buffer.take() {
             Some(msg) => msg,
-            None => match ready!(self.channel.borrow_mut().receiver.poll_recv(cx)) {
+            None => match ready!(self.channel.borrow_mut().poll_recv(cx)) {
                 Some(msg) => (msg, 0),
                 None => return Poll::Ready(Ok(())),
             },
         };
 
         match (&msg, self.ext) {
-            // Shell++ patch (third_party/russh/PATCHES.md): empty data is
-            // skipped like any other message; handed on, it read as 0 bytes,
-            // which a reader takes for the end of the stream.
-            (ChannelMsg::Data { data }, None) if !data.is_empty() => {
+            (ChannelMsg::Data { data }, None) => {
                 let readable = buf.remaining().min(data.len() - idx);
 
                 // Clamped to maximum `buf.remaining()` and `data.len() - idx` with `.min`
@@ -60,9 +57,7 @@ where
 
                 Poll::Ready(Ok(()))
             }
-            (ChannelMsg::ExtendedData { data, ext }, Some(target))
-                if *ext == target && !data.is_empty() =>
-            {
+            (ChannelMsg::ExtendedData { data, ext }, Some(target)) if *ext == target => {
                 let readable = buf.remaining().min(data.len() - idx);
 
                 // Clamped to maximum `buf.remaining()` and `data.len() - idx` with `.min`

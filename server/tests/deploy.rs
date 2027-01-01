@@ -23,6 +23,11 @@ use data_encoding::BASE64;
 use shellpp_core::service::{SignInOutcome, TrustChoice};
 use support::*;
 
+const ALPINE_IMAGE: &str =
+    "alpine:3.22@sha256:49340b346798875b5592e5d420241f2f9cfba5f47e62ebb1446a1b34734e898f";
+const CADDY_IMAGE: &str =
+    "caddy:2.10-alpine@sha256:4c6e91c6ed0e2fa03efd5b44747b625fec79bc9cd06ac5235a779726618e530d";
+
 fn enabled() -> bool {
     std::env::var("SHELLPP_TEST_DEPLOY").as_deref() == Ok("docker")
 }
@@ -71,6 +76,27 @@ fn mount(dir: &Path, target: &str) -> String {
 }
 
 #[test]
+fn build_images_are_pinned_and_tests_use_the_shipped_images() {
+    assert!(include_str!("../install.py").contains(CADDY_IMAGE));
+    for file in [
+        include_str!("../Dockerfile"),
+        include_str!("../deploy/backup.Dockerfile"),
+    ] {
+        let bases: Vec<_> = file
+            .lines()
+            .filter_map(|line| line.trim().strip_prefix("FROM "))
+            .map(|from| from.split_whitespace().next().expect("base image"))
+            .collect();
+        assert_eq!(bases.last(), Some(&ALPINE_IMAGE));
+        for base in bases {
+            let (_, digest) = base.split_once("@sha256:").expect("pinned base image");
+            assert_eq!(digest.len(), 64);
+            assert!(digest.bytes().all(|byte| byte.is_ascii_hexdigit()));
+        }
+    }
+}
+
+#[test]
 fn example_configurations_validate() {
     if !enabled() {
         return;
@@ -86,7 +112,7 @@ fn example_configurations_validate() {
             run_label(),
             "-v",
             &mount(&dir, "/cfg"),
-            "caddy:2.10-alpine",
+            CADDY_IMAGE,
             "caddy",
             "validate",
             "--adapter",
@@ -105,7 +131,7 @@ fn example_configurations_validate() {
         run_label(),
         "-v",
         &mount(&dir, "/cfg"),
-        "cloudflare/cloudflared:latest",
+        "cloudflare/cloudflared@sha256:1984c699f48667554b8249e4f4953bf3d217ec20a9f6974a3770fb79712087e4",
         "tunnel",
         "--config",
         "/cfg/cloudflared.example.yml",
@@ -142,7 +168,7 @@ fn the_backup_script_deletes_files_past_retention() {
         "BACKUP_RETENTION_DAYS=30",
         "--entrypoint",
         "/bin/sh",
-        "alpine:3.22",
+        ALPINE_IMAGE,
         "-c",
         "touch -d '2020-01-01 00:00:00' /backups/shellpp-old.sql.age && touch /backups/shellpp-new.sql.age && /bin/sh /backup.sh",
     ]);
@@ -245,7 +271,7 @@ fn two_clients_sync_through_caddy_with_its_internal_ca() {
         "127.0.0.1::8443",
         "-v",
         &mount(config.path(), "/etc/caddy"),
-        "caddy:2.10-alpine",
+        CADDY_IMAGE,
     ]);
     assert!(ok, "caddy: {caddy_id}");
     let caddy_id = caddy_id.trim().to_owned();
@@ -407,7 +433,7 @@ fn prune_in(dir: &Path, setup: &str, env: &[&str]) -> String {
         args.push("-e");
         args.push(value);
     }
-    args.extend(["--entrypoint", "/bin/sh", "alpine:3.22", "-c", &command]);
+    args.extend(["--entrypoint", "/bin/sh", ALPINE_IMAGE, "-c", &command]);
     let (ok, text) = docker(&args);
     assert!(ok, "the prune ran: {text}");
     text
@@ -548,7 +574,7 @@ chmod +x /usr/local/bin/pg_dump /usr/local/bin/age
         "BACKUP_MIN_PERCENT=50%",
         "--entrypoint",
         "/bin/sh",
-        "alpine:3.22",
+        ALPINE_IMAGE,
         "-c",
         command,
     ]);
@@ -576,7 +602,7 @@ chmod +x /usr/local/bin/pg_dump /usr/local/bin/age
         "BACKUP_ONCE=1",
         "--entrypoint",
         "/bin/sh",
-        "alpine:3.22",
+        ALPINE_IMAGE,
         "-c",
         command,
     ]);
@@ -788,7 +814,7 @@ fn the_encrypted_backup_restores_into_a_clean_postgres() {
             "POSTGRES_USER=shellpp",
             "-e",
             &format!("POSTGRES_PASSWORD={password}"),
-            "postgres:17-alpine",
+            POSTGRES_IMAGE,
         ]);
         let id = id.trim().to_owned();
         cleanup.0.push(id.clone());
@@ -1066,6 +1092,7 @@ fn the_compose_file_trusts_its_gateway_and_hands_over_the_secret() {
         .as_str()
         .expect("a fixed gateway");
     let services = &config["services"];
+    assert_eq!(services["postgres"]["image"], POSTGRES_IMAGE);
     let trusted = services["server"]["environment"]["SHELLPP_TRUSTED_PROXIES"]
         .as_str()
         .expect("trusted proxies");

@@ -328,28 +328,99 @@ fn save_reopen_edit_and_delete_a_desktop_with_its_ssh_route(cx: &mut TestAppCont
     .unwrap();
 }
 
+fn seed_desktops(tab: &Entity<RdpTab>, count: usize, cx: &App) {
+    let state = tab.read(cx).form.route.state.read(cx);
+    let profiles: Vec<_> = (0..count)
+        .map(|i| {
+            json!({
+                "id": uuid::Uuid::new_v4(),
+                "name": format!("Desktop {i}"),
+                "details": {
+                    "host": "desktop.example", "port": 3389, "username": "alex", "domain": ""
+                },
+                "via": null,
+            })
+        })
+        .collect();
+    state
+        .core()
+        .unwrap()
+        .save_device_preference("rdp_profiles_v1", json!(profiles))
+        .unwrap();
+}
+
+/// The test window is just the RDP tab. Reserve the scaled top bar of
+/// the actual shell before checking the form, list and certificate.
+#[gpui_kit::test]
+fn rdp_panels_at_large_zoom(cx: &mut TestAppContext) {
+    let (handle, tab) = open("", cx);
+    cx.update(|cx| seed_desktops(&tab, 2, cx));
+    for language in ["ru", "en"] {
+        for zoom in [1.5, 2.] {
+            let toolbar = cx.update(|cx| {
+                crate::language::apply(language, cx);
+                crate::theme::zoom::set(zoom, cx);
+                metrics::to_px(metrics::HEIGHT_TOP_BAR, cx)
+            });
+            cx.simulate_window_resize(handle, size(px(960.), px(600.) - toolbar));
+            cx.update_window(handle, |_, window, cx| {
+                window.render_frame(cx);
+                for id in ["rdp-host", "rdp-port"] {
+                    assert!(
+                        dialog::fully_within(window, "rdp-form-scroll", id),
+                        "{language} {zoom} {id}"
+                    );
+                }
+                window.click("rdp-profiles", cx);
+                window.render_frame(cx);
+                for id in ["rdp-profile-0", "rdp-profile-1"] {
+                    assert!(
+                        dialog::fully_within(window, "rdp-picker-scroll", id),
+                        "{language} {zoom} {id}"
+                    );
+                }
+                window.click("rdp-profile-back", cx);
+                tab.update(cx, |tab, cx| tab.preview_certificate(cx));
+                let focus = tab.read(cx).focus.clone();
+                window.focus(&focus, cx);
+                window.render_frame(cx);
+                assert!(
+                    dialog::fully_within(window, "rdp-pending-scroll", "rdp-fingerprint"),
+                    "{language} {zoom}"
+                );
+                assert_eq!(
+                    window
+                        .find("rdp-fingerprint")
+                        .label()
+                        .unwrap()
+                        .split(':')
+                        .count(),
+                    32
+                );
+                for id in ["rdp-cancel", "rdp-accept", "rdp-remember"] {
+                    assert!(
+                        dialog::fully_within(window, "rdp-pending", id),
+                        "{language} {zoom} {id}"
+                    );
+                }
+                window.press("enter", cx);
+                assert!(window.find("rdp-pending").visible());
+                window.press("escape", cx);
+                window.render_frame(cx);
+                assert!(window.try_find("rdp-pending").is_none());
+            })
+            .unwrap();
+        }
+    }
+    cx.update_window(handle, |_, window, cx| close(&tab, window, cx))
+        .unwrap();
+}
+
 #[gpui_kit::test]
 fn wheel_over_saved_desktops_leaves_the_picker_header_in_place(cx: &mut TestAppContext) {
     let (handle, tab) = open_at_height("", 400., cx);
     cx.update_window(handle, |_, window, cx| {
-        let state = tab.read(cx).form.route.state.read(cx);
-        let profiles: Vec<_> = (0..12)
-            .map(|i| {
-                json!({
-                    "id": uuid::Uuid::new_v4(),
-                    "name": format!("Desktop {i}"),
-                    "details": {
-                        "host": "desktop.example", "port": 3389, "username": "alex", "domain": ""
-                    },
-                    "via": null,
-                })
-            })
-            .collect();
-        state
-            .core()
-            .unwrap()
-            .save_device_preference("rdp_profiles_v1", json!(profiles))
-            .unwrap();
+        seed_desktops(&tab, 12, cx);
         window.click("rdp-profiles", cx);
         window.render_frame(cx);
         let header = window.find("rdp-profile-back").bounds();

@@ -67,7 +67,7 @@ impl Fixture {
             "db",
             "-e",
             "POSTGRES_PASSWORD",
-            "postgres:17-alpine",
+            POSTGRES_IMAGE,
         ]));
         fixture.containers.push(db.clone());
         let until = Instant::now() + Duration::from_secs(90);

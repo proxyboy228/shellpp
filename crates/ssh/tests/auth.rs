@@ -394,12 +394,12 @@ async fn a_key_with_too_many_kdf_rounds_is_unusable() {
     assert_eq!(error.kind, FailureKind::KeyUnusable);
     assert!(started.elapsed() < Duration::from_secs(10));
     // The same key with its normal rounds still opens.
-    let normal = with_kdf_rounds(key.private_openssh.expose_secret(), 16);
+    let normal = key.private_openssh.expose_secret();
     let connection = connect(
         spec(
             server.addr(),
             Some("bob"),
-            key_plan(&normal, Some(&passphrase)),
+            key_plan(normal, Some(&passphrase)),
         ),
         TestInteraction::accepting().as_dyn(),
     )

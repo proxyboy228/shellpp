@@ -204,24 +204,14 @@ cargo test -p shellpp-desktop --test sessions -- --test-threads=1
 ## Подводные камни
 
 - russh собирается из `third_party/russh` через `[patch.crates-io]`
-  в корневом `Cargo.toml`: 0.64.1 с двумя заплатками
-  (`third_party/russh/PATCHES.md`, в коде помечены «Shell++ patch»):
-  1. утечка каналов (D100) — `src/client/encrypted.rs`, тесты
-     `crates/ssh/tests/channel_close.rs`, текст для upstream
-     `docs/upstream/russh-channel-leak.md`;
-  2. пустой `CHANNEL_DATA` читается как конец потока (D191) —
-     `src/channels/io/rx.rs`, тесты `crates/ssh/tests/empty_channel_data.rs`,
-     текст для upstream `docs/upstream/russh-empty-data.md`.
-
-  Тесты обеих заплаток остаются всегда. Когда релиз upstream исправит
-  обе — перейти на него и убрать каталог `third_party/russh`, запись
-  `[patch.crates-io]`, исключение в `.gitleaks.toml` и абзац в
-  THIRD_PARTY_NOTICES. Когда только одну — каталог остаётся: заменить его
-  содержимое исходниками этого релиза, заново наложить оставшуюся
-  заплатку и правку `Cargo.toml` копии (п. 3 `PATCHES.md`), убрать
-  исправленную из `PATCHES.md`, поправить версию и число заплаток в этом
-  абзаце, `PATCHES.md`, корневом `Cargo.toml`, `.gitleaks.toml`
-  и THIRD_PARTY_NOTICES.
+  в корневом `Cargo.toml`. В 0.67.1 осталась одна заплатка от утечки
+  каналов (D100) в `src/client/encrypted.rs` (`third_party/russh/PATCHES.md`,
+  в коде «Shell++ patch»). Пустые пакеты (D191) теперь отбрасывает
+  очередь самого russh. Тесты `crates/ssh/tests/channel_close.rs` и
+  `crates/ssh/tests/empty_channel_data.rs` остаются всегда. Когда оба
+  проходят на релизе upstream без правок, убрать каталог `third_party/russh`,
+  его запись в `[patch.crates-io]`, исключение в `.gitleaks.toml`
+  и упоминание заплатки в THIRD_PARTY_NOTICES.
 
 - Тесты сессий на общем контейнере OpenSSH — только с `--test-threads=1`:
   одни тесты роняют соединения и меняют ключ хоста, соседние от этого

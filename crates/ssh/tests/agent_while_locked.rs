@@ -145,10 +145,9 @@ async fn start_prober(known: PublicKey) -> (std::net::SocketAddr, mpsc::Unbounde
     let generated = generate_key(KeyType::Ed25519, "prober-host", None).expect("host key");
     let host_key = russh::keys::decode_secret_key(generated.private_openssh.expose_secret(), None)
         .expect("decodes");
-    let config = Arc::new(russh::server::Config {
-        keys: vec![host_key],
-        ..Default::default()
-    });
+    let mut config = russh::server::Config::default();
+    config.keys = vec![host_key];
+    let config = Arc::new(config);
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
         .await
         .expect("bind");

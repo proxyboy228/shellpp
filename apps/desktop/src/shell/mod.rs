@@ -570,6 +570,8 @@ pub struct Shell {
     vertical_tabs: bool,
     /// Both tab strips have the same direct children in session order.
     tab_scroll: ScrollHandle,
+    /// Width in design pixels on the last frame, including the effect of zoom.
+    tab_viewport_width: Pixels,
     tab_switcher: tab_overview::Switcher,
     #[cfg(any(windows, test))]
     tab_drag: Option<(SessionId, WeakEntity<tab_drag::Preview>)>,
@@ -759,6 +761,7 @@ impl Shell {
             session_focus: Vec::new(),
             vertical_tabs,
             tab_scroll: ScrollHandle::new(),
+            tab_viewport_width: px(0.),
             tab_switcher: Default::default(),
             #[cfg(any(windows, test))]
             tab_drag: None,
@@ -865,8 +868,8 @@ impl Shell {
     }
 
     /// Scrolls the session tab strip so that the active session tab is
-    /// fully in view. Only when the active tab changes or is clicked, so the
-    /// wheel can still scroll the strip away from it. GPUI scrolls with the
+    /// fully in view on activation, click or resize. The wheel can still
+    /// scroll the strip away from it. GPUI scrolls with the
     /// strip's bounds of the frame before, and the bar changes with the
     /// active tab (the terminal sidebar button), so the reveal runs once
     /// more after the next frame.
@@ -2145,6 +2148,12 @@ impl Shell {
         cx.notify();
     }
 
+    // At 960 px and 150–200% zoom the persistent labels can leave just
+    // the close icon of the active session visible.
+    fn compact_tabs(&self) -> bool {
+        !self.sessions.is_empty() && self.tab_viewport_width <= px(640.)
+    }
+
     fn render_tab_strip(&self, vertical: bool, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         // The tab being renamed shows its field in place of the title.
         let mut rename_field = self.renaming.as_ref().and_then(|rename| {
@@ -2186,6 +2195,9 @@ impl Shell {
                     close,
                     cx,
                 )
+                .when(self.compact_tabs(), |tab| {
+                    tab.gap(metrics::SPACE_1).px(metrics::SPACE_2)
+                })
                 .when_some(preview, |tab, shell| {
                     tab.tooltip(move |window, cx| {
                         tab_overview::preview(shell.clone(), id).build(window, cx)
@@ -2326,12 +2338,14 @@ impl Shell {
                 app_menu::build(menu, focus.clone(), window, cx)
             });
         let vaults_active = self.top_tab == TopTab::Vaults;
+        let compact = self.compact_tabs();
         let vaults = title_bar::vaults_tab(
             "tab-vaults",
             &self.vaults_focus,
             Lucide::Vault,
             crate::language::label(i18n::top_bar::VAULTS),
             vaults_active,
+            compact,
             cx,
         )
         .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.set_top_tab(TopTab::Vaults, cx)));
@@ -2345,6 +2359,7 @@ impl Shell {
             Lucide::FolderOpen,
             i18n::top_bar::SFTP,
             self.top_tab == TopTab::Sftp,
+            compact,
             cx,
         )
         .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.set_top_tab(TopTab::Sftp, cx)));
@@ -3975,6 +3990,11 @@ impl Render for Shell {
             self.focus_shell = false;
             let focus = self.focus.clone();
             window.defer(cx, move |window, cx| window.focus(&focus, cx));
+        }
+        let width = metrics::unscaled(window.viewport_size().width, cx);
+        if self.tab_viewport_width != width {
+            self.tab_viewport_width = width;
+            self.reveal_active_tab();
         }
         if std::mem::take(&mut self.reveal_after_frame) {
             // This frame lays the bar out anew; the next one scrolls with it.

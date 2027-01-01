@@ -24,6 +24,9 @@ targets = [
     "aarch64-apple-darwin",
     "x86_64-unknown-linux-gnu",
     "aarch64-unknown-linux-gnu",
+    # The server image and release binaries use musl (D230).
+    "x86_64-unknown-linux-musl",
+    "aarch64-unknown-linux-musl",
     "aarch64-linux-android",
     "aarch64-apple-ios",
 ]
@@ -34,20 +37,12 @@ all-features = true
 feature-depth = 1
 
 [advisories]
-# RUSTSEC-2023-0071 was retired with rsa 0.10.0. Flag stale exceptions.
+# D230. Check the full graph. Only named maintenance notices may be
+# deferred, with a reason and a review date. Retired exceptions fail CI.
 ignore = []
 unused-ignored-advisory = "deny"
-# Unmaintained and unsound notices fail for crates that the workspace depends
-# on directly. Transitive notices come from GPUI (gpui-kit) and keyring and
-# cannot be fixed here; with the GPUI UI they are RUSTSEC-2024-0384 (instant),
-# RUSTSEC-2024-0436 (paste), RUSTSEC-2026-0206 (rustybuzz) and
-# RUSTSEC-2026-0192 (ttf-parser), all unmaintained, under GPUI's text stack,
-# and RUSTSEC-2026-0370, -0371, -0372 (zvariant, zbus_names, zvariant_derive:
-# merged into zbus) under the Linux keychain and GPUI's Linux platform. No
-# unsound notice remains (the GTK 3 bindings left with Tauri). Review them
-# with `unmaintained = "all"` and `unsound = "all"`.
-unmaintained = "workspace"
-unsound = "workspace"
+unmaintained = "all"
+unsound = "all"
 # A yanked crate version in Cargo.lock fails the check.
 yanked = "deny"
 

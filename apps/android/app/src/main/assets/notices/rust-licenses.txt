@@ -4,8 +4,8 @@ scripts/rust-notices.mjs from the crates of THIRD_PARTY_NOTICES.md.
 
 These packages ship no license file; their licenses are in the list:
   jni 0.22.4 (MIT OR Apache-2.0)
-  russh-cryptovec 0.62.0 (Apache-2.0)
-  russh-util 0.52.0 (Apache-2.0)
+  russh-cryptovec 0.66.2 (Apache-2.0)
+  russh-util 0.66.0 (Apache-2.0)
   rustls-platform-verifier-android 0.2.0 (MIT OR Apache-2.0)
 
 == adler2 2.0.1 (LICENSE-0BSD) ==
@@ -253,7 +253,7 @@ OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
 IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 
-== aead 0.6.1 (LICENSE-APACHE), aes 0.9.3 (LICENSE-APACHE), aes-gcm 0.11.1 (LICENSE-APACHE), argon2 0.6.0 (LICENSE-APACHE), base16ct 1.0.0 (LICENSE-APACHE), base64ct 1.8.3 (LICENSE-APACHE), blake2 0.11.0 (LICENSE-APACHE), block-buffer 0.12.1 (LICENSE-APACHE), block-padding 0.4.2 (LICENSE-APACHE), blowfish 0.10.0 (LICENSE-APACHE), cbc 0.2.1 (LICENSE-APACHE), chacha20 0.10.2 (LICENSE-APACHE), chacha20poly1305 0.11.0 (LICENSE-APACHE), cipher 0.5.2 (LICENSE-APACHE), const-oid 0.9.6 (LICENSE-APACHE), const-oid 0.10.2 (LICENSE-APACHE), cpubits 0.1.1 (LICENSE-APACHE), cpufeatures 0.3.1 (LICENSE-APACHE), crypto-bigint 0.7.12 (LICENSE-APACHE), crypto-common 0.2.2 (LICENSE-APACHE), ctr 0.10.1 (LICENSE-APACHE), der 0.7.10 (LICENSE-APACHE), der 0.8.2 (LICENSE-APACHE), digest 0.11.3 (LICENSE-APACHE), elliptic-curve 0.14.3 (LICENSE-APACHE), ghash 0.6.0 (LICENSE-APACHE), hex-literal 1.1.0 (LICENSE-APACHE), hkdf 0.13.0 (LICENSE-APACHE), hmac 0.13.0 (LICENSE-APACHE), hybrid-array 0.4.15 (LICENSE-APACHE), inout 0.2.4 (LICENSE-APACHE), keccak 0.2.2 (LICENSE-APACHE), ml-kem 0.3.3 (LICENSE-APACHE), module-lattice 0.2.7 (LICENSE-APACHE), p256 0.14.0 (LICENSE-APACHE), p384 0.14.0 (LICENSE-APACHE), p521 0.14.1 (LICENSE-APACHE), pbkdf2 0.13.0 (LICENSE-APACHE), pem-rfc7468 1.0.0 (LICENSE-APACHE), pkcs1 0.8.0 (LICENSE-APACHE), pkcs5 0.8.1 (LICENSE-APACHE), pkcs8 0.11.0 (LICENSE-APACHE), poly1305 0.9.1 (LICENSE-APACHE), polyval 0.7.3 (LICENSE-APACHE), primefield 0.14.0 (LICENSE-APACHE), primeorder 0.14.0 (LICENSE-APACHE), salsa20 0.11.0 (LICENSE-APACHE), scrypt 0.12.0 (LICENSE-APACHE), sec1 0.8.1 (LICENSE-APACHE), sha1 0.11.0 (LICENSE-APACHE), sha2 0.11.1 (LICENSE-APACHE), sha3 0.12.0 (LICENSE-APACHE), shake 0.1.0 (LICENSE-APACHE), signature 3.0.0 (LICENSE-APACHE), spki 0.7.3 (LICENSE-APACHE), spki 0.8.1 (LICENSE-APACHE), sponge-cursor 0.1.0 (LICENSE-APACHE), ssh-cipher 0.3.0 (LICENSE-APACHE), ssh-encoding 0.3.0 (LICENSE-APACHE), ssh-key 0.7.0-rc.12 (LICENSE-APACHE), universal-hash 0.6.1 (LICENSE-APACHE), wnaf 0.14.1 (LICENSE-APACHE), x509-cert 0.2.5 (LICENSE-APACHE) ==
+== aead 0.6.1 (LICENSE-APACHE), aes 0.9.3 (LICENSE-APACHE), aes-gcm 0.11.1 (LICENSE-APACHE), argon2 0.6.0 (LICENSE-APACHE), base16ct 1.0.0 (LICENSE-APACHE), base64ct 1.8.3 (LICENSE-APACHE), blake2 0.11.0 (LICENSE-APACHE), block-buffer 0.12.1 (LICENSE-APACHE), block-padding 0.4.2 (LICENSE-APACHE), blowfish 0.10.0 (LICENSE-APACHE), cbc 0.2.1 (LICENSE-APACHE), chacha20 0.10.2 (LICENSE-APACHE), chacha20poly1305 0.11.0 (LICENSE-APACHE), cipher 0.5.2 (LICENSE-APACHE), const-oid 0.9.6 (LICENSE-APACHE), const-oid 0.10.2 (LICENSE-APACHE), cpubits 0.1.1 (LICENSE-APACHE), cpufeatures 0.3.1 (LICENSE-APACHE), crypto-bigint 0.7.12 (LICENSE-APACHE), crypto-common 0.2.2 (LICENSE-APACHE), ctr 0.10.1 (LICENSE-APACHE), der 0.7.10 (LICENSE-APACHE), der 0.8.2 (LICENSE-APACHE), digest 0.11.3 (LICENSE-APACHE), elliptic-curve 0.14.3 (LICENSE-APACHE), ghash 0.6.0 (LICENSE-APACHE), hex-literal 1.1.0 (LICENSE-APACHE), hkdf 0.13.0 (LICENSE-APACHE), hmac 0.13.0 (LICENSE-APACHE), hybrid-array 0.4.15 (LICENSE-APACHE), inout 0.2.4 (LICENSE-APACHE), keccak 0.2.2 (LICENSE-APACHE), ml-kem 0.3.7 (LICENSE-APACHE), module-lattice 0.2.7 (LICENSE-APACHE), p256 0.14.0 (LICENSE-APACHE), p384 0.14.0 (LICENSE-APACHE), p521 0.14.1 (LICENSE-APACHE), pbkdf2 0.13.0 (LICENSE-APACHE), pem-rfc7468 1.0.0 (LICENSE-APACHE), pkcs1 0.8.0 (LICENSE-APACHE), pkcs5 0.8.1 (LICENSE-APACHE), pkcs8 0.11.0 (LICENSE-APACHE), poly1305 0.9.1 (LICENSE-APACHE), polyval 0.7.3 (LICENSE-APACHE), primefield 0.14.0 (LICENSE-APACHE), primeorder 0.14.0 (LICENSE-APACHE), salsa20 0.11.0 (LICENSE-APACHE), scrypt 0.12.0 (LICENSE-APACHE), sec1 0.8.1 (LICENSE-APACHE), sha1 0.11.0 (LICENSE-APACHE), sha2 0.11.1 (LICENSE-APACHE), sha3 0.12.0 (LICENSE-APACHE), shake 0.1.0 (LICENSE-APACHE), signature 3.0.0 (LICENSE-APACHE), spki 0.7.3 (LICENSE-APACHE), spki 0.8.1 (LICENSE-APACHE), sponge-cursor 0.1.0 (LICENSE-APACHE), ssh-cipher 0.4.0 (LICENSE-APACHE), ssh-encoding 0.4.4 (LICENSE-APACHE), ssh-key 0.7.1 (LICENSE-APACHE), universal-hash 0.6.1 (LICENSE-APACHE), wnaf 0.14.1 (LICENSE-APACHE), x509-cert 0.2.5 (LICENSE-APACHE) ==
 
 Apache License
                         Version 2.0, January 2004
@@ -1022,7 +1022,7 @@ TERMS AND CONDITIONS FOR USE, REPRODUCTION, AND DISTRIBUTION
 
 END OF TERMS AND CONDITIONS
 
-== argon2 0.6.0 (LICENSE-MIT), crypto-bigint 0.7.12 (LICENSE-MIT), pkcs1 0.8.0 (LICENSE-MIT), pkcs5 0.8.1 (LICENSE-MIT), scrypt 0.12.0 (LICENSE-MIT), sec1 0.8.1 (LICENSE-MIT), spki 0.8.1 (LICENSE-MIT), ssh-encoding 0.3.0 (LICENSE-MIT), ssh-key 0.7.0-rc.12 (LICENSE-MIT) ==
+== argon2 0.6.0 (LICENSE-MIT), crypto-bigint 0.7.12 (LICENSE-MIT), pkcs1 0.8.0 (LICENSE-MIT), pkcs5 0.8.1 (LICENSE-MIT), scrypt 0.12.0 (LICENSE-MIT), sec1 0.8.1 (LICENSE-MIT), spki 0.8.1 (LICENSE-MIT), ssh-encoding 0.4.4 (LICENSE-MIT), ssh-key 0.7.1 (LICENSE-MIT) ==
 
 Copyright (c) 2021-2026 The RustCrypto Project Developers
 
@@ -1934,7 +1934,7 @@ OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
 IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 
-== cmov 0.5.4 (LICENSE-APACHE), crypto-primes 0.7.2 (LICENSE-APACHE), ctutils 0.4.9 (LICENSE-APACHE), encoding_rs 0.8.42 (LICENSE-APACHE), flagset 0.4.7 (LICENSE), qrcode 0.14.1 (LICENSE-APACHE.txt), russh 0.64.1 (LICENSE), russh-sftp 3.0.1 (LICENSE), rustls-platform-verifier 0.7.1 (LICENSE-APACHE), secrecy 0.10.3 (LICENSE-APACHE), tinyvec 1.13.3 (LICENSE-APACHE.md), utf8_iter 1.0.4 (LICENSE-APACHE), zeroize 1.9.1 (LICENSE-APACHE) ==
+== cmov 0.5.4 (LICENSE-APACHE), crypto-primes 0.7.2 (LICENSE-APACHE), ctutils 0.4.9 (LICENSE-APACHE), encoding_rs 0.8.42 (LICENSE-APACHE), flagset 0.4.7 (LICENSE), qrcode 0.14.1 (LICENSE-APACHE.txt), russh 0.67.1 (LICENSE), russh-sftp 3.0.1 (LICENSE), rustls-platform-verifier 0.7.1 (LICENSE-APACHE), secrecy 0.10.3 (LICENSE-APACHE), tinyvec 1.13.3 (LICENSE-APACHE.md), utf8_iter 1.0.4 (LICENSE-APACHE), zeroize 1.9.1 (LICENSE-APACHE) ==
 
 Apache License
                            Version 2.0, January 2004
@@ -2274,7 +2274,7 @@ OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
 IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 
-== cpubits 0.1.1 (LICENSE-MIT), ssh-cipher 0.3.0 (LICENSE-MIT) ==
+== cpubits 0.1.1 (LICENSE-MIT), ssh-cipher 0.4.0 (LICENSE-MIT) ==
 
 Copyright (c) 2023-2026 The RustCrypto Project Developers
 
@@ -4442,30 +4442,6 @@ OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
 IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 
-== generic-array 0.14.7 (LICENSE), generic-array 1.4.5 (LICENSE) ==
-
-The MIT License (MIT)
-
-Copyright (c) 2015 Bartłomiej Kamiński
-
-Permission is hereby granted, free of charge, to any person obtaining a copy
-of this software and associated documentation files (the "Software"), to deal
-in the Software without restriction, including without limitation the rights
-to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
-copies of the Software, and to permit persons to whom the Software is
-furnished to do so, subject to the following conditions:
-
-The above copyright notice and this permission notice shall be included in all
-copies or substantial portions of the Software.
-
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
-IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
-FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
-AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
-LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
-OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
-SOFTWARE.
-
 == getrandom 0.2.17 (LICENSE-APACHE), getrandom 0.4.3 (LICENSE-APACHE) ==
 
 Apache License
@@ -6558,7 +6534,7 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 THE SOFTWARE.
 
-== ml-kem 0.3.3 (LICENSE-MIT), module-lattice 0.2.7 (LICENSE-MIT) ==
+== ml-kem 0.3.7 (LICENSE-MIT), module-lattice 0.2.7 (LICENSE-MIT) ==
 
 Copyright (c) 2024-2026 RustCrypto Developers
 

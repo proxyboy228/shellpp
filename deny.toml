@@ -34,20 +34,22 @@ all-features = true
 feature-depth = 1
 
 [advisories]
-# RUSTSEC-2023-0071 was retired with rsa 0.10.0. Flag stale exceptions.
-ignore = []
+# D230. Check the full graph. Only named maintenance notices may be
+# deferred, with a reason and a review date. Retired exceptions fail CI.
+ignore = [
+    { id = "RUSTSEC-2024-0384", reason = "instant via GPUI. No maintained drop-in yet. Review by 2027-03-31 (D230)." },
+    { id = "RUSTSEC-2024-0436", reason = "paste macro via GPUI components. No maintained drop-in yet. Review by 2027-03-31 (D230)." },
+    { id = "RUSTSEC-2026-0192", reason = "ttf-parser via GPUI text rendering. No maintained drop-in yet. Review by 2027-03-31 (D230)." },
+    { id = "RUSTSEC-2026-0206", reason = "rustybuzz via usvg. No maintained drop-in yet. Review by 2027-03-31 (D230)." },
+    { id = "RUSTSEC-2026-0370", reason = "zvariant via Linux zbus. No maintained drop-in yet. Review by 2027-03-31 (D230)." },
+    { id = "RUSTSEC-2026-0371", reason = "zbus_names via Linux zbus. No maintained drop-in yet. Review by 2027-03-31 (D230)." },
+    { id = "RUSTSEC-2026-0372", reason = "zvariant_derive via Linux zbus. No maintained drop-in yet. Review by 2027-03-31 (D230)." },
+    { id = "RUSTSEC-2026-0441", reason = "pin-utils via async-dnssd on macOS. No maintained drop-in yet. Review by 2027-03-31 (D230)." },
+    { id = "RUSTSEC-2026-0543", reason = "chrono via GPUI and russh-sftp. No maintained drop-in yet. Review by 2027-03-31 (D230)." },
+]
 unused-ignored-advisory = "deny"
-# Unmaintained and unsound notices fail for crates that the workspace depends
-# on directly. Transitive notices come from GPUI (gpui-kit) and keyring and
-# cannot be fixed here; with the GPUI UI they are RUSTSEC-2024-0384 (instant),
-# RUSTSEC-2024-0436 (paste), RUSTSEC-2026-0206 (rustybuzz) and
-# RUSTSEC-2026-0192 (ttf-parser), all unmaintained, under GPUI's text stack,
-# and RUSTSEC-2026-0370, -0371, -0372 (zvariant, zbus_names, zvariant_derive:
-# merged into zbus) under the Linux keychain and GPUI's Linux platform. No
-# unsound notice remains (the GTK 3 bindings left with Tauri). Review them
-# with `unmaintained = "all"` and `unsound = "all"`.
-unmaintained = "workspace"
-unsound = "workspace"
+unmaintained = "all"
+unsound = "all"
 # A yanked crate version in Cargo.lock fails the check.
 yanked = "deny"
 

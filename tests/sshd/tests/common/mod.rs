@@ -105,12 +105,10 @@ pub async fn connect(port: u16) -> (ClientHandle, Observed) {
 
 pub async fn connect_with(port: u16, options: ClientOptions) -> (ClientHandle, Observed) {
     let observed = Observed::default();
-    let config = client::Config {
-        inactivity_timeout: Some(Duration::from_secs(60)),
-        keepalive_interval: options.keepalive,
-        keepalive_max: 2,
-        ..Default::default()
-    };
+    let mut config = client::Config::default();
+    config.inactivity_timeout = Some(Duration::from_secs(60));
+    config.keepalive_interval = options.keepalive;
+    config.keepalive_max = 2;
     let handler = TestClient {
         observed: observed.clone(),
         agent_keys: options.agent_keys.map(Arc::new),

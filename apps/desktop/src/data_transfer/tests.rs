@@ -133,6 +133,7 @@ fn the_export_is_encrypted_by_default(cx: &mut TestAppContext) {
     let ui = Ui::open(cx, &[json!({"address": "web.example.com"})]);
     let export = ui.export(cx);
     assert!(export.read_with(cx, |dialog, _| dialog.encrypt()));
+    assert!(ui.visible(cx, "data-export-encrypt-hint"));
     assert!(ui.visible(cx, "data-export-password"));
     assert!(ui.visible(cx, "data-export-repeat"));
     assert!(!ui.visible(cx, "data-export-warning"));
@@ -247,12 +248,47 @@ fn an_encrypted_export_imports_into_another_profile(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn the_plain_export_warning_and_consent_are_reachable_at_double_zoom(cx: &mut TestAppContext) {
+    let ui = Ui::open(cx, &[json!({"address": "db.example.com"})]);
+    cx.simulate_window_resize(ui.handle, size(px(960.), px(600.)));
+    cx.update(|cx| {
+        crate::language::apply("ru", cx);
+        crate::theme::zoom::set(2., cx);
+    });
+    let export = ui.export(cx);
+    ui.click(cx, "data-export-encrypt");
+    assert!(!export.read_with(cx, |dialog, _| dialog.can_run()));
+    ui.frame(cx, |window, cx| {
+        window.scroll(
+            "data-export-encrypt",
+            gpui::ScrollDelta::Pixels(gpui::point(px(0.), px(-1000.))),
+            cx,
+        );
+        let warning = window.find("data-export-warning");
+        let consent = window.find("data-export-understand");
+        let action = window.find("data-export-run");
+        assert!(warning.visible() && consent.visible() && action.visible());
+        assert!(warning.bounds().bottom() <= consent.bounds().top());
+        assert!(consent.bounds().bottom() <= action.bounds().top());
+        assert!(action.bounds().right() <= px(960.));
+    });
+    ui.click(cx, "data-export-understand");
+    assert!(export.read_with(cx, |dialog, _| dialog.can_run()));
+    ui.click(cx, "data-export-cancel");
+    cx.update(|cx| {
+        crate::theme::zoom::set(1., cx);
+        crate::language::apply("en", cx);
+    });
+}
+
+#[gpui_kit::test]
 fn a_plain_export_needs_i_understand(cx: &mut TestAppContext) {
     let ui = Ui::open(cx, &[json!({"address": "db.example.com"})]);
     let dir = tempfile::tempdir().unwrap();
     let file = dir.path().join("plain.json");
     let export = ui.export(cx);
-    export.update(cx, |dialog, cx| dialog.set_encrypt(false, cx));
+    ui.click(cx, "data-export-encrypt");
+    assert!(!ui.visible(cx, "data-export-encrypt-hint"));
     assert!(ui.visible(cx, "data-export-warning"));
     assert!(!export.read_with(cx, |dialog, _| dialog.can_run()));
     // Without "I understand" nothing happens.
@@ -261,7 +297,14 @@ fn a_plain_export_needs_i_understand(cx: &mut TestAppContext) {
         export.read_with(cx, |dialog, _| dialog.step()),
         ExportStep::Form
     );
-    export.update(cx, |dialog, cx| dialog.set_understood(true, cx));
+    ui.click(cx, "data-export-understand");
+    assert!(export.read_with(cx, |dialog, _| dialog.can_run()));
+    ui.click(cx, "data-export-encrypt");
+    assert!(ui.visible(cx, "data-export-encrypt-hint"));
+    assert!(!ui.visible(cx, "data-export-warning"));
+    ui.click(cx, "data-export-encrypt");
+    assert!(!export.read_with(cx, |dialog, _| dialog.can_run()));
+    ui.click(cx, "data-export-understand");
     ui.click(cx, "data-export-run");
     let chosen = file.clone();
     cx.simulate_new_path_selection(move |_| Some(chosen));

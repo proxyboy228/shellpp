@@ -754,13 +754,28 @@ fn session_bar(cx: &App) -> gpui::Div {
         )
 }
 
+/// At 960 × 600 and 150–200% zoom the tab has just 256–356 logical px
+/// below the tab bar. Recover space from the frame, never from text or controls.
+fn compact_panel(window: &Window, cx: &App) -> bool {
+    window.viewport_size().height <= metrics::scaled(400., cx)
+}
+
+fn panel_insets(window: &Window, cx: &App) -> (gpui::Rems, gpui::Rems) {
+    if compact_panel(window, cx) {
+        (metrics::SPACE_1, metrics::SPACE_1)
+    } else {
+        (metrics::SPACE_4, metrics::SPACE_5)
+    }
+}
+
 /// Keep the same content width as the route picker, inside the panel's
 /// padding and the two one-pixel borders.
-fn panel(cx: &App) -> gpui::Div {
+fn panel(window: &Window, cx: &App) -> gpui::Div {
+    let (_, padding) = panel_insets(window, cx);
     v_flex()
-        .w(metrics::to_px(dialog::CARD_WIDTH + metrics::SPACE_5 * 2., cx) + gpui::px(2.))
+        .w(metrics::to_px(dialog::CARD_WIDTH + padding * 2., cx) + gpui::px(2.))
         .max_w_full()
-        .p(metrics::SPACE_5)
+        .p(padding)
         .bg(cx.theme().popover)
         .text_color(cx.theme().popover_foreground)
         .border_1()
@@ -847,38 +862,40 @@ impl Render for RdpTab {
                     &attempt.stage,
                     attempt.endpoint.clone(),
                     attempt.gateway.clone(),
+                    window,
                     cx,
                 ))
             }
             #[cfg(any(test, feature = "screenshots"))]
-            None if self.preview_certificate => Some(self.preview_panel(cx)),
+            None if self.preview_certificate => Some(self.preview_panel(window, cx)),
             None => self.retry_wait.as_ref().map(|wait| {
                 self.pending(
                     &Stage::Connecting,
                     wait.endpoint.clone(),
                     wait.gateway.clone(),
+                    window,
                     cx,
                 )
             }),
         };
-        let root = root.bg(cx.theme().background);
+        let (margin, _) = panel_insets(window, cx);
+        let root = root
+            .bg(cx.theme().background)
+            .flex()
+            .items_center()
+            .justify_center()
+            .p(margin);
         if let Some(pending) = pending {
             return root
-                .flex()
-                .items_center()
-                .justify_center()
-                .p(metrics::SPACE_4)
                 .key_context(dialog::KEY_CONTEXT)
-                .on_key_down(cx.listener(Self::scroll_pending))
+                .on_key_down(cx.listener(|tab, event, window, cx| {
+                    dialog::scroll_body(&tab.pending_scroll, event, window, cx);
+                }))
                 .on_action(cx.listener(|tab, _: &dialog::Dismiss, window, cx| {
                     tab.cancel_pending(window, cx);
                 }))
                 .child(pending);
         }
-        root.flex()
-            .items_center()
-            .justify_center()
-            .p(metrics::SPACE_4)
-            .child(self.form.render(self.failure, window, cx))
+        root.child(self.form.render(self.failure, window, cx))
     }
 }

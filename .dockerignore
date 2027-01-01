@@ -1,7 +1,9 @@
 # Only build inputs of server/Dockerfile. No deployments, .env files,
-# backups, local test data, clients or build outputs in the build cache.
+# backups, local test data, client sources or build outputs in the build cache.
 *
 !Cargo.toml
+!crates/core/Cargo.toml
+!crates/private-file/Cargo.toml
 !crates/sync-api/Cargo.toml
 !crates/sync-api/src/**/*.rs
 !server/Cargo.toml

@@ -18,13 +18,19 @@ fn form_panel<const N: usize>(
     id: &'static str,
     body: impl IntoElement,
     buttons: [gpui::AnyElement; N],
+    window: &Window,
     cx: &App,
 ) -> gpui::Div {
     // Let the focus ring extend past the fields inside the scroll clip.
     let outset = metrics::FOCUS_RING_OFFSET + metrics::FOCUS_RING_WIDTH;
-    panel(cx)
+    let compact = compact_panel(window, cx);
+    panel(window, cx)
         .max_h_full()
-        .gap(metrics::SPACE_3)
+        .gap(if compact {
+            metrics::SPACE_1
+        } else {
+            metrics::SPACE_3
+        })
         .child(
             div()
                 .id(id)
@@ -35,7 +41,9 @@ fn form_panel<const N: usize>(
                 .overflow_y_scroll()
                 .child(body),
         )
-        .when(N > 0, |view| view.child(footer(buttons, cx)))
+        .when(N > 0, |view| {
+            view.child(footer(buttons, cx).when(compact, |row| row.pt(metrics::SPACE_1)))
+        })
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -481,6 +489,7 @@ impl Form {
             "rdp-form-scroll",
             body,
             [save.into_any_element(), submit.into_any_element()],
+            window,
             cx,
         )
         .into_any_element()

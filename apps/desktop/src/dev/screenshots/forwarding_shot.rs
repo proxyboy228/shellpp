@@ -8,6 +8,7 @@
 //! ([`ForwardingScreen::show_statuses`]).
 
 use gpui::{AnyWindowHandle, AppContext as _, AsyncApp, Entity};
+use gpui_kit::component::WindowExt as _;
 use gpui_kit::test::TestWindowExt as _;
 use serde_json::{Value, json};
 use shellpp_core::service::snippets::{ForwardType, ForwardingRuleView, RecordInput};
@@ -121,15 +122,17 @@ pub async fn reach(
         })
     });
     let screen = cx.update(|cx| shell.read(cx).forwarding_screen().clone());
-    cx.update(|cx| screen.update(cx, |screen, cx| screen.reload(cx)));
+    cx.update(|cx| {
+        screen.update(cx, |screen, cx| {
+            // The same demo screen is reused across shots and themes. Drop
+            // the previous draft before new_wizard checks for unsaved edits.
+            screen.close_panel(cx);
+            screen.reload(cx);
+        })
+    });
     settle(cx, handle).await?;
     if shot == ShotState::ForwardingEmpty {
-        cx.update_window(handle, |_, window, cx| {
-            screen.update(cx, |screen, cx| screen.close_panel(cx));
-            window.refresh();
-        })
-        .map_err(|_| ScreenshotError::WindowClosed)?;
-        return settle(cx, handle).await;
+        return Ok(());
     }
     let by_label = |label: &str| {
         rules
@@ -160,8 +163,6 @@ pub async fn reach(
                 screen.select(Some(webhook), window, cx);
             } else if wizard_of(shot).is_some() {
                 screen.new_wizard(window, cx);
-            } else {
-                screen.close_panel(cx);
             }
         });
     })
@@ -219,16 +220,17 @@ pub fn check(
         ShotState::ForwardingWizardSummary => &["fwd-wizard-summary", "fwd-wizard-line"],
         _ => return Err(not_reached(shot, "not a stage 5 state")),
     };
-    for id in wanted {
-        let shown = cx
-            .update_window(handle, |_, window, cx| {
-                window.render_frame(cx);
-                window.try_find(*id).is_some_and(|found| found.visible())
-            })
-            .map_err(|_| ScreenshotError::WindowClosed)?;
-        if !shown {
-            return Err(not_reached(shot, &format!("{id} is not shown")));
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        if window.has_active_dialog(cx) {
+            return Err(not_reached(shot, "a dialog covers the forwarding screen"));
         }
-    }
-    Ok(())
+        for id in wanted {
+            if !window.try_find(*id).is_some_and(|found| found.visible()) {
+                return Err(not_reached(shot, &format!("{id} is not shown")));
+            }
+        }
+        Ok(())
+    })
+    .map_err(|_| ScreenshotError::WindowClosed)?
 }

@@ -869,6 +869,74 @@ fn first_connection_dialog(cx: &mut TestAppContext) {
     ui.finish(cx);
 }
 
+/// At 200%, a row can be "visible" when only its caption is on screen.
+/// Compare both full-length fingerprints, including an algorithm change.
+#[gpui_kit::test]
+fn host_key_comparison_at_large_zoom(cx: &mut TestAppContext) {
+    let ui = Ui::open(cx);
+    let (_, pane) = ui.open_session(SessionRequest::new(SessionKind::Local), cx);
+    cx.simulate_window_resize(ui.handle, size(px(960.), px(600.)));
+    let old = format!("SHA256:{}", "A".repeat(43));
+    let new = format!("SHA256:{}", "B".repeat(43));
+    for language in ["ru", "en"] {
+        for zoom in [1.5, 2.] {
+            cx.update(|cx| {
+                crate::language::apply(language, cx);
+                crate::theme::zoom::set(zoom, cx);
+            });
+            let ask = HostKeyAsk::Changed {
+                key: key(&new),
+                old_key_type: "ssh-rsa".into(),
+                old_fingerprint: old.clone(),
+            };
+            pane.update(cx, |pane, cx| pane.ask_host_key(ask, cx));
+            ui.frame(cx);
+            cx.update_window(ui.handle, |_, window, cx| {
+                for (id, value) in [("host-key-old", &old), ("host-key-new", &new)] {
+                    assert!(
+                        dialog::fully_within(window, "host-key-scroll", id),
+                        "{language} {zoom} {id}"
+                    );
+                    assert_eq!(window.find(id).label(), Some(value.as_str()));
+                }
+                if zoom == 2. {
+                    let before = window.find("host-key-new").bounds();
+                    window.press("end", cx);
+                    assert!(window.find("host-key-new").bounds().top() < before.top());
+                    assert!(dialog::fully_within(
+                        window,
+                        "host-key-scroll",
+                        "host-key-address"
+                    ));
+                    window.press("home", cx);
+                    assert_eq!(window.find("host-key-new").bounds(), before);
+                }
+            })
+            .unwrap();
+            assert!(ui.focused("host-key-cancel", cx));
+            ui.press("enter", cx);
+            assert_eq!(
+                ui.record.calls().last(),
+                Some(&Call::HostKey(HostKeyReply::Cancel))
+            );
+            pane.update(cx, |pane, cx| {
+                pane.ask_host_key(HostKeyAsk::Unknown(key(&new)), cx)
+            });
+            ui.frame(cx);
+            cx.update_window(ui.handle, |_, window, _| {
+                assert!(dialog::fully_within(
+                    window,
+                    "host-key-scroll",
+                    "host-key-fingerprint"
+                ));
+            })
+            .unwrap();
+            ui.press("escape", cx);
+        }
+    }
+    ui.finish(cx);
+}
+
 /// UI 10.2: a changed key blocks with the danger warning and both
 /// fingerprints; Enter cancels; only "Replace saved key" continues; a
 /// first-connection answer never replaces.

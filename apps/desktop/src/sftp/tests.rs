@@ -1105,6 +1105,140 @@ fn names_are_shown_safely_and_programs_are_named() {
     }
 }
 
+/// The ordinary half-width panel is narrower than one fingerprint at
+/// double zoom. Both trust prompts still need complete, usable controls.
+#[gpui_kit::test]
+fn sftp_host_keys_at_large_zoom(cx: &mut TestAppContext) {
+    use crate::session_ui::dialog::fully_within;
+    use crate::sessions::{KeySources, ManagerOptions, ui as sessions};
+    use gpui::Focusable as _;
+    use shellpp_core::service::dto::RecordRef;
+    use shellpp_test_sshd::{ServerConfig, TestServer, UserConfig};
+
+    let runtime = tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(1)
+        .enable_all()
+        .build()
+        .unwrap();
+    let password = secrecy::SecretString::from(crate::profile::random_suffix().unwrap());
+    let user = UserConfig::new("ops").with_password(password.clone());
+    let server = runtime
+        .block_on(TestServer::start(ServerConfig::new(vec![user])))
+        .unwrap();
+    let ui = Ui::open(cx, &[]);
+    let toolbar = cx.update(|cx| {
+        crate::session_ui::bind_keys(cx);
+        crate::language::apply("ru", cx);
+        crate::theme::zoom::set(2., cx);
+        assert!(sessions::install(
+            &ui.state,
+            ManagerOptions::with_keys(KeySources::none()),
+            cx
+        ));
+        crate::theme::metrics::to_px(crate::theme::metrics::HEIGHT_TOP_BAR, cx)
+    });
+    cx.simulate_window_resize(ui.handle, size(px(960.), px(600.) - toolbar));
+    let host = ui.state.update(cx, |state, cx| {
+        let data =
+            json!({"address": "127.0.0.1", "ssh": {"port": server.port(), "username": "ops"}});
+        state
+            .save_host_with_secrets(
+                None,
+                data.as_object().unwrap().clone(),
+                std::collections::BTreeMap::from([("ssh.password".into(), Some(password))]),
+                None,
+                cx,
+            )
+            .unwrap()
+    });
+    let connect = |side, cx: &mut TestAppContext| {
+        ui.update_panel(cx, side, |panel, window, cx| {
+            panel.connect(
+                RecordRef {
+                    vault_id: host.vault_id,
+                    record_id: host.record_id,
+                },
+                "test".into(),
+                window,
+                cx,
+            )
+        });
+    };
+    let old = server.host_key_fingerprint();
+    ui.update_panel(cx, Side::Left, |panel, window, cx| {
+        window.focus(&panel.focus_handle(cx), cx);
+    });
+    connect(Side::Right, cx);
+    ui.until(cx, "first key", |cx| ui.visible(cx, "host-key-unknown"));
+    cx.update_window(ui.handle, |_, window, _| {
+        assert!(fully_within(
+            window,
+            "host-key-scroll",
+            "host-key-fingerprint"
+        ));
+        assert_eq!(
+            window.find("host-key-fingerprint").label(),
+            Some(old.as_str())
+        );
+        for id in ["host-key-cancel", "host-key-once", "host-key-accept"] {
+            assert!(fully_within(window, "host-key-unknown", id), "{id}");
+        }
+    })
+    .unwrap();
+    // Both connections are waiting. Escape, without clicking the dialog,
+    // must dismiss the visible question, leaving the other one unanswered.
+    connect(Side::Left, cx);
+    let left = ui.panel(cx, Side::Left);
+    ui.until(cx, "second question waiting", |cx| {
+        left.read_with(cx, |panel, _| panel.checking_host_key())
+    });
+    assert!(ui.visible(cx, "sftp-right-host-key"));
+    cx.update_window(ui.handle, |_, window, cx| window.press("escape", cx))
+        .unwrap();
+    ui.until(cx, "left question", |cx| {
+        ui.visible(cx, "sftp-left-host-key") && !ui.visible(cx, "sftp-right-host-key")
+    });
+    ui.state.read_with(cx, |state, _| {
+        assert!(state.core().unwrap().known_hosts_list().unwrap().is_empty());
+    });
+    ui.update_panel(cx, Side::Right, |panel, _, cx| panel.close(cx));
+    ui.click(cx, "host-key-accept");
+    ui.until(cx, "saved host key", |cx| {
+        ui.state.read_with(cx, |state, _| {
+            !state.core().unwrap().known_hosts_list().unwrap().is_empty()
+        })
+    });
+    ui.update_panel(cx, Side::Left, |panel, _, cx| panel.close(cx));
+    runtime.block_on(server.rotate_host_key()).unwrap();
+    let new = server.host_key_fingerprint();
+    assert_ne!(old, new);
+    connect(Side::Left, cx);
+    ui.until(cx, "new key", |cx| ui.visible(cx, "host-key-changed"));
+    cx.update_window(ui.handle, |_, window, cx| {
+        for (id, value) in [("host-key-old", &old), ("host-key-new", &new)] {
+            assert!(fully_within(window, "host-key-scroll", id), "{id}");
+            assert_eq!(window.find(id).label(), Some(value.as_str()));
+        }
+        for id in ["host-key-cancel", "host-key-replace"] {
+            assert!(fully_within(window, "host-key-changed", id), "{id}");
+        }
+        assert_eq!(window.find("host-key-cancel").focused(), Some(true));
+        window.press("enter", cx);
+    })
+    .unwrap();
+    ui.until(cx, "restored panels", |cx| {
+        ui.visible(cx, "sftp-right-empty") && !ui.visible(cx, "host-key-changed")
+    });
+    ui.state.read_with(cx, |state, _| {
+        let saved = state.core().unwrap().known_hosts_list().unwrap();
+        assert_eq!(saved.len(), 1);
+        assert_eq!(saved[0].fingerprint, old);
+    });
+    ui.update_panel(cx, Side::Left, |panel, _, cx| panel.close(cx));
+    cx.update(sessions::shutdown);
+    runtime.block_on(server.shutdown());
+}
+
 /// Optional end-to-end keyboard test against tests/openssh/start.sh.
 /// Only the isolated loopback fixture is used, with its fingerprint checked.
 #[gpui_kit::test]

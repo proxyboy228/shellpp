@@ -101,10 +101,9 @@ fn keys_with_too_many_kdf_rounds_are_refused() {
     let pass = passphrase();
     let key = generate(KeyKind::Ed25519, "rounds");
     let encrypted = openssh(&key, Some(pass.expose_secret()));
-    // The patch itself keeps a normal key usable.
-    let normal = with_kdf_rounds(&encrypted, 16);
-    assert!(shellpp_core::keys::parse(&normal).is_ok());
-    let crafted = with_kdf_rounds(&encrypted, u32::MAX);
+    let limit = shellpp_core::keys::MAX_KDF_ROUNDS;
+    assert!(shellpp_core::keys::parse(&with_kdf_rounds(&encrypted, limit)).is_ok());
+    let crafted = with_kdf_rounds(&encrypted, limit + 1);
     let started = std::time::Instant::now();
     assert_eq!(
         reasons(
@@ -120,10 +119,11 @@ fn keys_with_too_many_kdf_rounds_are_refused() {
             .reason,
         ValidationReason::Invalid
     );
-    let above = with_kdf_rounds(&encrypted, shellpp_core::keys::MAX_KDF_ROUNDS + 1);
+    // ssh-key rejects this value while decoding, before our lower limit.
+    let malformed = with_kdf_rounds(&encrypted, u32::MAX);
     assert_eq!(
-        shellpp_core::keys::parse(&above).unwrap_err().reason,
-        ValidationReason::NotAllowed
+        shellpp_core::keys::parse(&malformed).unwrap_err().reason,
+        ValidationReason::Invalid
     );
     assert!(started.elapsed() < std::time::Duration::from_secs(5));
 }

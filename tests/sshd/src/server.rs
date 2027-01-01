@@ -26,7 +26,9 @@ use std::time::Duration;
 
 use russh::keys::agent::client::AgentClient;
 use russh::keys::{PrivateKey, PublicKey};
-use russh::server::{Auth, ChannelOpenHandle, Handle, Msg, Response, Session};
+use russh::server::{
+    Auth, ChannelOpenHandle, Handle, Msg, PublicKeyOffer, Response, Session, VerifiedPublicKey,
+};
 use russh::{Channel, ChannelId, ChannelMsg, MethodKind, MethodSet, SshId};
 use secrecy::{ExposeSecret, SecretString};
 use tokio::net::{TcpListener, TcpSocket};
@@ -166,21 +168,20 @@ impl Shared {
     }
 
     fn build_config(&self, key: PrivateKey) -> russh::server::Config {
-        russh::server::Config {
-            server_id: SshId::Standard(self.server_id.clone().into()),
-            methods: self.methods.clone(),
-            // A test server: no artificial delay on rejections.
-            auth_rejection_time: Duration::ZERO,
-            auth_rejection_time_initial: Some(Duration::ZERO),
-            keys: vec![key],
-            max_auth_attempts: MAX_AUTH_ATTEMPTS,
-            // Like OpenSSH defaults: no idle timeout, no server keepalives.
-            inactivity_timeout: None,
-            keepalive_interval: None,
-            event_buffer_size: 64,
-            nodelay: true,
-            ..Default::default()
-        }
+        let mut config = russh::server::Config::default();
+        config.server_id = SshId::Standard(self.server_id.clone().into());
+        config.methods = self.methods.clone();
+        // A test server: no artificial delay on rejections.
+        config.auth_rejection_time = Duration::ZERO;
+        config.auth_rejection_time_initial = Some(Duration::ZERO);
+        config.keys = vec![key];
+        config.max_auth_attempts = MAX_AUTH_ATTEMPTS;
+        // Like OpenSSH defaults: no idle timeout, no server keepalives.
+        config.inactivity_timeout = None;
+        config.keepalive_interval = None;
+        config.event_buffer_size = 64;
+        config.nodelay = true;
+        config
     }
 
     /// Applies `action` to every live connection; returns how many changed.
@@ -645,10 +646,10 @@ impl russh::server::Handler for ConnHandler {
     async fn auth_publickey_offered(
         &mut self,
         user: &str,
-        public_key: &PublicKey,
+        offer: PublicKeyOffer<'_>,
     ) -> Result<Auth, Self::Error> {
         self.trace.callback();
-        if self.key_allowed(user, public_key) {
+        if self.key_allowed(user, offer.public_key) {
             Ok(Auth::Accept)
         } else {
             self.record_auth(user, "publickey", false);
@@ -659,10 +660,10 @@ impl russh::server::Handler for ConnHandler {
     async fn auth_publickey(
         &mut self,
         user: &str,
-        public_key: &PublicKey,
+        verified: VerifiedPublicKey<'_>,
     ) -> Result<Auth, Self::Error> {
         self.trace.callback();
-        let ok = self.key_allowed(user, public_key);
+        let ok = self.key_allowed(user, verified.public_key);
         self.record_auth(user, "publickey", ok);
         Ok(if ok { self.accept(user) } else { self.reject() })
     }

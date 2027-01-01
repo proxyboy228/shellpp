@@ -1,10 +1,10 @@
 # Data format
 
-This document describes the on-disk format that the code implements now, version 1: the files in the data directory, the SQLite tables, what is stored in the clear, the record envelope, the key wraps, the KDF and the device key in the OS keychain. Each point was checked against the code on 2026-10-20.
+The desktop app stores both local and synced vaults in SQLite schema 2. Record envelopes and key wraps have their own format version, currently 1. This document covers the local files, readable metadata and the keys used to open the encrypted fields.
 
-- The full design, including the parts that are not implemented yet (sync, team vaults, session recordings, exports), is [storage-format.md](storage-format.md). Where the two differ, this document describes the code.
+- [storage-format.md](storage-format.md) covers the broader design, including planned features. [sync-protocol.md](sync-protocol.md) describes the exchange with the optional sync server.
 - Byte order is big-endian. `be32(x)` is the 4-byte big-endian encoding of `x`, `be16(x)` the 2-byte one. `‖` is concatenation. Quoted labels such as `"shellpp/v1/kek"` are ASCII bytes without a terminator. `b64u` is base64url without padding.
-- Sources: `crates/core/src/store` (schema in `migrations/0001_initial.sql`), `crates/core/src/crypto`, `crates/sync-api/src/envelope.rs`, `crates/core/src/vault`, `crates/core/src/lock`, `crates/core/src/service/lock_ops.rs`, `crates/core/src/settings`, `apps/desktop/src/dirs.rs` and `apps/desktop/src/platform/keychain.rs`.
+- Sources: `crates/core/src/store` (schema in `migrations/0001_initial.sql` + `migrations/0002_sync.sql`), `crates/core/src/crypto`, `crates/sync-api/src/envelope.rs`, `crates/core/src/vault`, `crates/core/src/lock`, `crates/core/src/service/{lock_ops,sync_ops,records,key_change}.rs`, `crates/core/src/sync/trash.rs`, `crates/core/src/model/types.rs`, `crates/core/src/recording.rs`, `crates/core/src/settings`, `apps/desktop/src/dirs.rs` and `apps/desktop/src/platform/keychain.rs`.
 
 ## 1. Data directory
 
@@ -17,69 +17,73 @@ This document describes the on-disk format that the code implements now, version
 - `SHELLPP_DATA_DIR=<dir>` replaces all three with `<dir>`, `<dir>/logs` and `<dir>/tmp`. Test runs (a test build or `SHELLPP_TEST=1`) refuse to start without it, so they never use the permanent profile. `--demo` and `--screenshots` use a temporary profile.
 - Unix: directories `0700`, the database file `0600`. Windows: the per-user profile permissions.
 
-Files in the data directory:
+The table lists profile files. The `logs/` and `tmp/` entries refer to the log and temporary directories for each OS above.
 
 | Path | Content |
 |---|---|
 | `shellpp.db` | the SQLite 3 database (section 2) |
 | `shellpp.db-wal`, `shellpp.db-shm` | the SQLite write-ahead log and its index; part of the database |
 | `shellpp.lock` | empty. The running app holds an exclusive OS file lock on it; a second process waits up to 3 seconds and then fails with a storage error |
-| `backups/shellpp-<UTC yyyymmddThhmmssZ>.db` | a copy (`VACUUM INTO`) taken before a schema migration, the 3 newest kept. Schema 1 has no migrations, so none exist yet |
+| `backups/shellpp-<UTC yyyymmddThhmmssZ>.db` | a `VACUUM INTO` copy before a schema migration or a merge at sign-in. The three newest copies are kept |
 | `shellpp.db.<UTC yyyymmddThhmmssZ>.old`, with `-wal` and `-shm` | the database archived by "Start with a new vault" (section 6); log out with "delete local copy" deletes these with the rest of the local copy (D197) |
 | `shellpp.db.<UTC yyyymmddThhmmssZ>-failed.old`, with `-wal` and `-shm` | a new database set aside when "Start with a new vault" could not complete it (section 6); rare |
 | `logs/shellpp.log`, `shellpp.log.1` … `.4` | diagnostic log, rotated at 5 MiB, when the logs directory is inside the data directory (Windows, `SHELLPP_DATA_DIR`). No secrets, addresses, usernames or paths |
-| `tmp/` | temporary files of explicit user actions, emptied at start (no writer yet) |
+| `recordings/<file_id>.shpprec` | optional session output, encrypted in chunks on this device and excluded from sync. The header exposes the file and vault ids and the key epoch |
+| `tmp/` | temporary files, including unencrypted copies of SFTP files opened in another program. The app attempts cleanup at startup and exit |
 
 ## 2. SQLite database
 
 - Crate `rusqlite` with bundled SQLite. Connection settings: `journal_mode = WAL`, `foreign_keys = ON`, `secure_delete = ON`, `synchronous = FULL`, `journal_size_limit = 0`, busy timeout 5 seconds.
-- `PRAGMA user_version` is the schema version: `1`. A newer version is refused without touching the file; version 0 with tables in it is refused as not ours.
+- `PRAGMA user_version` is `2` even if sync has never been enabled. A newer schema is refused without modifying the file. Version 0 is accepted only for an empty database.
 - `PRAGMA wal_checkpoint(TRUNCATE)` runs after every change of key material (password change, recovery, recovery key reissue, turning "remember on this device" off), before "Start with a new vault" and at exit, so replaced or deleted wraps do not stay in the WAL.
 
-### 2.1 Tables (schema 1)
+### 2.1 Base tables (see section 2.3 for additions)
 
 UUIDs are 16-byte `BLOB`s; timestamps are `TEXT` in RFC 3339 UTC with milliseconds (`2026-10-20T15:30:05.123Z`); booleans are `INTEGER` 0 or 1.
 
-| Table | Columns | Written in version 1 |
+| Table | Columns | Usage |
 |---|---|---|
-| `meta` | `key TEXT PRIMARY KEY`, `value TEXT` | `db_id`, `device_id` (UUIDv7 text), `created_at` at the first run; `last_app_version` at every start; `unlock_lockout` (section 5). `account_user_id` and `account_server_url` are reserved for sync |
-| `local_auth` | `id INTEGER PRIMARY KEY CHECK (id = 1)`, `personal_vault_id BLOB`, `kdf TEXT`, `kdf_salt BLOB`, `kdf_email TEXT NULL`, `updated_at TEXT` | one row after the first run: the KDF JSON (section 4.2), a 16-byte random salt, `kdf_email` `NULL` (no account) |
-| `vaults` | `vault_id BLOB PRIMARY KEY`, `kind` (`personal`, `team`), `status` (`active`, `archived`), `role` (`owner`, `editor`, `viewer` or `NULL`), `current_epoch INTEGER`, `bound INTEGER DEFAULT 0`, `created_at TEXT` | one row: the personal vault, `active`, role `NULL`, epoch 1, `bound = 0` |
-| `key_wraps` | `vault_id BLOB`, `epoch INTEGER`, `kind` (`kek`, `recovery`, `device`, `hpke`, `chain`), `sender_user_id BLOB NULL`, `hpke_enc BLOB NULL`, `wrap BLOB`; primary key (`vault_id`, `epoch`, `kind`) | `kek`, `recovery` and, with "remember on this device", `device` rows for the current epoch; `chain` rows only after a rotation (section 4.4). `hpke` is not used yet |
+| `meta` | `key TEXT PRIMARY KEY`, `value TEXT` | `db_id`, `device_id` (UUIDv7 text), `created_at`, `last_app_version`, `unlock_lockout` (section 5) and sync metadata such as `account_user_id` and `account_server_url` |
+| `local_auth` | `id INTEGER PRIMARY KEY CHECK (id = 1)`, `personal_vault_id BLOB`, `kdf TEXT`, `kdf_salt BLOB`, `kdf_email TEXT NULL`, `updated_at TEXT` | KDF JSON (section 4.2), 16-byte salt and the email used by the KDF (`NULL` for a new local vault) |
+| `vaults` | `vault_id BLOB PRIMARY KEY`, `kind` (`personal`, `team`), `status` (`active`, `archived`), `role` (`owner`, `editor`, `viewer` or `NULL`), `current_epoch INTEGER`, `bound INTEGER DEFAULT 0`, `created_at TEXT` | a new local personal vault starts `active` with role `NULL`, epoch 1 and `bound = 0`. Binding to a sync account sets `bound = 1` |
+| `key_wraps` | `vault_id BLOB`, `epoch INTEGER`, `kind` (`kek`, `recovery`, `device`, `hpke`, `chain`), `sender_user_id BLOB NULL`, `hpke_enc BLOB NULL`, `wrap BLOB`; primary key (`vault_id`, `epoch`, `kind`) | personal vault wraps and the chain of earlier epochs (section 4.4). The schema reserves `hpke` for team vaults |
 | `records` | `record_id BLOB`, `vault_id BLOB`, `class INTEGER`, `revision INTEGER`, `synced_revision INTEGER DEFAULT 0`, `key_epoch INTEGER`, `tombstone INTEGER DEFAULT 0`, `tombstoned_at TEXT NULL`, `server_seq INTEGER NULL`, `envelope BLOB`, `base_envelope BLOB NULL`; primary key (`vault_id`, `record_id`); unique index on `record_id`, indexes `records_by_class`, `records_pending` | one row per record (section 3) |
-| `sync_state` | `vault_id`, `cursor`, `last_sync_at`, `last_error`, `resync_classes` | created, empty (no sync yet) |
-| `server_account` | `id = 1`, `server_url`, `user_id`, `email`, `refresh_token`, `secrets_epoch`, `bound_at` | created, empty (no sync yet) |
-| `local_settings` | `key TEXT PRIMARY KEY`, `value TEXT` (compact JSON) | a row only for a setting the user changed; a missing row means the default. Unknown keys and invalid values are ignored when read. Example: `security.auto_lock_minutes` = `null` (Never, the default), `5`, `15`, `30` or `60` (`1` is still accepted) |
+| `sync_state` | `vault_id`, `cursor`, `last_sync_at`, `last_error`, `resync_classes` | progress per vault, the last sync time and error code, and classes awaiting a full resync |
+| `server_account` | `id = 1`, `server_url`, `user_id`, `email`, `refresh_token`, `secrets_epoch`, `bound_at` | at most one bound account. The wrapped token can be `NULL` after a refused refresh or offline recovery |
+| `local_settings` | `key TEXT PRIMARY KEY`, `value TEXT` (compact JSON) | per-device preferences and state, including `updates.last_check`. A missing or invalid value falls back to the default. `security.auto_lock_minutes` accepts `null` (Never, the default), `5`, `15`, `30` or `60` and the legacy value `1` |
 
 ### 2.2 What is stored in the clear
 
-- Encrypted: `records.envelope` (and `base_envelope`, always `NULL` in version 1) and `key_wraps.wrap`. Everything a user typed (labels, addresses, usernames, passwords, keys, notes, tags, group structure) is inside an envelope.
-- In the clear: every other column, including the KDF parameters, the salt, the vault and record ids, record classes, revisions, key epochs, the `meta` values, the unlock attempt counter and `local_settings` (interface preferences such as theme, layout and auto-lock; never secrets or host data).
-- This reveals metadata: the number of records per class, how often a record was edited (revision), creation times (UUIDv7 ids) and padded sizes.
+- **Encrypted payloads.** `records.envelope`, `records.base_envelope` when present and `recently_deleted.envelope` protect record contents such as host addresses, usernames, passwords, private keys, notes and group structure. The headers in section 3.2 and padded sizes are visible.
+- **Wrapped secrets.** `key_wraps.wrap` protects vault keys. `server_account.refresh_token` holds a wrapped token when present (section 2.3).
+- **Readable metadata.** Other columns include KDF parameters and salt, account email, sync server URL and TLS trust choices, ids, classes, revisions, key epochs, timestamps, deletion markers, sync progress, `meta` and the unlock counter. These can reveal record counts, approximate creation times and activity.
+- **Device settings.** `local_settings` is readable while locked. It can include a custom update URL and the path of a program for opening SFTP files. Keep secrets out of those values.
 
+### 2.3 Additions in schema 2
 
-### 2.3 Schema 2 (stage 7, sync)
-
-Migration 1 → 2 runs at the first start of a version with sync, after the backup of section 1 (`backups/shellpp-<time>.db`); it only adds, so a schema 1 file keeps every row (tested). `PRAGMA user_version` becomes `2`.
+New databases start at schema 2. Before upgrading a schema 1 database, the app writes a backup (section 1), then applies `0002_sync.sql` in a transaction. The migration adds columns, tables and indexes and preserves existing rows.
 
 | Change | Columns | Written |
 |---|---|---|
 | `vaults` | `account_user_id BLOB NULL`, `server_url TEXT NULL` | the account and server a vault was last bound to |
 | `server_account` | `server_generation BLOB NULL` | the server's generation seen at binding and after each restore |
-| `recently_deleted` | `vault_id`, `record_id`, `class`, `deleted_at`, `origin` (`local`, `sync`), `envelope` | the last live envelope of a deleted record, 90 days, this device only (encrypted like any record) |
+| `recently_deleted` | `vault_id`, `record_id`, `class`, `deleted_at`, `origin` (`local`, `sync`), `envelope` | last live envelope of an eligible record on this device (section 3.1) |
 | `resync_returned` | `vault_id`, `record_id`, `returned_at` | records a full resync pushed back ("Brought back") |
 | `duplicate_pairs` | `vault_id`, `record_id`, `other_record_id`, `found_at`, `kept` | possible duplicates raised by sync or the merge at sign-in |
 | `server_tls` | `server_url`, `kind` (`pinned`, `ca`), `cert_sha256`, `ca_der`, `created_at` | the trust choice for a sync server (public data, readable while locked) |
 
-With a bound account: `server_account.refresh_token` is a wrap blob of the refresh token under `local_secrets_key` (HKDF of the vault key with the device id and `secrets_epoch`), AAD `"shellpp/v1/wrap/refresh-token"` ‖ `device_id` ‖ `be16(len(origin))` ‖ origin (the server that issued it, D188); `local_auth.kdf_email` holds the account email; synced records keep `synced_revision`, `server_seq` and, while a local change is pending, `base_envelope`; deletions write tombstones. The setting `sync.toggles` (object: toggle → bool) chooses what the personal vault syncs on this device.
+- `server_account.refresh_token` uses the wrap format of section 4.3. For `e = secrets_epoch`, `local_secrets_key` = HKDF(`vault_key[personal, e]`, `"shellpp/v1/local-secrets"` ‖ `device_id` ‖ `be32(e)`). AAD = `"shellpp/v1/wrap/refresh-token"` ‖ `device_id` ‖ `be16(len(origin))` ‖ `origin`, where `origin` is the normalized origin of the issuing server (D188).
+- `sync.toggles` in `local_settings` selects which personal vault data to sync on this device.
+- Signing out and keeping the local copy removes the `server_account` row and clears `vaults.bound`. The vault retains its last account and server, and `local_auth.kdf_email` can still contain the account email.
 
 ## 3. Records
 
 ### 3.1 Rows
 
 - The columns `vault_id`, `record_id`, `class`, `revision`, `key_epoch` and `tombstone` are copies of the envelope header (section 3.2), written in the same statement. A row whose columns disagree with the header is refused on write and reported as damaged on read.
-- Every write seals a new envelope with `revision + 1` (1 for a new record) and a fresh nonce, in one transaction.
-- In version 1 the vault is never bound to a sync account (`bound = 0`) and no record was ever synced (`synced_revision = 0`, `server_seq` `NULL`), so a deletion removes the row; no tombstones are written. For undo, the core keeps the removed payload in memory for 60 seconds; the app offers Undo for the first 5 seconds (UI 2.4) and writes the record back under the same id. Nothing about the removed record is written to disk meanwhile.
+- A new local record starts at revision 1. Each local edit seals the next revision with a fresh nonce. `synced_revision` and `server_seq` track server state. Editing a synced record keeps its synced envelope in `base_envelope` as a merge base across pending edits. A new, never-synced record has no base.
+- Deleting a record removes the row when the vault is unbound (`bound = 0`) and the record has `synced_revision = 0`. Otherwise the core writes a tombstone so the deletion can propagate.
+- Separately, Recently deleted keeps the last live envelope of eligible types on this device for 90 days, even in local mode. For example, it keeps hosts and keys and excludes command history. See `crates/core/src/sync/trash.rs` for the list. Expired entries are purged during cleanup, including when the list opens.
 - Records of an unknown envelope version, an unknown `type` or a newer payload `v` are kept unchanged and never rewritten; a record that fails a check is left out and reported as damaged, never deleted.
 
 ### 3.2 Envelope, version 1
@@ -127,13 +131,17 @@ The class is the plaintext byte at offset 1; the exact type is only inside the p
 | Class | Code | Types the code reads and writes (type code) |
 |---|---|---|
 | `vault` | `0x01` | `vault_meta` (`0x0101`, `{"name": "Personal", "color": "graphite"}` at the first run), `recovery_key` (`0x0104`, section 4.5), `device_info` (`0x0106`: `device_id`, `name`, `platform`, `app_version`) |
-| `hosts` | `0x02` | `host` (`0x0201`), `group` (`0x0202`) |
+| `hosts` | `0x02` | `host` (`0x0201`), `group` (`0x0202`), `host_filter` (`0x0204`), `rdp_profile` (`0x0205`) |
 | `keys` | `0x03` | `key` (`0x0301`), `identity` (`0x0302`) |
-| `history` | `0x06` | `history_entry` (`0x0601`), decrypted on first use |
+| `snippets` | `0x04` | `snippet` (`0x0401`), `snippet_package` (`0x0402`) |
+| `forwarding` | `0x05` | `forwarding_rule` (`0x0501`) |
+| `history` | `0x06` | `history_entry` (`0x0601`), `history_hint_state` (`0x0602`), decrypted on first use |
 | `connection_log` | `0x07` | `connection_log_entry` (`0x0701`), decrypted on first use |
 | `known_hosts` | `0x08` | `known_host` (`0x0801`) |
+| `appearance` | `0x09` | `highlight_rule` (`0x0902`) |
+| `workspaces` | `0x0A` | `workspace` (`0x0A01`), `last_session` (`0x0A02`) |
 
-`snippets` (`0x04`), `forwarding` (`0x05`), `appearance` (`0x09`) and `workspaces` (`0x0A`) are defined but not written yet.
+A conflict copy (`conflict`, `0xNNFF`) uses the class `NN` of its original. Its encrypted payload identifies the original record and describes the losing version ([data-model.md](data-model.md), section 15).
 
 ## 4. Keys
 
@@ -164,7 +172,7 @@ vault_key[v, e] ─HKDF "shellpp/v1/record" ‖ vault_id ‖ be32(e)─► recor
 | Algorithm | Argon2id, version 0x13 (crate `argon2`), no secret, no associated data, 32-byte output |
 | Desktop preset | `m_kib = 65536` (64 MiB), `t = 3`, `p = 4`; mobile preset `32768 / 4 / 2` |
 | Accepted range | `alg = argon2id`, `v = 1`, `m_kib ≥ 32768`, `t ≥ 3`, `m_kib × t ≥ 131072`, `1 ≤ p ≤ 16`; desktop `m_kib ≤ 1048576`, mobile `m_kib ≤ 262144`, `t ≤ 16`. Anything else is refused before Argon2id runs |
-| Argon2id salt | `argon2_salt` = SHA-256(`"shellpp/v1/kdf-salt"` ‖ `be16(len(e))` ‖ `e` ‖ `kdf_salt`), where `e` is the UTF-8 of `local_auth.kdf_email`, empty when it is `NULL` (always in version 1) |
+| Argon2id salt | `argon2_salt` = SHA-256(`"shellpp/v1/kdf-salt"` ‖ `be16(len(e))` ‖ `e` ‖ `kdf_salt`), where `e` is the UTF-8 of `local_auth.kdf_email`, empty when it is `NULL` |
 | `kdf_salt` | 16 random bytes, new at the first run and at every password change |
 | Password | the UTF-8 of the NFC-normalized password, not trimmed; at least 8 Unicode scalar values after NFC, no composition rules (D29) |
 
@@ -189,12 +197,12 @@ A wrapped 32-byte key is 73 bytes.
 
 - `epoch` is the epoch of the wrapped key, except for `chain`, where it is the newer epoch `e`.
 - `kek`, `recovery` and `device` rows exist only for `vaults.current_epoch`.
-- A rotation of the personal vault (recovery with the recovery key, or a recovery key reissue) adds epoch `e + 1` with a new random key, its `chain` row and new `kek`, `recovery` and (when remembered) `device` rows, and deletes those of epoch `e`, in one transaction. Records are then re-sealed with the new epoch's key. The stage 1 interface offers neither operation, so a version 1 database normally has epoch 1 and no `chain` row.
+- A rotation adds a fresh vault key at epoch `e + 1` and a `chain` row for the previous key. It replaces the current wraps in the same transaction. Reissuing the account recovery key or changing a potentially compromised password triggers a rotation (D173). The chain lets the app read records from earlier epochs.
 
 ### 4.5 Recovery key
 
-- 32 random bytes, created at the first run. In local mode the app never shows it (D29), so it cannot be used to recover a forgotten password.
-- It is kept twice: as the `recovery` wrap (section 4.4) and inside the encrypted record `recovery_key`, `data` = `{"recovery_key": b64u(32 bytes), "issued_at": timestamp}`. The text form shown with a sync account is `RK1-` plus 11 groups of 5 Crockford base32 characters (the 32 bytes and the first 2 bytes of their SHA-256).
+- Creating a local vault generates 32 random bytes. The local setup screen never displays the key and a local user cannot reset a forgotten password with it. The app first shows it when registering the vault for sync (D29).
+- The `recovery` row wraps the vault key using a key derived from the recovery key (section 4.4). The encrypted `recovery_key` record holds the recovery key itself in `data` = `{"recovery_key": b64u(32 bytes), "issued_at": timestamp}`. Its display form is `RK1-` plus 11 groups of 5 Crockford base32 characters (the 32 bytes and the first 2 bytes of their SHA-256).
 
 ### 4.6 Device key in the OS keychain
 
@@ -207,7 +215,7 @@ A wrapped 32-byte key is 73 bytes.
 | Use | `device_wrap_key` = HKDF(`device_key`, `"shellpp/v1/device-wrap"` ‖ `db_id` (16 bytes)) opens the `device` row at launch |
 | Removed when | the option is turned off: the item first, then the `device` row (and a WAL checkpoint). When the OS refuses to delete the item, nothing changes, the option stays on and Settings reports it. "Start with a new vault" keeps the item: it opens only the archived file |
 
-- The app also reads the account `availability-probe` once to check that the keychain works; it never writes it. Unsigned macOS builds do not use the keychain at all.
+- The app also reads the account `availability-probe` once to check that the keychain works; it never writes it. macOS builds without `SHELLPP_MACOS_SIGNED`, including the ad-hoc preview, skip Keychain access.
 - Tests, `--demo` and `--screenshots` use an in-memory secret store and never touch the OS keychain. In a test run (`cfg(test)` or `SHELLPP_TEST=1`) the OS keychain adapter also reports itself unavailable without calling the OS.
 - Windows: the crate `keyring` writes a generic credential with `CRED_PERSIST_ENTERPRISE`. With a roaming user profile (domain Credential Roaming), the item travels to the other machines the user signs in to, so a copy of `shellpp.db` there opens without the master password too. Elsewhere, and on Windows without roaming, a copy of `shellpp.db` on another machine has no keychain item and needs the master password (`docs/security.md`, RR8).
 
@@ -241,11 +249,11 @@ A wrapped 32-byte key is 73 bytes.
 
 | Event | Changes on disk |
 |---|---|
-| First run | `meta` ids, `local_auth`, the personal `vaults` row (epoch 1), `kek` and `recovery` rows, records `vault_meta`, `recovery_key` and `device_info`; then, with "remember on this device" and an OS keychain, the keychain item and the `device` row |
+| Create a local vault | `meta` ids, `local_auth`, the personal `vaults` row (epoch 1), `kek` and `recovery` rows, records `vault_meta`, `recovery_key` and `device_info`; then, with "remember on this device" and an OS keychain, the keychain item and the `device` row |
 | Unlock | a successful unlock resets `meta.unlock_lockout`; after an app update, the `device_info` record gets the new `app_version` |
 | Wrong password | `meta.unlock_lockout`, written when the attempt starts (before Argon2id) and reset when the password proves right |
-| Record created, edited or removed | the `records` rows involved (removing a group also moves its children), in one transaction |
+| Record created, edited or removed | changes to `records` and, for eligible deletions, `recently_deleted` in one transaction (section 3.1) |
 | Setting changed or reset | the `local_settings` row written or deleted |
-| Password change | `local_auth` (new `kdf_salt`, current preset, `updated_at`) and the `kek` row; `recovery` and `device` rows unchanged |
+| Password change | `local_auth` (fresh `kdf_salt`, current preset, `updated_at`) and the `kek` row. Selecting “My old password may be compromised” also rotates the vault key and replaces the recovery key (section 4.4) |
 | "Remember on this device" on / off | the keychain item and the `device` row, written or deleted together (off: the item first, then the row and a WAL checkpoint) |
 | Start with a new vault | section 6 |

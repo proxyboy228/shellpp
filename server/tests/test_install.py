@@ -57,8 +57,9 @@ class Installation(unittest.TestCase):
             public = install.options(valid + ["--dir", folder, "--caddy", "public"])
             install.add_caddy(public, public.subnet[-2])
             self.assertIn("reverse_proxy server:8080", (Path(folder) / "Caddyfile").read_text())
-            self.assertEqual(["80:80", "443:443"], json.loads(
-                (Path(folder) / "docker-compose.override.yml").read_text())["services"]["caddy"]["ports"])
+            proxy = json.loads((Path(folder) / "docker-compose.override.yml").read_text())["services"]["caddy"]
+            self.assertEqual(["80:80", "443:443"], proxy["ports"])
+            self.assertRegex(proxy["image"], r"^caddy:[\w.-]+@sha256:[0-9a-f]{64}$")
 
     @unittest.skipUnless(os.getenv("SHELLPP_TEST_DEPLOY") == "docker", "needs Docker")
     def test_new_install(self):

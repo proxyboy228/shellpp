@@ -18,7 +18,7 @@ members = [
 exclude = ["server", "third_party"]
 
 [workspace.package]
-version = "1.0.0-rc.9"
+version = "1.0.0-rc.10"
 edition = "2024"
 # The minimum for gpui-pre 0.3.9 (via gpui-kit). The toolchain itself is
 # pinned in rust-toolchain.toml; MSRV-aware resolution (resolver 3) keeps
@@ -58,14 +58,20 @@ secrecy = { version = "0.10.3", features = ["serde"] }
 # SSH (docs/architecture.md, section 8.2; decision 4): russh with default
 # features off and the ring backend. "rsa" enables RSA keys (ssh-rsa with
 # rsa-sha2-256/512 signatures, docs/data-model.md, section 9.1).
-russh = { version = "0.64.1", default-features = false, features = ["ring", "flate2", "rsa"] }
+# 0.67 gates the algorithms selected by crates/ssh/src/algorithms.rs
+# individually. The client still only negotiates legacy suites by opt-in.
+russh = { version = "=0.67.1", default-features = false, features = [
+    "ring", "flate2", "key-rsa", "key-ecdsa", "key-encryption",
+    "cipher-aes-ctr", "cipher-aes-gcm", "cipher-aes-cbc", "hash-sha1",
+    "kex-dh", "kex-ecdh", "kex-mlkem",
+] }
 # The buffers russh sends from; the version russh already builds (a secret
 # goes in a wiping owner, `Bytes::from_owner`, D224).
 bytes = "1.12.1"
 # SFTP client over a russh channel (stage 4, D45); Apache-2.0.
 russh-sftp = { version = "=3.0.1", default-features = false }
-# Last ssh-key release on ssh-encoding 0.3, with stable rsa (see third_party/russh/PATCHES.md).
-ssh-key = { version = "=0.7.0-rc.12", default-features = false, features = ["std", "ed25519", "p256", "p384", "p521", "rsa", "encryption", "ppk"] }
+# Keep the same ssh-key implementation as the SSH transport.
+ssh-key = { version = "=0.7.1", default-features = false, features = ["std", "ed25519", "p256", "p384", "p521", "rsa", "encryption", "ppk"] }
 # Key import formats besides OpenSSH (stage 3, docs/data-model.md, section
 # 9.1; D5): PEM PKCS#1, PKCS#8 (PBES2-encrypted too), SEC1 and the legacy
 # OpenSSL PEM encryption (MD5 key derivation, AES-CBC). The exact versions
@@ -247,7 +253,8 @@ opt-level = 3
 [profile.dev.package.crypto-primes]
 opt-level = 3
 
-# russh 0.64.1 with two channel fixes (D100, D191) and the update to
-# stable rsa (D4). See third_party/russh/PATCHES.md.
+# Keep the channel-close fix (D100). Upstream handles empty data (D191).
+# The RDP smart-card dependency needs the heapless update too (D230).
 [patch.crates-io]
 russh = { path = "third_party/russh" }
+iso7816 = { path = "third_party/iso7816" }

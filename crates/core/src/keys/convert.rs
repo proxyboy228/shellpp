@@ -241,7 +241,7 @@ fn from_putty(text: &str, passphrase: Option<&SecretString>) -> Result<PrivateKe
     check_ppk_kdf(text)?;
     let encrypted = passphrase.is_some();
     // ssh-key takes the passphrase as a `String` and does not wipe it (nor
-    // the decrypted key bytes of a .ppk, ssh-key 0.7.0-rc.12): this copy
+    // the decrypted key bytes of a .ppk, ssh-key 0.7.1): this copy
     // stays in freed memory. A known gap (docs/security.md, RR11).
     let passphrase = passphrase.map(|value| value.expose_secret().to_owned());
     PrivateKey::from_ppk(text, passphrase).map_err(|error| match error {

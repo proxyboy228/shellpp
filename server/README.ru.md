@@ -19,7 +19,7 @@ python3 --version
 **Для установки из готового релиза** скачайте и проверьте оба архива сервера одной версии. Из каталога с архивами выполните следующие команды, указав свою версию. Имя каталога для распаковки должно быть свободно.
 
 ```bash
-version=1.0.0-rc.9
+version=1.0.0-rc.10
 mkdir "shellpp-files-$version" &&
   tar -xzf "shellpp-server-$version-linux-x64.tar.gz" -C "shellpp-files-$version" &&
   docker load -i "shellpp-server-$version-docker-image.tar.gz" &&
@@ -277,6 +277,8 @@ cd ~/shellpp-server
 ```
 
 Сравните файлы `docker-compose.yml`, `backup.Dockerfile`, `backup.sh`, `.dockerignore` и `status.py` с новой версией из `server/deploy/`. Перенесите изменения, сохраняя свои `.env`, `secrets/`, `Caddyfile` и `docker-compose.override.yml`. Проверьте изменения шаблонов Caddy отдельно. Укажите в `.env` новый тег `SHELLPP_IMAGE=shellpp-server:next`. Запишите предыдущий тег на случай отката и используйте уникальные теги для следующих обновлений.
+
+Образы Rust и Alpine в Dockerfile, PostgreSQL в Compose и Caddy в установщике закреплены по SHA-256. Команда `pull` получает только указанный образ. Чтобы получать исправления безопасности, сверяйте хеши с каждой новой версией и переносите изменения в локальные файлы перед сборкой. Если Caddy настроил установщик, скопируйте новое значение `image` из `server/install.py` в `docker-compose.override.yml`, сохранив порты и настройки сети.
 
 ```bash
 docker compose config --quiet

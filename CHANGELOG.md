@@ -6,6 +6,30 @@ the release workflow takes the section whose heading names the tag's
 version (`docs/release.md`). The Android app has versions of its own
 ([docs/mobile/](docs/mobile/README.md)).
 
+## [1.0.0-rc.10]
+
+### Security and trust
+
+- Updated russh to 0.67.1, ssh-key to 0.7.1 and heapless to 0.9.4.
+  The RDP smart-card dependency now uses the same fixed heapless version.
+- SSH host keys and RDP certificate fingerprints are easier to compare at
+  high zoom. On small screens you can scroll through the trust details.
+- The plain JSON export now explicitly warns that the file is unencrypted
+  and requires confirmation. Encrypted export remains the default.
+
+### Desktop
+
+- Scrolling inside a picker or dialog keeps the surrounding view in place.
+- At high zoom, active session names and RDP connection options remain
+  accessible. The sync conflict dialog keeps its choices visible while
+  you scroll through the comparison.
+
+### Sync server
+
+- Server images build with the checked-in dependency lockfile. Deployment
+  images are pinned by digest. See [the server guide](server/README.md)
+  for instructions on updating pinned images.
+
 ## [1.0.0-rc.9]
 
 ### Automatic update notifications

@@ -17,8 +17,8 @@
 
 use gpui::prelude::*;
 use gpui::{
-    AnyElement, App, ClickEvent, Context, FocusHandle, IntoElement, KeyBinding, SharedString,
-    Window, div,
+    AnyElement, App, ClickEvent, Context, Div, FocusHandle, IntoElement, KeyBinding, ScrollHandle,
+    SharedString, Window, div,
 };
 use gpui_kit::TestSupportExt as _;
 use gpui_kit::component::{ActiveTheme as _, Icon, IconName, Sizable as _, h_flex, v_flex};
@@ -73,16 +73,39 @@ pub fn focuses_first_button(ask: &HostKeyAsk) -> bool {
 pub fn render<T: AnswersHostKey>(
     ask: &HostKeyAsk,
     focus: &FocusHandle,
+    window: &mut Window,
     cx: &mut Context<T>,
 ) -> impl IntoElement {
-    match ask {
-        HostKeyAsk::Unknown(key) => unknown(key, focus, cx),
+    let (id, (content, footer), confirm) = match ask {
+        HostKeyAsk::Unknown(key) => (
+            "host-key-unknown",
+            unknown(key, cx),
+            HostKeyReply::AcceptAndSave,
+        ),
         HostKeyAsk::Changed {
             key,
             old_key_type,
             old_fingerprint,
-        } => changed(key, old_key_type, old_fingerprint, focus, cx),
-    }
+        } => (
+            "host-key-changed",
+            changed(key, old_key_type, old_fingerprint, cx),
+            // Enter never replaces a key, including on the default Cancel button.
+            HostKeyReply::Cancel,
+        ),
+    };
+    let scroll = window
+        .use_keyed_state(id, cx, |_, _| ScrollHandle::new())
+        .read(cx)
+        .clone();
+    let body = dialog::scrollable_body("host-key-scroll", &scroll, content);
+    dialog::frame_with_footer(id, focus, body, Some(footer), cx)
+        .on_key_down(cx.listener(move |_, event, window, cx| {
+            dialog::scroll_body(&scroll, event, window, cx);
+        }))
+        .on_action(cx.listener(move |this, _: &Confirm, _, cx| this.answer_host_key(confirm, cx)))
+        .on_action(
+            cx.listener(|this, _: &Dismiss, _, cx| this.answer_host_key(HostKeyReply::Cancel, cx)),
+        )
 }
 
 fn reply<T: AnswersHostKey>(
@@ -101,13 +124,7 @@ fn key_rows(key: &HostKeyInfo, cx: &App) -> impl IntoElement {
             true,
             cx,
         ))
-        .child(dialog::key_row(
-            "host-key-address",
-            crate::language::label(strings::HOST_KEY_ADDRESS),
-            key.address.clone(),
-            false,
-            cx,
-        ))
+        .child(address(key, cx))
         .child(dialog::key_row(
             "host-key-type",
             crate::language::label(strings::HOST_KEY_TYPE),
@@ -117,9 +134,32 @@ fn key_rows(key: &HostKeyInfo, cx: &App) -> impl IntoElement {
         ))
 }
 
+/// Keep an ordinary endpoint on one line below the fingerprints. A long
+/// address may wrap but must never displace either fingerprint.
+fn address(key: &HostKeyInfo, cx: &App) -> impl IntoElement {
+    h_flex()
+        .id("host-key-address")
+        .test_support()
+        .gap(metrics::SPACE_2)
+        .child(
+            div()
+                .flex_none()
+                .text_size(metrics::FONT_SIZE_CAPTION)
+                .text_color(cx.theme().muted_foreground)
+                .child(crate::language::label(strings::HOST_KEY_ADDRESS)),
+        )
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .text_size(metrics::FONT_SIZE_BODY)
+                .child(key.address.clone()),
+        )
+}
+
 /// The blocking warning: danger icon and `--text-primary` text on
 /// `--danger-subtle` (design-system 2.5).
-fn warning(id: &'static str, text: String, cx: &App) -> impl IntoElement {
+fn warning(id: &'static str, text: impl Into<SharedString>, cx: &App) -> impl IntoElement {
     let theme = cx.theme();
     h_flex()
         .id(id)
@@ -144,32 +184,19 @@ fn warning(id: &'static str, text: String, cx: &App) -> impl IntoElement {
                 .min_w_0()
                 .text_size(metrics::FONT_SIZE_BODY)
                 .text_color(theme.foreground)
-                .child(text),
+                .child(text.into()),
         )
 }
 
-fn unknown<T: AnswersHostKey>(
-    key: &HostKeyInfo,
-    focus: &FocusHandle,
-    cx: &mut Context<T>,
-) -> AnyElement {
+fn unknown<T: AnswersHostKey>(key: &HostKeyInfo, cx: &mut Context<T>) -> (AnyElement, Div) {
     let content = v_flex()
-        .gap(metrics::SPACE_4)
-        .child(
-            v_flex()
-                .gap(metrics::SPACE_2)
-                .child(dialog::title(
-                    crate::language::label(strings::UNKNOWN_TITLE),
-                    cx,
-                ))
-                .child(dialog::body(strings::unknown_text(&key.address), cx)),
-        )
+        .gap(metrics::SPACE_2)
+        .child(dialog::title(
+            crate::language::label(strings::UNKNOWN_TITLE),
+            cx,
+        ))
+        .child(dialog::body(strings::unknown_text(), cx))
         .child(key_rows(key, cx));
-    let content = div()
-        .id("host-key-scroll")
-        .min_h_0()
-        .overflow_y_scroll()
-        .child(content);
     let footer = dialog::buttons([
         dialog::button(
             "host-key-cancel",
@@ -200,32 +227,23 @@ fn unknown<T: AnswersHostKey>(
         .into_any_element(),
     ])
     .flex_none();
-    dialog::frame_with_footer("host-key-unknown", focus, content, Some(footer), cx)
-        .on_action(cx.listener(|this, _: &Confirm, _, cx| {
-            this.answer_host_key(HostKeyReply::AcceptAndSave, cx)
-        }))
-        .on_action(
-            cx.listener(|this, _: &Dismiss, _, cx| this.answer_host_key(HostKeyReply::Cancel, cx)),
-        )
-        .into_any_element()
+    (content.into_any_element(), footer)
 }
 
 fn changed<T: AnswersHostKey>(
     key: &HostKeyInfo,
     old_key_type: &str,
     old_fingerprint: &str,
-    focus: &FocusHandle,
     cx: &mut Context<T>,
-) -> AnyElement {
-    let old = if old_key_type == key.key_type {
-        SharedString::from(old_fingerprint.to_owned())
-    } else {
-        SharedString::from(format!("{old_fingerprint} ({old_key_type})"))
-    };
-    let new = if old_key_type == key.key_type {
-        SharedString::from(key.fingerprint.clone())
-    } else {
-        SharedString::from(format!("{} ({})", key.fingerprint, key.key_type))
+) -> (AnyElement, Div) {
+    // Keep each fingerprint on a line of its own even if the algorithm changed.
+    let caption = |label: &'static str, algorithm: &str| {
+        let label = crate::language::label(label);
+        if old_key_type == key.key_type {
+            SharedString::from(label)
+        } else {
+            SharedString::from(format!("{label} · {algorithm}"))
+        }
     };
     let content = v_flex()
         .gap(metrics::rpx(2.))
@@ -235,7 +253,7 @@ fn changed<T: AnswersHostKey>(
         )
         .child(warning(
             "host-key-changed-warning",
-            strings::changed_text(&key.address),
+            strings::changed_text(),
             cx,
         ))
         .child(
@@ -243,35 +261,24 @@ fn changed<T: AnswersHostKey>(
                 .gap(metrics::SPACE_1)
                 .child(dialog::key_row(
                     "host-key-old",
-                    crate::language::label(strings::CHANGED_OLD),
-                    old,
+                    caption(strings::CHANGED_OLD, old_key_type),
+                    old_fingerprint.to_owned(),
                     true,
                     cx,
                 ))
                 .child(dialog::key_row(
                     "host-key-new",
-                    crate::language::label(strings::CHANGED_NEW),
-                    new,
+                    caption(strings::CHANGED_NEW, &key.key_type),
+                    key.fingerprint.clone(),
                     true,
                     cx,
                 ))
-                .child(dialog::key_row(
-                    "host-key-address",
-                    crate::language::label(strings::HOST_KEY_ADDRESS),
-                    key.address.clone(),
-                    false,
-                    cx,
-                )),
+                .child(address(key, cx)),
         )
         .child(dialog::body(
             crate::language::label(strings::CHANGED_HINT),
             cx,
         ));
-    let content = div()
-        .id("host-key-scroll")
-        .min_h_0()
-        .overflow_y_scroll()
-        .child(content);
     let footer = dialog::buttons([
         // The first focus stop: the dialog opens with the focus here.
         dialog::button(
@@ -300,15 +307,7 @@ fn changed<T: AnswersHostKey>(
             .into_any_element(),
     ])
     .flex_none();
-    // Enter never replaces the key: on the dialog and on Cancel it cancels.
-    dialog::frame_with_footer("host-key-changed", focus, content, Some(footer), cx)
-        .on_action(
-            cx.listener(|this, _: &Confirm, _, cx| this.answer_host_key(HostKeyReply::Cancel, cx)),
-        )
-        .on_action(
-            cx.listener(|this, _: &Dismiss, _, cx| this.answer_host_key(HostKeyReply::Cancel, cx)),
-        )
-        .into_any_element()
+    (content.into_any_element(), footer)
 }
 
 /// The revoked-key warning of the failure screen (UI 10.2): the danger

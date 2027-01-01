@@ -25,13 +25,17 @@ use super::panel::{FilePanel, PanelEvent, Side, Source, SourceChange};
 use super::queue::{Place, Transfers, TransfersEvent};
 use super::{DragLabel, DraggedFiles};
 use crate::language::tr;
+use crate::session_ui::dialog;
 use crate::state::AppState;
+use crate::theme::metrics;
 
 /// The SFTP tab.
 pub struct SftpScreen {
     state: Entity<AppState>,
     left: Entity<FilePanel>,
     right: Entity<FilePanel>,
+    /// Keep a second connection from displacing a visible trust decision.
+    expanded: Option<Side>,
     transfers: Entity<Transfers>,
     /// Remote files open in local programs (UI 5.4).
     opened: Vec<Opened>,
@@ -79,6 +83,7 @@ impl SftpScreen {
             state,
             left,
             right,
+            expanded: None,
             transfers,
             opened: Vec::new(),
             watch: None,
@@ -526,11 +531,35 @@ impl SftpScreen {
 }
 
 impl Render for SftpScreen {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let (drop_bg, border, background) = {
             let theme = cx.theme();
             (theme.drop_target, theme.border, theme.background)
         };
+        let screen = v_flex()
+            .id("sftp-screen")
+            .test_support()
+            .track_focus(&self.focus)
+            .size_full()
+            .bg(background);
+        // A 960 px window at 200% leaves only 240 logical px per panel.
+        // Give a trust prompt the entire tab, without closing either side
+        // or interrupting transfers. Resume the split after the answer.
+        let viewport = window.viewport_size();
+        let compact = viewport.width
+            < metrics::to_px(dialog::CARD_WIDTH * 2. + metrics::SPACE_4 * 4., cx)
+            || viewport.height <= metrics::scaled(400., cx);
+        self.expanded = if compact {
+            [self.expanded, Some(Side::Left), Some(Side::Right)]
+                .into_iter()
+                .flatten()
+                .find(|side| self.panel(*side).read(cx).checking_host_key())
+        } else {
+            None
+        };
+        if let Some(side) = self.expanded {
+            return screen.child(self.panel(side).clone());
+        }
         let side_of = |side: Side, panel: &Entity<FilePanel>, cx: &mut Context<Self>| {
             div()
                 .id(SharedString::from(match side {
@@ -568,12 +597,7 @@ impl Render for SftpScreen {
             .child(div().w(gpui::px(1.)).h_full().bg(border))
             .child(side_of(Side::Right, &self.right.clone(), cx));
         let _ = DragLabel::default();
-        v_flex()
-            .id("sftp-screen")
-            .test_support()
-            .track_focus(&self.focus)
-            .size_full()
-            .bg(background)
+        screen
             .child(panels)
             .when(!self.transfers.read(cx).is_empty(), |this| {
                 this.child(self.transfers.clone())

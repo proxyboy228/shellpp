@@ -4,24 +4,26 @@ English | [Русский](README.ru.md)
 
 Shell++ is an SSH and RDP client for Windows, Linux and Apple Silicon Macs. Manage hosts, open terminals and remote desktops in tabs, and transfer files over SFTP. Your vault works locally without an account. For end-to-end encrypted sync, you can run your own [sync server](server/README.md).
 
-## Download Shell++ 1.0.0-rc.9
+## Download Shell++ 1.0.0-rc.10
 
 | Platform | Download | Notes |
 |---|---|---|
-| Windows x64 | [Installer (.exe)](https://github.com/proxyboy228/shellpp/releases/download/v1.0.0-rc.9/shellpp-1.0.0-rc.9-windows-x64-setup.exe) | Installs for your Windows account and adds a Start menu shortcut. |
-| Windows x64 | [Portable ZIP](https://github.com/proxyboy228/shellpp/releases/download/v1.0.0-rc.9/shellpp-1.0.0-rc.9-windows-x64.zip) | Extract and run `shellpp.exe`. Both packages use the same vault by default. |
-| Linux x64 | [Desktop (.tar.gz)](https://github.com/proxyboy228/shellpp/releases/download/v1.0.0-rc.9/shellpp-1.0.0-rc.9-linux-x64.tar.gz) | glibc 2.35 or later, X11 or Wayland |
-| macOS | [Preview (.zip)](https://github.com/proxyboy228/shellpp/releases/download/v1.0.0-rc.9/shellpp-1.0.0-rc.9-macos-arm64.zip) | Apple Silicon only. No Apple notarization. |
-| Sync server | [Docker image](https://github.com/proxyboy228/shellpp/releases/download/v1.0.0-rc.9/shellpp-server-1.0.0-rc.9-docker-image.tar.gz) · [Linux x64 binary](https://github.com/proxyboy228/shellpp/releases/download/v1.0.0-rc.9/shellpp-server-1.0.0-rc.9-linux-x64.tar.gz) | Optional for desktop users |
+| Windows x64 | [Installer (.exe)](https://github.com/proxyboy228/shellpp/releases/download/v1.0.0-rc.10/shellpp-1.0.0-rc.10-windows-x64-setup.exe) | Installs for your Windows account and adds a Start menu shortcut. |
+| Windows x64 | [Portable ZIP](https://github.com/proxyboy228/shellpp/releases/download/v1.0.0-rc.10/shellpp-1.0.0-rc.10-windows-x64.zip) | Extract and run `shellpp.exe`. Both packages use the same vault by default. |
+| Linux x64 | [Desktop (.tar.gz)](https://github.com/proxyboy228/shellpp/releases/download/v1.0.0-rc.10/shellpp-1.0.0-rc.10-linux-x64.tar.gz) | glibc 2.35 or later, X11 or Wayland |
+| macOS | [Preview (.zip)](https://github.com/proxyboy228/shellpp/releases/download/v1.0.0-rc.10/shellpp-1.0.0-rc.10-macos-arm64.zip) | Apple Silicon only. No Apple notarization. |
+| Sync server | [Docker image](https://github.com/proxyboy228/shellpp/releases/download/v1.0.0-rc.10/shellpp-server-1.0.0-rc.10-docker-image.tar.gz) · [Linux x64 binary](https://github.com/proxyboy228/shellpp/releases/download/v1.0.0-rc.10/shellpp-server-1.0.0-rc.10-linux-x64.tar.gz) | Optional for desktop users |
 
-[Release notes and signatures](https://github.com/proxyboy228/shellpp/releases/tag/v1.0.0-rc.9) · [SHA256SUMS](https://github.com/proxyboy228/shellpp/releases/download/v1.0.0-rc.9/SHA256SUMS) · [Verify a download](docs/release.md#checking-a-download) · [Installation](#installing)
+[Release notes and signatures](https://github.com/proxyboy228/shellpp/releases/tag/v1.0.0-rc.10) · [SHA256SUMS](https://github.com/proxyboy228/shellpp/releases/download/v1.0.0-rc.10/SHA256SUMS) · [Verify a download](docs/release.md#checking-a-download) · [Installation](#installing)
 
-**Upgrading from RC7 or RC8?** Open [Settings → Updates](#updates) and choose **Check Now**. On RC6 or earlier, download RC9 above and install it manually.
+**Upgrading from RC7, RC8 or RC9?** Open [Settings → Updates](#updates) and choose **Check Now**. On RC6 or earlier, download RC10 above and install it manually.
 
-## What's new in RC9
+## What's new in RC10
 
-- **Automatic update notifications.** Shell++ now checks for newer signed releases daily by default, even if you keep the app open. If you disabled automatic checks, they stay off.
-- **You decide when to update.** Choose **View update** to review the available version. Downloading and restarting each require a separate click.
+- **Verify the server at high zoom.** You can compare the full SSH host key or RDP certificate fingerprint even in a small window. SFTP temporarily gives the trust prompt the full width of a narrow tab.
+- **Check the export format before saving.** The export button now says **Export unencrypted…** when you turn off password protection for JSON.
+- **Navigate small windows.** Scrolling inside a picker keeps the surrounding dialog in place. When comparing conflicting changes, you can scroll through the fields without losing the choice buttons.
+- **Dependency updates.** Updated the SSH and RDP dependency trees. Server images build from the checked-in lockfile with pinned base images.
 
 [RC7](https://github.com/proxyboy228/shellpp/releases/tag/v1.0.0-rc.7) introduced signed in-app updates on Windows, Linux and Apple Silicon Macs.
 
@@ -48,7 +50,7 @@ The screenshots use fictional hosts and accounts on a test network.
 
 ## Status
 
-The [RC9 release](https://github.com/proxyboy228/shellpp/releases/tag/v1.0.0-rc.9) includes the desktop apps and the sync server. Desktop features include
+The [RC10 release](https://github.com/proxyboy228/shellpp/releases/tag/v1.0.0-rc.10) includes the desktop apps and the sync server. Desktop features include
 
 - hosts and groups with tags, search and quick connect (`ssh user@host`), and Recently deleted;
 - a keychain: SSH keys (generated or imported), identities, FIDO2 security keys on Windows, a built-in SSH agent, agent forwarding and Known Hosts;
@@ -120,7 +122,7 @@ What it needs:
 Install for your user:
 
 ```sh
-version=1.0.0-rc.9
+version=1.0.0-rc.10
 tar -xzf "shellpp-$version-linux-x64.tar.gz"
 cd "shellpp-$version-linux-x64"
 install -Dm755 shellpp ~/.local/bin/shellpp

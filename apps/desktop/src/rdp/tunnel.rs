@@ -298,7 +298,7 @@ impl Render for KeyQuestion {
                 }
             });
         }
-        host_key::render(&self.ask, &self.focus, cx).into_any_element()
+        host_key::render(&self.ask, &self.focus, window, cx).into_any_element()
     }
 }
 

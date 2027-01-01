@@ -275,10 +275,19 @@ impl Form {
                 cx.listener(|tab, _: &dialog::Dismiss, window, cx| tab.close_profiles(window, cx)),
             )
         };
+        // The search icon and accessible name still identify the input
+        // without a separate caption when only two rows fit below it.
+        let compact_search = !page.editing
+            && page.host.is_none()
+            && window.viewport_size().height <= metrics::scaled(350., cx);
         let mut view = v_flex()
             .id("rdp-profile-page")
             .test_support()
-            .gap(metrics::SPACE_3)
+            .gap(if compact_search {
+                metrics::SPACE_1
+            } else {
+                metrics::SPACE_3
+            })
             .child(heading(title, cx).when(!page.editing, |header| {
                 let back = ControlButton::new("rdp-profile-back", ControlKind::Ghost)
                     .height(metrics::HEIGHT_TAB)
@@ -295,10 +304,14 @@ impl Form {
             .when_some(page.host.clone(), |view, host| {
                 view.child(dialog::body(host, cx))
             })
-            .child(widgets::field(label, input, page.error, cx));
+            .child(if compact_search {
+                input
+            } else {
+                widgets::field(label, input, page.error, cx).into_any_element()
+            });
         if page.editing {
             let Some(tags) = &page.tags else {
-                return page_panel(form_panel("rdp-profile-scroll", view, [], cx), cx);
+                return page_panel(form_panel("rdp-profile-scroll", view, [], window, cx), cx);
             };
             let tags_label = tr("Tags", "Теги");
             let tags = widgets::text_input_with(
@@ -383,6 +396,7 @@ impl Form {
                     "rdp-profile-scroll",
                     body,
                     [cancel.into_any_element(), save.into_any_element()],
+                    window,
                     cx,
                 ),
                 cx,
@@ -410,6 +424,7 @@ impl Form {
                             .on_click(cx.listener(|_, _: &ClickEvent, _, cx| cx.notify()))
                             .into_any_element(),
                     ],
+                    window,
                     cx,
                 ),
                 cx,
@@ -518,7 +533,7 @@ impl Form {
             ), cx));
         }
         if page.host.is_some() {
-            return page_panel(form_panel("rdp-picker-scroll", view, [], cx), cx);
+            return page_panel(form_panel("rdp-picker-scroll", view, [], window, cx), cx);
         }
         let new = neutral_button("rdp-profile-new", tr("New desktop", "Новый профиль"), cx)
             .on_click(cx.listener(|tab, _: &ClickEvent, window, cx| {
@@ -530,7 +545,13 @@ impl Form {
                 tab.close_profiles(window, cx);
             }));
         page_panel(
-            form_panel("rdp-picker-scroll", view, [new.into_any_element()], cx),
+            form_panel(
+                "rdp-picker-scroll",
+                view,
+                [new.into_any_element()],
+                window,
+                cx,
+            ),
             cx,
         )
     }

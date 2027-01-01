@@ -489,8 +489,8 @@ fn russian(en: &str) -> &str {
         }
         "Export" => "Экспорт",
         "Encrypt with a password" => "Зашифровать паролем",
-        "Recommended. Without the password nobody can read the file, and nobody can recover it." => {
-            "Рекомендуется. Без пароля никто не сможет прочитать или восстановить файл."
+        "Keep the password safe. You’ll need it to open the encrypted file." => {
+            "Сохраните пароль в надёжном месте. Он понадобится, чтобы открыть зашифрованный файл."
         }
         "The file will hold your passwords and private keys in clear text. Anyone who gets the file can use them." => {
             "Пароли и закрытые ключи будут записаны открытым текстом. Любой, кто получит файл, сможет ими воспользоваться."
@@ -499,6 +499,7 @@ fn russian(en: &str) -> &str {
         "Include command history" => "Включить историю команд",
         "Include the connection log" => "Включить журнал подключений",
         "Export…" => "Экспортировать…",
+        "Export unencrypted…" => "Экспорт без шифрования…",
         "Exporting…" => "Экспорт…",
         "The data could not be exported." => "Не удалось экспортировать данные.",
         "The file could not be written." => "Не удалось записать файл.",

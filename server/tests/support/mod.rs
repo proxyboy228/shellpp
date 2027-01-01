@@ -54,6 +54,10 @@ pub fn email() -> String {
 // PostgreSQL in Docker
 // ---------------------------------------------------------------------------
 
+/// Keep every database fixture on the image used in the Compose deployment.
+pub const POSTGRES_IMAGE: &str =
+    "postgres:17-alpine@sha256:84962f84a57fd2e6333de040999ad81cb6497e10bbf428579955fec06c5db325";
+
 /// The label every container of a test run carries besides its kind
 /// (`shellpp-test=<kind>`): `shellpp-run=<SHELLPP_TEST_RUN>`, `local` when
 /// the variable is unset, so a run or an agent finds and removes only its
@@ -108,7 +112,7 @@ fn postgres() -> &'static Postgres {
                 "127.0.0.1::5432",
                 "--entrypoint",
                 "sh",
-                "postgres:17-alpine",
+                POSTGRES_IMAGE,
                 "-c",
                 "docker-entrypoint.sh postgres & timeout 7200 cat > /dev/null",
             ])

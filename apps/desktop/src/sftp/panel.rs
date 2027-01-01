@@ -205,6 +205,7 @@ enum Ask {
         id: u64,
         ask: HostKeyAsk,
         focus: FocusHandle,
+        focus_pending: bool,
     },
 }
 
@@ -296,6 +297,7 @@ impl AnswersHostKey for FilePanel {
         if let Err(error) = remote.handle.reply(id, PromptReply::HostKey(choice)) {
             tracing::debug!(%error, "host key answer not taken");
         }
+        cx.emit(PanelEvent::Changed);
         cx.notify();
     }
 }
@@ -670,6 +672,7 @@ impl FilePanel {
                         id: prompt.id,
                         ask: HostKeyAsk::Unknown(bridge::host_key_of(key)),
                         focus: cx.focus_handle(),
+                        focus_pending: true,
                     },
                     PromptKind::HostKeyChanged {
                         key,
@@ -683,6 +686,7 @@ impl FilePanel {
                             old_fingerprint: old_fingerprint.clone(),
                         },
                         focus: cx.focus_handle(),
+                        focus_pending: true,
                     },
                     kind => Ask::Prompt {
                         id: prompt.id,
@@ -1886,6 +1890,10 @@ impl FilePanel {
             .into_any_element()
     }
 
+    pub(super) fn checking_host_key(&self) -> bool {
+        matches!(&self.source, Source::Remote(remote) if matches!(remote.ask, Some(Ask::HostKey { .. })))
+    }
+
     /// The question a remote panel shows, to fill in its form.
     fn source_ask(&mut self) -> Option<&mut Ask> {
         match &mut self.source {
@@ -1897,10 +1905,33 @@ impl FilePanel {
     /// The connection of a remote panel that is not connected: its step, a
     /// question, or the reason with Retry / Reconnect and Close.
     fn render_connection(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+        use gpui_kit::component::WindowExt as _;
+
         let (handle, target) = match &self.source {
             Source::Remote(remote) => (remote.handle.clone(), remote.title.clone()),
             _ => return div().into_any_element(),
         };
+        if let Some(Ask::HostKey {
+            ask,
+            focus,
+            focus_pending,
+            ..
+        }) = self.source_ask()
+            && !window.has_active_dialog(cx)
+            && !crate::shell::pane_focus_held(window, cx)
+            && std::mem::take(focus_pending)
+        {
+            // A second panel waiting behind the expanded one gets its own
+            // focus request when its question is first drawn.
+            let focus = focus.clone();
+            let first_button = host_key::focuses_first_button(ask);
+            window.defer(cx, move |window, cx| {
+                window.focus(&focus, cx);
+                if first_button {
+                    window.focus_next(cx);
+                }
+            });
+        }
         if let Some(Ask::Prompt { id, prompt, form }) = self.source_ask()
             && form.is_none()
         {
@@ -1946,16 +1977,13 @@ impl FilePanel {
                     .id(self.id("host-key"))
                     .test_support()
                     .size_full()
-                    .items_center()
-                    .justify_center()
-                    .px(metrics::SPACE_4)
-                    .child(host_key::render(&ask, &focus, cx))
+                    .relative()
+                    .child(host_key::render(&ask, &focus, window, cx))
                     .into_any_element();
             }
             None => {}
         }
         let view = remote.view.clone();
-        let _ = window;
         match view.state {
             SessionState::Connecting => v_flex()
                 .id(self.id("connecting"))
@@ -2705,11 +2733,13 @@ impl Render for FilePanel {
             .on_key_down(cx.listener(Self::on_key_down))
             .size_full()
             .min_w_0()
-            .p(metrics::SPACE_3)
-            .gap(metrics::SPACE_2)
             .bg(background)
-            .when(!matches!(self.source, Source::Empty), |this| {
-                this.child(self.render_header(window, cx))
+            .when(!self.checking_host_key(), |this| {
+                this.p(metrics::SPACE_3)
+                    .gap(metrics::SPACE_2)
+                    .when(!matches!(self.source, Source::Empty), |this| {
+                        this.child(self.render_header(window, cx))
+                    })
             })
             .child(content)
     }

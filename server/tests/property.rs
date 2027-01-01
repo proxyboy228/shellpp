@@ -3,7 +3,8 @@
 //! two devices, deterministic per seed. After every step, every value a
 //! device wrote and has not pushed yet (to a record it did not delete
 //! itself) is still on that device: live, in a conflict copy, or in
-//! Recently deleted. A pushed value may be replaced by the other device's
+//! Recently deleted. Check the last offline edits again after the final
+//! exchange. A pushed value may be replaced by the other device's
 //! later edit, made on top of it: that is the user's action, not a loss.
 //!
 //! Editors (run 15, D220) read a host, stay open while other steps run
@@ -19,7 +20,7 @@ use std::collections::HashMap;
 use serde_json::{Value, json};
 use shellpp_core::CoreError;
 use shellpp_core::service::SignInOutcome;
-use shellpp_core::service::dto::{RecordBase, RecordType};
+use shellpp_core::service::dto::{RecordBase, RecordType, RecordView};
 use support::*;
 use uuid::Uuid;
 
@@ -42,37 +43,70 @@ impl Rng {
     }
 }
 
-/// The written members of a data object.
-fn values_of(data: &serde_json::Map<String, Value>) -> impl Iterator<Item = String> + '_ {
-    MEMBERS
-        .iter()
-        .filter_map(|member| data.get(*member).and_then(Value::as_str))
-        .map(str::to_owned)
+fn live_hosts(client: &Client) -> HashMap<Uuid, Value> {
+    client
+        .views(&[RecordType::Host])
+        .into_iter()
+        .map(|view| match view {
+            RecordView::Host(host) => (host.record_id, host.data),
+            RecordView::Group(_) => panic!("a group in a host query"),
+        })
+        .collect()
 }
 
-/// Every value a device can still find: live hosts, the losing data of
-/// conflict copies, and Recently deleted.
-fn findable(client: &Client) -> Vec<String> {
-    let mut found: Vec<String> = client
-        .views(&[RecordType::Host])
-        .iter()
-        .flat_map(|view| {
-            let data = client.data(view.record_id());
-            values_of(data.as_object().expect("object")).collect::<Vec<_>>()
-        })
+/// Keep every version under its original record id, including conflict
+/// copies and Recently deleted. A value on another host cannot save it.
+fn findable(client: &Client) -> HashMap<Uuid, Vec<Value>> {
+    let mut found: HashMap<_, _> = live_hosts(client)
+        .into_iter()
+        .map(|(id, data)| (id, vec![data]))
         .collect();
     for conflict in client.core.sync_conflicts().expect("conflicts") {
-        if let Some(data) = conflict.losing_data.as_ref() {
-            found.extend(values_of(data));
+        if let Some(data) = conflict.losing_data {
+            found
+                .entry(conflict.original_record_id)
+                .or_default()
+                .push(Value::Object(data));
         }
     }
     for entry in client.core.recently_deleted_list().expect("trash") {
-        found.push(entry.title);
-        if let Some(data) = entry.data.as_ref() {
-            found.extend(values_of(data));
+        if let Some(data) = entry.data {
+            found
+                .entry(entry.record_id)
+                .or_default()
+                .push(Value::Object(data));
         }
     }
     found
+}
+
+/// Per device: (record, member) → the latest value it wrote there.
+type Writes = HashMap<(Uuid, &'static str), String>;
+
+fn assert_written(devices: [&Client; 2], written: &[Writes; 2], context: &str) {
+    for (index, client) in devices.into_iter().enumerate() {
+        let found = findable(client);
+        for ((id, member), value) in &written[index] {
+            assert!(
+                found.get(id).is_some_and(|versions| versions
+                    .iter()
+                    .any(|data| data[*member].as_str() == Some(value.as_str()))),
+                "{context}: device {index} lost {member} {value} of {id}"
+            );
+        }
+    }
+}
+
+fn final_exchange(devices: [&Client; 2], written: &[Writes; 2], context: &str) {
+    let [a, b] = devices;
+    for _ in 0..2 {
+        a.sync();
+        b.sync();
+    }
+    // Both live views could agree even if the losing edit disappeared.
+    // Keep the pre-exchange expectations until both devices have pulled.
+    assert_written(devices, written, context);
+    assert_eq!(live_hosts(a), live_hosts(b), "{context}: converged");
 }
 
 fn live_ids(client: &Client) -> Vec<Uuid> {
@@ -124,15 +158,24 @@ fn save_editor(
             && text != value
         {
             assert!(
-                findable(client).iter().any(|found| found == text),
-                "{context}: the overwritten {member} {text} is in no conflict copy"
+                client
+                    .core
+                    .sync_conflicts()
+                    .expect("conflicts")
+                    .iter()
+                    .any(|copy| {
+                        copy.original_record_id == id
+                            && copy.losing_data.as_ref().and_then(|data| data.get(member))
+                                == Some(overwritten)
+                    }),
+                "{context}: no conflict copy of {id} holds the overwritten {member} {text}"
             );
         }
     }
     true
 }
 
-fn run(seed: u64, steps: usize) {
+fn two_devices() -> (Server, Client, Client) {
     let server = Server::start();
     let password = new_password();
     let email = email();
@@ -143,9 +186,110 @@ fn run(seed: u64, steps: usize) {
         b.sign_in(&server, &email, &password),
         SignInOutcome::Done(_)
     ));
+    (server, a, b)
+}
+
+#[test]
+fn conflicts_stay_with_their_host_when_addresses_match() {
+    let (_server, a, b) = two_devices();
+    let hosts = ["first", "second"].map(|name| {
+        let id = a.save(
+            None,
+            RecordType::Host,
+            json!({"address": "shared.example.com", "label": name, "notes": name}),
+        );
+        (id, name)
+    });
+    assert_ne!(hosts[0].0, hosts[1].0);
+    a.sync();
+    b.sync();
+    for (device, client) in [("A", &a), ("B", &b)] {
+        for (id, name) in hosts {
+            let mut data = client.data(id);
+            data["label"] = json!(format!("{name}-{device}"));
+            client.save(Some(id), RecordType::Host, data);
+        }
+    }
+    for _ in 0..2 {
+        a.sync();
+        b.sync();
+    }
+    let live = live_hosts(&a);
+    assert_eq!(live.len(), hosts.len());
+    assert_eq!(live, live_hosts(&b));
+    let copies = |client: &Client| {
+        let conflicts = client.core.sync_conflicts().expect("conflicts");
+        assert_eq!(conflicts.len(), hosts.len());
+        conflicts
+            .into_iter()
+            .map(|copy| {
+                let id = copy.original_record_id;
+                assert_eq!(copy.current_data.as_ref(), live[&id].as_object());
+                (
+                    id,
+                    (copy.conflict_id, copy.losing_data.expect("losing host")),
+                )
+            })
+            .collect::<HashMap<_, _>>()
+    };
+    let conflicts = copies(&a);
+    assert_eq!(conflicts, copies(&b));
+    for (id, name) in hosts {
+        let winner = &live[&id];
+        let (_, loser) = &conflicts[&id];
+        assert_eq!(winner["address"], "shared.example.com");
+        assert_eq!(loser["address"], "shared.example.com");
+        assert_eq!(winner["notes"], name);
+        assert_eq!(loser["notes"], name);
+        let mut labels = [
+            winner["label"].as_str().unwrap(),
+            loser["label"].as_str().unwrap(),
+        ];
+        labels.sort_unstable();
+        assert_eq!(labels, [format!("{name}-A"), format!("{name}-B")]);
+    }
+}
+
+#[test]
+fn final_exchange_preserves_the_last_offline_edits_to_the_same_field() {
+    let (_server, a, b) = two_devices();
     let devices = [&a, &b];
-    // Per device: (record, member) → the latest value it wrote there.
-    let mut written: [HashMap<(Uuid, &str), String>; 2] = [HashMap::new(), HashMap::new()];
+    let id = a.host("offline.example.com");
+    a.sync();
+    b.sync();
+
+    // A later local edit supersedes that device's draft. Either device
+    // can win the conflict, but the other final edit must be recoverable.
+    let mut written = [Writes::new(), Writes::new()];
+    for (index, client) in devices.into_iter().enumerate() {
+        for stage in ["draft", "final"] {
+            let notes = format!("{stage}-{index}");
+            let mut data = client.data(id);
+            data["notes"] = json!(notes);
+            client.save(Some(id), RecordType::Host, data);
+            written[index].insert((id, "notes"), notes);
+        }
+    }
+    final_exchange(devices, &written, "last offline edits");
+    for client in devices {
+        let conflicts = client.core.sync_conflicts().expect("conflicts");
+        assert_eq!(conflicts.len(), 1);
+        assert_eq!(conflicts[0].original_record_id, id);
+        let loser = conflicts[0].losing_data.as_ref().expect("losing host");
+        let winner = client.data(id);
+        let mut notes = [
+            winner["notes"].as_str().unwrap(),
+            loser["notes"].as_str().unwrap(),
+        ];
+        notes.sort_unstable();
+        assert_eq!(notes, ["final-0", "final-1"]);
+    }
+}
+
+fn run(seed: u64, steps: usize) {
+    let (_server, a, b) = two_devices();
+    let devices = [&a, &b];
+    let mut written = [Writes::new(), Writes::new()];
     // Per device: an open editor, with the version it read.
     let mut editors: [Option<(Uuid, RecordBase)>; 2] = [None, None];
     let mut rng = Rng(seed);
@@ -204,33 +348,16 @@ fn run(seed: u64, steps: usize) {
                 }
             }
         }
-        for (index, client) in devices.iter().enumerate() {
-            let found = findable(client);
-            for ((id, member), value) in &written[index] {
-                assert!(
-                    found.contains(value),
-                    "seed {seed}, step {step}: device {index} lost {member} {value} of {id}"
-                );
-            }
-        }
+        assert_written(devices, &written, &format!("seed {seed}, step {step}"));
         // After a successful sync, the values still live there were pushed.
         if let Some(who) = synced {
-            let live: Vec<String> = live_ids(devices[who])
-                .into_iter()
-                .flat_map(|id| {
-                    let data = devices[who].data(id);
-                    values_of(data.as_object().expect("object")).collect::<Vec<_>>()
-                })
-                .collect();
-            written[who].retain(|_, value| !live.contains(value));
+            let live = live_hosts(devices[who]);
+            written[who].retain(|(id, member), value| {
+                live.get(id).and_then(|data| data[*member].as_str()) != Some(value.as_str())
+            });
         }
     }
-    // Both converge after a final exchange.
-    for _ in 0..2 {
-        a.sync();
-        b.sync();
-    }
-    assert_eq!(a.addresses(), b.addresses(), "seed {seed}: converged");
+    final_exchange(devices, &written, &format!("seed {seed}, final exchange"));
 }
 
 /// `SHELLPP_PROPERTY_SEEDS` (how many seeds, from the four fixed ones on)

@@ -10,7 +10,7 @@
 //! - "Keep other" follows the core's type rules (`KeepOther`): a revoked
 //!   known host key stays revoked, and a type this app does not write, or
 //!   a current version this device cannot read, keeps its conflict. A
-//!   note under the button says which.
+//!   note above the buttons says which.
 //! - When no field the dialog shows differs (only the place in the list),
 //!   one line says so instead of two equal sides without a mark.
 //! - The core masks passwords and hides private keys in a conflict
@@ -47,8 +47,11 @@ use crate::theme::{self, metrics};
 const COMPARE_WIDTH: f32 = 760.;
 /// The field names' column inside a side.
 const FIELD_NAME_WIDTH: f32 = 112.;
-/// The field list scrolls past this height; the buttons stay in view.
+/// On tall windows keep the headings in view while scrolling long lists.
 const FIELDS_MAX_HEIGHT: f32 = 360.;
+/// Room for the list, both headings, dialog chrome and the footer. In a
+/// shorter window only the dialog body scrolls, even over the fields.
+const NESTED_SCROLL_MIN_HEIGHT: f32 = FIELDS_MAX_HEIGHT + 320.;
 
 /// Called after a choice (the list under the comparison reloads).
 pub type Resolved = Rc<dyn Fn(&mut Window, &mut App)>;
@@ -399,16 +402,19 @@ impl CompareDialog {
 }
 
 impl Render for CompareDialog {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let item = &self.item;
         let rows = field_rows(item);
+        let tall = window.viewport_size().height >= metrics::scaled(NESTED_SCROLL_MIN_HEIGHT, cx);
         let mut fields = v_flex()
             .id("sync-compare-fields")
             .test_support()
             .w_full()
-            .max_h(metrics::rpx(FIELDS_MAX_HEIGHT))
-            .overflow_y_scroll()
-            .on_scroll_wheel(widgets::contain_scroll)
+            .when(tall, |list| {
+                list.max_h(metrics::rpx(FIELDS_MAX_HEIGHT))
+                    .overflow_y_scroll()
+                    .on_scroll_wheel(widgets::contain_scroll)
+            })
             .gap(metrics::rpx(2.));
         for row in &rows {
             fields = fields.child(
@@ -419,19 +425,6 @@ impl Render for CompareDialog {
                     .child(self.cell(row, Side::Other, cx)),
             );
         }
-        let keep = |id: &'static str, text: &'static str, choice: ConflictChoice| {
-            // Outlined: `--bg-raised` alone is the dialog's own surface in
-            // the light theme, and these two are the choice.
-            ControlButton::new(id, ControlKind::Neutral)
-                .label(text)
-                .w_full()
-                .border_1()
-                .border_color(cx.theme().border)
-                .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
-                    this.resolve(choice, window, cx)
-                }))
-        };
-        let other_note = keep_other_note(item);
         let same_note = same_fields_note(item);
         v_flex()
             .id("sync-compare")
@@ -476,39 +469,59 @@ impl Render for CompareDialog {
                     .test_support()
                     .child(widgets::caption(note, cx))
             }))
-            .child(
-                h_flex()
-                    .w_full()
-                    .gap(metrics::SPACE_3)
-                    .items_start()
-                    .child(div().flex_1().min_w_0().child(keep(
-                        "sync-keep-this",
-                        crate::language::label(strings::KEEP_THIS),
-                        ConflictChoice::Current,
-                    )))
-                    .child(
-                        v_flex()
-                            .flex_1()
-                            .min_w_0()
-                            .gap(metrics::SPACE_1)
-                            .child(
-                                keep(
-                                    "sync-keep-other",
-                                    crate::language::label(strings::KEEP_OTHER),
-                                    ConflictChoice::Copy,
-                                )
-                                .disabled(!item.keep_other.allowed()),
-                            )
-                            .children(other_note.map(|note| {
-                                div()
-                                    .id("sync-keep-other-note")
-                                    .test_support()
-                                    .child(widgets::caption(note, cx))
-                            })),
-                    ),
-            )
-            .children(error_line(self.error, cx))
     }
+}
+
+/// Keep both choices and their restrictions beside Close, outside either
+/// scroll area. Closing without choosing still leaves the conflict intact.
+fn compare_footer(view: &Entity<CompareDialog>, cx: &App) -> AnyElement {
+    let dialog = view.read(cx);
+    let keep = |id: &'static str, text: &'static str, choice: ConflictChoice| {
+        let target = view.downgrade();
+        // The outline separates the choice from the light dialog surface.
+        let button = ControlButton::new(id, ControlKind::Neutral)
+            .label(crate::language::label(text))
+            .w_full()
+            .border_1()
+            .border_color(cx.theme().border)
+            .on_click(move |_, window, cx| {
+                let _ = target.update(cx, |dialog, cx| dialog.resolve(choice, window, cx));
+            });
+        div().flex_1().min_w_0().child(
+            button.disabled(choice == ConflictChoice::Copy && !dialog.item.keep_other.allowed()),
+        )
+    };
+    v_flex()
+        .w_full()
+        .gap(metrics::SPACE_2)
+        .children(error_line(dialog.error, cx))
+        .children(keep_other_note(&dialog.item).map(|note| {
+            div()
+                .id("sync-keep-other-note")
+                .test_support()
+                .child(widgets::caption(note, cx))
+        }))
+        .child(
+            h_flex()
+                .w_full()
+                .gap(metrics::SPACE_3)
+                .child(keep(
+                    "sync-keep-this",
+                    strings::KEEP_THIS,
+                    ConflictChoice::Current,
+                ))
+                .child(keep(
+                    "sync-keep-other",
+                    strings::KEEP_OTHER,
+                    ConflictChoice::Copy,
+                ))
+                .child(
+                    ControlButton::new("sync-compare-close", ControlKind::Neutral)
+                        .label(crate::language::label(strings::CLOSE))
+                        .on_click(|_, window, cx| window.close_dialog(cx)),
+                ),
+        )
+        .into_any_element()
 }
 
 /// Opens the comparison of `item` (a click on a badge or on a row of the
@@ -535,7 +548,7 @@ pub fn open(
             .close_button(false)
             .title(title(crate::language::label(strings::COMPARE_TITLE)))
             .child(view.clone())
-            .footer(super::close_footer("sync-compare-close"))
+            .footer(compare_footer(&view, cx))
     });
     dialog
 }

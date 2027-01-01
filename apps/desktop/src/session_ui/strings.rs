@@ -248,26 +248,18 @@ pub const REVOKED_TITLE: &str = "Revoked host key";
 pub const REVOKED_HINT: &str = "There is no way to continue with this key.";
 
 /// The TOFU explanation.
-pub fn unknown_text(address: &str) -> String {
-    if crate::language::russian_ui() {
-        return format!(
-            "Нет сохранённого ключа для {address}. Сравните этот отпечаток с отпечатком, полученным у администратора сервера."
-        );
-    }
-    format!(
-        "No key saved for {address}. Compare this fingerprint with the one from your server administrator."
+pub fn unknown_text() -> &'static str {
+    crate::language::tr(
+        "No saved key. Verify this fingerprint with your server administrator.",
+        "Ключ не сохранён. Сверьте отпечаток с администратором сервера.",
     )
 }
 
 /// The changed-key warning.
-pub fn changed_text(address: &str) -> String {
-    if crate::language::russian_ui() {
-        return format!(
-            "Подключение к {address} заблокировано. Возможен перехват. Проверьте новый отпечаток перед заменой ключа."
-        );
-    }
-    format!(
-        "Blocked {address}. Possible interception. Verify the new fingerprint before replacing the key."
+pub fn changed_text() -> &'static str {
+    crate::language::tr(
+        "Blocked. Possible interception. Verify the fingerprint.",
+        "Вход заблокирован. Возможен перехват. Сверьте ключ.",
     )
 }
 

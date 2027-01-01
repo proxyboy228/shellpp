@@ -16,7 +16,7 @@ pub const OPENSSH_CHOOSE: &str = "Export";
 pub const BACK: &str = "Back";
 pub const EXPORT_ENCRYPT: &str = "Encrypt with a password";
 pub const EXPORT_ENCRYPT_HINT: &str =
-    "Recommended. Without the password nobody can read the file, and nobody can recover it.";
+    "Keep the password safe. You’ll need it to open the encrypted file.";
 pub const EXPORT_PASSWORD: &str = "Password";
 pub const EXPORT_REPEAT: &str = "Repeat password";
 pub const EXPORT_PLAIN_WARNING: &str = "The file will hold your passwords and private keys in clear text. Anyone who gets the file can use them.";
@@ -24,6 +24,7 @@ pub const EXPORT_UNDERSTAND: &str = "I understand";
 pub const EXPORT_HISTORY: &str = "Include command history";
 pub const EXPORT_CONNECTION_LOG: &str = "Include the connection log";
 pub const EXPORT_RUN: &str = "Export…";
+pub const EXPORT_PLAIN_RUN: &str = "Export unencrypted…";
 pub const EXPORT_RUNNING: &str = "Exporting…";
 pub const EXPORT_FAILED: &str = "The data could not be exported.";
 pub const EXPORT_WRITE_FAILED: &str = "The file could not be written.";

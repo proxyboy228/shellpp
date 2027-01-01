@@ -130,46 +130,57 @@ fn tab_zone<I: Into<ElementId>>(
         })
 }
 
+/// At high zoom the two persistent tabs make room for the session name.
+/// Keep the same accessible name and show the label on hover.
+fn persistent_label<T: StatefulInteractiveElement + ParentElement>(
+    tab: T,
+    label: &'static str,
+    compact: bool,
+) -> T {
+    let tab = tab.role(gpui::Role::Tab).aria_label(label);
+    if compact {
+        tab.tooltip(move |window, cx| Tooltip::new(label).build(window, cx))
+    } else {
+        tab.child(label)
+    }
+}
+
 /// A persistent tab (Vaults, SFTP): icon and label.
-pub fn top_tab<I: Into<ElementId>, L: Into<SharedString>>(
+pub fn top_tab<I: Into<ElementId>>(
     id: I,
     focus: &FocusHandle,
     icon: Lucide,
-    label: L,
+    label: &'static str,
     active: bool,
+    compact: bool,
     cx: &App,
-) -> impl StatefulInteractiveElement + ParentElement + Styled + IntoElement + use<I, L> {
-    let label = label.into();
-    tab_base(id, focus, active, cx)
-        .role(gpui::Role::Tab)
-        .aria_label(label.clone())
+) -> impl StatefulInteractiveElement + ParentElement + Styled + IntoElement + use<I> {
+    let tab = tab_base(id, focus, active, cx)
         .aria_selected(active)
-        .child(Icon::new(icon).size(ICON_SIZE))
-        .child(label)
+        .child(Icon::new(icon).size(ICON_SIZE));
+    persistent_label(tab, label, compact)
 }
 
 /// The Vaults tab's click zone (icon and label): the left part of the
 /// Vaults pill ([`vaults_pill`]). Both zones keep radius 6 (the kit button
 /// of the arrow rounds all four corners), so their hovers are two rounded
 /// zones inside the pill.
-pub fn vaults_tab<I: Into<ElementId>, L: Into<SharedString>>(
+pub fn vaults_tab<I: Into<ElementId>>(
     id: I,
     focus: &FocusHandle,
     icon: Lucide,
-    label: L,
+    label: &'static str,
     active: bool,
+    compact: bool,
     cx: &App,
-) -> impl StatefulInteractiveElement + ParentElement + Styled + IntoElement + use<I, L> {
-    let label = label.into();
-    tab_zone(id, focus, active, cx)
-        .role(gpui::Role::Tab)
-        .aria_label(label.clone())
+) -> impl StatefulInteractiveElement + ParentElement + Styled + IntoElement + use<I> {
+    let tab = tab_zone(id, focus, active, cx)
         .aria_selected(active)
         .rounded(metrics::RADIUS_CONTROL)
         // The arrow sits right after the label: less padding between them.
         .pr(metrics::SPACE_1)
-        .child(Icon::new(icon).size(ICON_SIZE))
-        .child(label)
+        .child(Icon::new(icon).size(ICON_SIZE));
+    persistent_label(tab, label, compact)
 }
 
 /// The Vaults pill (UI 1.1, design-system 6 [decision]): the tab zone and
@@ -301,6 +312,8 @@ pub fn session_tab<C: IntoElement>(
     let title = match rename {
         Some(field) => div().flex_1().min_w_0().child(field).into_any_element(),
         None => div()
+            .id(SharedString::from(format!("{}-title", tab.element_id())))
+            .test_support()
             .flex_shrink(1.)
             .min_w_0()
             .truncate()

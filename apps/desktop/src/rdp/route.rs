@@ -124,7 +124,8 @@ impl Route {
             let viewport = window.viewport_size();
             // Match the field inside the tab margin, dialog padding and two
             // one-pixel borders, even when the window narrows at high zoom.
-            let inset = metrics::to_px(metrics::SPACE_4 + metrics::SPACE_5, cx) + gpui::px(1.);
+            let (margin, padding) = panel_insets(window, cx);
+            let inset = metrics::to_px(margin + padding, cx) + gpui::px(1.);
             let width = metrics::to_px(dialog::CARD_WIDTH, cx).min(viewport.width - inset * 2.);
             // Reserve room for the title, trigger, search and window margins.
             let max_rows = (viewport.height - inset - metrics::scaled(192., cx)).clamp(

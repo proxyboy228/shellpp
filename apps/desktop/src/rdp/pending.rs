@@ -1,14 +1,15 @@
 //! Connection progress and the tab-local certificate decision. As in the
 //! SSH host key dialog, only the body scrolls when the window is short.
 use gpui::prelude::*;
-use gpui::{
-    AnyElement, App, ClickEvent, Context, Div, KeyDownEvent, SharedString, Window, div, px,
-};
+use gpui::{AnyElement, App, ClickEvent, Context, Div, SharedString, Window, div};
 use gpui_kit::TestSupportExt as _;
 use gpui_kit::assets::IconName;
 use gpui_kit::component::{ActiveTheme as _, Icon, h_flex, v_flex};
 
-use super::{CertificateReason, RdpTab, Stage, fingerprint_lines, footer, neutral_button, panel};
+use super::{
+    CertificateReason, RdpTab, Stage, compact_panel, fingerprint_lines, footer, neutral_button,
+    panel,
+};
 use crate::language::tr;
 use crate::panels::widgets;
 use crate::session_ui::dialog::{self, Kind};
@@ -71,6 +72,7 @@ impl RdpTab {
         stage: &Stage,
         endpoint: SharedString,
         gateway: Option<SharedString>,
+        window: &Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let generation = self.generation;
@@ -105,9 +107,20 @@ impl RdpTab {
                     .text_color(color),
             )
             .child(dialog::title(title, cx));
+        // The gateway, endpoint and reason may take arbitrarily many lines.
+        // Keep all 32 bytes before those details, even for an SSH route.
+        let compact = compact_panel(window, cx);
         let mut body = v_flex()
-            .gap(metrics::SPACE_3)
-            .child(header)
+            .gap(if compact {
+                metrics::SPACE_1
+            } else {
+                metrics::SPACE_3
+            })
+            .child(header);
+        if let Stage::Certificate { sha256, .. } = stage {
+            body = body.child(fingerprint(sha256, cx));
+        }
+        body = body
             .when_some(self.retry_wait.as_ref(), |body, wait| {
                 body.child(dialog::body(wait.message(), cx))
             })
@@ -136,10 +149,9 @@ impl RdpTab {
                 }))
                 .into_any_element(),
         ];
-        if let Stage::Certificate { sha256, reason } = stage {
+        if let Stage::Certificate { reason, .. } = stage {
             body = body
                 .child(dialog::body(certificate_message(*reason), cx))
-                .child(fingerprint(sha256, cx))
                 .child(dialog::body(
                     tr(
                         "Check the full fingerprint in a trusted server console. Cancel if it differs or you cannot verify it.",
@@ -178,54 +190,24 @@ impl RdpTab {
                 );
             }
         }
-        panel(cx)
+        panel(window, cx)
             .id("rdp-pending")
             .test_support()
             .role(gpui::Role::Dialog)
             .aria_label(title)
             .max_h_full()
-            .gap(metrics::SPACE_4)
-            .child(
-                div()
-                    .id("rdp-pending-scroll")
-                    .test_support()
-                    .min_h_0()
-                    .track_scroll(&self.pending_scroll)
-                    .overflow_y_scroll()
-                    .child(body),
-            )
-            .child(footer(buttons, cx))
+            .gap(if compact {
+                metrics::SPACE_1
+            } else {
+                metrics::SPACE_4
+            })
+            .child(dialog::scrollable_body(
+                "rdp-pending-scroll",
+                &self.pending_scroll,
+                body,
+            ))
+            .child(footer(buttons, cx).when(compact, |row| row.pt(metrics::SPACE_1)))
             .into_any_element()
-    }
-
-    /// Also works with focus on a footer button. Leave modified keys to the
-    /// window and retain one line of context between successive pages.
-    pub(super) fn scroll_pending(
-        &mut self,
-        event: &KeyDownEvent,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let scroll = &self.pending_scroll;
-        if event.keystroke.modifiers.modified() || scroll.max_offset().y <= px(0.) {
-            return;
-        }
-        let mut offset = scroll.offset();
-        let bottom = -scroll.max_offset().y;
-        let height = scroll.bounds().size.height;
-        let page = (height - window.line_height()).max(height / 2.);
-        offset.y = match event.keystroke.key.as_str() {
-            "pagedown" => (offset.y - page).max(bottom),
-            "pageup" => (offset.y + page).min(px(0.)),
-            "home" => px(0.),
-            "end" => bottom,
-            _ => return,
-        };
-        cx.stop_propagation();
-        if offset != scroll.offset() {
-            scroll.set_offset(offset);
-            cx.notify();
-        }
     }
 
     pub(super) fn cancel_pending(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -252,7 +234,7 @@ impl RdpTab {
         cx.notify();
     }
 
-    pub(super) fn preview_panel(&self, cx: &mut Context<Self>) -> AnyElement {
+    pub(super) fn preview_panel(&self, window: &Window, cx: &mut Context<Self>) -> AnyElement {
         self.pending(
             &Stage::Certificate {
                 sha256: [
@@ -264,6 +246,7 @@ impl RdpTab {
             },
             Self::PREVIEW_ENDPOINT.into(),
             None,
+            window,
             cx,
         )
     }

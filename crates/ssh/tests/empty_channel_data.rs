@@ -142,13 +142,12 @@ async fn start(password: &str, kind: u8, after: usize) -> (std::net::SocketAddr,
     let generated = generate_key(KeyType::Ed25519, "empty-data-host", None).expect("host key");
     let host_key = russh::keys::decode_secret_key(generated.private_openssh.expose_secret(), None)
         .expect("decodes");
-    let config = Arc::new(russh::server::Config {
-        keys: vec![host_key],
-        preferred: cleartext(),
-        auth_rejection_time: Duration::ZERO,
-        auth_rejection_time_initial: Some(Duration::ZERO),
-        ..Default::default()
-    });
+    let mut config = russh::server::Config::default();
+    config.keys = vec![host_key];
+    config.preferred = cleartext();
+    config.auth_rejection_time = Duration::ZERO;
+    config.auth_rejection_time_initial = Some(Duration::ZERO);
+    let config = Arc::new(config);
     let server = TcpListener::bind("127.0.0.1:0").await.expect("bind");
     let server_addr = server.local_addr().expect("address");
     let password = password.to_owned();
@@ -257,10 +256,9 @@ impl client::Handler for Client {
 }
 
 async fn connect(addr: std::net::SocketAddr, password: &str) -> Handle<Client> {
-    let config = Arc::new(client::Config {
-        preferred: cleartext(),
-        ..Default::default()
-    });
+    let mut config = client::Config::default();
+    config.preferred = cleartext();
+    let config = Arc::new(config);
     let mut handle = client::connect(config, addr, Client)
         .await
         .expect("connects");

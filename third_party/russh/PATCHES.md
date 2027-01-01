@@ -1,9 +1,10 @@
-# russh 0.64.1, patched for Shell++
+# russh 0.67.1, patched for Shell++
 
-This directory is russh 0.64.1 as published on crates.io (Apache-2.0,
+This directory is russh 0.67.1 as published on crates.io (Apache-2.0,
 <https://github.com/warp-tech/russh>), used through `[patch.crates-io]` in the
 root `Cargo.toml` (D100, item 3). `LICENSE` is the Apache License 2.0 that
-russh is distributed under.
+russh is distributed under. The SHA-256 of the published .crate archive is
+`40833aaf5f9a97e05238fc541e7439389c61588b5b9249bc74bf93e13821b50f`.
 
 Changes to the published crate (each code change is marked "Shell++ patch"):
 
@@ -15,37 +16,18 @@ Changes to the published crate (each code change is marked "Shell++ patch"):
    patch removes it before returning. Upstream text:
    `docs/upstream/russh-channel-leak.md`; tests:
    `crates/ssh/tests/channel_close.rs`.
-2. **Empty data read as the end of the stream** (D191).
-   `src/channels/io/rx.rs`, `ChannelRx::poll_read` (the reader behind
-   `Channel::into_stream`, `make_reader` and `make_reader_ext`): an empty
-   `CHANNEL_DATA` or `CHANNEL_EXTENDED_DATA`, which is valid SSH, was handed
-   to the reader as a read of 0 bytes, and an `AsyncRead` user takes that
-   for the end of the stream; an SFTP session ended on such a packet. The
-   patch skips an empty message like any other message the reader does not
-   want (two `!data.is_empty()` guards). Upstream text:
-   `docs/upstream/russh-empty-data.md`; tests:
-   `crates/ssh/tests/empty_channel_data.rs`.
-3. `Cargo.toml`: the `[[example]]`, `[[test]]` and `[[bench]]` targets are
-   removed, because their files are not copied here.
-4. **Dependency compatibility (D4, 2026-12-26).** Use stable `rsa` 0.10.0
-   and `pkcs1` 0.8.0 with `ssh-key` 0.7.0-rc.12. The previous pins
-   prevented the update for RUSTSEC-2023-0071. The key import and export
-   adapters in `src/keys/format/{mod,pkcs8}.rs` use the new type names.
-   Drop this adjustment when updating to an upstream release that already
-   uses stable `rsa`. Keep both channel tests.
+   The patch leaves the sender in place for an unconfirmed channel open.
+2. `Cargo.toml` omits the example, test and benchmark targets because
+   their files are not copied here. A trailing space in README.md is removed.
 
-## Removing a patch
+## Upstream fixes and removal
 
-When a russh release fixes one of them, the Shell++ tests named above stay
-and must pass on that release.
+In 0.67.1, the queue (`src/channels/queue.rs`) discards empty data and
+extended data before a channel reader can observe them. The D191 change
+to `ChannelRx` is no longer needed. Upstream also supports stable `rsa`.
 
-- **Both fixed:** set `russh` in the root `Cargo.toml` to that release and
-  remove this directory, the `[patch.crates-io]` entry of the root
-  `Cargo.toml`, the `third_party/russh` allowlist of `.gitleaks.toml` and the
-  "Patched crates" paragraph of `THIRD_PARTY_NOTICES.md`.
-- **Only one fixed:** the copy stays. Replace its contents with the fixed
-  release's source, apply the other patch and change 3 again, remove the
-  fixed one from the list above, and update the version and the number of
-  patches here, in the root `Cargo.toml` (the version and the comment of
-  `[patch.crates-io]`), `.gitleaks.toml`, `THIRD_PARTY_NOTICES.md` and the
-  russh paragraph of CLAUDE.md.
+Retain `crates/ssh/tests/channel_close.rs` and
+`crates/ssh/tests/empty_channel_data.rs` across updates. Once both pass
+with an unmodified release, remove the russh directory, its Cargo patch
+entry, its gitleaks allowlist and the corresponding notices in
+`THIRD_PARTY_NOTICES.md` and `CLAUDE.md`.

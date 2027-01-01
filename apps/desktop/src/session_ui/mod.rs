@@ -1266,7 +1266,7 @@ impl Render for SessionPane {
         let dialog = match &self.ask {
             Some(Ask::Prompt { form, .. }) => form.clone().map(|form| form.into_any_element()),
             Some(Ask::HostKey(ask)) => {
-                Some(host_key::render(ask, &self.dialog_focus, cx).into_any_element())
+                Some(host_key::render(ask, &self.dialog_focus, window, cx).into_any_element())
             }
             Some(Ask::Signature { fingerprint, .. }) => Some(
                 signature::render(fingerprint.clone(), &self.dialog_focus, cx).into_any_element(),
