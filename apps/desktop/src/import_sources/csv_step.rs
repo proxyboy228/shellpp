@@ -589,6 +589,7 @@ impl ImportSourcesDialog {
                     .w_full()
                     .max_h(metrics::rpx(PREVIEW_HEIGHT))
                     .overflow_y_scroll()
+                    .on_scroll_wheel(widgets::contain_scroll)
                     .track_scroll(&self.preview_scroll)
                     .pr(metrics::SPACE_3)
                     .child(body),
@@ -719,6 +720,7 @@ impl ImportSourcesDialog {
                     .w_full()
                     .max_h(metrics::rpx(PREVIEW_HEIGHT))
                     .overflow_y_scroll()
+                    .on_scroll_wheel(widgets::contain_scroll)
                     .track_scroll(&self.preview_scroll)
                     .pr(metrics::SPACE_3)
                     .child(body),

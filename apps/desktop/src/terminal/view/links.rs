@@ -208,6 +208,7 @@ pub(super) fn confirm(url: String, window: &mut Window, cx: &mut App) {
             .test_support()
             .max_h(crate::theme::metrics::rpx(180.))
             .overflow_y_scroll()
+            .on_scroll_wheel(crate::panels::widgets::contain_scroll)
             .child(
                 url.as_bytes()
                     .chunks(40)

@@ -745,10 +745,8 @@ impl RuleForm {
                 cx.notify();
             }));
             let list = self.host_open.then(|| {
-                widgets::dropdown_list("fwd-host-list", cx)
-                    .max_h(widgets::PICKER_MAX_HEIGHT)
-                    .overflow_y_scroll()
-                    .children(hosts.iter().map(|host| {
+                widgets::scrolling_dropdown("fwd-host-list", cx).children(hosts.iter().map(
+                    |host| {
                         let id = host.record_id;
                         widgets::dropdown_item(
                             format!("fwd-host-{id}"),
@@ -761,7 +759,8 @@ impl RuleForm {
                         .on_click(
                             cx.listener(move |form, _: &ClickEvent, _, cx| form.set_host(id, cx)),
                         )
-                    }))
+                    },
+                ))
             });
             v_flex()
                 .w_full()

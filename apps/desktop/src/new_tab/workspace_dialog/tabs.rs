@@ -337,6 +337,7 @@ impl Tabs {
             .min_h_0()
             .max_h(metrics::rpx(240.))
             .overflow_y_scroll()
+            .on_scroll_wheel(crate::panels::widgets::contain_scroll)
             .gap(metrics::SPACE_2)
             .children(rows)
     }

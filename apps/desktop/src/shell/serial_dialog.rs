@@ -332,10 +332,8 @@ impl SerialForm {
             })
             .on_click(cx.listener(|form, _: &ClickEvent, window, cx| form.refresh(window, cx)));
         let list = (self.open == Some(List::Port)).then(|| {
-            widgets::dropdown_list("serial-port-list", cx)
-                .max_h(widgets::PICKER_MAX_HEIGHT)
-                .overflow_y_scroll()
-                .children(self.ports.iter().flatten().map(|port| {
+            widgets::scrolling_dropdown("serial-port-list", cx).children(
+                self.ports.iter().flatten().map(|port| {
                     let name = port.name.clone();
                     widgets::dropdown_item(
                         format!("serial-port-{}", port.name),
@@ -351,7 +349,8 @@ impl SerialForm {
                             form.update(|_| {}, cx);
                         },
                     ))
-                }))
+                }),
+            )
         });
         widgets::field(
             crate::language::label(strings::SERIAL_PORT),
@@ -382,9 +381,7 @@ impl SerialForm {
         )
         .on_click(cx.listener(|form, _: &ClickEvent, _, cx| form.toggle(List::Baud, cx)));
         let list = (self.open == Some(List::Baud)).then(|| {
-            widgets::dropdown_list("serial-baud-list", cx)
-                .max_h(widgets::PICKER_MAX_HEIGHT)
-                .overflow_y_scroll()
+            widgets::scrolling_dropdown("serial-baud-list", cx)
                 .track_scroll(&self.baud_scroll)
                 .children(BAUD_RATES.iter().map(|&baud| {
                     widgets::dropdown_item(

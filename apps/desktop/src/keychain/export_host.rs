@@ -298,6 +298,7 @@ impl Render for ExportToHost {
                             .test_support()
                             .h(metrics::rpx(224.))
                             .overflow_y_scroll()
+                            .on_scroll_wheel(widgets::contain_scroll)
                             .when(hosts.is_empty(), |this| {
                                 this.child(
                                     div()

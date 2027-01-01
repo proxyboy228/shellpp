@@ -209,13 +209,11 @@ impl ShellHistory {
                 cx,
             )
             .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.set_host(None, cx)));
-            widgets::dropdown_list("shell-history-hosts", cx)
+            widgets::scrolling_dropdown("shell-history-hosts", cx)
                 .absolute()
                 .top(metrics::HEIGHT_CONTROL + metrics::rpx(4.))
                 .left_0()
                 .right_0()
-                .max_h(widgets::PICKER_MAX_HEIGHT)
-                .overflow_y_scroll()
                 .child(all)
                 .children(hosts.iter().map(|host| {
                     let id = host.record_id;

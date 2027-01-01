@@ -194,6 +194,7 @@ pub fn render_list<V: 'static>(
         ))
     });
     widgets::dropdown_list(SharedString::from(format!("{prefix}-list")), cx)
+        .on_scroll_wheel(widgets::contain_scroll)
         .children(search_field)
         .child(
             gpui_kit::component::v_flex()

@@ -73,6 +73,7 @@ pub(super) fn open(state: Entity<AppState>, window: &mut Window, cx: &mut App) {
                     .id("duplicate-records")
                     .max_h(metrics::rpx(250.))
                     .overflow_y_scroll()
+                    .on_scroll_wheel(crate::panels::widgets::contain_scroll)
                     .gap(metrics::SPACE_2)
                     .children(peers.iter().copied().map(|ix| {
                         let chosen = chosen.clone();
@@ -233,6 +234,7 @@ fn confirm(
             .id("duplicate-differences")
             .max_h(metrics::rpx(220.))
             .overflow_y_scroll()
+            .on_scroll_wheel(crate::panels::widgets::contain_scroll)
             .gap(metrics::SPACE_2)
             .children(preview.fields().iter().filter(|f| f.differs).map(|field| {
                 v_flex()

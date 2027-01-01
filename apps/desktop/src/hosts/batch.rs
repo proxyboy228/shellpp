@@ -366,6 +366,7 @@ pub(super) fn open(
             .id("batch-properties")
             .max_h(metrics::rpx(320.))
             .overflow_y_scroll()
+            .on_scroll_wheel(crate::panels::widgets::contain_scroll)
             .gap(metrics::SPACE_2)
             .child(tr(
                 "Blank fields stay unchanged.",
@@ -447,6 +448,7 @@ fn preview(state: Entity<AppState>, plan: Plan, window: &mut Window, cx: &mut Ap
             .id("batch-preview")
             .max_h(metrics::rpx(300.))
             .overflow_y_scroll()
+            .on_scroll_wheel(crate::panels::widgets::contain_scroll)
             .gap(metrics::SPACE_2)
             .child(format!(
                 "{} {}   {} {}   {} {}",

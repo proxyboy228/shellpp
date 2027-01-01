@@ -329,6 +329,43 @@ fn save_reopen_edit_and_delete_a_desktop_with_its_ssh_route(cx: &mut TestAppCont
 }
 
 #[gpui_kit::test]
+fn wheel_over_saved_desktops_leaves_the_picker_header_in_place(cx: &mut TestAppContext) {
+    let (handle, tab) = open_at_height("", 400., cx);
+    cx.update_window(handle, |_, window, cx| {
+        let state = tab.read(cx).form.route.state.read(cx);
+        let profiles: Vec<_> = (0..12)
+            .map(|i| {
+                json!({
+                    "id": uuid::Uuid::new_v4(),
+                    "name": format!("Desktop {i}"),
+                    "details": {
+                        "host": "desktop.example", "port": 3389, "username": "alex", "domain": ""
+                    },
+                    "via": null,
+                })
+            })
+            .collect();
+        state
+            .core()
+            .unwrap()
+            .save_device_preference("rdp_profiles_v1", json!(profiles))
+            .unwrap();
+        window.click("rdp-profiles", cx);
+        window.render_frame(cx);
+        let header = window.find("rdp-profile-back").bounds();
+        let first = window.find("rdp-profile-0").bounds();
+        let down = ScrollDelta::Pixels(point(px(0.), px(-36.)));
+        window.scroll("rdp-profile-0", down, cx);
+        assert_eq!(window.find("rdp-profile-back").bounds(), header);
+        assert!(window.find("rdp-profile-0").bounds().top() < first.top());
+        window.scroll("rdp-profile-back", down, cx);
+        assert!(window.find("rdp-profile-back").bounds().top() < header.top());
+        close(&tab, window, cx);
+    })
+    .unwrap();
+}
+
+#[gpui_kit::test]
 fn host_menu_requires_an_explicit_choice_among_matching_desktops(cx: &mut TestAppContext) {
     let (handle, tab) = open_at_height("", 820., cx);
     let state = cx.update(|cx| tab.read(cx).form.route.state.clone());

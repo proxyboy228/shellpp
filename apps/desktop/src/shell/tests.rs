@@ -467,6 +467,28 @@ fn session_tabs_open_and_close(cx: &mut TestAppContext) {
     ui.finish(cx);
 }
 
+#[gpui_kit::test]
+fn wheel_over_baud_rates_scrolls_the_dropdown_in_both_directions(cx: &mut TestAppContext) {
+    let ui = Ui::open(cx);
+    install_ports(cx);
+    ui.press("secondary-alt-s", cx);
+    ui.click("serial-baud", cx);
+    cx.update_window(ui.handle, |_, window, cx| {
+        let trigger = window.find("serial-baud").bounds();
+        let scroll = |dy| gpui::ScrollDelta::Pixels(point(px(0.), px(dy)));
+        window.scroll("serial-baud-38400", scroll(-2000.), cx);
+        assert!(window.find("serial-baud-921600").visible());
+        assert_eq!(window.find("serial-baud").bounds(), trigger);
+        window.scroll("serial-baud-921600", scroll(2000.), cx);
+        assert!(window.find("serial-baud-300").visible());
+        assert_eq!(window.find("serial-baud").bounds(), trigger);
+    })
+    .unwrap();
+    ui.click("serial-baud-300", cx);
+    ui.click("serial-cancel", cx);
+    ui.finish(cx);
+}
+
 /// The Serial dialog (D88): the ports in order with the first chosen, the
 /// baud rate from its list and the line settings as segments; Connect
 /// opens the port with them in a tab titled after the port, which is not

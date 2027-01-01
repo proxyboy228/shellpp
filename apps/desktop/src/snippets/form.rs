@@ -711,7 +711,7 @@ impl SnippetForm {
                 cx,
             )
             .on_click(cx.listener(|form, _: &ClickEvent, _, cx| form.set_package(None, cx)));
-            widgets::dropdown_list("snippet-package-list", cx)
+            widgets::scrolling_dropdown("snippet-package-list", cx)
                 .child(none)
                 .children(packages.iter().map(|package| {
                     let id = package.record.record_id;
@@ -950,23 +950,20 @@ impl SnippetForm {
                 )
         });
         let picker = self.picker_open.then(|| {
-            widgets::dropdown_list("snippet-picker", cx)
-                .max_h(widgets::PICKER_MAX_HEIGHT)
-                .overflow_y_scroll()
-                .children(hosts.iter().map(|host| {
-                    let id = host.record_id;
-                    widgets::dropdown_item(
-                        gpui::SharedString::from(pick_id(id)),
-                        None,
-                        host.title().to_owned(),
-                        Some(host.address.clone().into()),
-                        self.targets.contains(&id),
-                        cx,
-                    )
-                    .on_click(
-                        cx.listener(move |form, _: &ClickEvent, _, cx| form.toggle_target(id, cx)),
-                    )
-                }))
+            widgets::scrolling_dropdown("snippet-picker", cx).children(hosts.iter().map(|host| {
+                let id = host.record_id;
+                widgets::dropdown_item(
+                    gpui::SharedString::from(pick_id(id)),
+                    None,
+                    host.title().to_owned(),
+                    Some(host.address.clone().into()),
+                    self.targets.contains(&id),
+                    cx,
+                )
+                .on_click(
+                    cx.listener(move |form, _: &ClickEvent, _, cx| form.toggle_target(id, cx)),
+                )
+            }))
         });
         let toggle = widgets::text_button(
             "snippet-add-targets",

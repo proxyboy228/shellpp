@@ -1069,9 +1069,7 @@ impl TerminalSection {
                     cx,
                 ))
                 .child(
-                    widgets::dropdown_list("settings-font-list", cx)
-                        .max_h(widgets::PICKER_MAX_HEIGHT)
-                        .overflow_y_scroll()
+                    widgets::scrolling_dropdown("settings-font-list", cx)
                         .children(choices.into_iter().map(|family| {
                             let bundled = family.as_ref() == BUNDLED_FONT;
                             let selected = family == current.as_str();

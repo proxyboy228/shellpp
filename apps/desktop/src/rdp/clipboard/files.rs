@@ -628,6 +628,7 @@ impl Render for Request {
                     .test_support()
                     .min_h_0()
                     .overflow_y_scroll()
+                    .on_scroll_wheel(crate::panels::widgets::contain_scroll)
                     .child(body),
             )
             .children(destination)

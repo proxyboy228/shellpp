@@ -658,9 +658,7 @@ impl AppearanceTab {
                 cx,
             ))
             .child(
-                widgets::dropdown_list("terminal-font-list", cx)
-                    .max_h(widgets::PICKER_MAX_HEIGHT)
-                    .overflow_y_scroll()
+                widgets::scrolling_dropdown("terminal-font-list", cx)
                     .children(families)
                     .when(loading, |list| {
                         list.child(div().px(metrics::SPACE_2).py(metrics::SPACE_1).child(

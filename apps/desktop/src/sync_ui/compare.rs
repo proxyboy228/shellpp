@@ -408,6 +408,7 @@ impl Render for CompareDialog {
             .w_full()
             .max_h(metrics::rpx(FIELDS_MAX_HEIGHT))
             .overflow_y_scroll()
+            .on_scroll_wheel(widgets::contain_scroll)
             .gap(metrics::rpx(2.));
         for row in &rows {
             fields = fields.child(

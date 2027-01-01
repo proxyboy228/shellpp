@@ -425,7 +425,8 @@ impl Form {
             .p(metrics::SPACE_1)
             .pr(metrics::SPACE_3)
             .gap(metrics::SPACE_1)
-            .overflow_y_scroll();
+            .overflow_y_scroll()
+            .on_scroll_wheel(widgets::contain_scroll);
         let mut count = 0;
         for profile in profiles.into_iter().filter(|p| p.matches(&query)) {
             let select = profile.clone();

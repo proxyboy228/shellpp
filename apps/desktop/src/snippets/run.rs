@@ -142,6 +142,7 @@ impl Render for ScriptPreview {
                     .test_support()
                     .max_h(metrics::rpx(100.))
                     .overflow_y_scroll()
+                    .on_scroll_wheel(widgets::contain_scroll)
                     .text_size(metrics::FONT_SIZE_BODY)
                     .child(text),
             )
@@ -236,6 +237,7 @@ pub fn ask_script_values(
                         cx,
                     ))
                     .max_h(metrics::rpx(390.)).overflow_y_scroll()
+                    .on_scroll_wheel(widgets::contain_scroll)
                     .children(inputs.iter().enumerate().map(|(ix,(name, input,kind))| {
                         let kinds=inputs.clone();
                         let refresh=preview.clone();
@@ -335,6 +337,7 @@ pub fn confirm(
                             .id("snippet-confirm-hosts")
                             .max_h(metrics::rpx(240.))
                             .overflow_y_scroll()
+                            .on_scroll_wheel(widgets::contain_scroll)
                             .gap(metrics::SPACE_1)
                             .children(hosts.iter().map(|(_, title)| {
                                 div()
@@ -682,6 +685,7 @@ impl Render for RunResults {
                                 .w_full()
                                 .max_h(metrics::rpx(200.))
                                 .overflow_y_scroll()
+                                .on_scroll_wheel(widgets::contain_scroll)
                                 .p(metrics::SPACE_2)
                                 .rounded(metrics::RADIUS_CONTROL)
                                 .bg(tokens.bg_input.hsla())
@@ -844,6 +848,7 @@ impl Render for RunResults {
                     .w_full()
                     .max_h(metrics::rpx(420.))
                     .overflow_y_scroll()
+                    .on_scroll_wheel(widgets::contain_scroll)
                     .border_t_1()
                     .border_color(theme.border)
                     .children(rows),

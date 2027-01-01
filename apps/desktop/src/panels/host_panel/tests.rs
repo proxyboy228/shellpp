@@ -715,6 +715,63 @@ const FITTING_IDS: &[&str] = &[
     "host-connect",
 ];
 
+#[gpui_kit::test]
+fn wheel_over_jump_hosts_scrolls_only_the_picker(cx: &mut TestAppContext) {
+    use gpui::{ScrollDelta, point};
+
+    let state = setup(cx);
+    for i in 1..=12 {
+        new_host(cx, &state, &format!("192.0.2.{i}"));
+    }
+    let (handle, panel) = open_panel_sized(
+        cx,
+        &state,
+        None,
+        metrics::at_100(metrics::WIDTH_DETAILS),
+        px(720.),
+    );
+    cx.update_window(handle, |_, window, cx| {
+        let body = panel.update(cx, |panel, cx| {
+            panel.show_more = true;
+            panel.toggle_dropdown(super::Dropdown::JumpHost, window, cx);
+            panel.body_scroll.clone()
+        });
+        window.render_frame(cx);
+        // Put the picker in view with room to scroll the form in either direction.
+        let add_y = window.find("host-jump-add").bounds().origin.y;
+        body.set_offset(point(px(0.), px(140.) - add_y));
+        window.render_frame(cx);
+        let initial = body.offset();
+        let hosts = state.read(cx).hosts();
+        let first = format!("host-jump-{}", hosts[0].record_id);
+        let last = format!("host-jump-{}", hosts.last().unwrap().record_id);
+        let top = window.find(first.clone()).bounds().origin.y;
+        window.scroll(first.clone(), ScrollDelta::Lines(point(0., -1.)), cx);
+        assert_eq!(body.offset(), initial, "the form moved with the list");
+        assert!(window.find(first.clone()).bounds().origin.y < top);
+
+        // Repeated trackpad deltas at either end stay inside the picker.
+        for dy in [-2000., -40., 2000., 40.] {
+            window.scroll(
+                "host-jump-hosts",
+                ScrollDelta::Pixels(point(px(0.), px(dy))),
+                cx,
+            );
+            assert_eq!(body.offset(), initial);
+            let edge = if dy < 0. { &last } else { &first };
+            assert!(window.find(edge.clone()).visible());
+        }
+        assert_eq!(window.find(first).bounds().origin.y, top);
+        window.scroll("host-jump-add", ScrollDelta::Lines(point(0., -1.)), cx);
+        assert!(
+            body.offset().y < initial.y,
+            "the form still scrolls outside"
+        );
+    })
+    .unwrap();
+    state.update(cx, |state, _| state.shutdown());
+}
+
 /// Lead decision 4: at the minimum window (960x600) the details panel is
 /// 380 px wide (320 px at its narrowest). Every control of the host panel,
 /// with "Show more", Telnet, a proxy, a variable and a "+" form open, fits

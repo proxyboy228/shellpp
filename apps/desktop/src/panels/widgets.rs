@@ -459,8 +459,13 @@ pub(crate) fn outline_button(
         .child(label.into())
 }
 
-/// An inline dropdown list under a trigger (`--bg-overlay`, radius 12,
-/// `--border-strong`), scrolling past [`PICKER_MAX_HEIGHT`].
+/// GPUI applies the native scroll before calling the wheel listener during
+/// bubbling. Keep that event inside the nested list, even at either end.
+pub(crate) fn contain_scroll(_: &gpui::ScrollWheelEvent, _: &mut Window, cx: &mut App) {
+    cx.stop_propagation();
+}
+
+/// Frame for a short menu or a picker with a separate scrolling body.
 pub(crate) fn dropdown_list(id: impl Into<ElementId>, cx: &App) -> Stateful<Div> {
     let theme = cx.theme();
     v_flex()
@@ -472,6 +477,14 @@ pub(crate) fn dropdown_list(id: impl Into<ElementId>, cx: &App) -> Stateful<Div>
         .border_1()
         .border_color(theme.input)
         .bg(theme.popover)
+}
+
+/// An inline dropdown with its own scrolling rows and no fixed header.
+pub(crate) fn scrolling_dropdown(id: impl Into<ElementId>, cx: &App) -> Stateful<Div> {
+    dropdown_list(id, cx)
+        .max_h(PICKER_MAX_HEIGHT)
+        .overflow_y_scroll()
+        .on_scroll_wheel(contain_scroll)
 }
 
 /// One row of a dropdown list (hover `--bg-overlay-hover`).

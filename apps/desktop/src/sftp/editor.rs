@@ -712,6 +712,7 @@ impl Render for TextEditor {
                             .test_support()
                             .max_h(metrics::scaled(130., cx))
                             .overflow_y_scroll()
+                            .on_scroll_wheel(crate::panels::widgets::contain_scroll)
                             .font_family(crate::terminal::fonts::JETBRAINS_MONO)
                             .text_size(metrics::FONT_SIZE_DENSE)
                             .child(review),
