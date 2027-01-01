@@ -1,6 +1,6 @@
 //! Interface schemes use the same five editable colors as the preset previews.
 //! Derive the remaining roles together, including the contrast pairs in
-//! design-system 7.3. Terminal colors and the stable host tag colors are separate.
+//! design-system 7.3. Auto terminal themes reuse the same contrast functions.
 
 use super::palette::{
     DARK, InterfaceTokens, LIGHT, Token, opaque, relative_luminance, translucent,
@@ -69,20 +69,20 @@ fn blend(base: Token, top: Token, alpha: u8, bias: u32) -> Token {
     opaque((channel(16) << 16) | (channel(8) << 8) | channel(0))
 }
 
-fn mix(base: Token, top: Token, alpha: u8) -> Token {
+pub(super) fn mix(base: Token, top: Token, alpha: u8) -> Token {
     blend(base, top, alpha, 127)
 }
 
 /// WCAG contrast against black in dark mode, white in light mode. This
 /// makes the contrast of foreground on background `level(fg) / level(bg)`
 /// in both modes. The highest background level is the hardest to read on.
-fn level(color: Token, dark: bool) -> f64 {
+pub(super) fn level(color: Token, dark: bool) -> f64 {
     let l = relative_luminance(color.rgb) + 0.05;
     if dark { l / 0.05 } else { 1.05 / l }
 }
 
 /// Move toward white or black only as far as required, keeping the hue.
-fn readable(color: Token, minimum: f64, dark: bool) -> Token {
+pub(super) fn readable(color: Token, minimum: f64, dark: bool) -> Token {
     if level(color, dark) >= minimum {
         return color;
     }

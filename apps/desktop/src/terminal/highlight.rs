@@ -108,10 +108,10 @@ struct Custom {
 }
 
 /// Everything highlighting uses: the custom rules, then each category's
-/// on/off and colors (`[dark, light]`).
+/// on/off and optional user colors (`[dark, light]`).
 pub struct Rules {
     custom: Vec<Custom>,
-    categories: [(bool, [Rgb; 2]); 6],
+    categories: [(bool, Option<[Rgb; 2]>); 6],
     generation: u64,
 }
 
@@ -140,8 +140,7 @@ impl Rules {
     pub fn builtin() -> Self {
         Self {
             custom: Vec::new(),
-            categories: Category::ALL
-                .map(|category| (true, [category.color(true), category.color(false)])),
+            categories: [(true, None); 6],
             generation: 0,
         }
     }
@@ -179,7 +178,7 @@ impl Rules {
                         .iter()
                         .find(|category| Some(category.record_name()) == view.category.as_deref())
                     {
-                        rules.categories[category.index()] = (view.enabled, [dark, light]);
+                        rules.categories[category.index()] = (view.enabled, Some([dark, light]));
                     }
                 }
                 _ => {}
@@ -244,6 +243,17 @@ pub fn load(state: &gpui::Entity<crate::state::AppState>, cx: &mut gpui::App) {
 /// custom rules first, then the enabled categories, an overlap left to the
 /// earlier one.
 pub fn colored_spans(text: &str, rules: &Rules, dark: bool) -> Vec<(Range<usize>, Rgb)> {
+    colored_spans_with(text, rules, dark, |color| color)
+}
+
+/// Only built-in colors adapt to the terminal background. Preserve colors
+/// the user chose for categories and custom patterns.
+pub(super) fn colored_spans_with(
+    text: &str,
+    rules: &Rules,
+    dark: bool,
+    mut adjust: impl FnMut(Rgb) -> Rgb,
+) -> Vec<(Range<usize>, Rgb)> {
     let shade = usize::from(!dark);
     let mut out: Vec<(Range<usize>, Rgb)> = Vec::new();
     let free = |out: &Vec<(Range<usize>, Rgb)>, range: &Range<usize>| {
@@ -277,7 +287,8 @@ pub fn colored_spans(text: &str, rules: &Rules, dark: bool) -> Vec<(Range<usize>
     for (range, category) in spans(text) {
         let (enabled, colors) = rules.categories[category.index()];
         if enabled && free(&out, &range) {
-            out.push((range, colors[shade]));
+            let color = colors.map_or_else(|| adjust(category.color(dark)), |pair| pair[shade]);
+            out.push((range, color));
         }
     }
     out.sort_by_key(|(range, _)| range.start);
@@ -425,15 +436,16 @@ mod tests {
         ]);
         assert_eq!(rules.custom_count(), 2);
         let text = "ü Timeout: disk error, warning ok";
-        let found: Vec<(String, Rgb)> = colored_spans(text, &rules, true)
-            .into_iter()
-            .map(|(range, color)| {
-                (
-                    text.chars().skip(range.start).take(range.len()).collect(),
-                    color,
-                )
-            })
-            .collect();
+        let found: Vec<(String, Rgb)> =
+            colored_spans_with(text, &rules, true, |_| panic!("explicit color"))
+                .into_iter()
+                .map(|(range, color)| {
+                    (
+                        text.chars().skip(range.start).take(range.len()).collect(),
+                        color,
+                    )
+                })
+                .collect();
         let color = |index: usize| parse_color(&palette(index)).unwrap();
         assert_eq!(
             found,

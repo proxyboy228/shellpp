@@ -125,7 +125,7 @@ fn background_transfers_keep_their_owner_and_reopen_once(cx: &mut TestAppContext
     ui.click("sftp-close-keep", cx);
     assert!(ui.tabs(cx).is_empty());
     assert_eq!(shell.read_with(cx, |s, cx| s.transfers_active(cx)), 1);
-    assert!(!VisualTestContext::from_window(ui.handle, cx).simulate_close());
+    assert!(!simulate_window_close(ui.handle, cx));
     ui.press("escape", cx);
     ui.click("tab-sftp", cx);
     ui.click("sftp-background", cx);

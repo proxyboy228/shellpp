@@ -245,6 +245,26 @@ struct TextEditor {
     page: u64,
 }
 
+/// Exit can be requested while a modal editor in any window has focus.
+/// The modal owns the document. Tracking it must not extend its lifetime.
+#[derive(Default)]
+struct OpenEditors(Vec<WeakEntity<TextEditor>>);
+
+impl gpui::Global for OpenEditors {}
+
+pub(crate) fn has_unsaved_edits(cx: &App) -> bool {
+    cx.try_global::<OpenEditors>().is_some_and(|editors| {
+        editors
+            .0
+            .iter()
+            .filter_map(WeakEntity::upgrade)
+            .any(|view| {
+                let editor = view.read(cx);
+                editor.dirty || matches!(editor.mode, Mode::Saving)
+            })
+    })
+}
+
 pub(super) fn open(panel: &Entity<FilePanel>, name: &str, window: &mut Window, cx: &mut App) {
     let source = panel.read(cx);
     let (Some(channel), Some(handle)) = (source.sftp(), source.handle().cloned()) else {
@@ -334,6 +354,9 @@ pub(super) fn open(panel: &Entity<FilePanel>, name: &str, window: &mut Window, c
             page: 0,
         }
     });
+    let editors = cx.default_global::<OpenEditors>();
+    editors.0.retain(|editor| editor.upgrade().is_some());
+    editors.0.push(view.downgrade());
     view.update(cx, |_, cx| {
         cx.spawn_in(window, async move |this, cx| {
             let loaded = load.await;

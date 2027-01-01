@@ -410,7 +410,8 @@ panel next to the terminal with four pages:
   **Record command history**.
 - **Appearance**: the terminal themes and the **Font** page (family, text
   size, line spacing). A theme picked here applies to this session and is
-  saved for the host.
+  saved for the host. Select **As in settings** in the host's terminal theme
+  list to use the application default again.
 
 ![The Snippets page of the terminal sidebar](images/sidebar-snippets.png)
 

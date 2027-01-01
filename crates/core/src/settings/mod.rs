@@ -54,7 +54,8 @@ enum Kind {
     /// 1, 5, 15, 30, 60 or `null` (never). The app offers Never, 5, 15, 30
     /// and 60 (decision D29); 1 stays valid for tests and older values.
     AutoLock,
-    ThemeRef,
+    /// A fixed terminal theme, or `null` to follow the interface.
+    NullableThemeRef,
     /// Two sets of interface colors, one per appearance, or no saved palette.
     InterfaceColors,
     /// Object: action id -> shortcut string or `null`.
@@ -203,8 +204,8 @@ fn definitions(os: OsKind) -> BTreeMap<String, Def> {
     add("terminal.confirm_multiline_paste", Kind::Bool, json!(true));
     add(
         "terminal.default_theme",
-        Kind::ThemeRef,
-        json!({"builtin": "graphite"}),
+        Kind::NullableThemeRef,
+        Value::Null,
     );
     add("terminal.highlighting_enabled", Kind::Bool, json!(true));
     add("terminal.os_detection_enabled", Kind::Bool, json!(true));
@@ -381,7 +382,8 @@ fn check(kind: &Kind, value: &Value) -> Result<Value, ValidationReason> {
                 None => Err(Invalid),
             },
         },
-        Kind::ThemeRef => theme_ref(value, true),
+        Kind::NullableThemeRef if value.is_null() => Ok(Value::Null),
+        Kind::NullableThemeRef => theme_ref(value, true),
         Kind::InterfaceColors => {
             if value.is_null() {
                 return Ok(Value::Null);
@@ -622,10 +624,7 @@ mod tests {
         assert_eq!(values["terminal.import_shell_history"], json!(false));
         assert_eq!(values["logs.record_output"], json!(false));
         assert_eq!(values["shortcuts.preset"], json!("pc"));
-        assert_eq!(
-            values["terminal.default_theme"],
-            json!({"builtin": "graphite"})
-        );
+        assert_eq!(values["terminal.default_theme"], Value::Null);
         assert_eq!(values["terminal.local_shell"], Value::Null);
         assert_eq!(values["serial.port"], Value::Null);
         assert_eq!(values["updates.auto_check"], json!(true));
@@ -638,6 +637,21 @@ mod tests {
             Some(json!("mac"))
         );
         assert_eq!(settings.auto_lock_interval(), None);
+    }
+
+    #[test]
+    fn terminal_theme_preserves_a_saved_graphite_and_can_follow_the_interface_again() {
+        let key = "terminal.default_theme";
+        let graphite = json!({"builtin": "graphite"});
+        let rows = [(key.to_owned(), graphite.to_string())];
+        let mut settings = Settings::new(OsKind::Macos, &rows);
+        assert_eq!(settings.get(key), Some(graphite));
+        let update = settings
+            .prepare(&input(json!({"terminal.default_theme": null}), &[]))
+            .unwrap();
+        assert_eq!(settings.apply(&update), [key]);
+        assert_eq!(settings.get(key), Some(Value::Null));
+        assert!(theme_ref(&Value::Null, true).is_err());
     }
 
     #[test]

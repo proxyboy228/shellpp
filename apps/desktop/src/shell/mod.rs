@@ -41,6 +41,8 @@ pub mod app_menu;
 pub mod broadcast_dialog;
 mod command_status;
 pub mod details;
+#[cfg(any(test, target_os = "macos"))]
+pub(crate) mod macos;
 pub mod notifications;
 mod palette;
 mod rdp_tabs;
@@ -539,6 +541,8 @@ pub struct Shell {
     geometry: Option<placement::Geometry>,
     layout_task: Option<gpui::Task<()>>,
     _checkpoint: gpui::Task<()>,
+    /// Owned by the dialog's builder, including when another modal has focus.
+    exit_confirmation: std::rc::Weak<()>,
     hosts: Entity<HostsScreen>,
     /// The Known Hosts section (UI 10.1), with its own details panel.
     known_hosts: Entity<crate::known_hosts::KnownHostsScreen>,
@@ -664,11 +668,15 @@ impl Shell {
         // 4.6). An edit still waiting for the autosave is saved before the
         // window (and the panel with it) goes; the last window saves the
         // open tabs for Restore (UI 6).
-        let this = cx.weak_entity();
-        window.on_window_should_close(cx, move |window, cx| match this.upgrade() {
-            Some(shell) => window_may_close(&shell, window, cx),
-            None => true,
-        });
+        // macOS installed its minimize handler before unlock.
+        #[cfg(not(target_os = "macos"))]
+        {
+            let this = cx.weak_entity();
+            window.on_window_should_close(cx, move |window, cx| match this.upgrade() {
+                Some(shell) => window_may_close(&shell, window, cx),
+                None => true,
+            });
+        }
 
         // Session tabs start through the session layer (`crate::sessions`,
         // installed at startup); tests install their own launcher first.
@@ -739,6 +747,7 @@ impl Shell {
             recently_closed: Vec::new(),
             section,
             sidebar_visible,
+            exit_confirmation: Default::default(),
             hosts,
             known_hosts,
             forwarding,
@@ -1723,9 +1732,17 @@ impl Shell {
         }
     }
 
-    /// Exit (UI 1.4): asks first while sessions are active (UI 4.6).
-    /// Pending panel edits are saved first.
+    fn has_unsaved_drafts(&self, cx: &App) -> bool {
+        self.snippets.read(cx).has_unsaved_changes(cx) || self.forwarding.read(cx).dirty_form(cx)
+    }
+
+    /// Exit checks every window, including editors outside the shell focus
+    /// path. Autosaved panel edits are flushed as part of shutdown.
     pub fn request_exit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.exit_confirmation.upgrade().is_some() {
+            window.activate_window();
+            return;
+        }
         let sessions = all_shells(cx)
             .iter()
             .filter(|shell| shell.entity_id() != cx.entity_id())
@@ -1738,7 +1755,12 @@ impl Shell {
             .map(|s| s.read(cx).transfers_active(cx))
             .sum::<usize>()
             + self.transfers_active(cx);
-        if sessions == 0 && transfers == 0 {
+        let drafts = self.has_unsaved_drafts(cx)
+            || crate::sftp::has_unsaved_edits(cx)
+            || all_shells(cx).iter().any(|other| {
+                other.entity_id() != cx.entity_id() && other.read(cx).has_unsaved_drafts(cx)
+            });
+        if sessions == 0 && transfers == 0 && !drafts {
             self.flush_panel(cx);
             self.shutdown_sessions(cx);
             let me = cx.entity_id();
@@ -1749,7 +1771,11 @@ impl Shell {
             }
             cx.quit();
         } else {
-            confirm_exit(sessions, transfers, window, cx);
+            #[cfg(target_os = "macos")]
+            if !window.is_window_active() {
+                window.activate_window();
+            }
+            self.exit_confirmation = confirm_exit(sessions, transfers, drafts, window, cx);
         }
     }
 
@@ -3811,6 +3837,20 @@ fn window_may_close(shell: &Entity<Shell>, window: &mut Window, cx: &mut App) ->
     false
 }
 
+/// Exercise the destructive close policy even on macOS, where the system
+/// button minimizes instead. GPUI's headless backend cannot minimize.
+#[cfg(test)]
+fn simulate_window_close(handle: AnyWindowHandle, cx: &mut gpui::TestAppContext) -> bool {
+    if cfg!(target_os = "macos") {
+        cx.update_window(handle, |_, window, cx| {
+            window_may_close(&shell_for(window, cx).unwrap(), window, cx)
+        })
+        .unwrap()
+    } else {
+        gpui::VisualTestContext::from_window(handle, cx).simulate_close()
+    }
+}
+
 /// The close button of the window: the same as the system close
 /// ([`window_may_close`]), for the buttons the top bar draws itself (Linux
 /// client-side decorations call it instead of closing at once).
@@ -3858,20 +3898,29 @@ fn confirm_close_window(sessions: usize, transfers: usize, window: &mut Window, 
 /// The exit confirmation (UI 1.4, 4.6): Exit ends the sessions of every
 /// window and quits (the open tabs are saved for Restore on the way out,
 /// `crate::app::run`).
-fn confirm_exit(sessions: usize, transfers: usize, window: &mut Window, cx: &mut App) {
+fn confirm_exit(
+    sessions: usize,
+    transfers: usize,
+    drafts: bool,
+    window: &mut Window,
+    cx: &mut App,
+) -> std::rc::Weak<()> {
+    let visible = std::rc::Rc::new(());
+    let confirmation = std::rc::Rc::downgrade(&visible);
     window.open_alert_dialog(cx, move |alert, _, cx| {
+        let _visible = &visible;
         let theme = cx.theme();
         alert
             .title(
                 div()
                     .text_size(metrics::FONT_SIZE_TITLE)
                     .font_weight(metrics::FONT_WEIGHT_SEMIBOLD)
-                    .child(i18n::exit::TITLE),
+                    .child(crate::language::label(i18n::exit::TITLE)),
             )
-            .description(if transfers==0{i18n::exit::body(sessions)}else{format!("Open sessions: {sessions}. Unfinished transfers: {transfers}. Closing will interrupt them.")})
+            .description(i18n::exit::warning(sessions, transfers, drafts))
             .show_cancel(true)
-            .cancel_text(i18n::exit::CANCEL)
-            .ok_text(i18n::exit::EXIT)
+            .cancel_text(crate::language::label(i18n::exit::CANCEL))
+            .ok_text(crate::language::label(i18n::exit::EXIT))
             .ok_variant(ButtonVariant::Danger)
             .bg(theme.popover)
             .rounded(metrics::RADIUS_OVERLAY)
@@ -3889,6 +3938,7 @@ fn confirm_exit(sessions: usize, transfers: usize, window: &mut Window, cx: &mut
                 true
             })
     });
+    confirmation
 }
 
 fn render_notification_list(list: &Entity<Notifications>, cx: &App) -> AnyElement {

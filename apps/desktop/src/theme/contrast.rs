@@ -309,6 +309,11 @@ fn terminal_pairs(theme: &TerminalTheme, report: &mut Report) {
             4.5,
         );
     }
+}
+
+fn fixed_keyword_pairs(theme: &TerminalTheme, report: &mut Report) {
+    let name = &theme.name;
+    let background = Rgb::opaque(theme.background);
     for (index, color) in palette::keyword_colors(theme.background)
         .all()
         .into_iter()
@@ -355,8 +360,36 @@ fn terminal_contrast_pairs_hold_for_builtin_themes() {
     );
     for entry in ours {
         terminal_pairs(&entry.theme, &mut report);
+        fixed_keyword_pairs(&entry.theme, &mut report);
     }
     report.finish(2 * 25);
+}
+
+#[test]
+fn automatic_terminal_themes_match_the_interface_and_keep_contrast() {
+    use super::{interface, scheme};
+
+    let mut report = Report::default();
+    for dark in [false, true] {
+        let mut custom = scheme::colors(&scheme::preset("nord", dark));
+        custom[4] = scheme::preset("gruvbox", dark).accent;
+        let presets = scheme::PRESETS
+            .iter()
+            .map(|&id| (id, scheme::preset(id, dark)));
+        for (id, ui) in presets.chain([(interface::CUSTOM, scheme::custom(custom, dark).unwrap())])
+        {
+            let mut theme = terminal::for_interface(id, dark, &ui);
+            assert_eq!(theme.name, "Auto");
+            assert_eq!(theme.background, ui.bg_base);
+            assert_eq!(theme.foreground, ui.text_primary);
+            assert_eq!(theme.cursor, ui.accent);
+            assert_eq!(theme.selection, ui.selection);
+            assert_ne!(theme.search_match, theme.search_match_active);
+            theme.name = format!("Auto {id} dark={dark}");
+            terminal_pairs(&theme, &mut report);
+        }
+    }
+    report.finish(2 * (1 + scheme::PRESETS.len()) * 19);
 }
 
 /// The ratios the design system quotes, to pin the formula.

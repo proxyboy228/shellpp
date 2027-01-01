@@ -173,7 +173,8 @@ pub const FONTS_LOADING: &str = "Looking for installed monospace fonts...";
 pub const FONT_SIZE: &str = "Text size";
 pub const LINE_HEIGHT: &str = "Line spacing";
 pub const THEME_BLOCK: &str = "Terminal theme";
-pub const THEME_HINT: &str = "The theme of hosts that do not set their own.";
+pub const THEME_HINT: &str =
+    "Auto follows the interface palette. A host's own theme takes priority.";
 /// The mark of themes added in this release (UI 4.2).
 pub const THEME_NEW: &str = "New";
 /// The sample text of a theme preview.

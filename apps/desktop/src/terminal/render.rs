@@ -474,8 +474,10 @@ pub fn prepaint(
         }
         let content = term.renderable_content();
         // Keyword highlighting: never in the alternate screen (UI 12.4).
-        let highlight = (style.highlighting && !content.mode.contains(TermMode::ALT_SCREEN))
-            .then(|| super::contrast::luminance(style.palette.background()) < 0.5);
+        let highlight =
+            (style.highlighting && !content.mode.contains(TermMode::ALT_SCREEN)).then(|| {
+                !crate::theme::palette::is_light_background(rgb_token(style.palette.background()))
+            });
         let key = style_words(style, &metrics, content.colors, highlight.is_some());
         if key != layout.cache_key {
             layout.cache.clear();
@@ -798,7 +800,14 @@ fn row_cells(
             .map(|cell| text[cell.text.clone()].chars().next().unwrap_or(' '))
             .collect();
         let rules = super::highlight::current();
-        for (range, color) in super::highlight::colored_spans(&line, &rules, dark) {
+        let spans = super::highlight::colored_spans_with(&line, &rules, dark, |color| {
+            if style.min_contrast.applies(false) {
+                contrast.adjust(color, style.palette.background())
+            } else {
+                color
+            }
+        });
+        for (range, color) in spans {
             for index in range {
                 if let Some(cell) = cells.get_mut(index)
                     && cell.plain
@@ -1437,6 +1446,32 @@ mod tests {
             &mut ContrastCache::default(),
         );
         assert_eq!(off.cells[0].fg, style.palette.foreground());
+    }
+
+    #[test]
+    fn keyword_highlighting_follows_contrast_on_light_automatic_themes() {
+        use crate::terminal::contrast::{MIN_RATIO, ratio};
+        use crate::theme::{scheme, terminal};
+
+        let term = term("warning");
+        let mut style = style(false);
+        let ui = scheme::preset("gruvbox", false);
+        style.palette = Palette::from_theme(&terminal::for_interface("gruvbox", false, &ui));
+        let mut contrast = |mode| {
+            style.min_contrast = mode;
+            let row = row_cells(
+                &term.grid()[Line(0)],
+                12,
+                &style,
+                term.colors(),
+                None,
+                Some(false),
+                &mut ContrastCache::default(),
+            );
+            ratio(row.cells[0].fg, style.palette.background())
+        };
+        assert!(contrast(MinContrast::Off) < MIN_RATIO);
+        assert!(contrast(MinContrast::Palette) >= MIN_RATIO);
     }
 
     /// design-system 7.2: `selectionForeground` recolors selected text (a

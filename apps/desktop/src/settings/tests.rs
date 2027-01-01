@@ -547,6 +547,7 @@ fn terminal_section_defaults_and_changes(cx: &mut TestAppContext) {
         "settings-font-size",
         "settings-font-size-minus",
         "settings-font-size-plus",
+        "settings-theme-auto",
         "settings-theme-graphite",
         "settings-theme-paper",
         "settings-keepalive",
@@ -608,7 +609,18 @@ fn terminal_section_defaults_and_changes(cx: &mut TestAppContext) {
     assert!(ui.visible("settings-font-size-error", cx));
     assert_eq!(stored(&ui, "terminal.font_size", cx), json!(18));
 
-    // Theme.
+    // The old default Graphite is still a fixed choice. Auto restores the
+    // live interface palette without pinning its current colors.
+    assert_eq!(prefs.default_theme, BuiltinTheme::AUTO);
+    click(&ui, "settings-theme-graphite", cx);
+    assert_eq!(
+        stored(&ui, "terminal.default_theme", cx),
+        json!({"builtin": "graphite"})
+    );
+    assert_eq!(terminals(cx).default_theme.name, "Graphite");
+    click(&ui, "settings-theme-auto", cx);
+    assert!(stored(&ui, "terminal.default_theme", cx).is_null());
+    assert_eq!(terminals(cx).default_theme.name, "Auto");
     click(&ui, "settings-theme-paper", cx);
     assert_eq!(
         stored(&ui, "terminal.default_theme", cx),
@@ -1081,6 +1093,7 @@ fn palette_terminal_target_shows_only_requested_preview_until_navigation(cx: &mu
     })
     .unwrap();
     ui.settle(cx);
+    assert!(ui.visible("settings-theme-auto", cx));
     assert!(ui.visible("settings-theme-graphite", cx));
     assert!(!ui.visible("settings-font", cx));
     assert!(!ui.visible("settings-autoreconnect", cx));

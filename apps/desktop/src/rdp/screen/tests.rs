@@ -276,20 +276,27 @@ fn keyboard_capture_keeps_lock_local_and_releases_on_ctrl_alt_home(cx: &mut Test
         screen,
         events,
     } = Ui::open(cx);
+    let quit = Rc::new(Cell::new(false));
+    let exit = quit.clone();
     let locked = Rc::new(Cell::new(false));
     let released = Rc::new(Cell::new(false));
     let lock = locked.clone();
     let release = released.clone();
     let _subscription = cx.update(|window, cx| {
         cx.bind_keys([
+            KeyBinding::new("cmd-q", Exit, None),
             KeyBinding::new("ctrl-shift-j", LockApp, None),
             KeyBinding::new("ctrl-t", crate::shell::actions::NewTab, None),
         ]);
+        cx.on_action(move |_: &Exit, _| exit.set(true));
         cx.on_action(move |_: &LockApp, _| lock.set(true));
         cx.on_action(|_: &crate::shell::actions::NewTab, _| panic!("captured key escaped"));
         window.render_frame(cx);
         cx.subscribe(&screen, move |_, _: &ReleaseFocus, _| release.set(true))
     });
+    cx.simulate_keystrokes("cmd-q");
+    assert!(quit.get());
+    assert!(events.take().is_empty());
     cx.simulate_keystrokes("ctrl-shift-j");
     assert!(locked.get());
     assert!(events.take().is_empty());

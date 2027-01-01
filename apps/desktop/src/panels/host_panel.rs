@@ -648,6 +648,19 @@ impl HostPanel {
         self.draft.group_id = stored.group_id;
         let data = host.data_map();
         crate::state::records_edit::adopt_stored(&mut self.origin, &data, &["group_id"]);
+        // The session sidebar can change the host's theme while this panel
+        // is open. Keep a pending local theme edit, but adopt a remote one
+        // even when an unrelated field is waiting for autosave.
+        let original_theme = self
+            .origin
+            .as_ref()
+            .and_then(|origin| origin.data.get("terminal_theme"))
+            .and_then(|theme| theme.get("builtin"))
+            .and_then(|slug| slug.as_str());
+        if self.draft.terminal_theme.as_deref() == original_theme {
+            self.draft.terminal_theme = stored.terminal_theme;
+            crate::state::records_edit::adopt_stored(&mut self.origin, &data, &["terminal_theme"]);
+        }
         if !self.autosave.is_pending() {
             // Tag and color edits made elsewhere.
             self.draft.tags = stored.tags;
@@ -798,8 +811,8 @@ impl HostPanel {
                 }
             }
             PickValue::TerminalTheme(slug) => {
-                if self.draft.terminal_theme.as_deref() != Some(slug.as_str()) {
-                    self.draft.terminal_theme = Some(slug);
+                if self.draft.terminal_theme != slug {
+                    self.draft.terminal_theme = slug;
                     self.changed(cx);
                 }
             }
@@ -2006,35 +2019,30 @@ impl HostPanel {
     }
 
     fn render_terminal_theme(&self, window: &Window, cx: &mut Context<Self>) -> impl IntoElement {
-        // Graphite is the default (data-model 8.5).
-        let current = self
-            .draft
-            .terminal_theme
-            .clone()
-            .unwrap_or_else(|| TERMINAL_THEMES[0].to_owned());
+        let current = self.draft.terminal_theme.as_deref();
         let chosen = self
             .terminal_themes
             .iter()
-            .find(|(slug, _)| *slug == current)
-            .or_else(|| self.terminal_themes.first());
+            .find(|(slug, _)| Some(slug.as_str()) == current);
+        let inherit = crate::language::label(strings::AS_IN_SETTINGS);
         let value: SharedString = chosen
             .map(|(_, theme)| SharedString::from(theme.name.clone()))
-            .unwrap_or_else(|| crate::language::label(strings::DEFAULT_THEME_NAME).into());
+            .unwrap_or_else(|| inherit.into());
         let leading = chosen.map(|(_, theme)| Self::theme_preview(theme, cx).into_any_element());
         let list = (self.dropdown == Some(Dropdown::TerminalTheme)).then(|| {
-            let rows = self
-                .terminal_themes
-                .iter()
-                .map(|(slug, theme)| {
-                    PickerRow::new(
-                        slug.clone(),
-                        PickValue::TerminalTheme(slug.clone()),
-                        theme.name.clone(),
-                    )
-                    .checked(*slug == current)
-                    .leading(Self::theme_preview(theme, cx))
-                })
-                .collect();
+            let mut rows = vec![
+                PickerRow::new("default", PickValue::TerminalTheme(None), inherit)
+                    .checked(chosen.is_none()),
+            ];
+            rows.extend(self.terminal_themes.iter().map(|(slug, theme)| {
+                PickerRow::new(
+                    slug.clone(),
+                    PickValue::TerminalTheme(Some(slug.clone())),
+                    theme.name.clone(),
+                )
+                .checked(Some(slug.as_str()) == current)
+                .leading(Self::theme_preview(theme, cx))
+            }));
             picker::render_list(
                 "host-terminal-theme",
                 None,

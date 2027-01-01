@@ -85,7 +85,7 @@ pub fn init(cx: &mut App) {
     view::bind_keys(cx);
 }
 
-/// A terminal without a view in the default theme (tests of the session
+/// A terminal without a view in fixed Graphite (tests of the session
 /// layer). Keep the receiver while it is used.
 #[cfg(test)]
 pub(crate) fn headless(cols: u16, rows: u16) -> (TerminalHandle, async_channel::Receiver<()>) {

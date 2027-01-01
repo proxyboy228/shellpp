@@ -87,6 +87,30 @@ pub mod exit {
     pub const CANCEL: &str = "Cancel";
     pub const EXIT: &str = "Exit";
 
+    pub fn warning(sessions: usize, transfers: usize, drafts: bool) -> String {
+        let mut warnings = Vec::new();
+        if sessions > 0 {
+            warnings.push(body(sessions));
+        }
+        if transfers > 0 {
+            warnings.push(if crate::language::russian_ui() {
+                format!("При выходе прервутся передачи файлов ({transfers}).")
+            } else {
+                format!("File transfers in progress ({transfers}) will stop.")
+            });
+        }
+        if drafts {
+            warnings.push(
+                crate::language::tr(
+                    "Unsaved changes will be lost.",
+                    "Несохранённые изменения будут потеряны.",
+                )
+                .to_owned(),
+            );
+        }
+        warnings.join(" ")
+    }
+
     /// "2 sessions are open. They will be closed."
     pub fn body(sessions: usize) -> String {
         if crate::language::russian_ui() {

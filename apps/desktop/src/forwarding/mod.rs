@@ -507,7 +507,7 @@ impl ForwardingScreen {
 
     // -- Commands --------------------------------------------------------------------
 
-    fn dirty_form(&self, cx: &App) -> bool {
+    pub(crate) fn dirty_form(&self, cx: &App) -> bool {
         self.form
             .as_ref()
             .is_some_and(|form| form.read(cx).is_dirty(cx))

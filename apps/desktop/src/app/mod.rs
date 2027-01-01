@@ -62,7 +62,10 @@ fn launch_gui(launch: Launch, startup: startup::Startup) {
     let Launch { opened, appearance } = launch;
     #[cfg(feature = "dev-tools")]
     crate::dev::startup::milestone("profile");
-    gpui_kit::application()
+    let application = gpui_kit::application();
+    #[cfg(target_os = "macos")]
+    application.on_reopen(crate::shell::macos::reopen);
+    application
         .with_assets(assets::AppAssets)
         .run(move |cx: &mut App| {
             gpui_kit::init(cx);
@@ -219,6 +222,8 @@ pub fn open_window_with(
         crate::shell::open_notification(&response.tag, cx)
     });
     gpui_kit::open_window(options, cx, |window, cx| {
+        #[cfg(target_os = "macos")]
+        crate::shell::macos::minimize_on_close(window, cx, gpui::Window::minimize_window);
         cx.new(|cx| RootView::new(state, window, cx))
     })
 }

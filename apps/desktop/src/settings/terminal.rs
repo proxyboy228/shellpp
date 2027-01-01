@@ -12,7 +12,7 @@
 //!   installed monospace fonts, with a search field), the size (-/+ and a
 //!   number field, 14 by default) and the line spacing (-/+ in steps of
 //!   0.1 and a number field, 1.0-2.0, 1.2 by default; UI 4.2).
-//! - **Terminal theme**: the default theme for new hosts, Graphite or Paper.
+//! - **Terminal theme**: follow the interface palette or pick a fixed theme.
 //! - **Keepalive**: the interval in seconds, 30 by default, 0 = off.
 //!
 //! - **Autocomplete (beta)** first in the Terminal block (D142): Off
@@ -99,7 +99,7 @@ struct RegistryEntry {
     new: bool,
 }
 
-/// The built-in themes in list order, the default (Graphite) first: the
+/// The built-in themes in list order, Graphite first: the
 /// slug of `{"builtin": "<slug>"}` references, the parsed theme file
 /// (`src/theme/terminal/<slug>.json`) and the "New" mark (UI 4.2).
 fn registry() -> &'static [RegistryEntry] {
@@ -116,50 +116,57 @@ fn registry() -> &'static [RegistryEntry] {
     })
 }
 
-/// A built-in terminal theme (design-system 4; the registry of
-/// `crate::theme::terminal`), named by its slug.
+/// A theme from `crate::theme::terminal`, or Auto for the device default.
+/// Only fixed themes have a registry entry and can be saved on a host.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
-pub struct BuiltinTheme(usize);
+pub struct BuiltinTheme(Option<usize>);
 
 impl BuiltinTheme {
-    /// Graphite (dark), the default.
-    pub const GRAPHITE: BuiltinTheme = BuiltinTheme(0);
+    /// Follow the current interface palette, including custom colors.
+    pub const AUTO: BuiltinTheme = BuiltinTheme(None);
+    /// Graphite (dark).
+    pub const GRAPHITE: BuiltinTheme = BuiltinTheme(Some(0));
     /// Paper (light).
-    pub const PAPER: BuiltinTheme = BuiltinTheme(1);
+    pub const PAPER: BuiltinTheme = BuiltinTheme(Some(1));
 
-    /// Every built-in theme, in list order.
+    /// Every fixed theme, in list order.
     pub fn all() -> Vec<BuiltinTheme> {
-        (0..registry().len()).map(BuiltinTheme).collect()
+        (0..registry().len()).map(|i| Self(Some(i))).collect()
     }
 
     fn entry(self) -> Option<&'static RegistryEntry> {
-        registry().get(self.0)
+        registry().get(self.0?)
     }
 
-    /// The slug of `{"builtin": "<slug>"}` theme references.
+    /// A fixed theme slug or the UI id `auto`. Auto is stored as JSON null.
     pub fn slug(self) -> &'static str {
-        self.entry().map_or("graphite", |entry| entry.slug)
+        self.entry().map_or("auto", |entry| entry.slug)
     }
 
     pub fn from_slug(slug: &str) -> Option<Self> {
         registry()
             .iter()
             .position(|entry| entry.slug == slug)
-            .map(BuiltinTheme)
+            .map(|i| Self(Some(i)))
     }
 
-    /// The theme of a `theme_ref` value (`{"builtin": "graphite"}`); `None`
-    /// for anything else.
+    /// The device setting. A missing theme record has no built-in choice.
     pub fn from_ref(value: &Value) -> Option<Self> {
+        if value.is_null() {
+            return Some(Self::AUTO);
+        }
         value
             .get("builtin")
             .and_then(Value::as_str)
             .and_then(Self::from_slug)
     }
 
-    /// The name in theme lists (the theme file's `name`).
+    /// The name in theme lists and in the preferences import preview.
     pub fn label(self) -> &'static str {
-        self.entry().map_or("", |entry| entry.theme.name.as_str())
+        self.entry().map_or_else(
+            || crate::language::tr("Auto", "Авто"),
+            |entry| entry.theme.name.as_str(),
+        )
     }
 
     /// Added in this release: the lists mark it "New" (UI 4.2).
@@ -217,7 +224,7 @@ impl Default for TerminalPrefs {
             font_size: DEFAULT_FONT_SIZE,
             line_height: DEFAULT_LINE_HEIGHT,
             min_contrast: MinContrast::default(),
-            default_theme: BuiltinTheme::GRAPHITE,
+            default_theme: BuiltinTheme::AUTO,
             keepalive_s: DEFAULT_KEEPALIVE,
             highlighting: true,
             autocomplete: false,
@@ -279,10 +286,13 @@ impl TerminalPrefs {
                 .and_then(Value::as_str)
                 .and_then(MinContrast::from_key)
                 .unwrap_or(defaults.min_contrast),
+            // A missing theme record still falls back to Graphite (UI 4.1).
+            // A missing setting or explicit null follows the interface.
             default_theme: values
                 .get(KEY_DEFAULT_THEME)
-                .and_then(BuiltinTheme::from_ref)
-                .unwrap_or_default(),
+                .map_or(defaults.default_theme, |value| {
+                    BuiltinTheme::from_ref(value).unwrap_or(BuiltinTheme::GRAPHITE)
+                }),
             keepalive_s: number(KEY_KEEPALIVE, defaults.keepalive_s),
             highlighting: flag(KEY_HIGHLIGHTING, defaults.highlighting),
             autocomplete: values.get(KEY_AUTOCOMPLETE).and_then(Value::as_str) == Some("history"),
@@ -691,7 +701,11 @@ impl TerminalSection {
     }
 
     pub fn set_default_theme(&mut self, theme: BuiltinTheme, cx: &mut Context<Self>) {
-        self.write(KEY_DEFAULT_THEME, json!({ "builtin": theme.slug() }), cx);
+        let value = match theme {
+            BuiltinTheme::AUTO => Value::Null,
+            _ => json!({ "builtin": theme.slug() }),
+        };
+        self.write(KEY_DEFAULT_THEME, value, cx);
     }
 
     /// The -/+ buttons of the font size: one step within the limits.
@@ -1221,12 +1235,15 @@ impl TerminalSection {
 
     fn render_theme_block(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let current = self.prefs.default_theme;
-        let cards: Vec<AnyElement> = BuiltinTheme::all()
-            .into_iter()
+        let cards: Vec<AnyElement> = std::iter::once(BuiltinTheme::AUTO)
+            .chain(BuiltinTheme::all())
             .map(|choice| {
+                let preview = choice
+                    .theme()
+                    .unwrap_or_else(|| theme::terminal::automatic(cx));
                 theme_card(
                     SharedString::from(format!("settings-theme-{}", choice.slug())),
-                    choice.theme().as_ref(),
+                    Some(&preview),
                     choice.label(),
                     choice == current,
                     // The same list and "new" marks as the sidebar (UI 12.4, 4.2).
@@ -1560,6 +1577,23 @@ mod unit_tests {
     }
 
     #[test]
+    fn terminal_theme_distinguishes_auto_from_a_saved_graphite_and_missing_record() {
+        let preference = |value| {
+            TerminalPrefs::from_values(&[(KEY_DEFAULT_THEME.to_owned(), value)].into())
+                .default_theme
+        };
+        assert_eq!(preference(Value::Null), BuiltinTheme::AUTO);
+        assert_eq!(
+            preference(json!({"builtin": "graphite"})),
+            BuiltinTheme::GRAPHITE
+        );
+        assert_eq!(
+            preference(json!({"record_id": "0199f6a1-0000-7000-8000-000000000001"})),
+            BuiltinTheme::GRAPHITE
+        );
+    }
+
+    #[test]
     fn prefs_default_to_the_spec_values() {
         let prefs = TerminalPrefs::from_values(&Default::default());
         assert!(prefs.autoreconnect);
@@ -1568,7 +1602,7 @@ mod unit_tests {
         assert_eq!(prefs.term, "xterm-256color");
         assert_eq!(prefs.font_family, BUNDLED_FONT);
         assert_eq!(prefs.font_size, 14);
-        assert_eq!(prefs.default_theme, BuiltinTheme::GRAPHITE);
+        assert_eq!(prefs.default_theme, BuiltinTheme::AUTO);
         assert_eq!(prefs.keepalive_s, 30);
         assert_eq!(prefs.line_height, 1.2);
         assert_eq!(prefs.min_contrast, MinContrast::Palette);
@@ -1585,7 +1619,13 @@ mod unit_tests {
         assert!(BuiltinTheme::PAPER.theme().is_some());
         assert_eq!(BuiltinTheme::GRAPHITE.slug(), "graphite");
         assert_eq!(BuiltinTheme::PAPER.label(), "Paper");
-        assert_eq!(BuiltinTheme::default(), BuiltinTheme::GRAPHITE);
+        assert_eq!(BuiltinTheme::default(), BuiltinTheme::AUTO);
+        assert_eq!(
+            BuiltinTheme::from_ref(&Value::Null),
+            Some(BuiltinTheme::AUTO)
+        );
+        assert_eq!(BuiltinTheme::from_slug("auto"), None);
+        assert!(BuiltinTheme::AUTO.theme().is_none());
         // Every built-in slug is one the core accepts in `theme_ref`.
         for theme in BuiltinTheme::all() {
             assert!(

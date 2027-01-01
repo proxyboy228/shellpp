@@ -12,7 +12,8 @@
 //!   "New" mark (no popularity counters). A click applies the theme to the
 //!   session at once and, for a saved host, saves it in the host's
 //!   `terminal_theme`; quick connect and local terminals keep it for the
-//!   session only. When the host cannot be saved, the theme still applies
+//!   session only. The first card removes the override and follows the
+//!   device setting. When the host cannot be saved, the theme still applies
 //!   to the session and the tab says that it was not saved.
 
 use std::collections::HashMap;
@@ -45,6 +46,9 @@ use crate::state::AppState;
 use crate::theme::focus::FocusRingExt as _;
 use crate::theme::terminal::TerminalTheme;
 use crate::theme::{controls, metrics};
+
+/// Local card id. Inheritance is stored by omitting the host field.
+const INHERIT: &str = "default";
 
 /// Width of a theme card: two columns in the sidebar, 8 px apart. The
 /// sidebar's 1 px left border is taken off its width, and the result is
@@ -239,13 +243,16 @@ impl AppearanceTab {
         }
     }
 
-    /// The slug of the session's theme, if it is in the list.
+    /// The selected card, including inheritance when the terminal follows
+    /// the device default. A pinned choice can have the same colors.
     pub fn current_theme(&self, cx: &App) -> Option<SharedString> {
         let terminal = self.target.as_ref()?.terminal()?;
-        let theme = terminal.read(cx).theme().clone();
+        let Some(theme) = terminal.read(cx).theme_override() else {
+            return Some(INHERIT.into());
+        };
         self.themes
             .iter()
-            .find(|choice| choice.theme == theme)
+            .find(|choice| &choice.theme == theme)
             .map(|choice| choice.slug.clone())
     }
 
@@ -275,27 +282,20 @@ impl AppearanceTab {
     /// A theme of the list was clicked: the session uses it at once; a saved
     /// host keeps it (`terminal_theme`).
     pub fn choose_theme(&mut self, slug: &str, cx: &mut Context<Self>) {
-        let Some(choice) = self
-            .themes
-            .iter()
-            .find(|choice| choice.slug == slug)
-            .cloned()
-        else {
+        let choice = self.themes.iter().find(|choice| choice.slug == slug);
+        if choice.is_none() && slug != INHERIT {
             return;
-        };
+        }
         let Some(target) = self.target.clone() else {
             return;
         };
         let Some(terminal) = target.terminal() else {
             return;
         };
-        // The default theme follows later changes of the default, as when
-        // the session started with it (UI 4.1).
-        let follows_default = TerminalPrefs::current(cx).default_theme.slug() == slug;
-        let theme = (!follows_default).then(|| choice.theme.clone());
+        let theme = choice.map(|choice| choice.theme.clone());
         terminal.update(cx, |terminal, cx| terminal.set_theme(theme, cx));
         self.notice = match target.host_id() {
-            Some(host_id) => match self.save_host_theme(host_id, slug, cx) {
+            Some(host_id) => match self.save_host_theme(host_id, choice.map(|_| slug), cx) {
                 Ok(()) => None,
                 Err(error) => {
                     tracing::warn!(code = error.code(), "the host theme was not saved");
@@ -308,19 +308,23 @@ impl AppearanceTab {
     }
 
     fn save_host_theme(
-        &mut self,
+        &self,
         host_id: uuid::Uuid,
-        slug: &str,
+        slug: Option<&str>,
         cx: &mut Context<Self>,
     ) -> Result<(), CoreError> {
         self.state.update(cx, |state, cx| {
-            let host = state.host(host_id).cloned().ok_or(CoreError::NotFound)?;
-            let reference = json!({ "builtin": slug });
-            if host.data.get("terminal_theme") == Some(&reference) {
+            let host = state.host(host_id).ok_or(CoreError::NotFound)?;
+            let reference = slug.map(|slug| json!({ "builtin": slug }));
+            if host.data.get("terminal_theme") == reference.as_ref() {
                 return Ok(());
             }
             let mut data = host.data_map();
-            data.insert("terminal_theme".to_owned(), reference);
+            if let Some(reference) = reference {
+                data.insert("terminal_theme".to_owned(), reference);
+            } else {
+                data.remove("terminal_theme");
+            }
             state.save_host(Some(host_id), data, cx).map(|_| ())
         })
     }
@@ -523,11 +527,8 @@ impl AppearanceTab {
                 cx.listener(|this, _: &ClickEvent, window, cx| this.show_font_page(window, cx)),
             );
 
-        let has_terminal = self
-            .target
-            .as_ref()
-            .and_then(SidebarTarget::terminal)
-            .is_some();
+        let terminal = self.target.as_ref().and_then(SidebarTarget::terminal);
+        let has_terminal = terminal.is_some();
         let scope = match &self.target {
             _ if !has_terminal => crate::language::label(strings::THEME_NO_SESSION),
             Some(target) if target.host_id().is_some() => {
@@ -536,39 +537,50 @@ impl AppearanceTab {
             _ => crate::language::label(strings::THEME_SESSION_ONLY),
         };
         let current = self.current_theme(cx);
+        let inherit = terminal.map(|terminal| ThemeChoice {
+            slug: INHERIT.into(),
+            name: if self.prefs.default_theme == BuiltinTheme::AUTO {
+                BuiltinTheme::AUTO.label()
+            } else {
+                crate::language::label(crate::panels::strings::AS_IN_SETTINGS)
+            }
+            .into(),
+            theme: terminal.read(cx).settings().default_theme.clone(),
+            new: false,
+        });
         let themes = self.themes.clone();
-        let cards: Vec<AnyElement> =
-            themes
-                .iter()
-                .map(|choice| {
-                    let focus = self
-                        .card_focus
-                        .entry(choice.slug.clone())
-                        .or_insert_with(|| cx.focus_handle())
-                        .clone();
-                    let slug = choice.slug.clone();
-                    let card = crate::settings::terminal::theme_card(
-                        SharedString::from(format!("terminal-theme-{}", choice.slug)),
-                        Some(&choice.theme),
-                        choice.name.clone(),
-                        current.as_ref() == Some(&choice.slug),
-                        choice.new,
-                        theme_card_width(),
-                        cx,
-                    )
-                    .track_focus(&focus)
-                    .tab_index(0)
-                    .focus_ring_visible(surface, cx);
-                    if has_terminal {
-                        card.on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+        let cards: Vec<AnyElement> = inherit
+            .iter()
+            .chain(themes.iter())
+            .map(|choice| {
+                let focus = self
+                    .card_focus
+                    .entry(choice.slug.clone())
+                    .or_insert_with(|| cx.focus_handle())
+                    .clone();
+                let slug = choice.slug.clone();
+                let card = crate::settings::terminal::theme_card(
+                    SharedString::from(format!("terminal-theme-{}", choice.slug)),
+                    Some(&choice.theme),
+                    choice.name.clone(),
+                    current.as_ref() == Some(&choice.slug),
+                    choice.new,
+                    theme_card_width(),
+                    cx,
+                );
+                if has_terminal {
+                    card.track_focus(&focus)
+                        .tab_index(0)
+                        .focus_ring_visible(surface, cx)
+                        .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
                             this.choose_theme(&slug, cx)
                         }))
                         .into_any_element()
-                    } else {
-                        card.opacity(metrics::OPACITY_DISABLED).into_any_element()
-                    }
-                })
-                .collect();
+                } else {
+                    card.opacity(metrics::OPACITY_DISABLED).into_any_element()
+                }
+            })
+            .collect();
         let danger = theme.danger;
         v_flex()
             .id("terminal-sidebar-appearance")

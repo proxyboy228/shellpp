@@ -330,7 +330,7 @@ fn appearance_applies_and_saves_a_theme(cx: &mut TestAppContext) {
     let name = |terminal: &Entity<TerminalView>, cx: &mut TestAppContext| {
         cx.update(|cx| terminal.read(cx).theme().name.clone())
     };
-    assert_eq!(name(&terminal, cx), "Graphite");
+    assert_eq!(name(&terminal, cx), "Auto");
     let sidebar = ui.sidebar(cx);
     let current = |cx: &mut TestAppContext| {
         cx.update(|cx| {
@@ -342,7 +342,7 @@ fn appearance_applies_and_saves_a_theme(cx: &mut TestAppContext) {
                 .map(|slug| slug.to_string())
         })
     };
-    assert_eq!(current(cx).as_deref(), Some("graphite"));
+    assert_eq!(current(cx).as_deref(), Some("default"));
 
     ui.click("terminal-theme-paper", cx);
     assert_eq!(name(&terminal, cx), "Paper", "applied at once");
@@ -355,6 +355,20 @@ fn appearance_applies_and_saves_a_theme(cx: &mut TestAppContext) {
     });
     assert_eq!(saved, Some(json!({"builtin": "paper"})));
 
+    // The first card restores inheritance and clears the host field.
+    ui.click("terminal-theme-default", cx);
+    assert_eq!(current(cx).as_deref(), Some("default"));
+    assert_eq!(name(&terminal, cx), "Auto");
+    assert!(cx.update(|cx| {
+        ui.state
+            .read(cx)
+            .host(host_id)
+            .unwrap()
+            .data
+            .get("terminal_theme")
+            .is_none()
+    }));
+
     // A local terminal (no host): the session only.
     let other = ui.other(cx);
     ui.show(Some(SidebarTarget::new(&other)), cx);
@@ -362,9 +376,26 @@ fn appearance_applies_and_saves_a_theme(cx: &mut TestAppContext) {
     assert_eq!(name(&other, cx), "Paper");
     let hosts = cx.update(|cx| ui.state.read(cx).hosts().len());
     assert_eq!(hosts, 1, "nothing else was saved");
-    // Back to the default theme: the session follows the default again.
+    // A fixed choice stays pinned even when it matches the current default.
+    let set_default = |value, cx: &mut TestAppContext| {
+        let core = cx.update(|cx| ui.state.read(cx).core().cloned().unwrap());
+        cx.update(|cx| {
+            crate::settings::terminal::save_setting(&core, "terminal.default_theme", value, cx)
+                .unwrap();
+        });
+        ui.settle(cx);
+    };
+    set_default(json!({"builtin": "graphite"}), cx);
     ui.click("terminal-theme-graphite", cx);
+    assert_eq!(current(cx).as_deref(), Some("graphite"));
+    set_default(json!({"builtin": "paper"}), cx);
     assert_eq!(name(&other, cx), "Graphite");
+    assert_eq!(name(&terminal, cx), "Paper");
+    ui.click("terminal-theme-default", cx);
+    assert_eq!(current(cx).as_deref(), Some("default"));
+    assert_eq!(name(&other, cx), "Paper");
+    set_default(Value::Null, cx);
+    assert_eq!(name(&other, cx), "Auto");
     ui.finish(cx);
 }
 

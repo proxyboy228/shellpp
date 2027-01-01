@@ -7,6 +7,9 @@ without a sync server, in open formats.
 
 ## Transfer preferences
 
+RC10 reads preferences from RC9. For a transfer back to RC9, choose a fixed
+terminal theme before exporting. RC9 cannot read the new Auto value.
+
 1. Open **Settings > Appearance > Transfer preferences**. Select
    **Export preferences…** and save `shellpp-preferences.json`.
 2. On the other computer, open the same section and select **Import

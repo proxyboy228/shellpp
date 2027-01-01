@@ -63,8 +63,13 @@ your first theme or **Replace and apply** to replace both saved variants.
 To copy the display settings for the app, terminal, Hosts and SFTP together,
 use [Transfer preferences](07-export-and-migration.md#transfer-preferences).
 
-Changing the palette keeps your **Interface size** (80–200%). Set terminal
-colors and font size separately in **Settings > Terminal**.
+Changing the palette keeps your **Interface size** (80–200%). By default,
+open terminals follow the interface colors, including light and dark mode.
+Choose **Settings > Terminal > Auto** to restore this behavior after picking
+a fixed theme. You can also change the terminal font size there.
+
+On macOS, the red window button minimizes the window to the Dock. Sessions
+keep running. Press **⌘Q** to quit Shell++ across all windows.
 
 When space is limited, open the section menu next to **Settings**.
 At the top of **Appearance**, the current percentage sits between **Smaller**

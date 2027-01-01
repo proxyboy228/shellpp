@@ -1029,7 +1029,7 @@ impl PaneGroup {
                     if let Some(area) = area {
                         session.set_area_hint(area);
                     }
-                    session.start(window, cx);
+                    session.start(&state, window, cx);
                 });
             });
         }

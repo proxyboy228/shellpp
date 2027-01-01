@@ -418,6 +418,11 @@ impl TerminalView {
             cx.observe_global::<TerminalPrefs>(|view, cx| {
                 view.apply_settings(super::settings::settings(cx), cx);
             }),
+            // Both a palette edit and an OS appearance change update the
+            // kit theme. Re-resolve Auto for hidden tabs and panes too.
+            cx.observe_global::<gpui_kit::component::Theme>(|view, cx| {
+                view.apply_settings(super::settings::settings(cx), cx);
+            }),
         ];
         let window_subscriptions = [
             cx.on_focus(&focus, window, |view, _, cx| view.focus_changed(true, cx)),
@@ -634,6 +639,11 @@ impl TerminalView {
     /// theme of the settings.
     pub fn theme(&self) -> &TerminalTheme {
         self.theme.as_ref().unwrap_or(&self.settings.default_theme)
+    }
+
+    /// An explicit choice can look identical to the current default.
+    pub(crate) fn theme_override(&self) -> Option<&TerminalTheme> {
+        self.theme.as_ref()
     }
 
     /// The settings the view draws with (font, size, spacing, contrast).

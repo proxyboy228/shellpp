@@ -187,7 +187,15 @@ The theme format is described in 7.2. The role names below are the keys of the
 theme file. Colors are `#RRGGBB`; `selection` is `#RRGGBBAA` and is drawn over
 `background`.
 
-### 4.1 Graphite (dark, default)
+### 4.1 Auto and Graphite
+
+Auto is the desktop default. The current interface supplies the terminal
+background, text, cursor and selection. ANSI colors come from a related
+built-in palette and adapt to the background for legibility. Switching
+appearance updates open terminals that follow the default. A fixed theme
+chosen in Settings or for an individual host keeps its original colors.
+
+Graphite (dark)
 
 | Role | Color | Role | Color |
 |---|---|---|---|
@@ -256,7 +264,7 @@ theme file. Colors are `#RRGGBB`; `selection` is `#RRGGBBAA` and is drawn over
   copyright line and source. The registry `apps/desktop/src/theme/terminal.rs`
   holds the same data: id (the file name), dark or light, the "new" mark,
   license and source.
-- Theme lists show Graphite and Paper first, then the bundled schemes in table
+- Fixed themes start with Graphite and Paper, then the bundled schemes in table
   order. Themes added in a release are marked "new" in that release (UI 4.2).
 - Dark or light follows the background rule of 4.3.
 - The colors are those of the source, unchanged. The schemes are not checked
@@ -418,7 +426,7 @@ theme file. Colors are `#RRGGBB`; `selection` is `#RRGGBBAA` and is drawn over
 - Graphite is the default palette. `apps/desktop/src/theme/scheme.rs` derives
   the other palettes from five colors per mode. `theme/interface.rs` updates
   both kit configurations and the active interface tokens together. Zoom,
-  fonts, host tag colors and terminal palettes keep their own settings.
+  fonts, host tag colors and manually chosen terminal palettes keep their own settings.
 - Colors that have no `ThemeColor` field are constants in
   `apps/desktop/src/theme/palette.rs`:
   - the tile colors `--tag-*` and `--text-on-tag` (3.1) and the port forwarding

@@ -19,6 +19,11 @@ version (`docs/release.md`). The Android app has versions of its own
 
 ### Desktop
 
+- Terminal colors now follow the interface palette by default, including
+  custom colors and light or dark mode. Manually selected themes stay fixed.
+  Choose **Auto** in **Settings → Terminal** to follow the interface again.
+- On macOS, the red window button minimizes to the Dock and keeps sessions
+  running. **⌘Q** quits Shell++ and asks first about active sessions and transfers.
 - Scrolling inside a picker or dialog keeps the surrounding view in place.
 - At high zoom, active session names and RDP connection options remain
   accessible. The sync conflict dialog keeps its choices visible while

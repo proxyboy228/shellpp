@@ -55,6 +55,7 @@ The [RC10 release](https://github.com/proxyboy228/shellpp/releases/tag/v1.0.0-rc
 - hosts and groups with tags, search and quick connect (`ssh user@host`), and Recently deleted;
 - a keychain: SSH keys (generated or imported), identities, FIDO2 security keys on Windows, a built-in SSH agent, agent forwarding and Known Hosts;
 - an SSH terminal with tabs, split panes, workspaces and broadcast input, a local terminal, Telnet and serial connections, highlighting rules, autocomplete from the host's history (off by default), connection logs and session recordings;
+- terminal colors that follow the interface palette by default, with a choice of fixed themes for the app or a single host.
 - SFTP with two panels, a transfer queue, folder comparison and image previews.
 - [RDP in a desktop tab](docs/guide/04-terminal.md#remote-desktop-rdp) with saved profiles, per-route certificate verification and optional clipboard sharing for text, images and files.
 - port forwarding (local, remote and dynamic), jump hosts and proxies;

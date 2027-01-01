@@ -151,7 +151,6 @@ pub const AS_IN_SETTINGS: &str = "As in settings";
 pub const ON: &str = "On";
 pub const OFF: &str = "Off";
 pub const TERMINAL_THEME: &str = "Terminal theme";
-pub const DEFAULT_THEME_NAME: &str = "Graphite";
 pub const ADD_TELNET: &str = "Add Telnet";
 pub const CONNECT: &str = "Connect";
 pub const REMOVE_TAG: &str = "Remove tag";

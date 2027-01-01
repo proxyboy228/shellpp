@@ -22,7 +22,7 @@ use secrecy::SecretString;
 use shellpp_rdp::{ClipboardImage, Frame, Input, InputSender};
 
 use super::clipboard::Sharing;
-use crate::shell::actions::LockApp;
+use crate::shell::actions::{Exit, LockApp};
 use keyboard::Keyboard;
 
 const CONTEXT: &str = "RdpScreen";
@@ -305,7 +305,7 @@ impl Screen {
 
     // GPUI resolves application actions (including Tab) before a view sees
     // KeyDown. Only take over matched shortcuts, leaving the normal KeyDown
-    // path its platform character preference. Keep lock and its prefixes local.
+    // path its platform character preference. Keep lock and application quit local.
     fn shortcut(&mut self, event: &KeystrokeEvent, window: &mut Window, cx: &mut Context<Self>) {
         if !self.focused(window)
             || window.pending_input().is_some()
@@ -325,11 +325,13 @@ impl Screen {
         if bindings.is_empty() && !pending {
             return;
         }
-        if window
-            .bindings_for_action_in(&LockApp, &self.focus)
-            .iter()
-            .any(|binding| binding.match_keystrokes(input).is_some())
-        {
+        let local = |action: &dyn gpui::Action| {
+            window
+                .bindings_for_action_in(action, &self.focus)
+                .iter()
+                .any(|binding| binding.match_keystrokes(input).is_some())
+        };
+        if local(&LockApp) || local(&Exit) {
             return;
         }
         self.press(stroke, false, window, cx);

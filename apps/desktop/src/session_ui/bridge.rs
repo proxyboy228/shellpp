@@ -16,7 +16,7 @@
 //! | `Failed` | the failure screen (the revoked key's warning when revoked) |
 //! | `Closed` | the tab closes |
 //! | `prompt` | the prompt form or the host key dialog |
-//! | `title`, `os`, `theme` | the tab's name and OS icon, the terminal theme |
+//! | `title`, `os` | the tab's name and OS icon |
 //! | `backspace` | what the terminal's Backspace key sends |
 
 use std::cell::Cell;
@@ -187,8 +187,6 @@ pub fn apply(
     if let Some(shell_id) = &view.shell_id {
         pane.pin_local_shell(shell_id);
     }
-    // The host's terminal theme, or the default one (UI 4.1).
-    pane.set_theme_slug(&view.theme, cx);
     // The host's Backspace setting (UI 3.1).
     pane.set_backspace(backspace_of(view.backspace), cx);
 

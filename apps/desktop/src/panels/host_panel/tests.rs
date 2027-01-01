@@ -219,6 +219,37 @@ fn a_pending_autosave_keeps_a_move_made_elsewhere(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn open_host_panel_tracks_theme_changes_from_the_terminal(cx: &mut TestAppContext) {
+    let state = setup(cx);
+    let host = new_host(cx, &state, "192.0.2.28");
+    let (handle, panel) = open_panel(cx, &state, Some(host));
+    let mut data = stored(cx, &state, host);
+    data.insert("terminal_theme".into(), json!({"builtin": "paper"}));
+    state
+        .update(cx, |state, cx| state.save_host(Some(host), data, cx))
+        .unwrap();
+    settle(cx);
+    cx.update(|cx| {
+        assert_eq!(
+            panel.read(cx).draft().terminal_theme.as_deref(),
+            Some("paper")
+        );
+    });
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        window.click("host-show-more", cx);
+        window.render_frame(cx);
+        window.click("host-terminal-theme", cx);
+        window.render_frame(cx);
+        window.click("host-terminal-theme-default", cx);
+    })
+    .unwrap();
+    settle(cx);
+    assert!(!stored(cx, &state, host).contains_key("terminal_theme"));
+    state.update(cx, |state, _| state.shutdown());
+}
+
+#[gpui_kit::test]
 fn show_more_fields_are_saved(cx: &mut TestAppContext) {
     let state = setup(cx);
     let host = new_host(cx, &state, "192.0.2.20");
@@ -235,9 +266,10 @@ fn show_more_fields_are_saved(cx: &mut TestAppContext) {
         window.render_frame(cx);
         // Mosh is not shown until it is built (D204).
         assert!(window.try_find("host-mosh").is_none());
-        // Terminal theme: Graphite (default) or Paper.
+        // Terminal theme: inherit from settings or choose a fixed palette.
         window.click("host-terminal-theme", cx);
         window.render_frame(cx);
+        assert!(window.find("host-terminal-theme-default").visible());
         assert!(window.find("host-terminal-theme-graphite").visible());
         window.click("host-terminal-theme-paper", cx);
         window.render_frame(cx);
@@ -287,6 +319,16 @@ fn show_more_fields_are_saved(cx: &mut TestAppContext) {
         assert_eq!(draft.terminal_theme.as_deref(), Some("paper"));
         assert_eq!(draft.keepalive, "400");
     });
+    // Resetting the host removes its override, even when it was saved before.
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        window.click("host-terminal-theme", cx);
+        window.render_frame(cx);
+        window.click("host-terminal-theme-default", cx);
+    })
+    .unwrap();
+    settle(cx);
+    assert!(!stored(cx, &state, host).contains_key("terminal_theme"));
     state.update(cx, |state, _| state.shutdown());
 }
 

@@ -2,16 +2,19 @@
 //!
 //! The source is the [`TerminalPrefs`] global of Settings → Terminal
 //! (`crate::settings::terminal`), which the Settings window and the
-//! terminal sidebar's Appearance tab replace after every change; terminal
-//! views observe it and repaint. The values that Settings does not show
-//! yet (cursor style, multi-line paste confirmation) keep their defaults.
+//! terminal sidebar's Appearance tab replace after every change. Views
+//! observe it and the active interface theme. Cursor style and multi-line
+//! paste confirmation keep their defaults until Settings exposes them.
 
 use gpui::{App, SharedString};
 
 use super::contrast::MinContrast;
 use super::fonts::JETBRAINS_MONO;
 use crate::settings::terminal::TerminalPrefs;
-use crate::theme::terminal::{TerminalTheme, builtin};
+use crate::theme::{
+    palette,
+    terminal::{self, TerminalTheme},
+};
 
 /// Default scrollback of a new terminal (SPEC "Performance").
 pub const DEFAULT_SCROLLBACK: usize = 10_000;
@@ -67,31 +70,23 @@ pub struct TerminalSettings {
 
 impl Default for TerminalSettings {
     fn default() -> Self {
-        Self {
-            font_family: JETBRAINS_MONO.into(),
-            font_size: DEFAULT_FONT_SIZE,
-            line_height: DEFAULT_LINE_HEIGHT,
-            copy_on_select: false,
-            bold_is_bright: true,
-            confirm_multiline_paste: true,
-            bell_sound: false,
-            cursor_style: CursorStyleSetting::Block,
-            min_contrast: MinContrast::default(),
-            default_theme: builtin()[0].clone(),
-            highlighting: true,
-            autocomplete: false,
-        }
+        Self::from_prefs(&TerminalPrefs::default())
     }
 }
 
 impl TerminalSettings {
-    /// The view settings of the Settings window's values.
+    /// Settings without a window. Auto uses the default dark interface.
     pub fn from_prefs(prefs: &TerminalPrefs) -> Self {
-        let defaults = Self::default();
+        Self::resolve(prefs, || {
+            terminal::for_interface("graphite", true, &palette::DARK)
+        })
+    }
+
+    fn resolve(prefs: &TerminalPrefs, automatic: impl FnOnce() -> TerminalTheme) -> Self {
         let font_size = prefs.font_size as f32;
         Self {
             font_family: if prefs.font_family.trim().is_empty() {
-                defaults.font_family
+                JETBRAINS_MONO.into()
             } else {
                 SharedString::from(prefs.font_family.clone())
             },
@@ -111,18 +106,16 @@ impl TerminalSettings {
             bell_sound: prefs.bell_sound,
             highlighting: prefs.highlighting,
             autocomplete: prefs.autocomplete,
-            default_theme: prefs
-                .default_theme
-                .theme()
-                .unwrap_or(defaults.default_theme),
-            ..defaults
+            confirm_multiline_paste: true,
+            cursor_style: CursorStyleSetting::Block,
+            default_theme: prefs.default_theme.theme().unwrap_or_else(automatic),
         }
     }
 }
 
 /// The settings in effect.
 pub fn settings(cx: &App) -> TerminalSettings {
-    TerminalSettings::from_prefs(&TerminalPrefs::current(cx))
+    TerminalSettings::resolve(&TerminalPrefs::current(cx), || terminal::automatic(cx))
 }
 
 #[cfg(test)]
@@ -140,7 +133,8 @@ mod tests {
         assert!(defaults.confirm_multiline_paste);
         assert!(defaults.bold_is_bright);
         assert!(!defaults.copy_on_select);
-        assert_eq!(defaults.default_theme.name, "Graphite");
+        assert_eq!(defaults.default_theme.name, "Auto");
+        assert_eq!(defaults.default_theme.background, palette::DARK.bg_base);
 
         let prefs = TerminalPrefs {
             copy_on_select: true,

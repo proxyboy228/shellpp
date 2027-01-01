@@ -1535,7 +1535,7 @@ impl Run {
                             .borrow()
                             .clone()
                             .ok_or_else(|| ScreenshotError::state(state, "no test server"))?;
-                        terminal::set_terminal_theme(cx, &self.demo, appearance)?;
+                        terminal::reset_terminal_theme(cx, &self.demo)?;
                         reset_demo(cx, handle, root, &self.demo).await?;
                         terminal::reach(cx, handle, root, &self.demo, &rig, state).await?;
                         settle(cx, handle).await?;

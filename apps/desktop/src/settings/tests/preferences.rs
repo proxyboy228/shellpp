@@ -117,6 +117,38 @@ fn confirmed_preferences_apply_only_the_previewed_changes_at_maximum_zoom(cx: &m
 }
 
 #[gpui::test]
+fn preferences_restore_auto_but_an_omitted_theme_keeps_the_current_choice(cx: &mut TestAppContext) {
+    let ui = open(cx);
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("preferences.json");
+    let key = "terminal.default_theme";
+    let automatic = export(&ui, &path, cx);
+    assert_eq!(automatic["settings"].get(key), Some(&Value::Null));
+    let mut fixed = automatic.clone();
+    fixed["settings"][key] = json!({"builtin": "graphite"});
+    import(&ui, &path, &fixed, cx);
+    ui.click("preferences-apply", cx);
+    assert_eq!(stored(&ui, key, cx), fixed["settings"][key]);
+    assert_eq!(
+        export(&ui, &path, cx)["settings"][key],
+        fixed["settings"][key]
+    );
+    let mut omitted = automatic.clone();
+    omitted["settings"].as_object_mut().unwrap().remove(key);
+    import(&ui, &path, &omitted, cx);
+    assert!(!ui.visible("preferences-preview", cx));
+    assert_eq!(stored(&ui, key, cx), fixed["settings"][key]);
+    import(&ui, &path, &automatic, cx);
+    ui.click("preferences-apply", cx);
+    assert_eq!(stored(&ui, key, cx), Value::Null);
+    assert_eq!(
+        cx.update(|cx| TerminalPrefs::current(cx).default_theme.slug()),
+        "auto"
+    );
+    ui.finish(cx);
+}
+
+#[gpui::test]
 fn invalid_canceled_and_stale_imports_leave_all_preferences_untouched(cx: &mut TestAppContext) {
     let ui = open(cx);
     let dir = tempfile::tempdir().unwrap();

@@ -38,7 +38,7 @@ pub enum PickValue {
     /// A charset label (`utf-8` is the default).
     Charset(String),
     /// A built-in terminal theme slug.
-    TerminalTheme(String),
+    TerminalTheme(Option<String>),
     /// The startup snippet; `None` is "None".
     Snippet(Option<Uuid>),
 }

@@ -8,8 +8,8 @@
 
 use gpui::{
     AnyWindowHandle, Bounds, Entity, Focusable as _, InputEvent as _, Modifiers, MouseButton,
-    MouseDownEvent, MouseMoveEvent, MouseUpEvent, SharedString, TestAppContext, VisualTestContext,
-    WindowBounds, WindowOptions, px, size,
+    MouseDownEvent, MouseMoveEvent, MouseUpEvent, SharedString, TestAppContext, WindowBounds,
+    WindowOptions, px, size,
 };
 use gpui_kit::assets::IconName as Lucide;
 use gpui_kit::test::TestWindowExt as _;
@@ -1090,7 +1090,7 @@ fn windows_ask_before_closing_and_lock_together(cx: &mut TestAppContext) {
     assert_eq!(cx.update(|cx| other.read(cx).active_sessions(cx)), 1);
 
     // It asks, and Cancel keeps the window.
-    let closed = VisualTestContext::from_window(second, cx).simulate_close();
+    let closed = simulate_window_close(second, cx);
     assert!(!closed);
     let asking = cx
         .update_window(second, |_, window, cx| {
@@ -1119,7 +1119,7 @@ fn windows_ask_before_closing_and_lock_together(cx: &mut TestAppContext) {
     ended.update(cx, |pane, cx| {
         pane.set_phase(Phase::Ended(ExitStatus::Code(1)), None, cx)
     });
-    let closed = VisualTestContext::from_window(second, cx).simulate_close();
+    let closed = simulate_window_close(second, cx);
     assert!(closed, "no question");
     assert!(
         !cx.update_window(second, |_, window, cx| window.has_active_dialog(cx))
@@ -1396,7 +1396,7 @@ fn the_last_window_and_the_lock_save_the_tabs(cx: &mut TestAppContext) {
     let second = ui.open_tab(SessionRequest::new(SessionKind::Local), cx);
     let pane = ui.pane(second, cx);
     ui.set_phase(&pane, Phase::Failed(Failure::Other), cx);
-    let closed = VisualTestContext::from_window(ui.handle, cx).simulate_close();
+    let closed = simulate_window_close(ui.handle, cx);
     assert!(closed);
     cx.run_until_parked();
     let saved = core.last_session().unwrap().expect("saved at close");

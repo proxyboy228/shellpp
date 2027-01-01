@@ -60,7 +60,8 @@ pub use model::{
 pub use prompt::PromptForm;
 
 use crate::sessions::OpenRequest;
-use crate::settings::terminal::{BuiltinTheme, TerminalPrefs};
+use crate::settings::terminal::BuiltinTheme;
+use crate::state::AppState;
 use crate::terminal::input::BackspaceKey;
 use crate::terminal::{PendingPaste, TerminalEvent, TerminalHandle, TerminalOptions, TerminalView};
 
@@ -248,8 +249,6 @@ pub struct SessionPane {
     /// The pane's size in its last frame: the terminal is sized from it
     /// before the shell opens (the connection screen hides the terminal).
     area: Rc<Cell<Option<Size<Pixels>>>>,
-    /// The built-in terminal theme the session reported last (its slug).
-    theme_slug: Option<String>,
     /// The countdown repaints while a reconnect is scheduled.
     ticker: Option<Task<()>>,
     /// The session was told to end (once).
@@ -328,7 +327,6 @@ impl SessionPane {
             monitor: None,
             displayed_generation: 0,
             area: Rc::new(Cell::new(None)),
-            theme_slug: None,
             ticker: None,
             closed: false,
             connected_once: false,
@@ -356,11 +354,24 @@ impl SessionPane {
     }
     /// Creates the terminal and starts the session through the launcher.
     /// Does nothing once started.
-    pub fn start(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub fn start(&mut self, state: &Entity<AppState>, window: &mut Window, cx: &mut Context<Self>) {
         if self.terminal.is_some() || self.closed {
             return;
         }
-        let terminal = cx.new(|cx| TerminalView::new(TerminalOptions::default(), window, cx));
+        // SessionView.theme already includes the transport's fallback. Read
+        // the host's actual choice once so inherited colors stay live and a
+        // later sidebar choice survives reconnects.
+        let theme = crate::panes::PaneTarget::from_open(&self.request)
+            .host_id()
+            .and_then(|id| state.read(cx).host(id))
+            .and_then(|host| host.data.get("terminal_theme"))
+            .and_then(BuiltinTheme::from_ref)
+            .and_then(BuiltinTheme::theme);
+        let options = TerminalOptions {
+            theme,
+            ..Default::default()
+        };
+        let terminal = cx.new(|cx| TerminalView::new(options, window, cx));
         // The shell opens at the size the tab has: the pane's last frame,
         // else the window below the top bar (a tab opened in the background).
         let area = self.area.get().unwrap_or_else(|| {
@@ -561,35 +572,12 @@ impl SessionPane {
         }
     }
 
-    /// The terminal theme of the session (UI 4.1): the host's own theme, or
-    /// the default theme of Settings > Terminal (its built-in slug). A
-    /// theme equal to the current default follows later changes of the
-    /// default; another one stays with the tab.
-    pub fn set_theme_slug(&mut self, slug: &str, cx: &mut Context<Self>) {
-        if self.theme_slug.as_deref() == Some(slug) {
-            return;
-        }
-        self.theme_slug = Some(slug.to_owned());
-        let default = TerminalPrefs::current(cx).default_theme;
-        let theme = BuiltinTheme::from_slug(slug)
-            .filter(|theme| *theme != default)
-            .and_then(BuiltinTheme::theme);
-        if let Some(terminal) = &self.terminal {
-            terminal.update(cx, |terminal, cx| terminal.set_theme(theme, cx));
-        }
-    }
-
     /// What plain Backspace sends in the terminal (the host's setting,
     /// UI 3.1).
     pub fn set_backspace(&mut self, backspace: BackspaceKey, cx: &mut Context<Self>) {
         if let Some(terminal) = &self.terminal {
             terminal.update(cx, |terminal, _| terminal.set_backspace(backspace));
         }
-    }
-
-    /// The theme slug last reported by the session, if any.
-    pub fn theme_slug(&self) -> Option<&str> {
-        self.theme_slug.as_deref()
     }
 
     /// Types `script` (and Enter) once, when the session first runs: a

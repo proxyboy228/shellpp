@@ -1253,6 +1253,61 @@ fn a_dimmed_terminal_hides_the_cursor(cx: &mut TestAppContext) {
     assert!(frame(&fixture, cx).cursor().is_some());
 }
 
+/// Auto follows the interface in an already running terminal. Both the
+/// renderer and the parser's replies to OSC color queries see the change.
+#[gpui_kit::test]
+fn automatic_theme_follows_the_interface_until_overridden(cx: &mut TestAppContext) {
+    use super::colors::{FromTheme as _, Palette};
+    use crate::settings::terminal::BuiltinTheme;
+    use crate::theme::{self, Appearance, interface, terminal};
+    use shellpp_core::service::dto::SettingsValues;
+
+    let fixture = Fixture::open(cx);
+    let check = |cx: &mut TestAppContext, fixed: Option<BuiltinTheme>| {
+        fixture.with_window(cx, |view, window, cx| {
+            let view = view.read(cx);
+            let expected = fixed
+                .and_then(BuiltinTheme::theme)
+                .unwrap_or_else(|| terminal::automatic(cx));
+            let palette = Palette::from_theme(&expected);
+            assert_eq!(view.theme(), &expected);
+            assert_eq!(view.frame_style(window).palette, palette);
+            assert_eq!(fixture.handle.outbox().palette(), palette);
+        });
+    };
+    check(cx, None);
+    cx.update(|cx| {
+        let settings =
+            SettingsValues::from([(interface::PALETTE.into(), serde_json::json!("nord"))]);
+        interface::apply_stored(&settings, cx);
+    });
+    check(cx, None);
+    cx.update(|cx| theme::set_appearance(Appearance::Light, None, cx));
+    check(cx, None);
+
+    fixture.terminal.update(cx, |view, cx| {
+        view.set_theme(BuiltinTheme::PAPER.theme(), cx)
+    });
+    cx.update(|cx| theme::set_appearance(Appearance::Dark, None, cx));
+    check(cx, Some(BuiltinTheme::PAPER));
+    fixture.terminal.update(cx, |view, cx| {
+        assert_eq!(view.settings().default_theme, terminal::automatic(cx));
+        view.set_theme(None, cx);
+    });
+    check(cx, None);
+
+    cx.update(|cx| {
+        cx.set_global(TerminalPrefs {
+            default_theme: BuiltinTheme::GRAPHITE,
+            ..TerminalPrefs::default()
+        })
+    });
+    cx.update(|cx| theme::set_appearance(Appearance::Light, None, cx));
+    check(cx, Some(BuiltinTheme::GRAPHITE));
+    cx.update(|cx| cx.set_global(TerminalPrefs::default()));
+    check(cx, None);
+}
+
 /// Settings (or the Appearance tab) change the line spacing, the size and
 /// the font family of open terminals at once.
 #[gpui_kit::test]

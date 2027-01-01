@@ -219,7 +219,9 @@ Additionally:
   - locking covers every window at once (13.3);
   - closing a window with active sessions asks for confirmation first (4.6); the dialog
     says how many sessions of that window are open and will be closed. The app quits when
-    its last window closes.
+    its last window closes. On macOS the red button minimizes just that window
+    to the Dock, preserving its sessions. Cmd+Q quits the app after the usual
+    confirmation for active sessions and transfers across all windows.
 
 ### 1.5 Notification center [decision]
 
@@ -812,7 +814,7 @@ The same form is used for creating and editing; it opens in the details panel.
 - theme set: our own dark and light defaults plus popular
   open color schemes with compatible licenses. Check the license of each scheme
   and list it in THIRD_PARTY_NOTICES.
-  - The list shows Graphite and Paper first, then the bundled schemes: Dracula, Nord,
+  - The fixed choices start with Graphite and Paper, followed by Dracula, Nord,
     Solarized Dark, Solarized Light, Gruvbox Dark, Tokyo Night, Catppuccin Mocha and
     Catppuccin Latte (`docs/design-system.md`, 4.4). [decision]
   - The bundled schemes keep their original colors; the "Adjust indistinguishable colors"
@@ -1597,8 +1599,8 @@ Connection log in the form of a table.
   Appearance, Terminal, SFTP, Logs, Shortcuts, Updates (12.7) and Diagnostics.
   Settings opens on Security.
 - Appearance shows Smaller, the current percentage, Larger and Reset to 100%
-  first. System, Light and Dark select the mode. Interface and terminal
-  palettes are independent.
+  first. System, Light and Dark select the mode. Terminals in Auto follow
+  the interface palette and mode. Manually selected themes stay fixed.
 - Changes apply immediately except in the custom palette editor. It previews
   the draft until Save and apply. Cancel or Esc discards it.
 
@@ -1840,7 +1842,9 @@ Also:
 
 **"Terminal theme" block:**
 
-- the default theme for new hosts. The selection is the same as in 4.2;
+- Auto follows the current interface palette by default, including custom
+  colors. Choose any fixed theme from 4.2 instead. The setting applies to
+  current and new sessions without a host or session override.
 - "Import theme…": imports `.itermcolors` files and Windows Terminal color schemes. They
   are converted to the app's own theme format (`docs/design-system.md`, §7) and appear in
   the theme lists (4.2). Imported themes are stored as records and synced

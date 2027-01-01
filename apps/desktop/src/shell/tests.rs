@@ -1154,6 +1154,75 @@ fn details_panel_leaves_the_main_area_its_minimum() {
     );
 }
 
+#[gpui_kit::test]
+fn mac_window_button_preserves_sessions_and_quit_asks_even_when_locked(cx: &mut TestAppContext) {
+    use std::{cell::Cell, rc::Rc};
+
+    let ui = Ui::open(cx);
+    #[cfg(not(target_os = "macos"))]
+    cx.update(macos::bind_quit);
+    let _record = crate::session_ui::fake::FakeLauncher::install(cx);
+    let shell = ui.shell(cx);
+    shell.update(cx, |shell, cx| {
+        shell.open_session(SessionRequest::new(SessionKind::Local), cx);
+    });
+    ui.frame(cx);
+
+    // GPUI's headless window has no native Dock. Supply the miniaturize call.
+    let minimized = Rc::new(Cell::new(false));
+    let called = minimized.clone();
+    cx.update_window(ui.handle, |_, window, cx| {
+        macos::minimize_on_close(window, cx, move |_| called.set(true));
+    })
+    .unwrap();
+    assert!(!gpui::VisualTestContext::from_window(ui.handle, cx).simulate_close());
+    assert!(minimized.get());
+    assert!(
+        !cx.update_window(ui.handle, |_, window, cx| window.has_active_dialog(cx))
+            .unwrap()
+    );
+
+    for locked in [false, true] {
+        if locked {
+            shell.update(cx, |shell, cx| shell.lock_app(cx));
+            ui.frame(cx);
+            assert!(!ui.state.read_with(cx, |state, _| state.is_unlocked()));
+        }
+        ui.press("cmd-q", cx);
+        cx.update_window(ui.handle, |_, window, cx| {
+            assert!(window.has_active_dialog(cx), "locked = {locked}");
+            window.close_all_dialogs(cx);
+        })
+        .unwrap();
+        ui.frame(cx);
+        assert_eq!(cx.update(|cx| shell.read(cx).active_sessions(cx)), 1);
+    }
+    ui.finish(cx);
+}
+
+#[gpui_kit::test]
+fn mac_quit_preserves_a_snippet_draft_on_cancel(cx: &mut TestAppContext) {
+    let ui = Ui::open(cx);
+    #[cfg(not(target_os = "macos"))]
+    cx.update(macos::bind_quit);
+    ui.click("nav-snippets", cx);
+    ui.click("snippet-new", cx);
+    ui.type_into("snippet-script", "uptime", cx);
+    ui.press("cmd-q", cx);
+    ui.press("cmd-q", cx);
+    cx.update_window(ui.handle, |_, window, cx| {
+        assert!(window.has_active_dialog(cx));
+        window.close_dialog(cx);
+        assert!(!window.has_active_dialog(cx), "one confirmation is enough");
+    })
+    .unwrap();
+    ui.frame(cx);
+    let shell = ui.shell(cx);
+    assert!(cx.update(|cx| shell.read(cx).has_unsaved_drafts(cx)));
+    assert!(ui.visible("snippet-panel", cx));
+    ui.finish(cx);
+}
+
 /// UI 1.4, 4.6: Exit asks first while sessions are active (connecting,
 /// connected, or dropped with automatic attempts ahead); a failed or ended
 /// session does not count.
@@ -1348,7 +1417,7 @@ fn closing_the_window_saves_a_pending_panel_edit(cx: &mut TestAppContext) {
         })
     };
     assert_eq!(label(cx), None, "still waiting for the autosave");
-    let closed = gpui::VisualTestContext::from_window(ui.handle, cx).simulate_close();
+    let closed = simulate_window_close(ui.handle, cx);
     assert!(closed, "no session tabs: the window closes without asking");
     assert_eq!(label(cx).as_deref(), Some("Closed fast"));
 

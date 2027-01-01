@@ -654,7 +654,7 @@ Without a binding, the team host's own and inherited credentials are used as sto
 |---|---|
 | Keepalive | `host.ssh.keepalive_s` ?? setting `terminal.keepalive_s` (section 16.1) |
 | Charset | `host.charset` ?? `utf-8` |
-| Terminal theme | `host.terminal_theme` ?? setting `terminal.default_theme` ?? `graphite`; a missing record falls back the same way |
+| Terminal theme | Desktop uses the host's fixed theme, then `terminal.default_theme`. A missing host theme record inherits the setting. The default follows the interface. |
 | Record history | `host.record_history` unless `default`, else setting `terminal.record_history` |
 | Record output | `host.record_output` unless `default`, else setting `logs.record_output` |
 | Telnet port | `host.telnet.port` ?? 23 |
@@ -1026,7 +1026,7 @@ App settings are per device and never synced (D15). Each is one `local_settings`
 | `terminal.font_size` | int 6–72 | 14 | 4.2, 12.4 | UI 12.4 |
 | `terminal.line_height` | number 1.0–2.0, stored with two decimals | 1.2 | 4.2, 12.4 | design-system §5 |
 | `terminal.confirm_multiline_paste` | bool | `true` | 4.3 | SPEC "Terminal" |
-| `terminal.default_theme` | theme_ref | `{"builtin": "graphite"}` | 12.4 | design-system §4.1 |
+| `terminal.default_theme` | theme_ref or null | `null` | 12.4 | Auto follows the desktop interface. A stored built-in theme stays fixed. A missing theme record falls back to Graphite. |
 | `terminal.highlighting_enabled` | bool | `true` | 12.4 | UI 12.4 |
 | `terminal.os_detection_enabled` | bool | `true` | 12.4 | UI 12.4 |
 | `terminal.os_detection_script` | string or null | null (the built-in script) | 12.4 | app configuration, not user command history |

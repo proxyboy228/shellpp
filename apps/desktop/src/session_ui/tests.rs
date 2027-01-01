@@ -1484,8 +1484,56 @@ fn a_default_local_terminal_pins_its_resolved_shell(cx: &mut TestAppContext) {
     ui.finish(cx);
 }
 
+/// The transport resolves a missing theme to a fixed fallback. The desktop
+/// needs the original choice to distinguish a pinned Graphite from Auto.
+#[gpui_kit::test]
+fn host_theme_is_pinned_only_when_explicit(cx: &mut TestAppContext) {
+    use crate::sessions::SessionState;
+
+    let ui = Ui::open(cx);
+    let host = ui.save_host(cx);
+    let request = || SessionRequest::new(SessionKind::Ssh).host(host);
+    let (_, inherited) = ui.open_session(request(), cx);
+    let terminal = |pane: &Entity<SessionPane>, cx: &mut TestAppContext| {
+        cx.update(|cx| pane.read(cx).terminal().cloned().unwrap())
+    };
+    let inherited_term = terminal(&inherited, cx);
+    let connect = |pane: &Entity<SessionPane>, cx: &mut TestAppContext| {
+        let view = layer_view(SessionState::Connected);
+        pane.update(cx, |pane, cx| {
+            bridge::apply(pane, &view, &Cell::new(None), cx)
+        });
+    };
+    connect(&inherited, cx);
+    assert!(cx.update(|cx| inherited_term.read(cx).theme_override().is_none()));
+
+    ui.state.update(cx, |state, cx| {
+        let mut data = state.host(host).unwrap().data_map();
+        data.insert("terminal_theme".into(), json!({"builtin": "graphite"}));
+        state.save_host(Some(host), data, cx).unwrap();
+    });
+    let (_, pinned) = ui.open_session(request(), cx);
+    let pinned_term = terminal(&pinned, cx);
+    connect(&pinned, cx);
+    assert_eq!(
+        cx.update(|cx| pinned_term.read(cx).theme_override().cloned()),
+        BuiltinTheme::GRAPHITE.theme()
+    );
+
+    // A subsequent update must preserve a choice made from the sidebar.
+    pinned_term.update(cx, |term, cx| {
+        term.set_theme(BuiltinTheme::PAPER.theme(), cx)
+    });
+    connect(&pinned, cx);
+    assert_eq!(
+        cx.update(|cx| pinned_term.read(cx).theme_override().cloned()),
+        BuiltinTheme::PAPER.theme()
+    );
+    ui.finish(cx);
+}
+
 /// The bridge (`bridge::apply`) turns every view of the session layer into
-/// the tab's phase, dialogs, title, OS icon and theme (UI 4.1, 4.6, 4.8,
+/// the tab's phase, dialogs, title and OS icon (UI 4.1, 4.6, 4.8,
 /// 10.2), and remembers the id of the prompt on display for the answer.
 #[gpui_kit::test]
 fn bridge_maps_session_views_to_the_tab(cx: &mut TestAppContext) {
@@ -1560,7 +1608,7 @@ fn bridge_maps_session_views_to_the_tab(cx: &mut TestAppContext) {
     assert!(ui.visible("session-prompt-error", cx));
 
     // Connected: the terminal; the detected OS and the title reach the tab;
-    // the host's own theme reaches the terminal.
+    // a quick connection still follows the local terminal preference.
     let mut view = layer_view(SessionState::Connected);
     view.title = "web renamed".into();
     view.theme = "paper".into();
@@ -1580,8 +1628,8 @@ fn bridge_maps_session_views_to_the_tab(cx: &mut TestAppContext) {
     let tab = cx.update(|cx| shell.read(cx).sessions().get(id).cloned().unwrap());
     assert_eq!(tab.title().as_ref(), "web renamed");
     assert_eq!(tab.icon(), crate::hosts::layout::os_icon(Some("linux")));
-    let slug = cx.update(|cx| pane.read(cx).theme_slug().map(str::to_owned));
-    assert_eq!(slug.as_deref(), Some("paper"));
+    let terminal = cx.update(|cx| pane.read(cx).terminal().cloned().unwrap());
+    assert!(cx.update(|cx| terminal.read(cx).theme_override().is_none()));
     // The host's Backspace = ^H reaches the terminal (UI 3.1).
     let backspace = cx.update(|cx| {
         pane.read(cx)

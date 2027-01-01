@@ -521,8 +521,14 @@ remove its Known Hosts entry first if section 4 already connected.
 - [ ] `accept off`, then `drop` in the server terminal: the attempts fail and
       the countdown grows (1, 2, 4 s ...); Cancel stops them; after
       `accept on`, Reconnect works.
-- [ ] Cmd+Q with an open session asks for confirmation; Cancel keeps the app
-      running. The red close button of a window with a session asks as well.
+- [ ] On first run and while locked, the red window button minimizes to the
+      Dock. The Dock icon brings back the same window.
+- [ ] With two windows, the red button minimizes only its own window.
+      Reopen it and check that its SSH session and SFTP transfer continued.
+- [ ] Cmd+Q and Shell++ → Quit Shell++ ask before ending sessions or transfers,
+      including from an RDP tab, a dialog, the lock screen and with all windows
+      minimized. Cancel keeps the sessions running. Confirm to quit every window.
+- [ ] With no session or transfer running, Cmd+Q quits immediately.
 
 ## 10. New tab page and search (UI 6)
 

@@ -20,8 +20,9 @@
 //!   the test server's `user@address:port` is typed into the search bar, and
 //!   the password prompt of that tab (and only of that tab) gets the server's
 //!   password.
-//! - Light screenshots use the Paper terminal theme (the setting "Terminal
-//!   theme", design-system 4.2), dark ones Graphite (4.1).
+//! - Auto follows the current light or dark interface (design-system 4.1).
+//!   SHELLPP_SCREENSHOT_PALETTE selects a built-in interface preset for
+//!   terminal captures, so both modes can be checked for every palette.
 //! - The local terminal is the app's default shell (Windows PowerShell on
 //!   Windows). Its prompt is replaced by `PS> ` (`$ ` elsewhere) so that no
 //!   user directory appears in the picture; the script gives the app a
@@ -55,7 +56,6 @@ use crate::session_ui::{HostKeyAsk, Phase, Prompt, SessionPane};
 use crate::settings::terminal::{KEY_AUTORECONNECT, KEY_DEFAULT_THEME, TerminalPrefs};
 use crate::shell::{SessionId, SessionKind, SessionRequest, Shell, TopTab};
 use crate::state::AppState;
-use crate::theme::Appearance;
 
 /// The `server.json` of an OpenSSH test server started by the caller.
 pub const SERVER_JSON_ENV: &str = "SHELLPP_TEST_SERVER_JSON";
@@ -287,22 +287,22 @@ impl Rig {
     }
 }
 
-/// The terminal theme of `appearance`: Paper for light, Graphite for dark,
-/// through the setting "Terminal theme" (the terminal views follow it).
-pub fn set_terminal_theme(
+/// Use the same automatic palette as a fresh profile in either appearance.
+pub fn reset_terminal_theme(
     cx: &mut AsyncApp,
     state: &Entity<AppState>,
-    appearance: Appearance,
 ) -> Result<(), ScreenshotError> {
     let core = core_of(cx, state)?;
-    let slug = match appearance {
-        Appearance::Light => "paper",
-        Appearance::Dark | Appearance::Auto => "graphite",
-    };
-    let mut values = BTreeMap::new();
-    values.insert(KEY_DEFAULT_THEME.to_owned(), json!({ "builtin": slug }));
-    set_values(&core, values, Vec::new())?;
-    cx.update(|cx| TerminalPrefs::refresh(&core, cx));
+    set_values(&core, BTreeMap::new(), vec![KEY_DEFAULT_THEME.to_owned()])?;
+    cx.update(|cx| {
+        if let Ok(preset) = std::env::var("SHELLPP_SCREENSHOT_PALETTE")
+            && crate::theme::scheme::PRESETS.contains(&preset.as_str())
+        {
+            let values = BTreeMap::from([(crate::theme::interface::PALETTE.into(), json!(preset))]);
+            crate::theme::interface::apply_stored(&values, cx);
+        }
+        TerminalPrefs::refresh(&core, cx);
+    });
     Ok(())
 }
 

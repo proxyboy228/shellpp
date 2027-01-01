@@ -23,6 +23,7 @@ pub mod strings;
 #[cfg(test)]
 mod tests;
 
+pub(crate) use editor::has_unsaved_edits;
 pub use screen::SftpScreen;
 
 use crate::theme::{self, metrics};

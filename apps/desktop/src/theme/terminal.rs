@@ -51,7 +51,7 @@ pub struct BuiltinFile {
     pub json: &'static str,
 }
 
-/// The built-in themes in list order: the default (Graphite) first, then
+/// The built-in themes in list order: Graphite first, then
 /// Paper, then the bundled open schemes of design-system 4.4.
 ///
 /// The colors of a bundled scheme are copied unchanged from the source named
@@ -396,10 +396,83 @@ impl TerminalTheme {
     }
 }
 
-/// The built-in themes in [`REGISTRY`] order: Graphite (dark, default),
+/// The built-in themes in [`REGISTRY`] order: Graphite (dark),
 /// Paper (light), then the bundled open schemes.
 pub fn builtin() -> Vec<TerminalTheme> {
     registry().iter().map(|entry| entry.theme.clone()).collect()
+}
+
+/// Auto follows the current interface, including its custom colors and the
+/// resolved system appearance. The generated colors stay on this device.
+pub(crate) fn automatic(cx: &gpui::App) -> TerminalTheme {
+    let id = cx
+        .try_global::<super::interface::Selection>()
+        .map_or("graphite", super::interface::Selection::id);
+    let dark = gpui_kit::component::Theme::global(cx).mode.is_dark();
+    for_interface(id, dark, super::tokens(cx))
+}
+
+pub(crate) fn for_interface(id: &str, dark: bool, ui: &super::InterfaceTokens) -> TerminalTheme {
+    use super::scheme::{level, mix, readable};
+
+    // Keep the family's ANSI hues even for Nord and Gruvbox, where only
+    // the dark file is bundled. Adapt ink to the actual terminal surface.
+    // Custom palettes have no ANSI table, so start with Graphite or Paper.
+    let source = match (id, dark) {
+        ("catppuccin", true) => "catppuccin-mocha",
+        ("catppuccin", false) => "catppuccin-latte",
+        ("solarized", true) => "solarized-dark",
+        ("solarized", false) => "solarized-light",
+        ("nord", _) => "nord",
+        ("gruvbox", _) => "gruvbox-dark",
+        (_, true) => "graphite",
+        (_, false) => "paper",
+    };
+    let mut ansi = registry()
+        .iter()
+        .find(|entry| entry.id() == source)
+        .expect("bundled terminal palette")
+        .theme
+        .ansi;
+    let background = ui.bg_base;
+    let base = level(background, dark);
+    for index in (1..=6).chain(9..=14) {
+        ansi.0[index] = readable(ansi.0[index], 4.5 * base, dark);
+    }
+    // Preserve light and dark endpoints for programs using ANSI fills.
+    ansi.0[0] = if dark { ui.bg_surface } else { ui.text_primary };
+    ansi.0[7] = if dark {
+        ui.text_secondary
+    } else {
+        ui.text_muted
+    };
+    ansi.0[8] = if dark {
+        ui.text_muted
+    } else {
+        ui.text_secondary
+    };
+    ansi.0[15] = if dark { ui.text_primary } else { ui.bg_surface };
+
+    // Start at 25% / 40% yellow (design-system 4.4). Reduce both tints
+    // together when the interface foreground needs a quieter background.
+    let highlight = |alpha| mix(background, ansi.0[3], alpha);
+    let limit = level(ui.text_primary, dark) / 4.5;
+    let mut active = 102;
+    while active > 0 && level(highlight(active), dark) > limit {
+        active -= 1;
+    }
+    TerminalTheme {
+        name: "Auto".to_owned(),
+        background,
+        foreground: ui.text_primary,
+        cursor: ui.accent,
+        cursor_text: ui.text_on_accent,
+        selection: ui.selection,
+        selection_foreground: None,
+        search_match: highlight((f32::from(active) * 0.625).round() as u8),
+        search_match_active: highlight(active),
+        ansi,
+    }
 }
 
 /// `#RRGGBB`, or `#RRGGBBAA` when `alpha` is allowed. Hex digits may be

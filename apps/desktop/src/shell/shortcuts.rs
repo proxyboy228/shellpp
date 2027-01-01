@@ -363,12 +363,14 @@ pub const SHORTCUTS: [Shortcut; 41] = [
     ),
 ];
 
-/// Whether a keystroke text is one GPUI reads (one or more keystrokes).
+/// GPUI keystrokes that can be assigned to an editable shortcut. On macOS
+/// keep Quit available even if a synced shortcut tries to use it as a prefix.
 pub fn is_valid(keys: &str) -> bool {
     !keys.trim().is_empty()
-        && keys
-            .split_whitespace()
-            .all(|part| Keystroke::parse(part).is_ok())
+        && keys.split_whitespace().all(|part| {
+            Keystroke::parse(part)
+                .is_ok_and(|stroke| !cfg!(target_os = "macos") || stroke.unparse() != "cmd-q")
+        })
 }
 
 /// The keys of `shortcut` with the user's `overrides` over the `preset`.
@@ -781,6 +783,9 @@ mod tests {
 
     #[test]
     fn keys_read_and_conflict() {
+        assert_eq!(is_valid("cmd-q"), !cfg!(target_os = "macos"));
+        assert_eq!(is_valid("cmd-q x"), !cfg!(target_os = "macos"));
+        assert!(is_valid("cmd-shift-q"));
         assert_eq!(display("ctrl-shift-l"), "Ctrl+Shift+L");
         assert_eq!(display("alt-right"), "Alt+→");
         assert_eq!(display("ctrl-,"), "Ctrl+,");

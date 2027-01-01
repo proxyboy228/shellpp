@@ -87,6 +87,8 @@ pub const KEY_CONTEXT: &str = "Shell";
 pub fn bind_keys(cx: &mut App) {
     bind_defaults(cx, &[Scope::App, Scope::Global]);
     cx.on_action(super::lock_from_anywhere);
+    #[cfg(target_os = "macos")]
+    super::macos::bind_quit(cx);
     // The interface zoom where no shell takes it (a dialog of the kit, the
     // lock screen).
     cx.on_action(|_: &ZoomIn, cx| super::zoom_from_anywhere(Some(true), cx));

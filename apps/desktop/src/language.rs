@@ -16,6 +16,8 @@ pub(crate) fn apply(value: &str, cx: &mut gpui::App) {
         _ => ("en", false),
     };
     if CURRENT.replace(choice) != choice {
+        #[cfg(target_os = "macos")]
+        crate::shell::macos::refresh_menu(cx);
         cx.refresh_windows();
     }
 }
@@ -434,7 +436,9 @@ fn russian(en: &str) -> &str {
         "Text size" => "Размер текста",
         "Line spacing" => "Межстрочный интервал",
         "Terminal theme" => "Тема терминала",
-        "The theme of hosts that do not set their own." => "Для хостов без собственной темы.",
+        "Auto follows the interface palette. A host's own theme takes priority." => {
+            "«Авто» подбирает цвета под палитру интерфейса. Если у хоста есть своя тема, применяется она."
+        }
         "New" => "Создать",
         "How often to send an SSH keepalive, so that a dropped connection is noticed in time. 0 turns keepalive off. A host can set its own interval." => {
             "Интервал проверок SSH-соединения для обнаружения обрывов. Значение 0 отключает проверки. Для хоста можно задать свой интервал."
