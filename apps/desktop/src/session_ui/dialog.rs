@@ -224,12 +224,6 @@ pub fn scroll_body<T: 'static>(
 pub(crate) fn fully_within(window: &Window, viewport: &'static str, id: &'static str) -> bool {
     use gpui_kit::test::TestWindowExt as _;
     let (Some(clip), Some(row)) = (window.try_find(viewport), window.try_find(id)) else {
-        #[cfg(feature = "screenshots")]
-        eprintln!(
-            "missing geometry for {id} in {viewport}: viewport={}, row={}",
-            window.try_find(viewport).is_some(),
-            window.try_find(id).is_some(),
-        );
         return false;
     };
     let bounds = row.bounds();
@@ -238,19 +232,11 @@ pub(crate) fn fully_within(window: &Window, viewport: &'static str, id: &'static
     // At fractional display scales, rebuilding a size from (x + width) - x
     // can lose precision even when the row is fully inside both clips.
     // Compare the actual edges directly, with no clipping tolerance.
-    let complete = row.visible()
+    row.visible()
         && bounds.left() >= clip.left().max(px(0.))
         && bounds.top() >= clip.top().max(px(0.))
         && bounds.right() <= clip.right().min(size.width)
-        && bounds.bottom() <= clip.bottom().min(size.height);
-    #[cfg(feature = "screenshots")]
-    if !complete {
-        eprintln!(
-            "incomplete {id}: visible={}, row={bounds:?}, {viewport}={clip:?}, window={size:?}",
-            row.visible()
-        );
-    }
-    complete
+        && bounds.bottom() <= clip.bottom().min(size.height)
 }
 
 /// The button row at the bottom, right-aligned.
