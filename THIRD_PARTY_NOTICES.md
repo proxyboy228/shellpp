@@ -752,7 +752,7 @@ means the crate is available under either license.
 | yeslogic-fontconfig-sys | 6.0.1 | MIT | <https://github.com/yeslogic/fontconfig-rs> |
 | yoke | 0.8.3 | Unicode-3.0 | <https://github.com/unicode-org/icu4x> |
 | yuv | 0.8.23 | BSD-3-Clause OR Apache-2.0 | <https://github.com/awxkee/yuvutils-rs> |
-| zbus | 5.19.2 | MIT | <https://github.com/z-galaxy/zbus/> |
+| zbus | 5.19.3 | MIT | <https://github.com/z-galaxy/zbus/> |
 | zbus_names | 4.3.5 | MIT | <https://github.com/z-galaxy/zbus/> |
 | zbus_xml | 5.2.1 | MIT | <https://github.com/z-galaxy/zbus/> |
 | zbus-lockstep | 0.5.2 | MIT | <https://github.com/luukvanderduim/zbus-lockstep> |

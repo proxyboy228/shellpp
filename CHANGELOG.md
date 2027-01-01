@@ -22,6 +22,10 @@ version (`docs/release.md`). The Android app has versions of its own
 - You can turn off automatic checks in **Settings → Updates** and still
   check manually.
 
+### Linux
+
+- Updated zbus to 5.19.3 for [RUSTSEC-2026-0752](https://rustsec.org/advisories/RUSTSEC-2026-0752.html).
+
 On RC7 or RC8, choose **Settings → Updates → Check Now**. On RC6 or earlier,
 download and install RC9 manually. The [Apple Silicon ZIP](https://github.com/proxyboy228/shellpp/releases/download/v1.0.0-rc.9/shellpp-1.0.0-rc.9-macos-arm64.zip)
 is signed ad hoc and has no Apple notarization.
