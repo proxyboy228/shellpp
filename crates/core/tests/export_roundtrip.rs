@@ -498,7 +498,16 @@ fn settings_that_run_or_open_something_never_come_from_a_file() {
     }
     document["settings"]["terminal.font_size"] = json!(18);
     let target = first_run();
-    let defaults = content(&target.core).1;
+    // The file tries to re-enable automatic checks and supply its own URL.
+    // Only differences from local values count as settings left out.
+    target
+        .core
+        .settings_set(SettingsSetInput {
+            values: BTreeMap::from([("updates.auto_check".to_owned(), json!(false))]),
+            reset: Vec::new(),
+        })
+        .unwrap();
+    let before = content(&target.core).1;
     let summary = import(
         &target.core,
         &SecretString::from(document.to_string()),
@@ -507,7 +516,7 @@ fn settings_that_run_or_open_something_never_come_from_a_file() {
     assert_eq!(summary.settings_left_out, hostile.len());
     let settings = content(&target.core).1;
     for (key, _) in &hostile {
-        assert_eq!(settings[*key], defaults[*key], "{key} stays as it was");
+        assert_eq!(settings[*key], before[*key], "{key} stays as it was");
     }
     assert_eq!(settings["terminal.font_size"], 18, "the look comes along");
     assert_eq!(settings["terminal.copy_on_select"], true);
